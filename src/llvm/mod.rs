@@ -79,6 +79,16 @@ declare zeroext i8 @nawa_rt_map_has(ptr, i64)
 declare zeroext i8 @nawa_rt_map_remove(ptr, i64)
 declare ptr @nawa_rt_map_items(ptr, i32)
 declare ptr @nawa_rt_box(i32, i64)
+declare void @nawa_rt_throw(i64)
+declare void @nawa_rt_uncaught(ptr) noreturn cold
+declare i64 @nawa_rt_type(ptr)
+declare i64 @nawa_rt_unbox(ptr)
+declare ptr @nawa_rt_list()
+declare i64 @nawa_rt_word(ptr, i64)
+declare ptr @nawa_rt_args()
+declare ptr @nawa_rt_read_line(i64)
+declare ptr @nawa_rt_read_file(ptr)
+declare zeroext i8 @nawa_rt_write_file(ptr, ptr)
 declare void @nawa_rt_decimal_constant(ptr, ptr, i64)
 declare ptr @nawa_rt_decimal(i32, ptr, ptr, i64)
 declare i32 @nawa_rt_decimal_compare(ptr, ptr)
@@ -191,11 +201,12 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     let mut written = vec![false; module.functions.len()];
     let mut found = Found::default();
     let mut waiting = vec![entry];
+    let throwing = may_throw(module);
     while !waiting.is_empty() {
         while let Some(index) = waiting.pop() {
             if !std::mem::replace(&mut written[index], true) {
                 let f = &module.functions[index];
-                function(module, &mut found, &mut out, f, index, &mut waiting, &mut texts)?;
+                function(module, &throwing, &mut found, &mut out, f, index, &mut waiting, &mut texts)?;
             }
         }
         // The methods that the classes made so far may be asked for
@@ -206,6 +217,9 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
                     .filter(|f| !written[*f]),
             );
         }
+    }
+    for (index, captures) in &found.closures {
+        thunk(module, &mut out, &module.functions[*index], *index, *captures)?;
     }
     let count = module.classes.len();
     for (number, call) in found.calls.iter().enumerate() {
@@ -229,7 +243,8 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         "\n@nawa_depth = internal global i64 1\n\
          @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
          @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n\
-         @nawa_selves = internal global [{DEPTH} x ptr] zeroinitializer\n",
+         @nawa_selves = internal global [{DEPTH} x ptr] zeroinitializer\n\
+         @nawa_error = internal global ptr null\n",
     );
     // The statics. Those that are references are the oldest frame of roots
     let references = module.statics.iter().filter(|(_, ty)| is_reference(ty)).count();
@@ -275,7 +290,15 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
             out,
             "  call void @nawa_rt_class(i32 {number}, ptr {name}, i64 {length}, i32 {record})",
         );
-        for (field, ty) in &class.fields {
+        for ((field, ty), late) in class.fields.iter().zip(late_fields(module, *number)) {
+            if late {
+                // The slot that says whether the field has a value
+                let (name, length) = texts.add("");
+                let _ = writeln!(
+                    out,
+                    "  call void @nawa_rt_field(i32 {number}, ptr {name}, i64 {length}, i32 0, i32 0)",
+                );
+            }
             let (name, length) = texts.add(field);
             let (kind, optional) = (kind(ty), u8::from(matches!(ty, Type::Opt(_))));
             let _ = writeln!(
@@ -295,7 +318,10 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     let _ = writeln!(out, "  store i32 {entry}, ptr @nawa_ids");
     let _ = write!(
         out,
-        "  call void @nawa_f{entry}()\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
+        "  call void @nawa_f{entry}()\n  %error = load ptr, ptr @nawa_error\n  \
+         %failed = icmp ne ptr %error, null\n  br i1 %failed, label %thrown, label %done\n\
+         thrown:\n  call void @nawa_rt_uncaught(ptr %error)\n  unreachable\n\
+         done:\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
         texts.defined,
     );
     Ok(out)
@@ -311,7 +337,7 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
         Type::Obj(_) => Ok("ptr"),
         Type::Iface(_) => Ok("ptr"),
         Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::Any | Type::Dec => Ok("ptr"),
-        Type::List => Err(unsupported(line, "List")),
+        Type::List | Type::Fn(..) => Ok("ptr"),
         // A reference is null itself; a number gets a flag beside it
         Type::Opt(inner) => match llvm_type(inner, line)? {
             "ptr" => Ok("ptr"),
@@ -339,6 +365,8 @@ enum Dispatch {
 struct Found {
     classes: Vec<usize>, // Those that are made
     calls: Vec<Dispatch>, // Each has a table with a place for every class
+    // Functions used as values, with how many variables each one captures
+    closures: Vec<(usize, usize)>,
 }
 
 fn root(module: &Module, mut class: usize) -> usize {
@@ -395,7 +423,7 @@ fn is_method(module: &Module, function: usize) -> bool {
 fn is_reference(ty: &Type) -> bool {
     match ty {
         Type::Str | Type::Obj(_) | Type::Iface(_) | Type::Any | Type::Dec => true,
-        Type::Array(_) | Type::Map(..) | Type::Tuple(_) => true,
+        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::List | Type::Fn(..) => true,
         Type::Opt(inner) => is_reference(inner),
         _ => false,
     }
@@ -425,6 +453,7 @@ fn slots(ty: &Type) -> usize {
 // One function being written
 struct Writer<'a> {
     module: &'a Module,
+    throwing: &'a [bool], // By function: whether an error can come out of it
     found: &'a mut Found,
     out: &'a mut String,
     texts: &'a mut Texts,
@@ -943,6 +972,29 @@ impl Writer<'_> {
             (Limit::Float32, Type::F64, Type::F64) => {
                 self.line(&format!("{r} = call double @nawa_rt_float32(double {x}, i64 {line})"));
             }
+            // Text that is a number in the range, or null
+            (Limit::UInt64, Type::Str, Type::Opt(to)) if *to == Type::U64 => {
+                self.parsed(&r, &x, "nawa_rt_parse(i32 1, ", "i64");
+            }
+            (Limit::Float32, Type::Str, Type::Opt(to)) if *to == Type::F64 => {
+                self.parsed(&r, &x, "nawa_rt_parse(i32 3, ", "double");
+            }
+            (_, Type::Str, Type::Opt(to)) if *to == Type::I64 => {
+                let Some((low, high)) = limit.range() else {
+                    return Err(unsupported(line, "this conversion"));
+                };
+                self.parsed(&format!("%any{}", result.0), &x, "nawa_rt_parse(i32 4, ", "i64");
+                let any = format!("%any{}", result.0);
+                let found = self.temporary(&format!("extractvalue {{ i1, i64 }} {any}, 0"));
+                let number = self.temporary(&format!("extractvalue {{ i1, i64 }} {any}, 1"));
+                let above = self.temporary(&format!("icmp sge i64 {number}, {low}"));
+                let below = self.temporary(&format!("icmp sle i64 {number}, {high}"));
+                let inside = self.temporary(&format!("and i1 {above}, {below}"));
+                let good = self.temporary(&format!("and i1 {found}, {inside}"));
+                let kept = self.temporary(&format!("select i1 {good}, i64 {number}, i64 0"));
+                let half = self.temporary(&format!("insertvalue {{ i1, i64 }} zeroinitializer, i1 {good}, 0"));
+                self.line(&format!("{r} = insertvalue {{ i1, i64 }} {half}, i64 {kept}, 1"));
+            }
             (_, Type::I64, Type::I64) => {
                 let Some((low, high)) = limit.range() else {
                     return Err(unsupported(line, "this conversion"));
@@ -965,6 +1017,18 @@ impl Writer<'_> {
             }
         }
         Ok(())
+    }
+
+    // "r" = the number that "call" reads from the text "x", or null
+    fn parsed(&mut self, r: &str, x: &str, call: &str, ty: &str) {
+        let found = self.temporary(&format!("call zeroext i8 @{call}ptr {x}, ptr %parsed)"));
+        let found = self.temporary(&format!("icmp ne i8 {found}, 0"));
+        let number = self.temporary(&format!("load {ty}, ptr %parsed"));
+        // Null holds zero
+        let zero = if ty == "double" { "0.0" } else { "0" };
+        let number = self.temporary(&format!("select i1 {found}, {ty} {number}, {ty} {zero}"));
+        let both = self.temporary(&format!("insertvalue {{ i1, {ty} }} zeroinitializer, i1 {found}, 0"));
+        self.line(&format!("{r} = insertvalue {{ i1, {ty} }} {both}, {ty} {number}, 1"));
     }
 
     // What the runtime shows a value as: its kind and its bits
@@ -1038,45 +1102,52 @@ impl Writer<'_> {
         (function, id)
     }
 
-    // "value is T" for a class or an interface; null is neither
+    // "value is T"; null is nothing
     fn is(&mut self, result: Reg, value: Reg, of: &Type, line: usize) -> Built<()> {
         let module = self.module;
-        if !matches!(self.ty(value), Type::Obj(_) | Type::Iface(_) | Type::Opt(_)) {
-            return Err(unsupported(line, "'is' on this value"));
+        let r = format!("%r{}", result.0);
+        let ty = llvm_type(self.ty(value), line)?;
+        let x = self.value(value);
+        if ty != "ptr" {
+            // A number says what it is; "Int?" says it unless it is null
+            match self.ty(value).clone() {
+                Type::Opt(inner) if *inner == *of => {
+                    self.line(&format!("{r} = extractvalue {ty} {x}, 0"));
+                }
+                other => {
+                    let same = other == *of;
+                    self.line(&format!("{r} = select i1 true, i1 {same}, i1 false"));
+                }
+            }
+            return Ok(());
         }
-        if llvm_type(self.ty(value), line)? != "ptr" {
-            return Err(unsupported(line, "'is' on this value"));
-        }
-        let classes: Vec<usize> = match of {
-            Type::Obj(of) => (0..module.classes.len()).filter(|c| inherits(module, *c, *of)).collect(),
+        let wanted: Vec<i64> = match of {
+            Type::Obj(of) => (0..module.classes.len())
+                .filter(|c| inherits(module, *c, *of))
+                .map(|c| c as i64)
+                .collect(),
             Type::Iface(name) => (0..module.classes.len())
                 .filter(|c| module.classes[*c].interfaces.contains(name))
+                .map(|c| c as i64)
                 .collect(),
+            Type::Str => vec![-10],
+            Type::Dec => vec![-11],
+            Type::List => vec![-12],
+            Type::I64 | Type::U64 | Type::F64 | Type::Bool | Type::Char => {
+                vec![-(20 + i64::from(kind(of)))]
+            }
             _ => return Err(unsupported(line, "'is' with this type")),
         };
-        let object = self.value(value);
-        let n = self.fresh();
-        let null = self.temporary(&format!("icmp eq ptr {object}, null"));
-        self.line(&format!("br i1 {null}, label %none{n}, label %some{n}"));
-        let _ = writeln!(self.out, "some{n}:");
-        let class = self.class_of(&object);
-        let mut found = "false".to_string();
-        for c in classes {
-            let same = self.temporary(&format!("icmp eq i32 {class}, {c}"));
-            found = self.temporary(&format!("or i1 {found}, {same}"));
+        let found = self.temporary(&format!("call i64 @nawa_rt_type(ptr {x})"));
+        let mut any = "false".to_string();
+        for number in wanted {
+            let same = self.temporary(&format!("icmp eq i64 {found}, {number}"));
+            any = self.temporary(&format!("or i1 {any}, {same}"));
         }
-        self.line(&format!("br label %end{n}"));
-        let _ = writeln!(self.out, "none{n}:");
-        self.line(&format!("br label %end{n}"));
-        let _ = writeln!(self.out, "end{n}:");
-        self.line(&format!(
-            "%r{} = phi i1 [ {found}, %some{n} ], [ false, %none{n} ]",
-            result.0
-        ));
+        self.line(&format!("{r} = select i1 true, i1 {any}, i1 false"));
         Ok(())
     }
 
-    // Runs the invariants of "self", unless the caller is its own method
     fn check_invariant(&mut self, line: usize) {
         if !self.module.classes.iter().any(|c| c.invariants) {
             return;
@@ -1106,11 +1177,6 @@ impl Writer<'_> {
         for (_, ty) in &made.fields {
             llvm_type(ty, line)?;
         }
-        // Reading a field that has no value yet is an error in the VM, which
-        // a built program cannot see: the constructor must set all of them first
-        if !set_at_once(module, class).iter().all(|set| *set) {
-            return Err(unsupported(line, "a field that gets its value later"));
-        }
         self.found.classes.push(class);
         self.line(&format!("%r{} = call ptr @nawa_rt_new(i32 {class})", result.0));
         Ok(())
@@ -1121,20 +1187,32 @@ impl Writer<'_> {
         self.temporary(&format!("getelementptr i64, ptr {object}, i64 {}", slot + 1))
     }
 
-    fn place_of(&mut self, object: Reg, field: usize, line: usize) -> Built<(usize, Type)> {
+    // The slot of a field, its type, and the slot that says whether it has a
+    // value, for one that may be read before it gets one
+    fn place_of(&mut self, object: Reg, field: usize, line: usize) -> Built<(usize, Type, Option<usize>)> {
         let Type::Obj(class) = *self.ty(object) else {
             return Err(unsupported(line, "fields of this value"));
         };
         let fields = &self.module.classes[class].fields;
-        let at = fields[..field].iter().map(|(_, ty)| slots(ty)).sum();
-        Ok((at, fields[field].1.clone()))
+        let late = late_fields(self.module, class);
+        let at: usize = fields[..field].iter().zip(&late)
+            .map(|((_, ty), late)| slots(ty) + usize::from(*late))
+            .sum();
+        let (flag, at) = if late[field] { (Some(at), at + 1) } else { (None, at) };
+        Ok((at, fields[field].1.clone(), flag))
     }
 
     fn get_field(&mut self, result: Reg, object: Reg, field: usize, line: usize) -> Built<()> {
         let r = format!("%r{}", result.0);
-        let (at, ty) = self.place_of(object, field, line)?;
+        let (at, ty, written) = self.place_of(object, field, line)?;
         let whole = llvm_type(&ty, line)?;
         let object = self.value(object);
+        if let Some(flag) = written {
+            let flag = self.slot(&object, flag);
+            let flag = self.temporary(&format!("load i64, ptr {flag}"));
+            let missing = self.temporary(&format!("icmp eq i64 {flag}, 0"));
+            self.fail_if(&missing, "field has no value yet", line);
+        }
         match &ty {
             Type::Opt(inner) if !is_reference(inner) => {
                 let inner = llvm_type(inner, line)?;
@@ -1154,10 +1232,14 @@ impl Writer<'_> {
     }
 
     fn set_field(&mut self, object: Reg, field: usize, value: Reg, line: usize) -> Built<()> {
-        let (at, ty) = self.place_of(object, field, line)?;
+        let (at, ty, written) = self.place_of(object, field, line)?;
         let whole = llvm_type(&ty, line)?;
         self.plain(value, line)?;
         let (object, x) = (self.value(object), self.value(value));
+        if let Some(flag) = written {
+            let flag = self.slot(&object, flag);
+            self.line(&format!("store i64 1, ptr {flag}"));
+        }
         match &ty {
             Type::Opt(inner) if !is_reference(inner) => {
                 let inner = llvm_type(inner, line)?;
@@ -1283,10 +1365,119 @@ impl Writer<'_> {
         Ok(())
     }
 
+    fn new_list(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        self.line(&format!("{r} = call ptr @nawa_rt_list()"));
+        for item in items {
+            let (bits, present) = self.pass(*item, line)?;
+            self.line(&format!("call void @nawa_rt_push(ptr {r}, i64 {bits}, i32 {present})"));
+        }
+        Ok(())
+    }
+
+    // A function value is a tuple: its code, its number, what it captured
+    fn closure(&mut self, result: Reg, function: usize, captured: &[Reg], line: usize) -> Built<()> {
+        let value = (function, captured.len());
+        if !self.found.closures.contains(&value) {
+            self.found.closures.push(value);
+        }
+        let r = format!("%r{}", result.0);
+        self.line(&format!("{r} = call ptr @nawa_rt_tuple()"));
+        let code = self.temporary(&format!("ptrtoint ptr @nawa_c{function} to i64"));
+        for word in [code, function.to_string()] {
+            self.line(&format!("call void @nawa_rt_tuple_add(ptr {r}, i32 0, i64 {word}, i32 1)"));
+        }
+        for item in captured {
+            let ty = self.ty(*item).clone();
+            let code = self.code(&ty, line)?;
+            let (bits, present) = self.pass(*item, line)?;
+            self.line(&format!(
+                "call void @nawa_rt_tuple_add(ptr {r}, i32 {code}, i64 {bits}, i32 {present})"
+            ));
+        }
+        Ok(())
+    }
+
+    // Whether an error is on its way
+    fn pending(&mut self) -> String {
+        let error = self.temporary("load ptr, ptr @nawa_error");
+        self.temporary(&format!("icmp ne ptr {error}, null"))
+    }
+
+    // Leaves the function: the caller will find the error
+    fn give_up(&mut self, slots: usize, returns: &str) {
+        self.leave(slots);
+        match returns {
+            "void" => self.line("ret void"),
+            ty => self.line(&format!("ret {ty} zeroinitializer")),
+        }
+    }
+
+    // A call of any kind. True if an error can come back from it
+    fn invoke(
+        &mut self,
+        result: Option<Reg>,
+        callee: &Callee,
+        args: &[Reg],
+        waiting: &mut Vec<usize>,
+        at: usize,
+    ) -> Built<bool> {
+        let (module, f) = (self.module, self.f);
+        let mut given = Vec::new();
+        for arg in args {
+            let ty = llvm_type(&f.regs[arg.0], at)?;
+            self.plain(*arg, at)?;
+            given.push(format!("{ty} {}", self.value(*arg)));
+        }
+        let may = can_throw(module, self.throwing, callee);
+        // The function, and its number for the stack of calls
+        let (to, id, method) = match callee {
+            Callee::Function(to) => {
+                waiting.push(*to);
+                (format!("@nawa_f{to}"), to.to_string(), is_method(module, *to))
+            }
+            // With no inheritance, the method is known here
+            Callee::Virtual(class, slot) if !in_a_family(module, *class) => {
+                let to = module.classes[*class].methods[*slot];
+                waiting.push(to);
+                (format!("@nawa_f{to}"), to.to_string(), true)
+            }
+            Callee::Virtual(class, slot) => {
+                let call = Dispatch::Slot(root(module, *class), *slot);
+                let (to, id) = self.look_up(call, args[0]);
+                (to, id, true)
+            }
+            Callee::Interface(name) => {
+                let (to, id) = self.look_up(Dispatch::Named(name.clone()), args[0]);
+                (to, id, true)
+            }
+            Callee::Value(function) => {
+                let x = self.value(*function);
+                let code = self.temporary(&format!("call i64 @nawa_rt_word(ptr {x}, i64 0)"));
+                let to = self.temporary(&format!("inttoptr i64 {code} to ptr"));
+                let number = self.temporary(&format!("call i64 @nawa_rt_word(ptr {x}, i64 1)"));
+                let id = self.temporary(&format!("trunc i64 {number} to i32"));
+                given.insert(0, format!("ptr {x}"));
+                (to, id, false)
+            }
+        };
+        let given = given.join(", ");
+        let call = match result {
+            Some(to_register) => {
+                let ty = llvm_type(&f.regs[to_register.0], at)?;
+                format!("%r{} = call {ty} {to}({given})", to_register.0)
+            }
+            None => format!("call void {to}({given})"),
+        };
+        let object = method.then(|| self.value(args[0]));
+        self.call(&id, object.as_deref(), &call, at);
+        Ok(may)
+    }
+
     fn set_index(&mut self, value: Reg, index: Reg, item: Reg, line: usize) -> Built<()> {
         let x = self.value(value);
         match self.ty(value).clone() {
-            Type::Array(_) => {
+            Type::Array(_) | Type::List => {
                 let i = self.value(index);
                 let (bits, present) = self.pass(item, line)?;
                 self.line(&format!(
@@ -1316,20 +1507,20 @@ impl Writer<'_> {
         let r = result.map_or(String::new(), |r| format!("%r{}", r.0));
         let first = self.value(args[0]);
         match name {
-            "Array.add" => {
+            "Array.add" | "List.add" => {
                 let (bits, present) = self.pass(args[1], line)?;
                 self.line(&format!(
                     "call void @nawa_rt_push(ptr {first}, i64 {bits}, i32 {present})"
                 ));
             }
-            "Array.contains" => {
+            "Array.contains" | "List.contains" => {
                 let (bits, present) = self.pass(args[1], line)?;
                 let found = self.temporary(&format!(
                     "call zeroext i8 @nawa_rt_contains(ptr {first}, i64 {bits}, i32 {present})"
                 ));
                 self.line(&format!("{r} = icmp ne i8 {found}, 0"));
             }
-            "Array.removeAt" => {
+            "Array.removeAt" | "List.removeAt" => {
                 let i = self.value(args[1]);
                 self.line(&format!(
                     "call void @nawa_rt_remove_at(ptr {first}, i64 {i}, i64 {line}, ptr %out)"
@@ -1402,10 +1593,19 @@ impl Writer<'_> {
         let ty = llvm_type(self.ty(from), line)?;
         let x = self.value(from);
         if ty == "ptr" {
-            if llvm_type(self.ty(result), line)? != "ptr" {
-                return Err(unsupported(line, "taking a value out of 'Any'"));
+            let wanted = llvm_type(self.ty(result), line)?;
+            if wanted == "ptr" {
+                self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+                return Ok(());
             }
-            self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+            // A number comes out of its box
+            let bits = self.temporary(&format!("call i64 @nawa_rt_unbox(ptr {x})"));
+            match wanted {
+                "double" => self.line(&format!("{r} = bitcast i64 {bits} to double")),
+                "i64" => self.line(&format!("{r} = add i64 {bits}, 0")),
+                "i1" | "i32" => self.line(&format!("{r} = trunc i64 {bits} to {wanted}")),
+                _ => return Err(unsupported(line, "taking this value out of 'Any'")),
+            }
         } else {
             self.line(&format!("{r} = extractvalue {ty} {x}, 1"));
         }
@@ -1456,6 +1656,7 @@ fn static_name(module: &Module, place: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 fn function(
     module: &Module,
+    throwing: &[bool],
     found: &mut Found,
     out: &mut String,
     f: &Function,
@@ -1478,6 +1679,7 @@ fn function(
         .join(", ");
     let mut w = Writer {
         module,
+        throwing,
         found,
         out,
         texts,
@@ -1561,7 +1763,9 @@ fn function(
     // Where the runtime gives back a value of a collection
     w.line("%out = alloca [2 x i64]");
     // Where "Int(s)" and the like write their number
-    if f.blocks.iter().flat_map(|b| &b.code).any(|i| matches!(i.op, Op::Convert(r) if f.regs[r.0] == Type::Str)) {
+    if f.blocks.iter().flat_map(|b| &b.code)
+        .any(|i| matches!(i.op, Op::Convert(r) | Op::Fit(_, r) if f.regs[r.0] == Type::Str))
+    {
         w.line("%parsed = alloca i64");
     }
     // Room for the parts of the longest text being joined
@@ -1702,7 +1906,7 @@ fn function(
                     w.take(to, at)?;
                 }
                 (Op::Index(value, index), Some(to))
-                    if matches!(f.regs[value.0], Type::Array(_)) =>
+                    if matches!(f.regs[value.0], Type::Array(_) | Type::List) =>
                 {
                     let (x, i) = (w.value(*value), w.value(*index));
                     w.line(&format!(
@@ -1720,13 +1924,13 @@ fn function(
                 }
                 (Op::SetIndex(value, index, item), _) => w.set_index(*value, *index, *item, at)?,
                 (Op::Len(value), Some(_))
-                    if matches!(f.regs[value.0], Type::Array(_) | Type::Map(..)) =>
+                    if matches!(f.regs[value.0], Type::Array(_) | Type::Map(..) | Type::List) =>
                 {
                     let x = w.value(*value);
                     w.line(&format!("{r} = call i64 @nawa_rt_len(ptr {x})"));
                 }
                 (Op::Slice(value, from, to, inclusive), Some(_))
-                    if matches!(f.regs[value.0], Type::Array(_)) =>
+                    if matches!(f.regs[value.0], Type::Array(_) | Type::List) =>
                 {
                     let (x, from, to) = (w.value(*value), w.value(*from), w.value(*to));
                     let inclusive = u8::from(*inclusive);
@@ -1760,6 +1964,7 @@ fn function(
                 }
                 (Op::Native(name, args), result)
                     if name.starts_with("Array.")
+                        || name.starts_with("List.")
                         || name.starts_with("Map.")
                         || name == "copy"
                         || name == "String.split" =>
@@ -1782,48 +1987,45 @@ fn function(
                          i32 {inclusive}, i64 {at})"
                     ));
                 }
-                (Op::Native(name, args), Some(to)) => w.native(to, name, args, at)?,
                 (Op::Call(callee, args), result) => {
-                    let mut given = Vec::new();
-                    for arg in args {
-                        let ty = llvm_type(&f.regs[arg.0], at)?;
-                        w.plain(*arg, at)?;
-                        given.push(format!("{ty} {}", w.value(*arg)));
+                    let may = w.invoke(result, callee, args, waiting, at)?;
+                    if may {
+                        // Not caught here: it leaves this function
+                        let n = w.fresh();
+                        let failed = w.pending();
+                        w.line(&format!("br i1 {failed}, label %up{n}, label %on{n}"));
+                        let _ = writeln!(w.out, "up{n}:");
+                        w.give_up(slots, returns);
+                        let _ = writeln!(w.out, "on{n}:");
                     }
-                    let given = given.join(", ");
-                    // The function, and its number for the stack of calls
-                    let (to, id, method) = match callee {
-                        Callee::Function(to) => {
-                            waiting.push(*to);
-                            (format!("@nawa_f{to}"), to.to_string(), is_method(module, *to))
-                        }
-                        // With no inheritance, the method is known here
-                        Callee::Virtual(class, slot) if !in_a_family(module, *class) => {
-                            let to = module.classes[*class].methods[*slot];
-                            waiting.push(to);
-                            (format!("@nawa_f{to}"), to.to_string(), true)
-                        }
-                        Callee::Virtual(class, slot) => {
-                            let call = Dispatch::Slot(root(module, *class), *slot);
-                            let (to, id) = w.look_up(call, args[0]);
-                            (to, id, true)
-                        }
-                        Callee::Interface(name) => {
-                            let (to, id) = w.look_up(Dispatch::Named(name.clone()), args[0]);
-                            (to, id, true)
-                        }
-                        Callee::Value(_) => return Err(unsupported(at, "function values")),
-                    };
-                    let call = match result {
-                        Some(to_register) => {
-                            let ty = llvm_type(&f.regs[to_register.0], at)?;
-                            format!("{r} = call {ty} {to}({given})")
-                        }
-                        None => format!("call void {to}({given})"),
-                    };
-                    let object = method.then(|| w.value(args[0]));
-                    w.call(&id, object.as_deref(), &call, at);
                 }
+                (Op::Caught, Some(_)) => {
+                    w.line(&format!("{r} = load ptr, ptr @nawa_error"));
+                    w.line("store ptr null, ptr @nawa_error");
+                }
+                (Op::NewList(items), Some(to)) => w.new_list(to, items, at)?,
+                (Op::Closure(function, captures), Some(to)) => {
+                    waiting.push(*function);
+                    w.closure(to, *function, captures, at)?;
+                }
+                (Op::Args, Some(_)) => w.line(&format!("{r} = call ptr @nawa_rt_args()")),
+                (Op::Native(name, args), _) if name == "Console.readLine" && args.is_empty() => {
+                    w.line(&format!("{r} = call ptr @nawa_rt_read_line(i64 {at})"));
+                }
+                (Op::Native(name, args), Some(_)) if name == "File.read" => {
+                    let path = w.value(args[0]);
+                    w.line(&format!("{r} = call ptr @nawa_rt_read_file(ptr {path})"));
+                }
+                (Op::Native(name, args), _) if name == "File.write" => {
+                    let (path, text) = (w.value(args[0]), w.value(args[1]));
+                    let done = w.temporary(&format!(
+                        "call zeroext i8 @nawa_rt_write_file(ptr {path}, ptr {text})"
+                    ));
+                    if result.is_some() {
+                        w.line(&format!("{r} = icmp ne i8 {done}, 0"));
+                    }
+                }
+                (Op::Native(name, args), Some(to)) => w.native(to, name, args, at)?,
                 (Op::Is(value, of), Some(to)) => w.is(to, *value, of, at)?,
                 (other, _) => return Err(unsupported(at, &what(other))),
             }
@@ -1853,8 +2055,137 @@ fn function(
                 w.fail_if("true", &message, block.line);
                 w.line("unreachable");
             }
-            _ => return Err(unsupported(block.line, "errors")),
+            Some(Terminator::Throw(error, to) | Terminator::Rethrow(error, to)) => {
+                // "Rethrow" keeps the place of the first "throw"
+                if matches!(block.end, Some(Terminator::Throw(..))) {
+                    w.line(&format!("call void @nawa_rt_throw(i64 {})", block.line));
+                }
+                let x = w.value(*error);
+                w.line(&format!("store ptr {x}, ptr @nawa_error"));
+                match to {
+                    Some(BlockId(to)) => w.line(&format!("br label %b{to}")),
+                    None => w.give_up(slots, returns),
+                }
+            }
+            Some(Terminator::Invoke { result, callee, args, ok, error }) => {
+                let may = w.invoke(*result, callee, args, waiting, block.line)?;
+                if let Some(made) = result.filter(|r| rooted.contains(&r.0)) {
+                    w.line(&format!("store ptr %r{0}, ptr %s{0}", made.0));
+                }
+                if may {
+                    let failed = w.pending();
+                    w.line(&format!("br i1 {failed}, label %b{}, label %b{}", error.0, ok.0));
+                } else {
+                    w.line(&format!("br label %b{}", ok.0));
+                }
+            }
+            None => return Err(unsupported(block.line, "this statement")),
         }
+    }
+    w.out.push_str("}\n");
+    Ok(())
+}
+
+// The functions that a call can reach
+fn targets(module: &Module, callee: &Callee) -> Vec<usize> {
+    match callee {
+        Callee::Function(to) => vec![*to],
+        Callee::Virtual(_, slot) => {
+            module.classes.iter().filter_map(|c| c.methods.get(*slot).copied()).collect()
+        }
+        Callee::Interface(name) => {
+            let ending = format!(".{name}");
+            (0..module.functions.len())
+                .filter(|f| module.functions[*f].name.ends_with(&ending))
+                .collect()
+        }
+        // Any function that is used as a value
+        Callee::Value(_) => module.functions.iter()
+            .flat_map(|f| f.blocks.iter().flat_map(|b| &b.code))
+            .filter_map(|i| match i.op {
+                Op::Closure(function, _) => Some(function),
+                _ => None,
+            })
+            .collect(),
+    }
+}
+
+fn can_throw(module: &Module, throwing: &[bool], callee: &Callee) -> bool {
+    targets(module, callee).iter().any(|f| throwing[*f])
+}
+
+// For each function, whether a "throw" can leave it
+fn may_throw(module: &Module) -> Vec<bool> {
+    let thrown_out = |end: &Option<Terminator>| {
+        matches!(end, Some(Terminator::Throw(_, None) | Terminator::Rethrow(_, None)))
+    };
+    let mut throwing: Vec<bool> = module.functions.iter()
+        .map(|f| f.blocks.iter().any(|b| thrown_out(&b.end)))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (index, f) in module.functions.iter().enumerate() {
+            // What is called outside "try" passes its errors on
+            let passes = !throwing[index]
+                && f.blocks.iter().flat_map(|b| &b.code).any(|i| match &i.op {
+                    Op::Call(callee, _) => can_throw(module, &throwing, callee),
+                    _ => false,
+                });
+            if passes {
+                throwing[index] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return throwing;
+        }
+    }
+}
+
+// What a function value of "f" points to: it takes what was captured out of
+// the value and calls "f"
+fn thunk(
+    module: &Module,
+    out: &mut String,
+    f: &Function,
+    index: usize,
+    captures: usize,
+) -> Built<()> {
+    let line = f.blocks.first().map_or(0, |b| b.line);
+    let returns = match f.returns {
+        Type::Void => "void",
+        ref other => llvm_type(other, line)?,
+    };
+    let typed = |r: &Reg| Ok(format!("{} %r{}", llvm_type(&f.regs[r.0], line)?, r.0));
+    let all = f.params.iter().map(typed).collect::<Built<Vec<_>>>()?;
+    let mut own = vec!["ptr %closure".to_string()];
+    own.extend(all[captures..].iter().cloned());
+    let _ = writeln!(out, "\ndefine internal {returns} @nawa_c{index}({}) {{\nstart:", own.join(", "));
+    let (mut found, mut texts) = (Found::default(), Texts::default());
+    let mut w = Writer {
+        module,
+        throwing: &[],
+        found: &mut found,
+        out,
+        texts: &mut texts,
+        f,
+        constants: HashMap::new(),
+        ints: HashSet::new(),
+        names: 0,
+    };
+    w.line("%out = alloca [2 x i64]");
+    for i in 0..captures {
+        let at = i + 2;
+        w.line(&format!("call void @nawa_rt_get(ptr %closure, i64 {at}, i64 {line}, ptr %out)"));
+        w.take(f.params[i], line)?;
+    }
+    let all = all.join(", ");
+    if returns == "void" {
+        w.line(&format!("call void @nawa_f{index}({all})"));
+        w.line("ret void");
+    } else {
+        w.line(&format!("%result = call {returns} @nawa_f{index}({all})"));
+        w.line(&format!("ret {returns} %result"));
     }
     w.out.push_str("}\n");
     Ok(())
@@ -1945,6 +2276,26 @@ fn set_at_once(module: &Module, class: usize) -> Vec<bool> {
     set
 }
 
+// For each field of "class", whether it can be read before it has a value:
+// in its own class or in any that inherits the field, so all agree on where
+// it is
+fn late_fields(module: &Module, class: usize) -> Vec<bool> {
+    (0..module.classes[class].fields.len())
+        .map(|field| {
+            let mut first = class;
+            while let Some(parent) = module.classes[first].parent {
+                if field >= module.classes[parent].fields.len() {
+                    break;
+                }
+                first = parent;
+            }
+            (0..module.classes.len())
+                .filter(|c| inherits(module, *c, first))
+                .any(|c| !set_at_once(module, c)[field])
+        })
+        .collect()
+}
+
 // The blocks that the first one leads to. What is not built yet counts too,
 // so that it is refused where it is found
 fn reachable(f: &Function) -> Vec<bool> {
@@ -1957,6 +2308,10 @@ fn reachable(f: &Function) -> Vec<bool> {
         match &f.blocks[number].end {
             Some(Terminator::Jump(to)) => waiting.push(to.0),
             Some(Terminator::Branch(_, yes, no)) => waiting.extend([yes.0, no.0]),
+            Some(Terminator::Throw(_, Some(to)) | Terminator::Rethrow(_, Some(to))) => {
+                waiting.push(to.0);
+            }
+            Some(Terminator::Invoke { ok, error, .. }) => waiting.extend([ok.0, error.0]),
             _ => {}
         }
     }
@@ -1972,5 +2327,51 @@ fn what(op: &Op) -> String {
         Op::Args => "arguments of 'main'".into(),
         Op::ToString(_) | Op::Concat(_) => "making text".into(),
         _ => "this statement".into(),
+    }
+}
+
+/// Builds "source", runs it and compares it with what the VM did
+#[cfg(test)]
+pub fn compare_with_vm(
+    source: &str,
+    typed: &str,
+    printed: &[u8],
+    failure: Option<&String>,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tree = crate::parser::Parser::new(
+        crate::lexer::Lexer::new(source).tokenize().map_err(|e| e.message)?,
+    )
+    .parse_program()
+    .map_err(|e| e.message)?;
+    let (module, entry) = crate::compiler::nir_program(&tree)?;
+    let files = [SourceFile { path: "t.nw".into(), source: source.into() }];
+    let text = emit(&module, entry, &files)?;
+    let ending = if cfg!(windows) { ".exe" } else { "" };
+    let name = format!("nawa-same-{}-{number}{ending}", std::process::id());
+    let program = std::env::temp_dir().join(name);
+    link::program(&text, &program)?;
+    let mut child = Command::new(&program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+    let ran = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&program);
+    let report = String::from_utf8_lossy(&ran.stderr);
+    if ran.stdout != printed {
+        let own = String::from_utf8_lossy(&ran.stdout);
+        let vm = String::from_utf8_lossy(printed);
+        return Err(format!("printed {own:?} not {vm:?} ({report})"));
+    }
+    match failure {
+        None if report.is_empty() => Ok(()),
+        Some(message) if report == crate::diagnostics::render("t.nw", &files, message) => Ok(()),
+        _ => Err(format!("failed with {report:?} not {failure:?}")),
     }
 }

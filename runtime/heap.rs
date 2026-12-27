@@ -21,10 +21,11 @@ pub struct Header {
 const TEXT: u8 = 1;
 const OBJECT: u8 = 2; // Of a class or a record
 const DECIMAL: u8 = 7;
+pub const LIST: u8 = 8; // Items like an array's, each one "Any"
 
 // The kinds that are an "ItemsObject"
 fn holds(kind: u8) -> bool {
-    (ARRAY..=BOXED).contains(&kind)
+    (ARRAY..=BOXED).contains(&kind) || kind == LIST
 }
 
 #[repr(C)]
@@ -425,6 +426,9 @@ impl Heap {
                 return false;
             }
             unsafe {
+                if (*a).kind != (*b).kind {
+                    return false;
+                }
                 if (*a).kind == TEXT {
                     if read(a) != read(b) {
                         return false;
@@ -432,14 +436,14 @@ impl Heap {
                     continue;
                 }
                 if (*a).kind == DECIMAL {
-                    if (*b).kind != DECIMAL || decimal(a) != decimal(b) {
+                    if decimal(a) != decimal(b) {
                         return false;
                     }
                     continue;
                 }
                 if holds((*a).kind) {
                     // Boxed values are what is in them; the rest, themselves
-                    if (*a).kind != BOXED || (*b).kind != BOXED {
+                    if (*a).kind != BOXED {
                         return false;
                     }
                     let (x, y) = (items(a), items(b));
@@ -448,9 +452,6 @@ impl Heap {
                         return false;
                     }
                     continue;
-                }
-                if (*b).kind != OBJECT {
-                    return false;
                 }
                 let number = class_of(a);
                 let class = &self.classes[number];
@@ -743,7 +744,7 @@ fn with_data(kind: u8, codes: Vec<Kind>, data: Vec<u64>) -> *mut Header {
 /// The elements from "start" up to "end". "array" must be in the roots
 pub fn part(array: *const Header, start: usize, end: usize) -> *mut Header {
     let items = unsafe { items(array) };
-    with_data(ARRAY, items.codes.clone(), items.data[start * 2..end * 2].to_vec())
+    with_data(items.header.kind, items.codes.clone(), items.data[start * 2..end * 2].to_vec())
 }
 
 /// The keys (0) or values (1) of a map, which must be in the roots
@@ -800,5 +801,47 @@ pub fn statistics() -> (u64, usize, usize) {
     THE_HEAP.with(|heap| {
         let heap = heap.borrow();
         (heap.collections, heap.objects.len(), heap.peak.max(heap.used) / 1024)
+    })
+}
+
+/// What "is" asks about: the class of an object, or one of the numbers below
+pub fn type_of(object: *const Header) -> i64 {
+    if object.is_null() {
+        return -1;
+    }
+    unsafe {
+        if (*object).dead != 0 {
+            broken();
+        }
+        match (*object).kind {
+            OBJECT => class_of(object) as i64,
+            TEXT => -10,
+            DECIMAL => -11,
+            LIST => -12,
+            BOXED => -(20 + items(object).codes[0] as i64),
+            _ => -2,
+        }
+    }
+}
+
+/// The bits of a number, Bool or Char that was put into "Any"
+pub fn unbox(object: *const Header) -> u64 {
+    let items = unsafe { items(object) };
+    if items.header.kind != BOXED {
+        broken();
+    }
+    items.data[0]
+}
+
+/// The first field of an Error
+pub fn message(error: *const Header) -> (String, String) {
+    THE_HEAP.with(|heap| {
+        let heap = heap.borrow();
+        unsafe {
+            let class = &heap.classes[class_of(error)];
+            let mut text = String::new();
+            heap.write_value(Kind::Reference, *slots(error as *mut Header), 0, &mut text);
+            (class.name.clone(), text)
+        }
     })
 }

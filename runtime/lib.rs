@@ -530,7 +530,12 @@ pub unsafe extern "C" fn nawa_rt_parse(which: u32, value: *const heap::Header, t
     let bits = match which {
         0 => text_ops::parse_int(value).map(|v| v as u64),
         1 => text_ops::parse_unsigned(value),
-        _ => text_ops::parse_float(value).map(f64::to_bits),
+        2 => text_ops::parse_float(value).map(f64::to_bits),
+        // As "Float32(text)" and "Byte(text)" read it (limits.rs)
+        3 => value.trim().parse::<f32>().ok()
+            .filter(|v| v.is_finite())
+            .map(|v| f64::from(v).to_bits()),
+        _ => value.trim().parse::<i64>().ok().map(|v| v as u64),
     };
     *to = bits.unwrap_or(0);
     u8::from(bits.is_some())
@@ -804,4 +809,98 @@ pub extern "C" fn nawa_rt_decimal_to_int(a: *const heap::Header, line: i64) -> i
 pub extern "C" fn nawa_rt_decimal_to_float(a: *const heap::Header) -> f64 {
     // Its digits are always a number
     heap::decimal(a).to_string().parse().unwrap_or(f64::NAN)
+}
+
+// --- Errors that the program throws ---
+
+// Where the last "throw" was, and the calls that led to it
+static THROWN: Mutex<(i64, String)> = Mutex::new((0, String::new()));
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_throw(line: i64) {
+    let trace = calls(line);
+    *THROWN.lock().unwrap_or_else(|broken| broken.into_inner()) = (line, trace);
+}
+
+/// Nothing caught it
+#[no_mangle]
+pub extern "C" fn nawa_rt_uncaught(error: *const heap::Header) -> ! {
+    let _ = std::io::stdout().flush();
+    let (name, message) = heap::message(error);
+    let thrown = THROWN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let files = FILES.lock().unwrap_or_else(|broken| broken.into_inner());
+    let path = files.first().map_or("", |f| &f.path);
+    let report = format!("line {}: uncaught {name}: {message}{}", thrown.0, thrown.1);
+    eprint!("{}", diagnostics::render(path, &files, &report));
+    std::process::exit(1);
+}
+
+// --- Any, List and function values ---
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_type(object: *const heap::Header) -> i64 {
+    heap::type_of(object)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_unbox(object: *const heap::Header) -> u64 {
+    heap::unbox(object)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_list() -> *mut heap::Header {
+    heap::new_items(heap::LIST, vec![heap::Kind::Reference])
+}
+
+/// The bits of an item of a function value: its code, number or capture
+#[no_mangle]
+pub extern "C" fn nawa_rt_word(function: *const heap::Header, at: i64) -> u64 {
+    heap::get(function, at as usize).bits
+}
+
+// --- The world outside ---
+
+/// What "main" is given
+#[no_mangle]
+pub extern "C" fn nawa_rt_args() -> *mut heap::Header {
+    let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
+    heap::pinned(array, || {
+        for argument in std::env::args_os().skip(1) {
+            let argument = owned(&*argument.to_string_lossy());
+            heap::push(array, value(argument as u64, 1));
+        }
+    });
+    array
+}
+
+/// Null when the input has ended
+#[no_mangle]
+pub extern "C" fn nawa_rt_read_line(line: i64) -> *mut heap::Header {
+    // A question printed before this must be seen
+    let _ = std::io::stdout().flush();
+    let mut typed = String::new();
+    let read = std::io::stdin().read_line(&mut typed);
+    match or_fail(read.map_err(|e| format!("cannot read the input: {e}")), line) {
+        0 => std::ptr::null_mut(),
+        _ => {
+            let typed = typed.strip_suffix('\n').unwrap_or(&typed);
+            owned(typed.strip_suffix('\r').unwrap_or(typed))
+        }
+    }
+}
+
+/// Null when the file cannot be read
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_read_file(path: *const heap::Header) -> *mut heap::Header {
+    let path = heap::read(path).to_string();
+    std::fs::read_to_string(path).map_or(std::ptr::null_mut(), |text| owned(&*text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_write_file(
+    path: *const heap::Header,
+    text: *const heap::Header,
+) -> u8 {
+    let written = std::fs::write(&*heap::read(path).to_string(), heap::read(text).as_bytes());
+    u8::from(written.is_ok())
 }

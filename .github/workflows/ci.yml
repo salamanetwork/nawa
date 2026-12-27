@@ -33,3 +33,5 @@ jobs:
       - run: cargo test
         env:
           NAWA_REQUIRE_CLANG: "1"
+          # Every test program of the VM is also built and compared
+          NAWA_CHECK_BUILD: "1"

@@ -5,13 +5,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-// The sections "nawa build" can make. Add a section here when it starts to
-// build: the test fails until this list matches what really happens
-const BUILT: &[&str] = &[
-    "Basics", "Calls", "Classes", "Collections", "Control", "Nulls", "Numbers", "Objects", "Printing", "Records", "Strings",
-    "Texts",
-];
-
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all_features")
 }
@@ -93,10 +86,9 @@ fn every_failure_is_reported_as_expected() {
     }
 }
 
-// Each section either builds and behaves as in the VM, or is refused. It can
-// never build into a program that does something else
+// Each section builds and behaves as in the VM
 #[test]
-fn nawa_build_matches_or_refuses_each_section() {
+fn nawa_build_matches_the_vm_in_each_section() {
     let at = scratch("build");
     fs::create_dir_all(at.join("features")).unwrap();
     let ending = if cfg!(windows) { ".exe" } else { "" };
@@ -128,15 +120,10 @@ fn nawa_build_matches_or_refuses_each_section() {
         let program = at.join(format!("{section}{ending}"));
         let built = nawa(&["build", "one.nw", "-o", program.to_str().unwrap()], &at, "");
         let said = text(&built.stderr);
-        if !built.status.success() {
-            if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
-                continue;
-            }
-            assert!(said.contains("not supported by 'nawa build' yet"), "{section}: {said}");
-            assert!(!BUILT.contains(&section.as_str()), "{section} no longer builds: {said}");
+        if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
             continue;
         }
-        assert!(BUILT.contains(&section.as_str()), "{section} builds now: add it to BUILT");
+        assert!(built.status.success(), "{section}: {said}");
         let vm = nawa(&["one.nw"], &at, "typed line\n");
         let own = run(&program, &[], &at, "typed line\n");
         assert_eq!(text(&own.stdout), text(&vm.stdout), "{section}");
@@ -175,6 +162,49 @@ fn the_collector_keeps_a_busy_program_small() {
     // Without collecting it would take hundreds of megabytes
     assert!(collections > 10 && peak < 64 * 1024, "{report}");
     let _ = fs::remove_dir_all(at);
+}
+
+#[test]
+fn the_whole_program_builds_and_gives_the_expected_output() {
+    let at = scratch("whole");
+    let program = at.join(if cfg!(windows) { "all.exe" } else { "all" });
+    let main = folder().join("main.nw");
+    let built = nawa(
+        &["build", main.to_str().unwrap(), "-o", program.to_str().unwrap()],
+        &at,
+        "",
+    );
+    let said = text(&built.stderr);
+    if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+        return;
+    }
+    assert!(built.status.success(), "{said}");
+    let ran = run(&program, &["one", "two"], &at, "typed line\n");
+    assert_eq!(text(&ran.stderr), "");
+    assert_eq!(text(&ran.stdout), read(&folder().join("expected.txt")));
+    let _ = fs::remove_dir_all(at);
+}
+
+// Every failure is reported by the built program as by the VM
+#[test]
+fn every_failure_is_the_same_when_built() {
+    let at = folder().join("failures");
+    let out = scratch("failures");
+    for path in files(&at) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let program = out.join(if cfg!(windows) { "f.exe" } else { "f" });
+        let built = nawa(&["build", name, "-o", program.to_str().unwrap()], &at, "");
+        let said = text(&built.stderr);
+        if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+            return;
+        }
+        assert!(built.status.success(), "{name}: {said}");
+        let ran = run(&program, &[], &at, "");
+        assert_eq!(text(&ran.stdout), read(&path.with_extension("out")), "{name}");
+        assert_eq!(text(&ran.stderr), read(&path.with_extension("err")), "{name}");
+        assert_eq!(ran.status.code(), Some(1), "{name}");
+    }
+    let _ = fs::remove_dir_all(out);
 }
 
 // Fails when the language gains a keyword or a built-in that no section uses

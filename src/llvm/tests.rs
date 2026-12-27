@@ -374,14 +374,6 @@ fn errors_are_reported_as_by_the_vm() {
 }
 
 #[test]
-fn what_is_not_built_yet_is_refused_with_its_line() {
-    let source =
-        "import Nawa.IO;\nfunction main() as Void\n  var s = function(x as Int) => x;\nend";
-    let error = ir(source).unwrap_err();
-    assert!(error.starts_with("line 3: not supported by 'nawa build' yet: "), "{error}");
-}
-
-#[test]
 fn texts_are_made_compared_and_collected() {
     same_program("texts", r#"
 function shout(a as String) as String
@@ -651,15 +643,28 @@ end
 }
 
 #[test]
-fn classes_not_built_yet_are_refused() {
-    let cases = [
-        ("class A public var n as Int; function A() as Self if true then self.n = 1; end end end end \
-          function main() as Void var a = new A(); end", "a field that gets its value later"),
-    ];
-    for (source, what) in cases {
-        let error = ir(&format!("{IMPORTS}{source}")).unwrap_err();
-        assert!(error.contains(what), "{error}");
-    }
+fn a_field_without_a_value_is_reported_when_read() {
+    let report = same_program("late", r#"
+open class A
+  public
+    var n as Int;
+    var name as String;
+    var friend as A?;
+    var kept as Int = 7;
+    function set(v as Int) as Void self.n = v; self.friend = null; end
+end end
+class B inherits A
+  public var extra as Float; end
+end
+function main() as Void
+  var a = new B();
+  echo! a.kept;
+  a.set(3);
+  echo! "${a.n} ${a.friend == null} ${a.kept}";
+  echo! a.name;
+end
+"#);
+    assert!(report.contains("field has no value yet"), "{report}");
 }
 
 #[test]

@@ -683,8 +683,25 @@ mod tests {
         let tree = Parser::new(tokens).parse_program().map_err(|e| e.message)?;
         let code = compile(&tree)?;
         let mut out = Vec::new();
-        run(&code, &[], &mut typed.as_bytes(), &mut out)?;
+        let result = run(&code, &[], &mut typed.as_bytes(), &mut out);
+        check_build(source, typed, &out, result.as_ref().err());
+        result?;
         String::from_utf8(out).map_err(|e| e.to_string())
+    }
+
+    // With NAWA_CHECK_BUILD set, every program of these tests is also built
+    // and must behave as here ("list" reports the differences and goes on)
+    fn check_build(source: &str, typed: &str, printed: &[u8], failure: Option<&String>) {
+        let Ok(mode) = std::env::var("NAWA_CHECK_BUILD") else {
+            return;
+        };
+        if let Err(difference) = crate::llvm::compare_with_vm(source, typed, printed, failure) {
+            if mode == "list" {
+                eprintln!("GAP: {difference} IN {source}");
+            } else {
+                panic!("nawa build differs: {difference}\n{source}");
+            }
+        }
     }
 
     #[test]
