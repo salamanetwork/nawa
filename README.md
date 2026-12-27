@@ -69,7 +69,7 @@ cargo run -- examples/inventory.nw
 - `nawa` with no file starts a REPL
 - A runtime error shows the calls that led to it
 - `test "name" ... end` with `assert`, run by `nawa test file.nw`
-- Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws` on functions
+- Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws StockError, OtherError` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`
 - Generics: `class Stack of T`, `new Stack of Int()`, `function first of T(...)`
@@ -99,7 +99,6 @@ cargo run -- examples/inventory.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- `throws` does not say which errors a function throws.
 - A generic function cannot create a generic class, and a class has no generic methods.
 - A `null` check narrows local variables and parameters only, not fields.
 - No external libraries or package manager.

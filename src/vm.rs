@@ -1651,4 +1651,39 @@ mod tests {
         }
         assert!(count > 15);
     }
+
+    const SHOP: &str = "open class Stock inherits Error public function Stock() as Self super(\"stock\"); end end end \
+        class Low inherits Stock public function Low() as Self super(); end end end \
+        class Other inherits Error public function Other() as Self super(\"other\"); end end end \
+        function take() as Void throws Stock throw new Low(); end ";
+
+    #[test]
+    fn throws_names_the_errors() {
+        // Catching the declared kind is enough, and so is declaring it
+        for fine in [
+            "try take(); catch e as Stock echo! e.message; end",
+            "function f() as Void throws Stock take(); end try f(); catch e as Stock echo! e.message; end",
+            "function f() as Void throws Other, Stock take(); throw new Other(); end \
+             try f(); catch e as Stock echo! e.message; catch e as Other echo! 2; end",
+        ] {
+            assert_eq!(output(&format!("{SHOP}{fine}")).unwrap(), "stock\n", "{fine}");
+        }
+        for (bad, wanted) in [
+            ("function f() as Void try take(); catch e as Low end end", "can throw Stock"),
+            ("function f() as Void throws Low take(); end", "can throw Stock"),
+            ("function f() as Void throws Stock throw new Other(); end", "can throw Other"),
+            ("function f() as Void throws Nothing end", "is not an Error"),
+            ("interface I function g() as Void throws Low; end \
+              class C implements I public function g() as Void throws Stock take(); end end end",
+             "does not declare it"),
+            ("open class A public open function g() as Void throws Low end end end \
+              class B inherits A public override function g() as Void throws Stock end end end",
+             "the method it overrides does not"),
+            ("open class A public function A() as Self throws Stock take(); end end end \
+              class B inherits A end", "needs a constructor"),
+        ] {
+            let error = output(&format!("{SHOP}{bad}")).expect_err(bad);
+            assert!(error.contains(wanted), "{bad}: {error}");
+        }
+    }
 }

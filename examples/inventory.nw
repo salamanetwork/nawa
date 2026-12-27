@@ -37,7 +37,7 @@ class Item
             self.quantity = quantity;
         end
 
-        function move(movement as Movement) as Void throws
+        function move(movement as Movement) as Void throws StockError
             if movement.kind == Kind.Out then
                 if movement.quantity > self.quantity then
                     throw new StockError("${self.name}: ${movement.quantity} wanted, ${self.quantity} left");
@@ -65,14 +65,14 @@ class Store
     end
 
     public
-        function add(code as String, name as String, quantity as Int) as Void throws
+        function add(code as String, name as String, quantity as Int) as Void throws StockError
             if self.items.has(code) then
                 throw new StockError("${code} is already in the store");
             end
             self.items[code] = new Item(code, name, quantity);
         end
 
-        function item(code as String) as Item throws
+        function item(code as String) as Item throws StockError
             var found = self.items[code];
             if found == null then
                 throw new StockError("no item ${code}");
@@ -80,7 +80,7 @@ class Store
             return found;
         end
 
-        function move(movement as Movement) as Void throws
+        function move(movement as Movement) as Void throws StockError
             var item = self.item(movement.code);
             item.move(movement);
             self.movements.add(movement);
@@ -106,7 +106,7 @@ class Store
     end
 end
 
-function number(text as String) as Int throws
+function number(text as String) as Int throws StockError
     var value = Int(text.trim());
     if value == null or value <= 0 then
         throw new StockError("'${text}' is not a quantity");
@@ -115,7 +115,7 @@ function number(text as String) as Int throws
 end
 
 // One line: "add;code;name;quantity", "in;code;quantity" or "out;code;quantity"
-function apply(store as Store, line as String) as Void throws
+function apply(store as Store, line as String) as Void throws StockError
     var parts = line.split(";");
     if parts.length == 4 and parts[0] == "add" then
         store.add(parts[1], parts[2], number(parts[3]));
@@ -148,7 +148,7 @@ function main(args as Array of String) as Void
         if line.trim() != "" then
             try
                 apply(store, line.trim());
-            catch e as Error
+            catch e as StockError
                 echo! "line ${number}: ${e.message}";
             end
         end
@@ -170,7 +170,7 @@ test "stock cannot go below zero"
     var refused = false;
     try
         item.move(new Movement("A", Kind.Out, 3));
-    catch e as Error
+    catch e as StockError
         refused = true;
     end
     assert refused;
@@ -183,7 +183,7 @@ test "a code is used once"
     try
         store.add("A", "a", 1);
         store.add("A", "b", 1);
-    catch e as Error
+    catch e as StockError
         refused = true;
     end
     assert refused;

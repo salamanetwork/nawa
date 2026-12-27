@@ -132,6 +132,7 @@ pub struct Function {
     pub native: bool, // Written in Rust; only in the standard library
     pub generics: Vec<String>, // "function f of T(...)"
     pub throws: bool,          // Callers have to deal with its errors
+    pub errors: Vec<String>,   // Which errors; none named means any "Error"
 }
 
 #[derive(Debug, Default)]

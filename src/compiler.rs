@@ -99,7 +99,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         body: Vec::new(),
         line: 0,
         native: false,
-        generics: Vec::new(), throws: false,
+        generics: Vec::new(), throws: false, errors: Vec::new(),
     };
 
     // Give every function, constructor and method its index

@@ -523,7 +523,11 @@ end
 ## 15. الأخطاء
 
 `throw` بترمي `Error` أو نوع وارث منه. الدالة اللي ممكن يخرج منها خطأ لازم تتكتب `throws`.
-المترجم ما بيعرفش أنهي نوع هيترمي، فـ `catch` لنوع فرعي لوحده مش كفاية.
+
+- `throws Empty` أو `throws Empty, Other` بتحدد الأنواع، وكل نوع بيشمل الأنواع الوارثة منه.
+- `throws` لوحدها معناها أي `Error`.
+- المترجم بيتأكد إن كل خطأ معلن إما ممسوك بـ `catch` أو معلن تاني.
+- أسماء الأخطاء لازم تكون على **نفس سطر** `throws`.
 
 ```nawa
 import Nawa.IO;
@@ -536,7 +540,7 @@ class Empty inherits Error
     end
 end
 
-function share(total as Int, people as Int) as Int throws
+function share(total as Int, people as Int) as Int throws Empty, Error
     if total == 0 then
         throw new Empty();
     end
@@ -702,7 +706,6 @@ end
 ## 22. حدود اللغة حاليا
 
 - المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
-- `throws` ما بتحددش أنواع الأخطاء.
 - الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.
 - مفيش تحويل من نص لقيمة `enum`.
 - مفيش مكتبات خارجية ولا مدير حزم.

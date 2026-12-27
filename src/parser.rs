@@ -124,11 +124,11 @@ impl Parser {
             }
             self.expect(T::Keyword(K::As), "'as'")?;
             let returns = self.type_name()?;
-            let throws = self.keyword(K::Throws);
+            let (throws, errors) = self.throws_clause()?;
             self.semicolon()?;
             methods.push(Function {
                 name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
-                generics: Vec::new(), throws,
+                generics: Vec::new(), throws, errors,
             });
         }
         Ok(Interface { name, methods, line })
@@ -395,7 +395,7 @@ impl Parser {
         let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
         let constructor = Function {
             name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
-            generics: Vec::new(), throws: false,
+            generics: Vec::new(), throws: false, errors: Vec::new(),
         };
         let mut methods =
             vec![Method { function: constructor, public: true, open: false, overrides: false }];
@@ -435,7 +435,7 @@ impl Parser {
         let returns = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
         Ok(Function {
             name, params: Vec::new(), returns, contracts: Vec::new(), body, line, native: false,
-            generics: Vec::new(), throws: true,
+            generics: Vec::new(), throws: true, errors: Vec::new(),
         })
     }
 
@@ -467,6 +467,29 @@ impl Parser {
         Ok(function)
     }
 
+    // "throws" or "throws A, B". A newline means nothing elsewhere, but here the
+    // names must be on the line of "throws": the body may start with a name too.
+    fn throws_clause(&mut self) -> Parsed<(bool, Vec<String>)> {
+        let line = self.line();
+        let mut errors = Vec::new();
+        if !self.keyword(K::Throws) {
+            return Ok((false, errors));
+        }
+        // "throws total += 1;" starts the body; "throws StockError" names an error
+        let starts_body = matches!(
+            self.peek(1),
+            T::Dot | T::QuestionDot | T::LParen | T::LBracket | T::Assign | T::PlusAssign
+                | T::MinusAssign | T::StarAssign | T::SlashAssign | T::PercentAssign
+        );
+        if matches!(self.peek(0), T::Ident(_)) && self.line() == line && !starts_body {
+            errors.push(self.name()?);
+            while self.eat(T::Comma) {
+                errors.push(self.name()?);
+            }
+        }
+        Ok((true, errors))
+    }
+
     // "function name(a as T, ...) as R"
     fn signature(&mut self) -> Parsed<Function> {
         let line = self.line();
@@ -493,9 +516,9 @@ impl Parser {
         }
         self.expect(T::Keyword(K::As), "'as'")?;
         let returns = self.type_name()?;
-        let throws = self.keyword(K::Throws);
+        let (throws, errors) = self.throws_clause()?;
         Ok(Function {
-            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws,
+            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws, errors,
         })
     }
 

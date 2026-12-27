@@ -270,9 +270,31 @@ struct Checker<'a> {
     captured: usize, // Variables below this were copied into a function value
     used: RefCell<Vec<String>>, // Which of them it reads
     in_lambda: bool,
-    throws: bool,   // Errors may leave the code being checked
-    handled: usize, // How many "try" around it catch every Error
+    // Errors that may leave here: what the function declares, plus what the
+    // "try" blocks around catch. Each one covers its subclasses.
+    allowed: Vec<String>,
     line: usize,
+}
+
+// What a function may throw
+fn errors_of(f: &Function) -> Vec<String> {
+    match (f.throws, f.errors.is_empty()) {
+        (false, _) => Vec::new(),
+        (true, true) => vec!["Error".into()],
+        (true, false) => f.errors.clone(),
+    }
+}
+
+// Is "error" one of the listed classes, or a subclass of one?
+fn covered(classes: &Classes, error: &str, list: &[String]) -> bool {
+    let mut name = Some(error);
+    while let Some(n) = name {
+        if list.iter().any(|allowed| allowed == n) {
+            return true;
+        }
+        name = classes.get(n).and_then(|c| c.def.parent.as_deref());
+    }
+    false
 }
 
 pub fn check(program: &Program) -> Result<Owners, String> {
@@ -365,23 +387,38 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         let info = &globals.classes[class.name.as_str()];
         // Whoever calls through a parent or an interface must know about errors
         for slot in &info.vtable {
-            if slot.method.function.throws && !slot.root.function.throws {
-                return Err(format!(
-                    "line {}: '{}' cannot throw: the method it overrides does not",
-                    slot.method.function.line, slot.method.function.name
-                ));
+            let known = errors_of(&slot.root.function);
+            for error in errors_of(&slot.method.function) {
+                if !covered(&globals.classes, &error, &known) {
+                    return Err(format!(
+                        "line {}: '{}' cannot throw {error}: the method it overrides does not",
+                        slot.method.function.line, slot.method.function.name
+                    ));
+                }
             }
         }
         for name in &info.interfaces {
             for wanted in &globals.interfaces[*name].methods {
-                let quiet = info.slot(&wanted.name)
-                    .map_or(true, |(_, s)| !s.root.function.throws);
-                if !wanted.throws && !quiet {
-                    return Err(format!(
-                        "line {}: '{}' cannot throw: '{name}' declares it without 'throws'",
-                        class.line, wanted.name
-                    ));
+                let Some((_, slot)) = info.slot(&wanted.name) else { continue };
+                let known = errors_of(wanted);
+                for error in errors_of(&slot.root.function) {
+                    if !covered(&globals.classes, &error, &known) {
+                        return Err(format!(
+                            "line {}: '{}' cannot throw {error}: '{name}' does not declare it",
+                            class.line, wanted.name
+                        ));
+                    }
                 }
+            }
+        }
+        if let (Some(parent), None) = (&class.parent, info.constructor()) {
+            let throws = globals.classes[parent.as_str()].constructor()
+                .map_or(false, |m| m.function.throws);
+            if throws {
+                return Err(format!(
+                    "line {}: '{}' needs a constructor: the one of '{parent}' can throw",
+                    class.line, class.name
+                ));
             }
         }
         // Without a constructor, "super()" is added for you
@@ -434,6 +471,19 @@ pub fn check(program: &Program) -> Result<Owners, String> {
                 .map_err(|m| format!("line {}: {m}", c.line))?;
         }
     }
+    // "throws A, B" names kinds of Error
+    let methods = program.classes.iter()
+        .flat_map(|c| c.methods.iter().chain(&c.static_methods))
+        .map(|m| &m.function)
+        .chain(program.extensions.iter().flat_map(|e| &e.methods).map(|m| &m.function));
+    let signatures = program.interfaces.iter().flat_map(|i| &i.methods);
+    for f in program.functions.iter().chain(methods).chain(signatures) {
+        for error in &f.errors {
+            if !covered(&globals.classes, error, &["Error".into()]) {
+                return Err(format!("line {}: 'throws {error}': '{error}' is not an Error", f.line));
+            }
+        }
+    }
     let mut named = std::collections::HashSet::new();
     for test in &program.tests {
         if !named.insert(&test.name) {
@@ -443,7 +493,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         c.function(test, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     let mut script = Checker::new(&globals, None);
-    script.throws = true;
+    script.allowed = vec!["Error".into()];
     for s in &program.statements {
         script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
     }
@@ -565,8 +615,7 @@ impl<'a> Checker<'a> {
             captured: 0,
             used: RefCell::default(),
             in_lambda: false,
-            throws: false,
-            handled: 0,
+            allowed: Vec::new(),
             static_of: None,
             line: 1,
         }
@@ -838,13 +887,16 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn may_throw(&self, what: &str) -> Checked {
-        if self.throws || self.handled > 0 {
-            return Ok(());
+    fn may_throw(&self, errors: &[String], what: &str) -> Checked {
+        let missing = errors.iter()
+            .find(|e| !covered(&self.globals.classes, e, &self.allowed));
+        match missing {
+            None => Ok(()),
+            Some(e) => Err(format!(
+                "{what} can throw {e}: use try ... catch e as {e}, \
+                 or write 'throws {e}' after the return type"
+            )),
         }
-        Err(format!(
-            "{what} can throw: use try ... catch e as Error, or write 'throws' after the return type"
-        ))
     }
 
     fn is_error(&self, ty: &Ty) -> Checked {
@@ -994,9 +1046,7 @@ impl<'a> Checker<'a> {
             self.check_mutable(object)?;
         }
         let f = &added.method.function;
-        if f.throws {
-            self.may_throw(&format!("'{name}'"))?;
-        }
+        self.may_throw(&errors_of(f), &format!("'{name}'"))?;
         for ((param, ty), given) in f.params.iter().zip(&added.params).zip(order_args(f, args)?) {
             match given {
                 Some(value) => {
@@ -1365,14 +1415,15 @@ impl<'a> Checker<'a> {
             self.super_call(&f.body)?;
             skip = 1;
         }
-        self.throws = f.throws;
-        if skip == 1 && self.class.and_then(|c| c.def.parent.as_deref())
-            .map_or(false, |p| self.globals.classes[p].constructor().map_or(false, |m| m.function.throws))
-        {
-            self.may_throw("super(...)")?;
+        self.allowed = errors_of(f);
+        if skip == 1 {
+            let parent = self.class.and_then(|c| c.def.parent.as_deref());
+            if let Some(m) = parent.and_then(|p| self.globals.classes[p].constructor()) {
+                self.may_throw(&errors_of(&m.function), "super(...)")?;
+            }
         }
         self.block(&f.body[skip..])?;
-        self.throws = false;
+        self.allowed.clear();
         if returns != Ty::Void && !always_returns(&f.body) {
             self.line = f.line;
             return Err(format!("not every path in '{}' returns a value", f.name));
@@ -1589,7 +1640,10 @@ impl<'a> Checker<'a> {
             StmtKind::Throw(value) => {
                 let found = self.type_of(value)?;
                 self.is_error(&found)?;
-                self.may_throw("'throw'")?;
+                let Ty::Object(class) = found else {
+                    return Err("only an Error can be thrown".into());
+                };
+                self.may_throw(&[class], "'throw'")?;
             }
             StmtKind::Try { body, catches } => {
                 let mut types: Vec<Ty> = Vec::new();
@@ -1602,10 +1656,13 @@ impl<'a> Checker<'a> {
                     }
                     types.push(ty);
                 }
-                let all = usize::from(types.contains(&Ty::Object("Error".into())));
-                self.handled += all;
+                let outer = self.allowed.len();
+                self.allowed.extend(types.iter().filter_map(|t| match t {
+                    Ty::Object(class) => Some(class.clone()),
+                    _ => None,
+                }));
                 let checked = self.block(body);
-                self.handled -= all;
+                self.allowed.truncate(outer);
                 checked?;
                 // The body may have stopped half-way
                 self.forget_assigned(body);
@@ -1955,9 +2012,7 @@ impl<'a> Checker<'a> {
                     Some(m) => {
                         self.private_check(found.def, m.public, class)?;
                         self.arguments(&m.function, args)?;
-                        if m.function.throws {
-                            self.may_throw(&format!("'new {class}'"))?;
-                        }
+                        self.may_throw(&errors_of(&m.function), &format!("'new {class}'"))?;
                     }
                     None if args.is_empty() => {}
                     None => return Err(format!("'{class}' takes no arguments")),
@@ -2068,9 +2123,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => return Err("this cannot be called".into()),
                 };
-                if f.throws {
-                    self.may_throw(&format!("'{}'", f.name))?;
-                }
+                self.may_throw(&errors_of(f), &format!("'{}'", f.name))?;
                 if !f.generics.is_empty() {
                     return self.generic_call(f, args);
                 }
