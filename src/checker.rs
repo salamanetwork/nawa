@@ -1577,6 +1577,7 @@ impl<'a> Checker<'a> {
         false
     }
 
+    // "o.x" may be a property: then it is a call of "get#x" or "set#x"; None: a plain field
     // Is this "value.name" where "name" is a property? Marks it, and gives its
     // type. "writing" asks for the one that sets it
     fn property(&self, node: &Expr, writing: bool) -> Result<Option<Ty>, String> {
@@ -1630,6 +1631,7 @@ impl<'a> Checker<'a> {
         Ok(Some(ty))
     }
 
+    // Fields are changed only by their own class, so its invariants can be trusted
     // A field changes only through "self", a static only inside its class
     fn check_owner(&self, object: &Expr) -> Checked {
         if self.in_lambda && *object == Expr::SelfRef {
@@ -1643,6 +1645,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // A variable of the same name wins over the class or enum
     // Is "object" the name of a class or an enum (and not of a variable)?
     fn type_name<'e>(&self, object: &'e Expr) -> Option<&'e str> {
         let Expr::Name(name) = object else {
@@ -1675,6 +1678,8 @@ impl<'a> Checker<'a> {
         Ok(ty)
     }
 
+    // Shared by the statement and the value forms of "match": each pattern fits
+    // the subject, none repeats, and without "else" every value is covered
     // Checks the cases against the type matched on; gives the names each binds
     fn match_patterns(
         &self,
@@ -1687,6 +1692,7 @@ impl<'a> Checker<'a> {
             return Err(format!("'match' does not work on {subject}; {NULL_HINT}"));
         }
         let data = self.data_enum(&subject);
+        // With question patterns only, any type can be matched
         let asked = arms.iter().all(|a| a.patterns.iter().all(|p| matches!(p, Pattern::Test(_))));
         if data.is_none()
             && !asked
@@ -1782,6 +1788,7 @@ impl<'a> Checker<'a> {
         Ok(bound)
     }
 
+    // The type of a match used as a value: all cases agree, and a null case makes it "T?"
     fn match_type(
         &self,
         subject: &Expr,
@@ -1831,6 +1838,7 @@ impl<'a> Checker<'a> {
         Ok(result)
     }
 
+    // Turns a thrown error into a value: "Result.Ok" or "Result.Failed"
     // "try f()" where a "Result of T" goes: f may throw, and gives a T
     fn try_value(&self, expected: &Ty, e: &Expr, inner: &Expr) -> Result<Ty, String> {
         let wanted = match expected {
@@ -1850,6 +1858,7 @@ impl<'a> Checker<'a> {
         Ok(Ty::Object(base.def.name.clone()))
     }
 
+    // A copy of the whole checker state plus some names, for one arm or one "try"
     // A checker for one arm, which also sees what its pattern names
     fn with_bindings(&self, names: &[(String, Ty)]) -> Checker<'a> {
         let mut c = Checker::new(self.globals, self.class);
@@ -1934,6 +1943,7 @@ impl<'a> Checker<'a> {
         Ok((case.as_str(), names))
     }
 
+    // Is this expression building a case of an enum with data? None: something else
     // The case class that "Enum.Case" or "Enum.Case(...)" makes, if it is one.
     // For a generic enum, "expected" says which "Enum of T" it is
     fn case_of(
@@ -2035,6 +2045,7 @@ impl<'a> Checker<'a> {
         Ok(&self.globals.classes[name.as_str()])
     }
 
+    // A child's constructor builds the parent part first, before touching "self"
     fn super_call(&mut self, body: &[Stmt]) -> Checked {
         let missing = || "this constructor must start with super(...)".to_string();
         let first = body.first().ok_or_else(missing)?;
@@ -2075,6 +2086,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // A name may hide one of an outer block, not one of the same block
     fn declare(&mut self, name: &str, ty: Ty) -> Checked {
         if name == "Console" {
             return Err(format!("'{name}' is a built-in name"));
@@ -2103,6 +2115,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // The type a name has here, after narrowing
     fn lookup(&self, name: &str) -> Result<Ty, String> {
         let index = self.position(name).ok_or_else(|| {
             if self.globals.templates.contains_key(name) {
@@ -2124,6 +2137,7 @@ impl<'a> Checker<'a> {
         self.variables.iter().rposition(|v| v.name == name)
     }
 
+    // Records what the condition proves, and remembers the old state to undo
     // Remembers what "condition" being "truth" tells us about the variables
     fn narrow(&self, condition: &Expr, truth: bool) {
         let mut facts = Vec::new();
@@ -2158,6 +2172,7 @@ impl<'a> Checker<'a> {
         *plain == Ty::Any || self.fits(plain, to, "").is_ok()
     }
 
+    // Leaving the block: go back to what was known at "mark"
     // Forgets everything learned since "mark"
     fn widen(&self, mark: usize) {
         let learned: Vec<_> = self.checks.borrow_mut().drain(mark..).collect();
@@ -2168,6 +2183,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // An assignment cancels what was known about the variable
     // A new value: what was known about the variable is gone for good
     fn forget(&self, index: usize) {
         self.variables[index].narrowed.replace(None);
@@ -2178,6 +2194,8 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // One body: parameters become variables, contracts are checked as Bool,
+    // and every path must return if there is a return type
     fn function(&mut self, f: &Function, constructor: bool) -> Checked {
         self.line = f.line;
         self.constructing = constructor;
@@ -2258,6 +2276,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // A block is a scope: its variables are dropped at the end
     fn block(&mut self, body: &[Stmt]) -> Checked {
         let outer = self.scope_start;
         self.scope_start = self.variables.len();
@@ -2274,6 +2293,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // The statement form: each case is a block
     fn match_statement(
         &mut self,
         subject: &Expr,
@@ -2309,6 +2329,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // Checked here against what is known at the END of the block, where it will run
     // It runs after "rest", or in the middle of it: what "rest" assigns is
     // not known, and nothing may be thrown out of it
     fn deferred(&mut self, deferred: &Stmt, rest: &[Stmt]) -> Checked {
@@ -2336,6 +2357,7 @@ impl<'a> Checker<'a> {
         same(&Ty::Bool, &found, "condition")
     }
 
+    // One case for each kind of statement
     fn statement(&mut self, s: &Stmt) -> Checked {
         self.line = s.line;
         match &s.kind {
@@ -2667,11 +2689,13 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // The type of any expression: the centre of the checker
     // What reading the value gives: a Byte is read as an Int
     fn type_of(&self, e: &Expr) -> Result<Ty, String> {
         self.declared_type_of(e).map(decay)
     }
 
+    // The same, before narrowing is applied to it
     // The same, but a sized variable, field or element keeps its own type
     fn declared_type_of(&self, e: &Expr) -> Result<Ty, String> {
         if matches!(e, Expr::Call(..) | Expr::Field(..)) {
@@ -3250,6 +3274,7 @@ impl<'a> Checker<'a> {
     }
 }
 
+// The common type of two, for places that mix them
 // The type of an Int beside a Decimal or an UnsignedInteger64
 fn wider(a: &Ty, b: &Ty) -> Option<Ty> {
     match (a, b) {
@@ -3265,6 +3290,7 @@ fn is_conversion(name: &str) -> bool {
     matches!(name, "Int" | "Float" | "String")
 }
 
+// A value known without running anything
 fn is_constant(e: &Expr) -> bool {
     match e {
         Expr::Int(_) | Expr::Float(_) | Expr::Decimal(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
@@ -3278,6 +3304,7 @@ fn is_constant(e: &Expr) -> bool {
     }
 }
 
+// The values of a "enum ... as T": right type, no repeats
 // Values are literals of the base type, and no two are the same
 fn check_enum(e: &Enum) -> Checked {
     for (index, (name, value)) in e.members.iter().enumerate() {
@@ -3295,6 +3322,7 @@ fn check_enum(e: &Enum) -> Checked {
     Ok(())
 }
 
+// "Result of Int.Ok" is shown without the type arguments
 // "Result.Ok of Int" is the case "Result.Ok"
 fn short_case(class: &str) -> &str {
     class.split(" of ").next().unwrap_or(class)
