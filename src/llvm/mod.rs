@@ -81,6 +81,9 @@ declare ptr @nawa_rt_map_items(ptr, i32)
 declare ptr @nawa_rt_box(i32, i64)
 declare void @nawa_rt_throw(i64)
 declare void @nawa_rt_uncaught(ptr) noreturn cold
+declare void @nawa_rt_hold_trace()
+declare void @nawa_rt_restore_trace()
+declare void @nawa_rt_collect()
 declare i64 @nawa_rt_type(ptr)
 declare i64 @nawa_rt_unbox(ptr)
 declare ptr @nawa_rt_list()
@@ -2002,6 +2005,11 @@ fn function(
                 (Op::Caught, Some(_)) => {
                     w.line(&format!("{r} = load ptr, ptr @nawa_error"));
                     w.line("store ptr null, ptr @nawa_error");
+                }
+                (Op::HoldTrace, _) => w.line("call void @nawa_rt_hold_trace()"),
+                (Op::RestoreTrace, _) => w.line("call void @nawa_rt_restore_trace()"),
+                (Op::Native(name, _), _) if name == "Memory.collect" => {
+                    w.line("call void @nawa_rt_collect()");
                 }
                 (Op::NewList(items), Some(to)) => w.new_list(to, items, at)?,
                 (Op::Closure(function, captures), Some(to)) => {

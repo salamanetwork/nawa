@@ -20,6 +20,7 @@ import features.Strings;
 import features.Records;
 import features.SizedTypes;
 import features.System;
+import features.Cleanup;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -65,6 +66,8 @@ function main(args as Array of String) as Void
     sizedTypesSection();
     title("System");
     systemSection(args);
+    title("Cleanup");
+    cleanupSection();
 end
 
 test "functions"

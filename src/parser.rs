@@ -667,6 +667,22 @@ impl Parser {
             T::Keyword(K::SelfKw) if *self.peek(1) == T::Dot && *self.peek(2) == T::LParen => {
                 self.group_assign()
             }
+            // "defer" is a name everywhere else, so what follows decides
+            T::Ident(name) if name == "defer" && matches!(
+                self.peek(1),
+                T::Ident(_) | T::MacroName(_) | T::Keyword(K::SelfKw | K::Super)
+            ) => {
+                self.advance();
+                let deferred = self.statement()?;
+                if !matches!(
+                    deferred.kind,
+                    StmtKind::Assign { .. } | StmtKind::Expr(_) | StmtKind::MacroCall { .. }
+                        | StmtKind::GroupAssign { .. }
+                ) {
+                    return Err(self.error("'defer' takes a call or an assignment"));
+                }
+                Ok(StmtKind::Defer(Box::new(deferred)))
+            }
             _ => self.assign_or_expression(),
         }
     }

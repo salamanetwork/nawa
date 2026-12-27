@@ -613,6 +613,41 @@ error: no people
 
 أخطاء التشغيل، زي القسمة على صفر أو index غلط، مش `Error` وبتوقف البرنامج.
 
+### defer
+
+`defer` بتأجل جملة لحد ما الـ block اللي هي فيه يخلص، بأي طريقة: النهاية، أو `return` أو
+`break` أو `continue`، أو خطأ خارج منه. آخر واحدة تتنفذ الأول.
+
+```nawa
+import Nawa.IO;
+
+function work() as Void throws
+    defer echo! "closed";
+    echo! "opened";
+    defer echo! "saved";
+    throw new Error("disk is full");
+end
+
+function main() as Void
+    try
+        work();
+    catch e as Error
+        echo! e.message;
+    end
+end
+```
+
+```text
+opened
+saved
+closed
+disk is full
+```
+
+- الجملة استدعاء أو إسناد، وبتتحسب وقت ما تتنفذ مش وقت ما تتكتب.
+- قيمة `return` بتتحسب قبل الجمل المؤجلة.
+- ما ينفعش يخرج منها خطأ، وأخطاء التشغيل مش بتشغّلها.
+
 ## 16. extend
 
 بتضيف دوال لـ `String` و`List` و`Array of T`. الدالة اللي بتغيّر المصفوفة بتتكتب `mutating`.
@@ -680,7 +715,7 @@ end
 | `Nawa.Math` | `abs` `min` `max` `sqrt` `approxEqual` |
 | `Nawa.File` | `File.read` `File.write` |
 | `Nawa.Text` | `StringBuilder` |
-| من غير استيراد | `Console.writeLine` `Console.readLine`، ودوال النصوص والمجموعات |
+| من غير استيراد | `Console.writeLine` `Console.readLine` `Memory.collect`، ودوال النصوص والمجموعات |
 
 النصوص: `length` `contains` `split` `trim` `toUpper` `toLower`.
 
@@ -706,6 +741,8 @@ b
 
 `File.read(path)` بترجّع `null` لو القراءة فشلت، و`File.write(path, text)` بترجّع `false`.
 و`args` فيها اللي بتكتبه بعد اسم الملف.
+
+الذاكرة بتتنضف لوحدها. `Memory.collect()` بتطلب تنضيف دلوقتي، مثلا بعد ما تخلص من بيانات كبيرة.
 
 ## 19. تقسيم البرنامج على ملفات
 

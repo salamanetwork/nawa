@@ -64,6 +64,10 @@ pub enum Op {
     NewTuple(usize),
     NewArray(usize), // Takes this many values from the stack
     NewList(usize),
+    // Around the deferred code of a block that an error is leaving: what it
+    // throws and catches itself does not change where that error came from
+    HoldTrace,
+    RestoreTrace,
     Try(usize),  // Where to go if an error is thrown
     EndTry,
     Throw,

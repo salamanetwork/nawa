@@ -485,7 +485,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             t.want(*b, &ty)?;
             None
         }
-        Op::CheckInvariant => None,
+        Op::CheckInvariant | Op::HoldTrace | Op::RestoreTrace => None,
         Op::Args => Some(Type::Array(Box::new(Type::Str))),
         Op::Caught => match result {
             Some(Type::Obj(_)) => result.cloned(),

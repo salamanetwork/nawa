@@ -94,6 +94,7 @@ pub enum StmtKind {
     GroupAssign { fields: Vec<String>, values: Vec<Expr> },
     Expr(Expr),
     Block(Vec<Stmt>), // What a macro call expands to
+    Defer(Box<Stmt>), // Runs when the block it is in is left
 }
 
 #[derive(Debug, Clone, PartialEq)]

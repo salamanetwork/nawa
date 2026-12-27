@@ -129,6 +129,7 @@ fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
             | StmtKind::Block(body) => {
                 assigned(body, found);
             }
+            StmtKind::Defer(deferred) => assigned(std::slice::from_ref(&**deferred), found),
             StmtKind::Try { body, catches } => {
                 assigned(body, found);
                 catches.iter().for_each(|c| assigned(&c.body, found));
@@ -1557,13 +1558,29 @@ impl<'a> Checker<'a> {
         let outer = self.scope_start;
         self.scope_start = self.variables.len();
         let mark = self.checks.borrow().len();
-        for s in body {
-            self.statement(s)?;
+        for (number, s) in body.iter().enumerate() {
+            match &s.kind {
+                StmtKind::Defer(deferred) => self.deferred(deferred, &body[number + 1..])?,
+                _ => self.statement(s)?,
+            }
         }
         self.widen(mark);
         self.variables.truncate(self.scope_start);
         self.scope_start = outer;
         Ok(())
+    }
+
+    // It runs after "rest", or in the middle of it: what "rest" assigns is
+    // not known, and nothing may be thrown out of it
+    fn deferred(&mut self, deferred: &Stmt, rest: &[Stmt]) -> Checked {
+        self.line = deferred.line;
+        self.forget_assigned(rest);
+        let allowed = std::mem::take(&mut self.allowed);
+        let mark = self.checks.borrow().len();
+        let checked = self.statement(deferred);
+        self.widen(mark);
+        self.allowed = allowed;
+        checked.map_err(|message| format!("in 'defer': {message}"))
     }
 
     // A loop runs again, so what it assigns is not known even at its start
@@ -1833,6 +1850,7 @@ impl<'a> Checker<'a> {
             }
             StmtKind::MacroCall { .. } => return Err("internal error: macro not expanded".into()),
             StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Defer(deferred) => self.deferred(deferred, &[])?,
             StmtKind::Expr(e) => {
                 self.type_of(e)?;
             }

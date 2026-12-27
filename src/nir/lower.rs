@@ -379,6 +379,16 @@ enum Place {
 struct Loop {
     out: BlockId,
     again: BlockId,
+    defers: usize, // How many were waiting when the loop was entered
+}
+
+// A statement that "defer" put off, and what was around it there
+struct Deferred {
+    // Borrowed: it is in the block being lowered for as long as this is kept.
+    // A copy would not do, as what the checker found is kept by address
+    statement: *const Stmt,
+    scope: Vec<(String, usize)>,
+    handler: Option<BlockId>,
 }
 
 struct Builder<'a> {
@@ -387,6 +397,7 @@ struct Builder<'a> {
     at: BlockId,                   // Where instructions go now
     scope: Vec<(String, usize)>,   // Names seen here, and their locals
     loops: Vec<Loop>,
+    defers: Vec<Deferred>,
     line: usize,
     // With "ensures": every "return" goes through the checks here
     exit: Option<(BlockId, Option<usize>)>, // Block and the local of the result
@@ -538,6 +549,7 @@ impl<'a> Builder<'a> {
             at: BlockId(0),
             scope: Vec::new(),
             loops: Vec::new(),
+            defers: Vec::new(),
             line,
             exit: None,
             result: None,
@@ -1119,10 +1131,65 @@ impl<'a> Builder<'a> {
 
     fn block(&mut self, statements: &[Stmt]) -> Lowered<()> {
         let outer = self.scope.len();
-        for s in statements {
-            self.statement(s)?;
+        for (number, s) in statements.iter().enumerate() {
+            match &s.kind {
+                // The rest of the block is inside it
+                StmtKind::Defer(deferred) => {
+                    self.deferred(deferred, &statements[number + 1..])?;
+                    break;
+                }
+                _ => self.statement(s)?,
+            }
         }
         self.scope.truncate(outer);
+        Some(())
+    }
+
+    // "rest", then the deferred statement, also when an error leaves "rest"
+    fn deferred(&mut self, statement: &Stmt, rest: &[Stmt]) -> Lowered<()> {
+        let (cleanup, done) = (self.f.block(), self.f.block());
+        let outer = self.handler.replace(cleanup);
+        self.defers.push(Deferred { statement, scope: self.scope.clone(), handler: outer });
+        self.block(rest)?;
+        self.handler = outer;
+        let at = self.defers.len() - 1;
+        self.run_deferred(at)?;
+        self.leave(Terminator::Jump(done), cleanup);
+        let ty = self.error_type()?;
+        let error = self.value(ty.clone(), Op::Caught);
+        let local = self.declare("for error", ty);
+        self.effect(Op::Store(local, error));
+        self.effect(Op::HoldTrace);
+        self.run_deferred(at)?;
+        self.effect(Op::RestoreTrace);
+        let error = self.load(local);
+        self.leave(Terminator::Rethrow(error, outer), done);
+        self.scope.pop();
+        self.defers.pop();
+        Some(())
+    }
+
+    fn run_deferred(&mut self, at: usize) -> Lowered<()> {
+        let deferred = &self.defers[at];
+        // SAFETY: "deferred" above keeps the statement borrowed until it has
+        // taken this entry off the list
+        let statement = unsafe { &*deferred.statement };
+        let (there, handler) = (deferred.scope.clone(), deferred.handler);
+        let scope = std::mem::replace(&mut self.scope, there);
+        let inner = std::mem::replace(&mut self.handler, handler);
+        let line = self.line;
+        self.statement(statement)?;
+        self.scope = scope;
+        self.handler = inner;
+        self.line = line;
+        Some(())
+    }
+
+    // What a jump out runs on its way: those put off after "from", the last first
+    fn unwind(&mut self, from: usize) -> Lowered<()> {
+        for at in (from..self.defers.len()).rev() {
+            self.run_deferred(at)?;
+        }
         Some(())
     }
 
@@ -1284,7 +1351,7 @@ impl<'a> Builder<'a> {
                 let at = self.load(index);
                 let found = self.value(item_type, Op::Index(whole, at));
                 self.effect(Op::Store(item, found));
-                self.loops.push(Loop { out, again: step });
+                self.loops.push(Loop { out, again: step, defers: self.defers.len() });
                 self.block(body)?;
                 self.loops.pop();
                 self.leave(Terminator::Jump(step), step);
@@ -1313,7 +1380,7 @@ impl<'a> Builder<'a> {
                 self.leave(Terminator::Jump(head), head);
                 let test = self.boolean(condition)?;
                 self.leave(Terminator::Branch(test, inside, out), inside);
-                self.loops.push(Loop { out, again: head });
+                self.loops.push(Loop { out, again: head, defers: self.defers.len() });
                 self.block(body)?;
                 self.loops.pop();
                 self.leave(Terminator::Jump(head), out);
@@ -1335,7 +1402,7 @@ impl<'a> Builder<'a> {
                 let test = if *inclusive { CmpOp::Le } else { CmpOp::Lt };
                 let more = self.value(Type::Bool, Op::Compare(test, now, last));
                 self.leave(Terminator::Branch(more, inside, out), inside);
-                self.loops.push(Loop { out, again: step });
+                self.loops.push(Loop { out, again: step, defers: self.defers.len() });
                 self.block(body)?;
                 self.loops.pop();
                 self.leave(Terminator::Jump(step), step);
@@ -1349,12 +1416,14 @@ impl<'a> Builder<'a> {
             }
             // What follows a jump is never run, but still has to go somewhere
             StmtKind::Break => {
-                let out = self.loops.last()?.out;
+                let &Loop { out, defers, .. } = self.loops.last()?;
+                self.unwind(defers)?;
                 let dead = self.f.block();
                 self.leave(Terminator::Jump(out), dead);
             }
             StmtKind::Continue => {
-                let again = self.loops.last()?.again;
+                let &Loop { again, defers, .. } = self.loops.last()?;
+                self.unwind(defers)?;
                 let dead = self.f.block();
                 self.leave(Terminator::Jump(again), dead);
             }
@@ -1365,6 +1434,20 @@ impl<'a> Builder<'a> {
                         Some(self.expression_as(v, &wanted)?)
                     }
                     None => None,
+                };
+                // The result is worked out before what was put off runs
+                let result = match result {
+                    Some(value) if !self.defers.is_empty() => {
+                        let local = self.declare("for result", self.type_of(value));
+                        self.effect(Op::Store(local, value));
+                        self.unwind(0)?;
+                        self.scope.pop();
+                        Some(self.load(local))
+                    }
+                    _ => {
+                        self.unwind(0)?;
+                        result
+                    }
                 };
                 let dead = self.f.block();
                 match self.exit {

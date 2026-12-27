@@ -185,3 +185,9 @@ from nawa
 true
 3 2.5 3 9
 4.0 true
+== Cleanup
+open inner-open inner-close work close 
+kept
+returned round 1 2 3 
+cleaned caught broken
+cleaned caught broken

@@ -170,6 +170,7 @@ fn execute(
     // Open "try" blocks: frames, stack size and where to continue
     let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
     let mut thrown_at = 0;
+    let mut held = Vec::new(); // Traces kept while deferred code runs
 
     while let Some(frame) = frames.last_mut() {
         let function = &program.functions[frame.function];
@@ -257,7 +258,7 @@ fn execute(
             }
             Op::Builtin(builtin) => {
                 // Collect while the arguments are still on the stack
-                if builtin.allocates() && heap.is_full() {
+                if builtin == crate::builtins::Builtin::Collect || builtin.allocates() && heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
@@ -398,6 +399,10 @@ fn execute(
                     let (left, right) = (heap.show(&left), heap.show(&right));
                     return Err(format!("assert failed: left is {left}, right is {right}"));
                 }
+            }
+            Op::HoldTrace => held.push((thrown_at, origin.clone())),
+            Op::RestoreTrace => {
+                (thrown_at, origin) = held.pop().ok_or("internal error: no trace")?;
             }
             Op::Try(target) => handlers.push((frames.len(), stack.len(), target)),
             Op::EndTry => {
@@ -1725,6 +1730,49 @@ mod tests {
             new A().go();";
         let error = output(source).unwrap_err();
         assert!(error.contains("deep") && error.contains("go"), "{error}");
+    }
+
+    #[test]
+    fn deferred_code_runs_on_every_way_out() {
+        let source = "function f(n as Int) as Int defer echo! \"last\"; defer echo! \"first\"; \
+            if n > 0 then return n; end return 0; end echo! f(1); echo! f(0);";
+        assert_eq!(output(source).unwrap(), "first\nlast\n1\nfirst\nlast\n0\n");
+        // Waiting inside another deferred block, and in a loop that is left
+        let source = "var i = 0; while i < 5 do i += 1; defer echo! i; \
+            if i == 2 then break; end end";
+        assert_eq!(output(source).unwrap(), "1\n2\n");
+        // A runtime error stops the program there
+        let source = "function f(d as Int) as Void defer echo! \"no\"; echo! 1 / d; end f(0);";
+        assert!(output(source).unwrap_err().contains("division by zero"));
+    }
+
+    #[test]
+    fn what_deferred_code_cannot_do() {
+        let refused = |source: &str, why: &str| {
+            let error = output(source).unwrap_err();
+            assert!(error.contains(why), "{source}: {error}");
+        };
+        let boom = "function boom() as Void throws throw new Error(\"x\"); end ";
+        refused(&format!("{boom} function f() as Void throws\n defer boom(); end"), "in 'defer'");
+        refused("function f() as Void defer return; end", "expected");
+        refused("function f() as Void defer missing(); end", "in 'defer'");
+        // It runs later, when the variable may be null again
+        refused(
+            "function f() as Void var a as String? = \"x\"; \
+             if a != null then defer echo! a.length; a = null; end end",
+            "null",
+        );
+    }
+
+    #[test]
+    fn defer_and_memory_are_still_names() {
+        let source = "var defer = 1; defer = 2; defer += 1; echo! defer;";
+        assert_eq!(output(source).unwrap(), "3\n");
+        let source = "class Memory public static function collect() as Int return 7; end end end \
+            echo! Memory.collect();";
+        assert_eq!(output(source).unwrap(), "7\n");
+        let source = "var a = [\"x\" + \"y\"]; Memory.collect(); echo! a;";
+        assert_eq!(output(source).unwrap(), "[xy]\n");
     }
 
     // Every "nawa" block of the guide runs, and prints what the guide says it does

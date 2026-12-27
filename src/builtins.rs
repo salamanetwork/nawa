@@ -46,6 +46,7 @@ pub enum Builtin {
     MapKeys,
     MapValues,
     Copy, // Used by "for x in array", not by programs
+    Collect, // Memory; the VM does the work, since it has the roots
 }
 
 impl Builtin {
@@ -86,6 +87,7 @@ impl Builtin {
             ("Math", "max") => Max,
             ("Math", "sqrt") => Sqrt,
             ("Console", "readLine") => ReadLine,
+            ("Memory", "collect") => Collect,
             ("File", "read") => Read,
             ("File", "write") => Write,
             ("Console", "writeLine") => WriteLine,
@@ -109,6 +111,7 @@ impl Builtin {
     ) -> Result<(), String> {
         use Builtin::*;
         let result = match self {
+            Collect => Value::Nothing,
             Contains => {
                 let part = pop_text(stack)?;
                 Value::Bool(pop_text(stack)?.contains(&*part))

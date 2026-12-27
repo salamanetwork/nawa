@@ -1,0 +1,6 @@
+deferred.nw:14:5: error: uncaught Error: the first error
+   |
+14 |     throw new Error("the first error");
+   |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  at fail (deferred.nw:14)
+  at main (deferred.nw:18)

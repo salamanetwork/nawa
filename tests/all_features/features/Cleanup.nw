@@ -1,0 +1,73 @@
+// defer: what runs when a block is left, and Memory.collect()
+import Nawa.IO;
+
+class Journal
+    public
+        var text as String = "";
+
+        function add(part as String) as Void
+            self.text = self.text + part;
+        end
+    end
+end
+
+// The last one deferred runs first
+function steps(journal as Journal) as Void
+    defer journal.add("close ");
+    journal.add("open ");
+    if true then
+        defer journal.add("inner-close ");
+        journal.add("inner-open ");
+    end
+    journal.add("work ");
+end
+
+// The result is worked out before the deferred code runs
+function answer(journal as Journal) as String
+    var word = "kept";
+    defer word = "changed";
+    defer journal.add("returned ");
+    return word;
+end
+
+function rounds(journal as Journal) as Void
+    for i in 1..4 do
+        defer journal.add("${i} ");
+        if i == 2 then
+            continue;
+        end
+        if i == 3 then
+            break;
+        end
+        journal.add("round ");
+    end
+end
+
+// It runs too when an error leaves the block
+function fail(journal as Journal) as Void throws
+    defer journal.add("cleaned ");
+    throw new Error("broken");
+end
+
+function cleanupSection() as Void
+    var journal = new Journal();
+    steps(journal);
+    echo! journal.text;
+
+    var other = new Journal();
+    echo! answer(other);
+    rounds(other);
+    echo! other.text;
+
+    var third = new Journal();
+    try
+        fail(third);
+    catch e as Error
+        third.add("caught ${e.message}");
+    end
+    echo! third.text;
+
+    // The collector runs on its own; this asks it to run now
+    Memory.collect();
+    echo! third.text;
+end

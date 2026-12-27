@@ -1,0 +1,7 @@
+// Always loaded
+class Memory
+    public
+        // The collector runs on its own; this asks it to run now
+        static native function collect() as Void;
+    end
+end

@@ -110,6 +110,7 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
             StmtKind::GroupAssign { values, .. } => values.iter_mut().for_each(|e| expr(v, e)),
             StmtKind::Expr(e) => expr(v, e),
             StmtKind::Block(body) => block(v, body),
+            StmtKind::Defer(deferred) => block(v, std::slice::from_mut(&mut **deferred)),
             StmtKind::Break | StmtKind::Continue => {}
         }
     }

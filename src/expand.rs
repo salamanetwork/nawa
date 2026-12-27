@@ -110,6 +110,7 @@ impl Expander {
                 | StmtKind::For { body, .. }
                 | StmtKind::ForEach { body, .. }
                 | StmtKind::Block(body) => self.block(body)?,
+                StmtKind::Defer(deferred) => self.block(std::slice::from_mut(&mut **deferred))?,
                 StmtKind::Try { body, catches } => {
                     self.block(body)?;
                     for c in catches {
@@ -265,6 +266,9 @@ impl Rewrite<'_> {
                     }
                 }
                 StmtKind::Block(body) => self.block(body, loops)?,
+                StmtKind::Defer(deferred) => {
+                    self.block(std::slice::from_mut(&mut **deferred), loops)?;
+                }
                 StmtKind::Break | StmtKind::Continue if loops > 0 => {}
                 StmtKind::Break
                 | StmtKind::Continue

@@ -1,0 +1,19 @@
+import Nawa.IO;
+
+function quiet() as Void
+    try
+        throw new Error("kept inside");
+    catch e as Error
+        echo! e.message;
+    end
+end
+
+function fail() as Void throws
+    defer echo! "on the way out";
+    defer quiet();
+    throw new Error("the first error");
+end
+
+function main() as Void throws
+    fail();
+end

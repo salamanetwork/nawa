@@ -9,7 +9,7 @@ use std::collections::HashMap;
 // The values an instruction takes, in the order the VM wants them pushed
 fn operands(op: &Op) -> Result<Vec<Reg>, String> {
     Ok(match op {
-        Op::Caught | Op::Args | Op::CheckInvariant => Vec::new(),
+        Op::Caught | Op::HoldTrace | Op::RestoreTrace | Op::Args | Op::CheckInvariant => Vec::new(),
         Op::Closure(_, list) => list.clone(),
         Op::Call(Callee::Value(f), list) => [vec![*f], list.clone()].concat(),
         Op::Const(_) | Op::Load(_) | Op::Clear(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
@@ -290,6 +290,14 @@ impl Writer<'_> {
             }
             // The VM leaves the error where this can take it
             Op::Caught => {}
+            Op::HoldTrace => {
+                self.emit(Code::HoldTrace, line);
+                gives = false;
+            }
+            Op::RestoreTrace => {
+                self.emit(Code::RestoreTrace, line);
+                gives = false;
+            }
             Op::Args => {
                 self.emit(Code::Args, line);
             }

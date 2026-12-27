@@ -822,6 +822,27 @@ pub extern "C" fn nawa_rt_throw(line: i64) {
     *THROWN.lock().unwrap_or_else(|broken| broken.into_inner()) = (line, trace);
 }
 
+// The traces kept while deferred code runs
+static HELD: Mutex<Vec<(i64, String)>> = Mutex::new(Vec::new());
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_hold_trace() {
+    let thrown = THROWN.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
+    HELD.lock().unwrap_or_else(|broken| broken.into_inner()).push(thrown);
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_restore_trace() {
+    if let Some(held) = HELD.lock().unwrap_or_else(|broken| broken.into_inner()).pop() {
+        *THROWN.lock().unwrap_or_else(|broken| broken.into_inner()) = held;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_collect() {
+    heap::collect_now()
+}
+
 /// Nothing caught it
 #[no_mangle]
 pub extern "C" fn nawa_rt_uncaught(error: *const heap::Header) -> ! {

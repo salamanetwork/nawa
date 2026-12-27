@@ -582,6 +582,10 @@ pub fn field(number: usize, field: Field) {
 }
 
 /// A new object of class "number", all zero
+pub fn collect_now() {
+    THE_HEAP.with(|heap| heap.borrow_mut().collect())
+}
+
 pub fn object(number: usize) -> *mut Header {
     THE_HEAP.with(|heap| heap.borrow_mut().new_object(number))
 }

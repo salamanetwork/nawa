@@ -110,6 +110,8 @@ pub enum Op {
     Check(Check, Reg),
     CheckEqual(Reg, Reg),       // "assert a == b": a failure shows both
     Caught,
+    HoldTrace,    // Keeps where the error on its way was thrown
+    RestoreTrace, // and takes it back
     Args, // What "main" is given                     // The error, first in a catching block
     CheckInvariant,             // Of "self", unless the caller is the object itself
 }
