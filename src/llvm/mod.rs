@@ -462,8 +462,14 @@ fn function(
         w.line(&format!("%set{local} = alloca i1"));
     }
     w.line("br label %b0");
+    let reached = reachable(f);
     for (number, block) in f.blocks.iter().enumerate() {
         let _ = writeln!(w.out, "b{number}:");
+        // Nothing goes to this block: what is in it does not matter
+        if !reached[number] {
+            w.line("unreachable");
+            continue;
+        }
         for inst in &block.code {
             let at = inst.line;
             let result = inst.result;
@@ -534,12 +540,34 @@ fn function(
         }
         match &block.end {
             Some(Terminator::Jump(BlockId(to))) => w.line(&format!("br label %b{to}")),
+            Some(Terminator::Branch(on, BlockId(yes), BlockId(no))) => {
+                let x = w.value(*on);
+                w.line(&format!("br i1 {x}, label %b{yes}, label %b{no}"));
+            }
             Some(Terminator::Return(None)) => w.line("ret void"),
-            _ => return Err(unsupported(block.line, "conditions and loops")),
+            _ => return Err(unsupported(block.line, "errors")),
         }
     }
     w.out.push_str("}\n");
     Ok(())
+}
+
+// The blocks that the first one leads to. What is not built yet counts too,
+// so that it is refused where it is found
+fn reachable(f: &Function) -> Vec<bool> {
+    let mut reached = vec![false; f.blocks.len()];
+    let mut waiting = vec![0];
+    while let Some(number) = waiting.pop() {
+        if std::mem::replace(&mut reached[number], true) {
+            continue;
+        }
+        match &f.blocks[number].end {
+            Some(Terminator::Jump(to)) => waiting.push(to.0),
+            Some(Terminator::Branch(_, yes, no)) => waiting.extend([yes.0, no.0]),
+            _ => {}
+        }
+    }
+    reached
 }
 
 // What to call an instruction in the message

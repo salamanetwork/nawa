@@ -134,6 +134,12 @@ true
 10: 1;2;3;end
 
 0
+== Printing
+[Ahmed, Salama]
+[ssh: 22, http: 80]
+(router, 3, [true, false])
+names: Ahmed, Salama
+ssh is on 22
 == SizedTypes
 400 1 -32768 8080 2147483647 -5 4294967295
 1 2 3 4 5

@@ -13,6 +13,7 @@ import features.AnyValues;
 import features.Errors;
 import features.Extensions;
 import features.Texts;
+import features.Printing;
 import features.SizedTypes;
 import features.System;
 import Nawa.IO;
@@ -46,6 +47,8 @@ function main(args as Array of String) as Void
     extensionsSection();
     title("Texts");
     textsSection();
+    title("Printing");
+    printingSection();
     title("SizedTypes");
     sizedTypesSection();
     title("System");

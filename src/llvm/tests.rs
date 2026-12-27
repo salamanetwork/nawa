@@ -39,12 +39,12 @@ fn in_vm(source: &str, files: &[SourceFile]) -> (String, String) {
 }
 
 // Builds "main" with this body and compares it with the VM
-fn same(name: &str, body: &str) {
+fn same(name: &str, body: &str) -> String {
     let source = format!("{IMPORTS}function main() as Void\n{body}\nend\n");
     let (text, files) = ir(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (printed, report) = in_vm(&source, &files);
     if !have_clang() {
-        return;
+        return report;
     }
     let ending = if cfg!(windows) { ".exe" } else { "" };
     let program = std::env::temp_dir()
@@ -55,16 +55,21 @@ fn same(name: &str, body: &str) {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), printed, "{name}");
     assert_eq!(String::from_utf8_lossy(&ran.stderr), report, "{name}");
     assert_eq!(ran.status.code(), Some(i32::from(!report.is_empty())), "{name}");
+    report
+}
+
+fn same_to_the_end(name: &str, body: &str) {
+    assert_eq!(same(name, body), "", "{name}");
 }
 
 #[test]
 fn an_empty_main_builds_and_runs() {
-    same("empty", "");
+    same_to_the_end("empty", "");
 }
 
 #[test]
 fn numbers_print_as_in_the_vm() {
-    same("numbers", r#"
+    same_to_the_end("numbers", r#"
   var a as Int = 40;
   var f as Float = 1.5;
   var u as UnsignedInteger64 = 10;
@@ -98,6 +103,72 @@ fn numbers_print_as_in_the_vm() {
 }
 
 #[test]
+fn conditions_and_loops_as_in_the_vm() {
+    same_to_the_end("control", r#"
+  var total = 0;
+  for i in 1..10 do
+    if i % 3 == 0 then
+      continue;
+    else if i == 8 then
+      break;
+    else
+      total += i;
+    end
+  end
+  echo! total;
+  for i in 0..<3 do
+    for j in i..2 do
+      echo! i * 10 + j;
+    end
+  end
+  for i in 5..1 do
+    echo! "never";
+  end
+  var n = 0;
+  while n < 5 and not (n == 3) do
+    n += 1;
+  end
+  echo! n;
+  while true do
+    n += 1;
+    if n > 10 or n == 7 then
+      break;
+    end
+  end
+  echo! n;
+  var zero = 0;
+  echo! zero != 0 and 1 / zero > 0;
+  echo! zero == 0 or 1 / zero > 0;
+  for k in 0..<6 do
+    var points = match k
+      case 0 => 100;
+      case 1, 2 => 50;
+      case 3..4 when total > 0 => 10;
+      else => -1;
+    end;
+    echo! points;
+  end
+  var late as Int;
+  if total > 3 then
+    late = 1;
+  end
+  echo! late;"#);
+}
+
+#[test]
+fn a_loop_forgets_what_it_declares_without_a_value() {
+    let report = same("forgets", r#"
+  for i in 0..1 do
+    var x as Int;
+    if i == 0 then
+      x = 7;
+    end
+    echo! x;
+  end"#);
+    assert!(report.contains("variable has no value yet"), "{report}");
+}
+
+#[test]
 fn errors_are_reported_as_by_the_vm() {
     let big = "var a = 9223372036854775807;\n  var low = -a - 1;";
     let cases = [
@@ -117,6 +188,8 @@ fn errors_are_reported_as_by_the_vm() {
         ("usub", "var u as UnsignedInteger64 = 1;\n  echo! u - 2;"),
         ("udiv", "var u as UnsignedInteger64 = 1;\n  echo! u / 0;"),
         ("ufit", "var u as UnsignedInteger64 = -a;"),
+        // Counting past the largest Int is an error, in both
+        ("rangemax", "for i in 9223372036854775806..9223372036854775807 do\n  echo! i;\n  end"),
         ("novalue", "var x as Int;\n  echo! x;"),
     ];
     for (name, body) in cases {

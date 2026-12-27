@@ -1,0 +1,13 @@
+// Printing collections, and strings inside "${...}"
+import Nawa.IO;
+
+function printingSection() as Void
+    var names = ["Ahmed", "Salama"];
+    var ports = ["ssh": 22, "http": 80];
+    var device = ("router", 3, [true, false]);
+    echo! names;
+    echo! ports;
+    echo! device;
+    echo! "names: ${names.join(", ")}";
+    echo! "ssh is on ${ports["ssh"] ?? 0}";
+end
