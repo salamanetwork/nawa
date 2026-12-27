@@ -105,7 +105,7 @@ fn add<'a>(
         if method.abstract_ && !def.abstract_ {
             return fail(format!("only an 'abstract class' has an abstract method like '{}'", f.name));
         }
-        if method.open && !method.public {
+        if method.open && !method.public && !def.protected.contains(&f.name) {
             return fail(format!("private method '{}' cannot be 'open'", f.name));
         }
         if fields.iter().any(|(field, _)| field.name == f.name) {
@@ -121,7 +121,9 @@ fn add<'a>(
                     return fail(format!("'{}' is not 'open' in the parent", f.name));
                 }
                 let base = &parent.root.function;
+                let guarded = def.protected.contains(&f.name);
                 let same_signature = method.public == parent.method.public
+                    && guarded == parent.owner.protected.contains(&f.name)
                     && f.returns == base.returns
                     && f.params.len() == base.params.len()
                     && f.params.iter().zip(&base.params)

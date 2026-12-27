@@ -4,7 +4,19 @@ use crate::loader::{SourceFile, STRIDE};
 
 pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
     let (error, calls) = error.split_once("\n\u{1}").unwrap_or((error, ""));
-    render_error(path, files, error) + &render_calls(files, calls)
+    readable(render_error(path, files, error) + &render_calls(files, calls))
+}
+
+// Names the compiler made up, in words. No program can write "#"
+fn readable(mut text: String) -> String {
+    text = text.replace("get#", "get ").replace("set#", "set ");
+    while let Some(start) = text.find("#anonymous") {
+        let digits = text[start + "#anonymous".len()..]
+            .find(|c: char| !c.is_ascii_digit() && c != '_')
+            .map_or(text.len(), |n| start + "#anonymous".len() + n);
+        text.replace_range(start..digits, "new class");
+    }
+    text
 }
 
 // "at name (file:line)", shown when more than one function was running

@@ -370,11 +370,12 @@ pub fn program(
 
 // What an assignment writes to
 #[derive(Clone, Copy)]
-enum Place {
+enum Place<'a> {
     Local(usize),
     Static(usize),
     Field(Reg, usize),
     Index(Reg, Reg),
+    Property(Reg, &'a str, &'a str), // The object, its class and the name
 }
 
 struct Loop {
@@ -935,6 +936,31 @@ impl<'a> Builder<'a> {
         Some((object, place, ty))
     }
 
+    // The class of "value.name" when "name" is a property
+    fn property(&self, node: &Expr) -> Option<&'a str> {
+        self.mark(node)?.strip_prefix("prop:")
+    }
+
+    // Calls "get#name" or "set#name" of an object
+    fn accessor(
+        &mut self,
+        object: Reg,
+        class: &str,
+        method: &str,
+        value: Option<Reg>,
+    ) -> Lowered<Option<Reg>> {
+        let context = self.context;
+        let info = context.classes.get(class)?;
+        let (number, _) = info.slot(method)?;
+        let index = context.vtables[info.index][number];
+        let (params, returns) = context.signatures[index].clone()?;
+        let mut values = vec![self.coerce(object, &Type::Obj(info.index))?];
+        if let Some(value) = value {
+            values.push(self.coerce(value, params.get(1)?)?);
+        }
+        Some(self.call_on(returns, Callee::Virtual(info.index, number), values, false))
+    }
+
     // For "Type.member": ("enum" or "static", the type's name)
     fn type_member(&self, node: &Expr) -> Option<(&'a str, &'a str)> {
         self.mark(node)?.split_once(':').filter(|(k, _)| matches!(*k, "enum" | "static"))
@@ -1267,6 +1293,16 @@ impl<'a> Builder<'a> {
                         let (at, ty) = changed?;
                         (Place::Field(copy, at), ty)
                     }
+                    Expr::Field(object, name) if self.property(target).is_some() => {
+                        let class = self.property(target)?;
+                        let info = self.context.classes.get(class)?;
+                        let (_, slot) = info.slot(&format!("set#{name}"))?;
+                        let ty = simple(self.context.program, &slot.root.function.params[0].ty)?;
+                        let object = self.expression(object)?;
+                        let object = self.sure(object);
+                        let name = slot.method.function.name.strip_prefix("set#")?;
+                        (Place::Property(object, class, name), ty)
+                    }
                     Expr::Field(object, name) => {
                         let (object, place, ty) = self.field(target, object, name)?;
                         (Place::Field(object, place), ty)
@@ -1309,6 +1345,9 @@ impl<'a> Builder<'a> {
                                 self.value(ty.clone(), Op::GetField(object, at))
                             }
                             Place::Index(whole, key) => self.index(whole, key)?,
+                            Place::Property(object, class, name) => {
+                                self.accessor(object, class, &format!("get#{name}"), None)??
+                            }
                         };
                         let mut old = self.sure(old);
                         // What is "Any" was checked with "is"
@@ -1326,7 +1365,12 @@ impl<'a> Builder<'a> {
                         self.coerce(result, &ty)?
                     }
                 };
+                if let Place::Property(object, class, name) = place {
+                    self.accessor(object, class, &format!("set#{name}"), Some(result))?;
+                    return Some(());
+                }
                 self.effect(match place {
+                    Place::Property(..) => return None,
                     Place::Local(local) => Op::Store(local, result),
                     Place::Static(at) => Op::StoreStatic(at, result),
                     Place::Field(object, at) => Op::SetField(object, at, result),
@@ -2206,6 +2250,12 @@ impl<'a> Builder<'a> {
                     let (_, value) = listed.members.iter().find(|(m, _)| m == name)?;
                     self.expression(value)?
                 }
+            }
+            Expr::Field(object, name) if self.property(e).is_some() => {
+                let class = self.property(e)?;
+                let object = self.expression(object)?;
+                let object = self.sure(object);
+                self.accessor(object, class, &format!("get#{name}"), None)??
             }
             Expr::Field(object, name) if self.mark(e) != Some("length") => {
                 let (object, place, ty) = self.field(e, object, name)?;

@@ -508,6 +508,102 @@ Shape.Empty()
   المترجم يقولك كل الأماكن اللي ناقصاها.
 - ممكن يكون عام: `enum Tree of T`. ولما مفيش قيمة تحدد `T` (زي `Tree.Leaf`) لازم النوع يتكتب.
 
+### property و protected
+
+`property` شكلها من برّه زي الحقل، وجواها `get` و `set`. كلمة `field` هي القيمة اللي الـ
+property محتفظة بيها، و `value` هي القيمة الجديدة.
+
+- `property name as String = "";` قراءة وكتابة.
+- `property name as String private set;` (أو `protected set`) قراءة من برّه بس.
+- `property id as Int init;` بتاخد قيمتها في الـ constructor بس.
+- ممكن `get` لوحدها أو `set` لوحدها، وممكن `open property` و `override property`.
+
+`protected` زي `private`، بس الأبناء يشوفوها.
+
+```nawa
+import Nawa.IO;
+
+class Account
+    public
+        property owner as String private set;
+        property balance as Int = 0
+            get
+                return field;
+            end
+            set
+                requires value >= 0
+                field = value;
+            end
+        end
+
+        function Account(owner as String) as Self
+            self.owner = owner;
+        end
+    end
+end
+
+function main() as Void
+    var account = new Account("Sara");
+    account.balance = 10;
+    account.balance += 5;
+    echo! "${account.owner} ${account.balance}";
+end
+```
+
+```text
+Sara 15
+```
+
+### primary constructor و static class و class في مكانه
+
+```nawa
+import Nawa.IO;
+
+interface Speaker
+    function speak() as String;
+end
+
+class Rect(width as Int, height as Int = 1)
+    public
+        property area as Int
+            get
+                return self.width * self.height;
+            end
+        end
+    end
+end
+
+static class Maths
+    public
+        static function twice(n as Int) as Int
+            return n * 2;
+        end
+    end
+end
+
+function main() as Void
+    echo! new Rect(3, 4).area;
+    echo! Maths.twice(21);
+    var who = "Nawa";
+    var speaker = new class(name as String = who) implements Speaker
+        public
+            function speak() as String
+                return "hello from ${self.name}";
+            end
+        end
+    end;
+    echo! speaker.speak();
+end
+```
+
+```text
+12
+42
+hello from Nawa
+```
+
+الـ class اللي في مكانه ما بيشوفش متغيرات الدالة؛ القيم اللي محتاجها بتديهالوا بين القوسين.
+
 ## 10. record
 
 نوع بيانات حقوله بتتحدد مرة واحدة، وبيتقارن ويتطبع بالقيمة.

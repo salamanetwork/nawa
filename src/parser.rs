@@ -2,6 +2,7 @@
 use crate::ast::*;
 use crate::lexer::Lexer;
 use crate::token::{Keyword as K, Token, TokenKind as T};
+use crate::visit::{self, Visit};
 
 #[derive(Debug)]
 pub struct ParseError {
@@ -16,8 +17,38 @@ type Parsed<V> = Result<V, ParseError>;
 /// How deep the tree of a program may be
 const DEEPEST: usize = 6_000;
 
+// "field" inside "get" and "set" is the value the property keeps
+struct FieldWord<'a> {
+    own: &'a Expr,
+    used: bool,
+}
+
+impl Visit for FieldWord<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        if matches!(e, Expr::Name(n) if n == "field") {
+            *e = self.own.clone();
+            self.used = true;
+        }
+    }
+}
+
+struct Stored<'a> {
+    names: &'a [String],
+}
+
+impl Visit for Stored<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        if let Expr::Field(object, name) = e {
+            if **object == Expr::SelfRef && self.names.contains(name) {
+                name.push('#');
+            }
+        }
+    }
+}
+
 pub struct Parser {
     depth: usize,
+    anonymous: Vec<Class>, // Classes written inside expressions
     tokens: Vec<Token>, // Always ends with Eof
     pos: usize,
     // Line of an "else" whose "if" is on a later line: easy to mistake for a block
@@ -26,7 +57,7 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0, split_else_if: None, depth: 0 }
+        Parser { tokens, pos: 0, split_else_if: None, depth: 0, anonymous: Vec::new() }
     }
 
     /// Parses a list of statements (declarations come in the next step).
@@ -105,6 +136,7 @@ impl Parser {
                 made.struct_ = true;
                 program.classes.push(made);
             } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open))
+                || *self.peek(0) == T::Keyword(K::Static) && *self.peek(1) == T::Keyword(K::Class)
                 || self.word("abstract")
                     && matches!(self.peek(1), T::Keyword(K::Class) | T::Keyword(K::Open))
             {
@@ -132,6 +164,7 @@ impl Parser {
                 program.statements.push(self.statement()?);
             }
         }
+        program.classes.append(&mut self.anonymous);
         Ok(program)
     }
 
@@ -287,7 +320,7 @@ impl Parser {
         line: usize,
     ) -> Parsed<()> {
         let mut base = Class {
-            generics: generics.clone(), record: true, struct_: false, open: true, abstract_: true, parent: None,
+            generics: generics.clone(), record: true, struct_: false, protected: Vec::new(), open: true, abstract_: true, parent: None,
             cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
             static_methods: Vec::new(), name: name.clone(), fields: Vec::new(), methods: Vec::new(),
             line,
@@ -342,10 +375,80 @@ impl Parser {
         if abstract_ {
             self.advance();
         }
-        let open = self.keyword(K::Open) || abstract_;
+        // "static class": nothing but statics, and none is ever made
+        let static_ = self.keyword(K::Static);
+        let open = !static_ && (self.keyword(K::Open) || abstract_);
         self.expect(T::Keyword(K::Class), "'class'")?;
         let name = self.name()?;
         let generics = self.generic_names()?;
+        // "class Point(x as Int)": the fields and the constructor in one
+        let primary = if *self.peek(0) == T::LParen { Some(self.field_list()?) } else { None };
+        let mut class = self.class_rest(name, line)?;
+        class.generics = generics;
+        class.open = open;
+        class.abstract_ = abstract_ || static_;
+        if let Some(params) = primary {
+            let made = record_class(class.name.clone(), params, line);
+            class.fields.splice(0..0, made.fields);
+            class.methods.splice(0..0, made.methods);
+        }
+        if static_ && (!class.fields.is_empty() || !class.methods.is_empty()
+            || class.parent.is_some() || !class.implements.is_empty())
+        {
+            return Err(self.error("a 'static class' has only static members"));
+        }
+        Ok(class)
+    }
+
+    // "(x as Int, y as Int = 0)"
+    fn field_list(&mut self) -> Parsed<Vec<Param>> {
+        self.expect(T::LParen, "'('")?;
+        let mut params = Vec::new();
+        if self.eat(T::RParen) {
+            return Ok(params);
+        }
+        loop {
+            let name = self.name()?;
+            self.expect(T::Keyword(K::As), "'as'")?;
+            let ty = self.type_name()?;
+            let default = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+            if default.is_none() && params.iter().any(|p: &Param| p.default.is_some()) {
+                return Err(self.error("parameters with defaults must come last"));
+            }
+            params.push(Param { name, ty, default });
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen, "')'")?;
+        Ok(params)
+    }
+
+    // "new class(n as Int = count) implements Shape ... end": a class written
+    // where its one object is made. The values are worked out right there
+    fn anonymous(&mut self) -> Parsed<Expr> {
+        let line = self.line();
+        let name = format!("#anonymous{line}_{}", self.pos);
+        self.advance(); // class
+        let mut params = if *self.peek(0) == T::LParen { self.field_list()? } else { Vec::new() };
+        let mut args = Vec::new();
+        for p in &mut params {
+            let value = p.default.take()
+                .ok_or_else(|| self.error("write the value: (name as Type = value)"))?;
+            args.push(Arg { name: None, value });
+        }
+        let mut class = self.class_rest(name.clone(), line)?;
+        if !params.is_empty() {
+            let made = record_class(name.clone(), params, line);
+            class.fields.splice(0..0, made.fields);
+            class.methods.splice(0..0, made.methods);
+        }
+        self.anonymous.push(class);
+        Ok(Expr::New { class: name, args, of: Vec::new() })
+    }
+
+    // What follows the name of a class
+    fn class_rest(&mut self, name: String, line: usize) -> Parsed<Class> {
         let parent = if self.keyword(K::Inherits) { Some(self.qualified()?) } else { None };
         let mut implements = Vec::new();
         if self.keyword(K::Implements) {
@@ -366,19 +469,68 @@ impl Parser {
         let mut methods = Vec::new();
         let mut statics = Vec::new();
         let mut static_methods = Vec::new();
+        let mut protected = Vec::new();
+        let mut stored = Vec::new(); // Properties that the constructor writes directly
         loop {
+            let mut guarded = false;
             let public = if self.keyword(K::Public) {
                 true
             } else if self.keyword(K::Private) {
+                false
+            } else if self.word("protected") {
+                self.advance();
+                guarded = true;
                 false
             } else {
                 break;
             };
             while !self.keyword(K::End) {
+                let before = (fields.len(), methods.len(), statics.len(), static_methods.len());
+                let found = self.member(
+                    public, &mut fields, &mut methods, &mut statics, &mut static_methods,
+                    &mut stored, &mut protected,
+                )?;
+                if guarded && found {
+                    let names = fields[before.0..].iter().chain(&statics[before.2..])
+                        .map(|f: &Field| f.name.clone());
+                    let methods = methods[before.1..].iter().chain(&static_methods[before.3..])
+                        .map(|m: &Method| m.function.name.clone());
+                    let names: Vec<String> = names.chain(methods).collect();
+                    protected.extend(names);
+                }
+            }
+        }
+        self.end()?;
+        // In the constructor "self.x" is the value itself, not the property
+        for method in methods.iter_mut().filter(|m| m.function.name == name) {
+            visit::block(&mut Stored { names: &stored }, &mut method.function.body);
+        }
+        Ok(Class {
+            generics: Vec::new(),
+            record: false,
+            struct_: false,
+            protected,
+            open: false, abstract_: false, parent, cases: Vec::new(), implements, invariants, statics,
+            static_methods, name, fields, methods, line,
+        })
+    }
+
+    // One member of a "public", "private" or "protected" part
+    #[allow(clippy::too_many_arguments)]
+    fn member(
+        &mut self,
+        public: bool,
+        fields: &mut Vec<Field>,
+        methods: &mut Vec<Method>,
+        statics: &mut Vec<Field>,
+        static_methods: &mut Vec<Method>,
+        stored: &mut Vec<String>,
+        protected: &mut Vec<String>,
+    ) -> Parsed<bool> {
                 let shared = self.keyword(K::Static);
                 if *self.peek(0) == T::Keyword(K::Const) {
                     statics.push(self.constant_declaration(public)?);
-                    continue;
+                    return Ok(true);
                 }
                 if shared {
                     // "static native function f(...) as T;" has no body
@@ -387,7 +539,7 @@ impl Parser {
                         let function = self.native_function()?;
                         static_methods
                             .push(Method { function, public, open: false, overrides: false, abstract_: false });
-                        continue;
+                        return Ok(true);
                     }
                     if *self.peek(0) == T::Keyword(K::Function) {
                         let function = self.function()?;
@@ -403,7 +555,7 @@ impl Parser {
                         self.semicolon()?;
                         statics.push(Field { name, ty, default, public, constant: false });
                     }
-                    continue;
+                    return Ok(true);
                 }
                 if self.word("abstract") && *self.peek(1) == T::Keyword(K::Function) {
                     self.advance();
@@ -413,10 +565,14 @@ impl Parser {
                     methods.push(Method {
                         function, public, open: true, overrides: false, abstract_: true,
                     });
-                    continue;
+                    return Ok(true);
                 }
                 let open = self.keyword(K::Open);
                 let overrides = !open && self.keyword(K::Override);
+                if self.word("property") && matches!(self.peek(1), T::Ident(_)) {
+                    self.property(public, open, overrides, fields, methods, stored, protected)?;
+                    return Ok(true);
+                }
                 if *self.peek(0) == T::Keyword(K::Function) {
                     let function = self.function()?;
                     methods.push(Method { function, public, open, overrides, abstract_: false });
@@ -433,16 +589,111 @@ impl Parser {
                 } else {
                     return Err(self.error("expected 'var', 'function' or 'end'"));
                 }
+        Ok(true)
+    }
+
+    // property area as Float  get ... end  set ... end  end
+    // property name as String = "" [private set | protected set | init];
+    // Outside it looks like a field; it is the methods "get#area" and "set#area"
+    #[allow(clippy::too_many_arguments)]
+    fn property(
+        &mut self,
+        public: bool,
+        open: bool,
+        overrides: bool,
+        fields: &mut Vec<Field>,
+        methods: &mut Vec<Method>,
+        stored: &mut Vec<String>,
+        protected: &mut Vec<String>,
+    ) -> Parsed<()> {
+        self.advance(); // property
+        let line = self.line();
+        let name = self.name()?;
+        self.expect(T::Keyword(K::As), "'as'")?;
+        let ty = self.type_name()?;
+        let default = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+        let hidden = format!("{name}#");
+        let own = Expr::Field(Box::new(Expr::SelfRef), hidden.clone());
+        let void = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
+        let accessor = |kind: &str, body: Vec<Stmt>, contracts: Vec<Contract>| {
+            let params = match kind {
+                "set" => vec![Param { name: "value".into(), ty: ty.clone(), default: None }],
+                _ => Vec::new(),
+            };
+            let returns = if kind == "set" { void.clone() } else { ty.clone() };
+            Function {
+                name: format!("{kind}#{name}"), params, returns, contracts, body, line,
+                native: false, generics: Vec::new(), throws: false, errors: Vec::new(),
             }
+        };
+        let method = |function, public| Method {
+            function, public, open, overrides, abstract_: false,
+        };
+        let get = vec![Stmt { line, kind: StmtKind::Return(Some(own.clone())) }];
+        let set = vec![Stmt { line, kind: StmtKind::Assign {
+            target: own.clone(), op: AssignOp::Set, value: Expr::Name("value".into()),
+        } }];
+        // "init": only the constructor gives it its value
+        let init = self.word("init") && *self.peek(1) == T::Semicolon;
+        let narrowed = if *self.peek(0) == T::Keyword(K::Private) {
+            Some(false)
+        } else if self.word("protected") {
+            Some(true)
+        } else {
+            None
+        };
+        if init || narrowed.is_some() || *self.peek(0) == T::Semicolon {
+            if init {
+                self.advance();
+            }
+            if narrowed.is_some() {
+                self.advance();
+                if !self.word("set") {
+                    return Err(self.error("expected 'set'"));
+                }
+                self.advance();
+            }
+            self.semicolon()?;
+            methods.push(method(accessor("get", get, Vec::new()), public));
+            if !init {
+                let mut setter = method(accessor("set", set, Vec::new()), public && narrowed.is_none());
+                if narrowed.is_some() {
+                    setter.open = false;
+                }
+                if narrowed == Some(true) {
+                    protected.push(setter.function.name.clone());
+                }
+                methods.push(setter);
+            }
+            fields.push(Field { name: hidden, ty, default, public: false, constant: false });
+            stored.push(name);
+            return Ok(());
         }
-        self.end()?;
-        Ok(Class {
-            generics,
-            record: false,
-            struct_: false,
-            open, abstract_, parent, cases: Vec::new(), implements, invariants, statics, static_methods,
-            name, fields, methods, line,
-        })
+        let mut uses_field = false;
+        let mut written = 0;
+        while !self.keyword(K::End) {
+            let kind = match self.peek(0) {
+                T::Ident(word) if word == "get" || word == "set" => word.clone(),
+                _ => return Err(self.error("expected 'get', 'set' or 'end'")),
+            };
+            self.advance();
+            let mut function = accessor(&kind, Vec::new(), Vec::new());
+            self.contracts(&mut function)?;
+            function.body = self.block()?;
+            self.end()?;
+            let mut field = FieldWord { own: &own, used: false };
+            visit::block(&mut field, &mut function.body);
+            uses_field |= field.used;
+            methods.push(method(function, public));
+            written += 1;
+        }
+        if written == 0 {
+            return Err(self.error("a property needs 'get' or 'set'"));
+        }
+        if uses_field || default.is_some() {
+            fields.push(Field { name: hidden, ty, default, public: false, constant: false });
+        }
+        Ok(())
     }
 
     // "record Point(x as Int, y as Int);", or with invariants and methods
@@ -511,7 +762,7 @@ impl Parser {
             }
         }
         Ok(Class {
-            generics, record: true, struct_: false, open: false, abstract_: false, parent: None, cases: Vec::new(), implements, invariants,
+            generics, record: true, struct_: false, protected: Vec::new(), open: false, abstract_: false, parent: None, cases: Vec::new(), implements, invariants,
             statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
@@ -1459,6 +1710,9 @@ impl Parser {
             T::Keyword(K::Function) => return self.lambda(),
             T::Keyword(K::New) => {
                 self.advance();
+                if *self.peek(0) == T::Keyword(K::Class) {
+                    return self.anonymous();
+                }
                 let class = self.qualified()?;
                 let of = self.type_arguments()?;
                 self.expect(T::LParen, "'('")?;
@@ -1575,7 +1829,7 @@ fn record_class(name: String, params: Vec<Param>, line: usize) -> Class {
     let methods =
         vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];
 Class {
-        generics: Vec::new(), record: true, struct_: false, open: false, abstract_: false, parent: None,
+        generics: Vec::new(), record: true, struct_: false, protected: Vec::new(), open: false, abstract_: false, parent: None,
         cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
         static_methods: Vec::new(), name, fields, methods, line,
     }

@@ -180,6 +180,7 @@ pub struct Class {
     pub generics: Vec<String>, // "class Box of T"
     pub record: bool, // Fields set once; compared and printed by value
     pub struct_: bool, // A record whose fields a variable of it may set
+    pub protected: Vec<String>, // Members that the children see too
     pub open: bool,
     pub abstract_: bool, // Only its children are made
     pub parent: Option<String>,

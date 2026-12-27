@@ -28,6 +28,7 @@ import features.Namespaces;
 import features.Structs;
 import features.Aliases;
 import features.Library;
+import features.Members;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -89,6 +90,8 @@ function main(args as Array of String) as Void
     aliasesSection();
     title("Library");
     librarySection();
+    title("Members");
+    membersSection();
 end
 
 test "functions"

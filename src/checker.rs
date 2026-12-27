@@ -821,6 +821,10 @@ impl<'a> Checker<'a> {
     fn private_check(&self, owner: &Class, public: bool, member: &str) -> Checked {
         if public || self.current_class() == Some(owner.name.as_str()) {
             Ok(())
+        } else if owner.protected.iter().any(|m| m == member) && self.is_child_of(&owner.name) {
+            Ok(())
+        } else if owner.protected.iter().any(|m| m == member) {
+            Err(format!("'{member}' is protected in '{}': only it and its children", owner.name))
         } else {
             Err(format!("'{member}' is private in '{}'", owner.name))
         }
@@ -1299,6 +1303,70 @@ impl<'a> Checker<'a> {
 
     fn current_class(&self) -> Option<&'a str> {
         self.class.map(|c| c.def.name.as_str()).or(self.static_of)
+    }
+
+    fn is_child_of(&self, parent: &str) -> bool {
+        let mut next = self.current_class();
+        while let Some(name) = next {
+            if name == parent {
+                return true;
+            }
+            next = self.globals.classes.get(name).and_then(|c| c.def.parent.as_deref());
+        }
+        false
+    }
+
+    // Is this "value.name" where "name" is a property? Marks it, and gives its
+    // type. "writing" asks for the one that sets it
+    fn property(&self, node: &Expr, writing: bool) -> Result<Option<Ty>, String> {
+        let Expr::Field(object, name) = node else {
+            return Ok(None);
+        };
+        if self.type_name(object).is_some() {
+            return Ok(None);
+        }
+        let class = if **object == Expr::SelfRef && self.this.is_none() {
+            self.class
+        } else {
+            match self.type_of(object) {
+                Ok(Ty::Object(class)) => self.globals.classes.get(class.as_str()),
+                _ => None,
+            }
+        };
+        let Some(class) = class.filter(|c| c.field(name).is_none()) else {
+            return Ok(None);
+        };
+        let (get, set) = (format!("get#{name}"), format!("set#{name}"));
+        let (getter, setter) = (class.slot(&get), class.slot(&set));
+        let Some((_, any)) = getter.or(setter) else {
+            return Ok(None);
+        };
+        let Some((_, slot)) = (if writing { setter } else { getter }) else {
+            return Err(if writing {
+                format!("'{name}' of '{}' cannot be set", class.def.name)
+            } else {
+                format!("'{name}' of '{}' can only be set", any.owner.name)
+            });
+        };
+        if **object == Expr::Super {
+            return Err("write 'self' to reach a property".into());
+        }
+        let wanted = if writing { &set } else { &get };
+        if !slot.method.public && self.current_class() != Some(slot.owner.name.as_str()) {
+            if slot.owner.protected.iter().any(|m| m == wanted) {
+                if !self.is_child_of(&slot.owner.name) {
+                    return Err(format!("'{name}' is protected in '{}'", slot.owner.name));
+                }
+            } else {
+                let what = if writing && getter.is_some() { "setting " } else { "" };
+                return Err(format!("{what}'{name}' is private in '{}'", slot.owner.name));
+            }
+        }
+        let f = &slot.root.function;
+        let written = if writing { &f.params[0].ty } else { &f.returns };
+        let ty = self.resolve(written)?;
+        self.mark(node, &format!("prop:{}", class.def.name));
+        Ok(Some(ty))
     }
 
     // A field changes only through "self", a static only inside its class
@@ -2016,6 +2084,24 @@ impl<'a> Checker<'a> {
                 if self.is_constant_target(target) {
                     return Err("a constant cannot be changed".into());
                 }
+                // A property: its "set" is called, and its "get" first for "+="
+                if self.property(target, true)?.is_some() {
+                    if self.restricted {
+                        return Err("an 'open' constructor cannot call methods".into());
+                    }
+                    let held = self.property(target, true)?.ok_or("no property")?;
+                    if *op == AssignOp::Set {
+                        return self.check_value(&held, value, "assignment");
+                    }
+                    self.property(target, false)?;
+                    // Read by "get", written by "set": one mark serves both
+                    let number = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::ULong | Ty::Decimal);
+                    let joins = *op == AssignOp::Add && held == Ty::Str;
+                    if !number(&held) && !joins {
+                        return Err(format!("this operator does not work on {held}"));
+                    }
+                    return self.check_value(&held, value, "assignment");
+                }
                 // "p.x = 1" gives the variable "p" a copy with another "x"
                 let copied = self.struct_field(target)?;
                 let named = match target {
@@ -2568,6 +2654,9 @@ impl<'a> Checker<'a> {
                 let owner = self.type_name(object).ok_or("not a type")?;
                 self.type_member(e, owner, name)?
             }
+            Expr::Field(..) if self.property(e, false)?.is_some() => {
+                self.property(e, false)?.ok_or("no property")?
+            }
             Expr::Field(object, name) => {
                 // "self.field" is always allowed, even in a restricted constructor
                 let class = if **object == Expr::SelfRef && self.this.is_none() {
@@ -2598,6 +2687,9 @@ impl<'a> Checker<'a> {
             Expr::New { class, args, .. } => {
                 let found = self.globals.classes.get(class.as_str())
                     .ok_or_else(|| format!("unknown class '{class}'"))?;
+                if found.def.abstract_ && !found.def.open {
+                    return Err(format!("'{class}' is a 'static class': none is ever made"));
+                }
                 if found.def.abstract_ {
                     return Err(format!("'{class}' is abstract: make one of its children"));
                 }

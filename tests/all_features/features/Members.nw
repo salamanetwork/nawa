@@ -1,0 +1,95 @@
+// Properties, protected, a primary constructor, a static class, a class in place
+import Nawa.IO;
+
+class Area(width as Int, height as Int = 1)
+    public
+        property area as Int
+            get
+                return self.width * self.height;
+            end
+        end
+    end
+end
+
+open class Tally
+    public
+        property id as Int init;
+        property name as String private set;
+        property note as String = "";
+        property total as Int = 0
+            get
+                return field;
+            end
+            set
+                requires value >= 0
+                field = value;
+            end
+        end
+        property doubled as Int = 0
+            set
+                field = value * 2;
+            end
+        end
+
+        function Tally(id as Int = 1) as Self
+            self.id = id;
+            self.name = "counter";
+        end
+
+        function last() as Int
+            return self.count;
+        end
+    end
+
+    protected
+        var count as Int = 0;
+        function bump() as Void
+            self.count += 1;
+        end
+    end
+end
+
+class Clickable inherits Tally
+    public
+        function click() as Void
+            self.bump();
+        end
+    end
+end
+
+static class Sums
+    public
+        static function twice(n as Int) as Int
+            return n * 2;
+        end
+    end
+end
+
+interface Voice
+    function speak() as String;
+end
+
+function membersSection() as Void
+    var r = new Area(3, 4);
+    echo! "${r.width}x${r.height} = ${r.area}";
+
+    var c = new Clickable();
+    c.note = "a";
+    c.note += "b";
+    c.total = 5;
+    c.total += 5;
+    c.doubled = 4;
+    c.click();
+    echo! "${c.id} ${c.name} ${c.note} ${c.total} ${c.last()}";
+    echo! Sums.twice(21);
+
+    var who = "Nawa";
+    var speaker = new class(name as String = who) implements Voice
+        public
+            function speak() as String
+                return "hello from ${self.name}";
+            end
+        end
+    end;
+    echo! speaker.speak();
+end
