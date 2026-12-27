@@ -1,0 +1,16 @@
+// Used by ../everything.nw with "import everything.Shop as shop;".
+// A file that is imported holds declarations only: no statements outside them.
+const factor = 3;
+
+class Item
+    public
+        var price as Int = 2;
+    end
+end
+
+record Tag(name as String);
+
+// The same name as a function of the main file: "as" keeps them apart
+function total(item as Item) as Int
+    return item.price * factor;
+end

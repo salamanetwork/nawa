@@ -1,0 +1,1485 @@
+// everything.nw: one program that uses every feature of Nawa.
+//
+//   nawa everything.nw                 run it
+//   nawa test everything.nw            run its "test" blocks
+//   nawa build everything.nw -o every  make an executable (needs clang)
+//
+// How to read the errors: a line that starts with "// ERROR" is followed by a
+// commented block. Delete its "/*" and "*/" lines and the program fails, for
+// the reason the line says. "// ERROR (run)" means it compiles, and stops
+// while running.
+
+import Nawa.IO;              // echo!
+import Nawa.Math;
+import Nawa.File;
+import Nawa.Directory;
+import Nawa.Path;
+import Nawa.Env;
+import Nawa.Time;
+import Nawa.Random;
+import Nawa.Process;
+import Nawa.Text;            // StringBuilder
+import Nawa.Json;
+import Nawa.Event;
+import Nawa.Types.*;         // Word, Short, Bit ...
+import everything.Shop as shop;   // everything/Shop.nw, under the name "shop"
+
+// A constant outside every function
+const LIMIT = 10;
+
+// Another name for a type
+type Price = Int;
+type Stock = Map of (String, Price);
+
+// The number of the section and its name, before what it prints
+function title(name as String)          // no "as": it gives nothing back
+    echo! "";
+    echo! "== ${name}";
+end
+
+
+// ---------------------------------------------------------------- 1. Basics
+function basics()
+    title("1. Basics");
+
+    var count = 3;                      // the type is taken from the value
+    var price as Float = 2.5;           // or written with "as"
+    var on as Bool = true;
+    var letter as Char = 'N';
+    var name as String = "Nawa";
+    var later as Int;                   // declared now, given later
+    later = 7;
+    echo! "${count} ${price} ${on} ${letter} ${name} ${later}";   // text interpolation
+
+    // Other names for the basic types
+    var whole as Integer = 5;
+    var real as Double = 1.25;
+    var truth as Boolean = whole > 4;
+    var initial as Character = 'x';
+    echo! "${whole} ${real} ${truth} ${initial}";
+
+    // Conversions: text to number gives null when it is not a number
+    echo! Int("42") ?? 0;
+    echo! Int("abc") ?? -1;
+    echo! Float("2.5") ?? 0.0;
+    echo! "${Int(9.9)} ${Float(3)} " + String(count * 2);
+
+    // ERROR: a constant cannot change
+    /*
+    LIMIT = 11;
+    */
+    // ERROR: a variable keeps its type
+    /*
+    count = "three";
+    */
+    // ERROR: a variable must get a value before it is read
+    /*
+    var never as Int;
+    echo! never;
+    */
+end
+
+
+// ---------------------------------------------------------------- 2. Numbers
+function numbers()
+    title("2. Numbers and Decimal");
+
+    var a = 17;
+    var b = 5;
+    echo! "${a + b} ${a - b} ${a * b} ${a / b} ${a % b} ${-a} ${a ** 2}";
+    echo! "${a == b} ${a != b} ${a < b} ${a <= b} ${a > b} ${a >= b}";
+    echo! "${a > 0 and b > 0} ${a < 0 or b > 0} ${not (a > 0)}";
+    echo! "${a & b} ${a | b} ${a ^ b} ${~a} ${a << 2} ${a >> 2}";   // bit operators
+    echo! "${1_000_000} ${0xFF} ${0b1010}";                          // "_", hex, binary
+
+    var c = 100;                        // every operator that changes a variable
+    c += 5;
+    c -= 1;
+    c *= 2;
+    c /= 4;
+    c %= 7;
+    c **= 3;
+    c &= 13;
+    c |= 6;
+    c ^= 1;
+    c <<= 2;
+    c >>= 1;
+    echo! c;
+
+    echo! "${7.5 / 2.0} ${7.5 % 2.0} ${2.0 ** 0.5} ${3.14159.toFixed(2)}";
+
+    // Decimal is exact: for money. A literal ends with "d"
+    echo! "${0.1 + 0.2} ${0.1d + 0.2d}";
+    echo! "${19.99d * 3} ${10.00d / 4d} ${1d / 3d}";
+    echo! "${2.675d.round(2)} ${5d.toFixed(2)} ${(-4.5d).abs()}";
+    echo! (Decimal("12.50") ?? 0d) + Decimal(1);
+
+    echo! "${1.0 / 0.0} ${1d * 3}";          // Float has infinity; Int mixes with Decimal
+
+    // ERROR: a Decimal is not made from a Float (which is not exact)
+    /*
+    echo! Decimal(1.5);
+    */
+    // ERROR: Float and Decimal do not mix (write 0.5d)
+    /*
+    echo! 19.99d * 0.5;
+    */
+    // ERROR (run): an Int that does not fit is an error, it does not wrap
+    /*
+    var huge = 9223372036854775807;
+    huge += 1;
+    */
+    // ERROR (run): division by zero
+    /*
+    var zero = b - 5;
+    echo! a / zero;
+    */
+end
+
+
+// ---------------------------------------------------------------- 3. Sized types
+function sizedTypes()
+    title("3. Byte and the types of Nawa.Types");
+
+    var by as Byte = 200;               // Byte is built in, the rest are imported
+    var bit as Bit = 1;
+    var small as Short = -32768;
+    var word as Word = 8080;
+    var i32 as Int32 = 2147483647;
+    var si32 as SignedInteger32 = -5;
+    var u32 as UnsignedInteger32 = 4294967295;
+    var long as Long = 1;
+    var i64 as Int64 = 2;
+    var si as SignedInteger = 3;
+    var si64 as SignedInteger64 = 4;
+    var u as UnsignedInteger = 5;
+    var f32 as Float32 = 0.1;
+    var f64 as Float64 = 0.1;
+    var real as Real = 0.5;
+    var ansi as AnsiCharacter = 'é';
+    var wide as WideCharacter = 'ن';
+    var shortText as ShortString = "abc";
+    var ansiText as AnsiString = "xyz";
+    var wideText as WideString = "نص";
+    echo! "${by + by} ${bit} ${small} ${word} ${i32} ${si32} ${u32}";   // Byte + Byte is an Int
+    echo! "${long} ${i64} ${si} ${si64} ${u}";
+    echo! "${f32} ${f64} ${real}";
+    echo! "${ansi} ${wide} ${shortText} ${ansiText} ${wideText}";
+
+    var big = UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0);
+    echo! big;
+    echo! Word("70000") == null;        // out of range: null
+
+    // ERROR (run): the value does not fit in a Byte
+    /*
+    by += 100;
+    */
+end
+
+
+// ---------------------------------------------------------------- 4. Control
+function grade(score as Int, bonus as Bool) as String
+    return match score                  // "match" gives a value
+        case 100 => "full";
+        case 0, 1 => "almost nothing";  // more than one value
+        case 45..49 when bonus => "passed with bonus";   // a range and a condition
+        case 50..99 => "passed";
+        else => "failed";
+    end;
+end
+
+function control()
+    title("4. Conditions and loops");
+
+    for i in 1..3 do                    // 3 is included
+        if i == 1 then
+            echo! "one";
+        else if i == 2 then             // one "end" for the whole chain
+            echo! "two";
+        else
+            echo! "more";
+        end
+    end
+
+    var sum = 0;
+    for i in 0..<4 do                   // 4 is not included
+        sum += i;
+    end
+    echo! sum;
+
+    var n = 0;
+    while true do
+        n += 1;
+        if n < 3 then
+            continue;
+        end
+        break;
+    end
+    echo! n;
+
+    echo! "${grade(100, false)}, ${grade(47, true)}, ${grade(47, false)}";
+
+    // ERROR: "match" must cover every value (no "else" here)
+    /*
+    var word = match n
+        case 1 => "one";
+    end;
+    */
+end
+
+
+// ---------------------------------------------------------------- 5. Functions
+function greet(name as String, greeting as String = "أهلا") as String   // default value
+    return "${greeting} ${name}";
+end
+
+function fib(n as Int) as Int           // recursion
+    if n < 2 then
+        return n;
+    end
+    return fib(n - 1) + fib(n - 2);
+end
+
+function total(label as String, params values as Array of Int) as String  // any count
+    var sum = 0;
+    for v in values do
+        sum += v;
+    end
+    return "${label}: ${sum}";
+end
+
+// No types on the parameters: each call gives them (only outside classes)
+function add(a, b)
+    return a + b;
+end
+
+function positive(x as Int)                 // "return;" leaves early
+    if x <= 0 then return; end
+    echo! "positive ${x}";
+end
+
+function countUpTo(limit as Int)
+    var reached = 0;
+    function step()                     // a function inside a function
+        if reached < limit then
+            reached += 1;               // it changes a variable around it
+            step();                     // and calls itself
+        end
+    end
+    step();
+    echo! reached;
+end
+
+function twice(x as Int) as Int
+    return x * 2;
+end
+
+function plus(a as Int, b as Int) as Int
+    return a + b;
+end
+
+function show(x as Int)
+    echo! x;
+end
+
+function apply(values as Array of Int, change as function(Int) as Int) as Int
+    var sum = 0;
+    for v in values do
+        sum += change(v);
+    end
+    return sum;
+end
+
+function adder(by as Int) as function(Int) as Int
+    return function(x as Int) => x + by;    // a function that returns a function
+end
+
+function functions()
+    title("5. Functions");
+
+    echo! greet("أحمد");
+    echo! greet(name = "سلامة", greeting = "صباح الخير");   // named arguments
+    echo! fib(15);
+    echo! total("none");
+    echo! total("some", 1, 2, 3);
+    echo! total("an array", ..[4, 5]);          // ".." passes a ready array
+    echo! add(1, 2);                            // "add" for Int
+    echo! add("a", "b");                        // and another for String
+    countUpTo(4);
+    positive(-1);
+    positive(3);
+
+    var factor = 10;
+    var times = function(x as Int) => x * factor;   // a lambda that reads a copy
+    factor = 100;
+    echo! apply([1, 2, 3], times);                  // 60: the old factor
+    var addTwo = adder(2);
+    echo! addTwo(40);
+
+    var calls = 0;
+    var counted = function()                        // a long body, and it changes "calls"
+        calls += 1;
+    end;
+    counted();
+    counted();
+    echo! calls;
+
+    echo! apply([1, 2, 3], function(x) => x + 1);   // no types: the parameter says them
+    5 |> twice |> plus(1) |> show;                  // pipeline: show(plus(twice(5), 1))
+    var both = compose(twice, function(x) => "<${x}>");   // composition
+    echo! both(4);
+
+    // ERROR: the wrong type of argument
+    /*
+    echo! twice("5");
+    */
+    // ERROR: nothing here says what "a" and "b" are
+    /*
+    var loose = function(a, b) => a + b;
+    */
+    // ERROR: the types of this call do not fit "a + b"
+    /*
+    echo! add(1, true);
+    */
+end
+
+
+// ---------------------------------------------------------------- 6. Null safety
+function hello(name as String?) as String   // only "T?" takes null
+    if name == null then
+        return "hello, stranger";
+    end
+    return "hello, " + name;                // checked: it is a String here
+end
+
+function nulls()
+    title("6. Null safety");
+
+    var nothing as String? = null;
+    var something as String? = "abc";
+    echo! hello(nothing);
+    echo! hello(something);
+    echo! nothing ?? "empty";               // another value instead of null
+    echo! nothing?.length ?? 0;             // use it only if it is not null
+    echo! something?.toUpper() ?? "empty";
+    if something != null and something.length == 3 then
+        echo! "three";
+    end
+
+    // ERROR: a String does not take null
+    /*
+    var must as String = null;
+    */
+    // ERROR: it may be null, check it first
+    /*
+    echo! nothing.length;
+    */
+end
+
+
+// ---------------------------------------------------------------- 7. Text
+function texts()
+    title("7. Text");
+
+    var name = "Nawa لغة";
+    echo! "${name.length} ${name[0]} ${name[0..<4]} ${name[5..7]} ${name[^1]}";
+    for c in "ab" do
+        echo! "${c} ${c.code()} ${c.isLetter()}";
+    end
+    echo! name.indexOf("لغة") ?? -1;
+    echo! "${name.contains("aw")} ${name.startsWith("Na")} ${name.endsWith("x")}";
+    echo! name.replace("Nawa", "نوا");
+    echo! "[" + "  trim ".trim() + "] " + "MiXed".toUpper() + " " + "MiXed".toLower();
+    echo! "a,b,c".split(",").join(" ");
+    echo! "7".padLeft(3, '0') + "|" + "7".padRight(3) + "|" + "-".repeat(5);
+    echo! "${'5'.isDigit()} ${Char.from(65) ?? '?'}";
+    echo! "abc" < "abd";
+    echo! "tab\there \"quoted\" back\\slash \u{48}\u{49}";   // escapes
+    echo! r"C:\new\${x}";                   // raw text: nothing is read in it
+
+    var long = """
+        first line
+          second line
+        """;                                // the shared indent is removed
+    echo! long;
+
+    var builder = new StringBuilder();      // fast when text is built piece by piece
+    for i in 1..3 do
+        builder.add(i);
+        builder.add(";");
+    end
+    builder.addLine("end");
+    echo! "${builder.length}: ${builder.toString()}";
+    builder.clear();
+    echo! builder.length;
+
+    echo! nameof(name.length);              // the name itself, as text
+
+    // ERROR: text cannot be changed in place
+    /*
+    name[0] = 'n';
+    */
+end
+
+
+// ---------------------------------------------------------------- 8. Collections
+function collections()
+    title("8. Array, List, Tuple, Map, Set");
+
+    var numbers = [3, 1, 2];
+    numbers.add(5);
+    numbers.sort();
+    var last = numbers.removeAt(3);
+    echo! "${numbers.length} ${numbers[0]} ${last} ${numbers.contains(2)}";
+    numbers[0] = 9;
+    echo! numbers;
+    echo! "${numbers[0..1]} ${numbers[^1]} ${numbers[0..^1]}";   // parts and "from the end"
+    echo! [0, ..numbers, 100];                                   // spread
+
+    var shared = numbers;               // the same array
+    var copied = numbers.copy();        // another one
+    shared.add(4);
+    echo! "${numbers.length} ${copied.length}";
+
+    var list = [5, 2, 8, 1];
+    echo! list.map(function(x) => x * 10);
+    echo! list.filter(function(x) => x > 2);
+    echo! list.reduce(0, function(sum, x) => sum + x);
+    echo! "${list.find(function(x) => x > 4) ?? 0} ${list.any(function(x) => x == 8)}";
+    echo! "${list.all(function(x) => x > 0)} ${list.count(function(x) => x > 2)}";
+    echo! "${list.indexOf(8) ?? -1} ${list.join("-")}";
+    list.insert(0, 7);
+    list.reverse();
+    echo! list;
+    list.sortBy(function(a, b) => a < b);
+    echo! list;
+    echo! list.concat([100]);
+
+    // List: values of different types
+    var mixed as List = [1, "two", [3, true]];
+    mixed.add(null);
+    echo! "${mixed.length} ${mixed.contains("two")}";
+    mixed.removeAt(0);
+    echo! mixed;
+
+    // Tuple: a fixed number of values
+    var (who, age) = ("Ahmed", 40);
+    var pair as Tuple of (Int, String) = (1, "a");
+    var (number, text) = pair;
+    echo! "${who} ${age} ${number} ${text} ${pair}";
+
+    // Map: key and value
+    var stock as Stock = ["router": 3];
+    stock["switch"] = 7;
+    echo! "${stock["router"] ?? 0} ${stock["cable"] ?? 0} ${stock.has("switch")} ${stock.length}";
+    echo! stock.keys().join(",");
+    echo! stock.values();
+    for key, value in stock do
+        echo! "${key} = ${value}";
+    end
+    echo! stock.remove("router");
+    echo! stock;
+    var empty as Map of (Int, Int) = [:];
+    echo! empty.length;
+
+    // Set: each value once
+    var a = new Set of String();
+    a.add("router");
+    a.add("switch");
+    echo! "${a.add("router")} ${a.length}";
+    var b = new Set of String();
+    b.add("switch");
+    b.add("cable");
+    echo! "${a.except(b).items()} ${a.intersect(b).items()} ${a.union(b).items()}";
+    echo! "${a.contains("switch")} ${a.remove("switch")} ${a.length}";
+    a.clear();
+    echo! a.length;
+
+    // ERROR: an Array holds one type
+    /*
+    numbers.add("six");
+    */
+    // ERROR: a Tuple does not change
+    /*
+    pair[0] = 2;
+    */
+    // ERROR (run): no such place in the array
+    /*
+    echo! numbers[99];
+    */
+end
+
+
+// ---------------------------------------------------------------- 9. Any and is
+function describe(value as Any) as String
+    if value is Int then
+        return "number ${value + 1}";       // "is" also narrows the type
+    end
+    if value is String then
+        return "text of ${value.length}";
+    end
+    if value is Float then
+        return "float";
+    end
+    if value is Bool then
+        return "bool";
+    end
+    if value is Char then
+        return "char";
+    end
+    if value is Decimal then
+        return "decimal";
+    end
+    if value is List then
+        return "list of ${value.length}";
+    end
+    return "other";
+end
+
+function anyValues()
+    title("9. Any and is");
+    echo! describe(4);
+    echo! describe("four");
+    echo! describe(1.5);
+    echo! describe(true);
+    echo! describe('c');
+    echo! describe(1.5d);
+    var items as List = [1, 2];
+    echo! describe(items);
+    echo! describe(new Point(0, 0));
+
+    // ERROR: an Any must be tested before it is used
+    /*
+    var unknown as Any = 1;
+    echo! unknown + 1;
+    */
+end
+
+
+// ---------------------------------------------------------------- 10. record and struct
+record Point(x as Int, y as Int);           // fixed, compared and printed by value
+
+record Device(name as String, note as String?, ports as Int = 4)
+    invariant self.ports > 0                // checked when it is made
+
+    function summary() as String            // a record may have methods
+        return "${self.name}: ${self.ports}";
+    end
+end
+
+struct Spot(x as Int, y as Int);            // like a record, but a variable may change it
+
+function lifted(spot as Spot) as Spot
+    spot.y = 100;                           // changes this function's own copy
+    return spot;
+end
+
+function recordsAndStructs()
+    title("10. record and struct");
+
+    var a = new Point(1, 2);
+    var b = new Point(1, 2);
+    echo! a;
+    echo! "${a == b} ${a != b} ${a.x + b.y}";
+
+    var router = new Device("router", "core", 8);
+    var spare = new Device("switch", null);
+    echo! router;
+    echo! spare;
+    echo! router.summary();
+
+    var made as Point = new(3, 4);          // "new" without the name: "as" says it
+    echo! made;
+
+    var first = new Spot(1, 2);
+    var second = first;
+    second.x = 9;
+    echo! "${first} ${second}";
+    echo! "${lifted(first)} ${first}";
+
+    // ERROR: a record does not change
+    /*
+    a.x = 5;
+    */
+    // ERROR (run): the invariant of Device fails
+    /*
+    echo! new Device("broken", null, 0);
+    */
+end
+
+
+// ---------------------------------------------------------------- 11. Classes
+class Counter
+    private
+        var value as Int = 0;               // only this class sees it
+    end
+
+    public
+        static var made as Int = 0;         // one for the class
+
+        function Counter() as Self          // the constructor
+            Counter.made += 1;
+        end
+
+        function add(step as Int = 1)
+            self.value += step;             // fields change through "self"
+        end
+
+        function current() as Int
+            return self.value;
+        end
+
+        static function howMany() as Int
+            return Counter.made;
+        end
+    end
+end
+
+class Area(width as Int, height as Int = 1) // primary constructor
+    public
+        property area as Int                // computed: "get" only
+            get
+                return self.width * self.height;
+            end
+        end
+    end
+end
+
+open class Tally
+    public
+        property id as Int init;                    // given in the constructor only
+        property name as String private set;        // read from outside, not written
+        property note as String = "";               // read and write
+        property total as Int = 0                   // with a body of its own
+            get
+                return field;                       // "field" is what it stores
+            end
+            set
+                requires value >= 0                 // "value" is the new one
+                field = value;
+            end
+        end
+
+        function Tally(id as Int = 1) as Self
+            self.id = id;
+            self.name = "counter";
+        end
+
+        property kind as String protected set;     // children may write it
+        open property label as String              // a child may replace it
+            get
+                return "tally";
+            end
+        end
+
+        function seen() as Int
+            return self.count;
+        end
+    end
+
+    protected
+        var count as Int = 0;                       // this class and its children
+        function bump()
+            self.count += 1;
+        end
+    end
+end
+
+class Clickable inherits Tally
+    public
+        override property label as String
+            get
+                return "clickable";
+            end
+        end
+
+        function click()
+            self.kind = "button";
+            self.bump();
+        end
+    end
+end
+
+static class Sums                                   // only static members
+    public
+        static function double_(n as Int) as Int
+            return n * 2;
+        end
+    end
+end
+
+interface Voice
+    function speak() as String;
+end
+
+function classes()
+    title("11. Classes and properties");
+
+    var a = new Counter();
+    a.add();
+    a.add(5);
+    var b = new Counter();
+    echo! "${a.current()} ${b.current()} ${Counter.howMany()}";
+
+    var room = new Area(3, 4);
+    echo! "${room.width}x${room.height} = ${room.area}";
+
+    var c = new Clickable();
+    c.note = "a";
+    c.note += "b";
+    c.total = 5;
+    c.total += 5;
+    c.click();
+    echo! "${c.id} ${c.name} ${c.note} ${c.total} ${c.seen()}";
+    echo! "${c.kind} ${c.label}";
+    echo! Sums.double_(21);
+
+    var who = "Nawa";                               // a class written where it is used
+    var speaker = new class(name as String = who) implements Voice
+        public
+            function speak() as String
+                return "hello from ${self.name}";
+            end
+        end
+    end;
+    echo! speaker.speak();
+
+    var missing as Clickable? = null;
+    missing?.note = "x";                            // does nothing: it is null
+    var found as Clickable? = c;
+    found?.note += "!";
+    echo! c.note;
+
+    // ERROR: private
+    /*
+    echo! a.value;
+    */
+    // ERROR: protected
+    /*
+    c.bump();
+    */
+    // ERROR: the setter is private
+    /*
+    c.name = "other";
+    */
+    // ERROR (run): the setter of "total" refuses it
+    /*
+    c.total = -1;
+    */
+end
+
+
+// ---------------------------------------------------------------- 12. Contracts
+class Account
+    invariant self.balance >= 0             // true after every call from outside
+
+    private
+        var balance as Int = 0;
+    end
+
+    public
+        function deposit(value as Int)
+            requires value > 0              // before the call
+            ensures self.balance == old(self.balance) + value   // after it
+
+            self.balance += value;
+        end
+
+        function withdraw(value as Int) as Int
+            ensures result >= 0             // "result" is what it returns
+
+            self.balance -= value;
+            return self.balance;
+        end
+    end
+end
+
+function contracts()
+    title("12. Contracts");
+
+    var account = new Account();
+    account.deposit(100);
+    echo! account.withdraw(30);
+    assert account.withdraw(0) == 70;       // a check anywhere
+
+    // ERROR (run): "requires" fails
+    /*
+    account.deposit(-5);
+    */
+    // ERROR (run): the invariant and "ensures" fail
+    /*
+    account.withdraw(500);
+    */
+    // ERROR (run): "assert" fails
+    /*
+    assert account.withdraw(0) == 1;
+    */
+end
+
+
+// ---------------------------------------------------------------- 13. Inheritance and interfaces
+interface Speaker
+    function speak() as String;
+end
+
+open class Animal implements Speaker        // closed unless "open"
+    public
+        var legs as Int = 4;
+
+        open function speak() as String
+            return "...";
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        override function speak() as String
+            return "woof " + super.speak();
+        end
+    end
+end
+
+interface Named
+    function name() as String;
+
+    function hello() as String              // a method with a body
+        return "hello ${self.name()}";
+    end
+end
+
+interface Priced
+    function total(count as Int) as Int     // contracts bind every class
+        requires count > 0
+        ensures result >= 0
+        return self.price() * count;
+    end
+
+    function price() as Int;
+end
+
+interface Product inherits Named, Priced    // an interface from two
+end
+
+class Pen implements Product
+    public
+        function name() as String
+            return "pen";
+        end
+
+        function price() as Int
+            return 3;
+        end
+    end
+end
+
+abstract class Shape                        // no "new" of it
+    public
+        abstract function area() as Int;    // every child writes it
+
+        function describeShape() as String
+            return "area ${self.area()}";
+        end
+    end
+end
+
+class Square inherits Shape
+    public
+        override function area() as Int
+            return 16;
+        end
+    end
+end
+
+function inheritance()
+    title("13. Inheritance, interfaces, abstract");
+
+    var animals as Array of Speaker = [new Animal(), new Dog()];
+    for animal in animals do
+        echo! animal.speak();               // each one its own
+    end
+    echo! new Dog().legs;
+
+    var pen as Product = new Pen();
+    echo! pen.hello();
+    echo! pen.total(4);
+
+    var shape as Shape = new Square();
+    echo! shape.describeShape();
+
+    // ERROR: an abstract class has no "new"
+    /*
+    var nothing = new Shape();
+    */
+    // ERROR (run): the contract written in the interface
+    /*
+    echo! pen.total(0);
+    */
+end
+
+
+// ---------------------------------------------------------------- 14. enum and patterns
+enum Level as String                        // cases with a value
+    define Low as "low";
+    define High as "high";
+end
+
+enum Figure                                 // cases that carry data
+    define Circle(radius as Int);
+    define Rect(width as Int, height as Int);
+    define Nothing;
+
+    function measure() as Int
+        return match self
+            case Circle(r) => 3 * r * r;    // takes the data apart
+            case Rect(w, h) => w * h;
+            case Nothing => 0;
+        end;
+    end
+end
+
+enum Chain of T                             // a generic enum
+    define Nil;
+    define Link(head as T, tail as Chain of T);
+end
+
+function chainSum(chain as Chain of Int) as Int
+    match chain                             // "match" as a statement
+        case Nil then
+            return 0;
+        case Link(head, tail) then
+            return head + chainSum(tail);
+    end
+end
+
+class Marker
+    public
+        property x as Int = 0;
+        property y as Int = 0;
+    end
+end
+
+function sizeWord(n as Int) as String
+    return match n
+        case < 0 => "negative";             // compare
+        case 0 => "zero";
+        case > 0 and < 10, 20..30 => "small or twenties";   // "and"
+        case not 100 => "other";            // "not"
+        else => "hundred";
+    end;
+end
+
+function shapeOf(items as Array of Int) as String
+    return match items
+        case [] => "empty";                 // patterns over arrays
+        case [_] => "one";                  // "_" is any item
+        case [1, .., > 3] => "from 1 to big";   // ".." is any count
+        else => "other";
+    end;
+end
+
+function enums()
+    title("14. enum, match and patterns");
+
+    var level = Level.High;
+    var priority = match level
+        case Level.Low => 1;
+        case Level.High => 10;
+    end;
+    echo! "${level}: ${priority}";
+    echo! Level.from("low") ?? Level.High;  // a value back to its case
+    echo! Level.from("up") == null;
+
+    for figure in [Figure.Circle(1), Figure.Rect(2, 3), Figure.Nothing] do
+        echo! "${figure.measure()} ${figure}";
+        match figure
+            case Figure.Rect(w, _) when w > 1 then
+                echo! "wide ${w}";
+            case Figure.Circle, Figure.Nothing then
+                echo! "round or nothing";
+            else
+                echo! "other";
+        end
+    end
+    echo! chainSum(Chain.Link(1, Chain.Link(2, Chain.Nil)));
+
+    for n in [-5, 0, 5, 25, 50, 100] do
+        echo! sizeWord(n);
+    end
+    for items in [[1], [1, 5, 9], [2, 2]] do
+        echo! shapeOf(items);
+    end
+
+    var spot = new Marker();
+    spot.y = 7;
+    match spot
+        case {x: 0, y: > 5} then echo! "on the y axis, high";   // pattern over an object
+        else echo! "elsewhere";
+    end
+
+    // ERROR: a case of the enum is missing
+    /*
+    var short = match level
+        case Level.Low => 1;
+    end;
+    */
+end
+
+
+// ---------------------------------------------------------------- 15. Generics
+class Stack of T
+    private
+        var items as Array of T = [];
+    end
+    public
+        function push(item as T)
+            self.items.add(item);
+        end
+        function pop() as T
+            requires self.items.length > 0
+
+            return self.items.removeAt(self.items.length - 1);
+        end
+    end
+end
+
+function first of T(items as Array of T) as T
+    return items[0];
+end
+
+class Holder of T
+    public
+        var item as T? = null;
+
+        function keep(value as T)
+            self.item = value;
+        end
+
+        // A generic method: "U" is what the function given to it returns
+        function changed of U(change as function(T) as U, fallback as U) as U
+            var item = self.item;
+            if item == null then
+                return fallback;
+            end
+            return change(item);
+        end
+    end
+end
+
+function held of T(value as T) as Holder of T   // a function that makes a generic class
+    var holder = new Holder of T();
+    holder.keep(value);
+    return holder;
+end
+
+// Bounds on T: Comparable (< > ), Number (arithmetic), or a class or interface
+function biggest of T as Comparable(a as T, b as T) as T
+    if a > b then
+        return a;
+    end
+    return b;
+end
+
+function square of T as Number(a as T) as T
+    return a * a;
+end
+
+function welcomeAll of T as Named(who as T) as String
+    return who.hello();
+end
+
+function generics()
+    title("15. Generics");
+
+    var stack = new Stack of String();
+    stack.push("a");
+    stack.push("b");
+    echo! stack.pop();
+    echo! "${first([7, 8])} ${first(["x"])}";
+
+    var number = held of Int(5);                // here the type is written
+    echo! number.changed(function(x as Int) => "number ${x}", "nothing");
+
+    echo! "${biggest(3, 9)} ${biggest("pear", "apple")}";
+    echo! "${square(4)} ${square(1.5)}";
+    echo! welcomeAll(new Pen());
+
+    // ERROR: a Point cannot be compared with ">"
+    /*
+    echo! biggest(new Point(1, 1), new Point(2, 2));
+    */
+    // ERROR: a stack of String takes no Int
+    /*
+    stack.push(1);
+    */
+end
+
+
+// ---------------------------------------------------------------- 16. Errors
+class Empty inherits Error                  // an error of your own
+    public
+        function Empty() as Self
+            super("nothing to share");
+        end
+    end
+end
+
+function share(amount as Int, people as Int) as Int throws Empty, Error
+    if amount == 0 then
+        throw new Empty();
+    end
+    if people == 0 then
+        throw new Error("no people");
+    end
+    return amount / people;
+end
+
+function passOn() as Int throws             // "throws" alone: any Error
+    return share(0, 1);
+end
+
+function work() throws
+    defer echo! "closed";                   // runs when the block is left, last first
+    echo! "opened";
+    defer echo! "saved";
+    throw new Error("disk is full");
+end
+
+function halve(n as Int) as Int throws
+    if n % 2 != 0 then
+        throw new Error("${n} is odd");
+    end
+    return n / 2;
+end
+
+function halved(n as Int) as Result of Int  // the error kept as a value
+    if n % 2 != 0 then
+        return new Result.Err of Int(new Error("${n} is odd"));
+    end
+    return new Result.Ok of Int(n / 2);
+end
+
+function errors()
+    title("16. Errors, defer, Result");
+
+    for people in [2, 0] do
+        try
+            echo! share(10, people);
+        catch e as Empty
+            echo! "empty: ${e.message}";
+        catch e as Error
+            echo! "error: ${e.message}";
+        end
+    end
+    try
+        echo! passOn();
+    catch e as Empty
+        echo! "passed on: ${e.message}";
+    catch e as Error
+        echo! e.message;
+    end
+    try
+        work();
+    catch e as Error
+        echo! e.message;
+    end
+
+    for n in [8, 7] do
+        var half as Result of Int = try halve(n);   // "try" makes a Result
+        match half
+            case Ok(value) then
+                echo! "half is ${value}";
+            case Err(error) then
+                echo! "failed: ${error.message}";
+        end
+        echo! "${half.isOk()} ${half.getOr(0)}";
+    end
+
+    // Steps that may fail, one after another
+    for n in [8, 6] do
+        var chained = halved(n).andThen(halved).map(function(x) => x * 100)
+            .mapError(function(e) => new Error("failed: " + e.message));
+        match chained
+            case Ok(value) then echo! value;
+            case Err(e) then echo! e.message;
+        end
+    end
+    echo! halved(3).orElse(function(e) => halved(10)).getOr(0);
+
+    // ERROR: a call that throws must be caught, or the function says "throws"
+    /*
+    echo! share(1, 1);
+    */
+    // ERROR: "get" may throw the error of an Err, so it must be caught
+    /*
+    echo! halved(3).get();
+    */
+    try
+        echo! halved(3).get();
+    catch e as Error
+        echo! "get threw: ${e.message}";
+    end
+end
+
+
+// ---------------------------------------------------------------- 17. Events
+function events()
+    title("17. Events");
+
+    var changed = new Event of String();
+    var heard as Array of String = [];
+    var firstOne = changed.add(function(s as String)
+        heard.add("a " + s);
+    end);
+    changed.add(function(s as String)
+        heard.add("b " + s);
+    end);
+    changed.emit("one");
+    changed.remove(firstOne);
+    changed.emit("two");
+    echo! heard;
+    echo! changed.count();
+end
+
+
+// ---------------------------------------------------------------- 18. extend and macros
+extend String                               // add methods to built-in types
+    function shout() as String
+        return self.toUpper() + "!";
+    end
+end
+
+extend Array of Int
+    function sumOfAll() as Int
+        var sum = 0;
+        for n in self do
+            sum += n;
+        end
+        return sum;
+    end
+end
+
+extend List
+    function count() as Int
+        return self.length;
+    end
+end
+
+macro swap!(a as Expr, b as Expr)           // expanded where it is used
+    var temp = a;                           // its own names do not meet yours
+    a = b;
+    b = temp;
+end
+
+function extensionsAndMacros()
+    title("18. extend and macros");
+
+    echo! "nawa".shout();
+    echo! [1, 2, 3].sumOfAll();
+    var items as List = [1, "a"];
+    echo! items.count();
+
+    var temp = 1;
+    var other = 2;
+    swap! temp, other;
+    echo! "${temp} ${other}";
+
+    // ERROR: there is no such method
+    /*
+    echo! 5.shout();
+    */
+end
+
+
+// ---------------------------------------------------------------- 19. Namespaces
+function fromAnotherFile()
+    title("19. Another file, with 'as'");
+
+    var item as shop.Item = new shop.Item();
+    echo! shop.total(item);
+    echo! total("mine") + " " + String(shop.factor);    // two "total" functions
+    echo! new shop.Tag("new");
+
+    // ERROR: "Item" is only reached through "shop"
+    /*
+    var lost = new Item();
+    */
+end
+
+
+// ---------------------------------------------------------------- 20. JSON
+record Port(number as Int, name as String = "?") implements Serializable;
+
+class Box implements Serializable
+    public
+        var label as String = "";
+        var sizes as Array of Int = [];
+        property level as Level = Level.Low;
+    end
+end
+
+function json()
+    title("20. Nawa.Json");
+
+    try
+        var port = Port.fromJson(Json.parse("{\"number\": 8}"));
+        echo! port;
+        echo! port.toJson().write();
+
+        var box = Box.fromJson(Json.parse(
+            "{\"label\": \"a\", \"sizes\": [1, 2], \"level\": \"high\"}"));
+        echo! box.toJson().write();
+
+        var made = Json.object();
+        made.set("list", Json.ofList([Json.ofInt(1), Json.ofText("two"), Json.ofBool(true)]));
+        made.set("none", Json.nothing());
+        echo! made.write();
+        echo! made.pretty();
+        echo! made.need("list").at(1).asText();
+        echo! "${made.need("list").at(0).asInt()} ${made.need("none").isNull()}";
+
+        var read = Json.parse("{\"a\": 1.5, \"b\": [false]}");
+        echo! "${read.names()} ${read.typeName()} ${read.get("z") == null}";
+        echo! "${read.need("a").asFloat()} ${read.need("b").list()[0].asBool()}";
+        var grown = Json.ofList([]);
+        grown.add(Json.ofFloat(2.5));
+        echo! grown.write();
+
+        Json.parse("[1,]");                             // bad on purpose
+    catch e as JsonError
+        echo! e.message;
+    end
+end
+
+
+// ---------------------------------------------------------------- 21. The library and the system
+function library(args as Array of String)
+    title("21. Files, folders, time, random, processes");
+
+    echo! "${Math.abs(-3)} ${Math.min(3, 9)} ${Math.max(3, 9)} ${Math.sqrt(16.0)}";
+    echo! Math.approxEqual(0.1 + 0.2, 0.3);
+
+    var file = Path.join("shop/data", "list.tar.gz");
+    echo! "${Path.name(file)} ${Path.stem(file)} ${Path.extension(file)} ${Path.parent(file)}";
+
+    var folder = "nawa-everything-tmp";                 // made here, removed below
+    echo! Directory.create(Path.join(folder, "inner"));
+    var note = Path.join(folder, "a.txt");
+    echo! File.write(note, "from nawa");
+    echo! File.append(note, "\nsecond");
+    echo! File.read(note) ?? "unreadable";
+    echo! File.lines(note) ?? [];
+    var bytes = Path.join(folder, "b.bin");
+    echo! File.writeBytes(bytes, [0, 255, 65]);
+    echo! File.readBytes(bytes) ?? [];
+    echo! Directory.list(folder) ?? [];
+    echo! "${File.exists(note)} ${File.delete(note)} ${File.delete(bytes)} ${File.exists(note)}";
+    echo! Directory.delete(Path.join(folder, "inner")) and Directory.delete(folder);
+    echo! Directory.exists(folder);
+    echo! File.read("no/such/file") == null;            // failing gives null, not a crash
+
+    echo! Env.get("NAWA_NO_SUCH_VARIABLE") == null;
+    var before = Time.now();
+    Time.sleep(5);
+    echo! Time.now() - before >= 4;
+
+    var random = new Random(42);                        // the same seed, the same cards
+    var cards = [1, 2, 3, 4, 5];
+    cards.shuffle(random);
+    echo! "${cards} ${random.between(1, 6)}";
+
+    echo! Process.run("no-such-program", ["--version"]) == null;
+
+    // The third argument is a time limit in milliseconds
+    echo! Process.run("no-such-program", [], 2000) == null;
+
+    Console.writeLine("a line without echo!");
+    for a in args do                                    // what follows the file name
+        echo! "argument: ${a}";
+    end
+    // Reading waits for you, so it happens only with:  nawa everything.nw ask
+    if args.length > 0 and args[0] == "ask" then
+        echo! "Type a line:";
+        echo! "read: " + (Console.readLine() ?? "nothing");
+    end
+
+    // Not run: one writes to the error output, the other ends the program
+    if Time.now() < 0 then
+        Console.error("the clock is wrong");
+        Env.exit(1);
+    end
+end
+
+
+// ---------------------------------------------------------------- 22. Memory
+function memory()
+    title("22. Memory");
+
+    Memory.limit(512 * 1024 * 1024);        // stop with an error past this
+    for i in 1..1000 do
+        var throwaway = [i, i + 1, i + 2];  // collected on its own
+    end
+    Memory.collect();                       // or ask for it now
+    echo! Memory.used() > 0;
+    Memory.limit(0);                        // no limit
+
+    // ERROR (run): more memory than the limit
+    /*
+    Memory.limit(1);
+    var more = [1, 2, 3];
+    Memory.collect();
+    var evenMore = "x".repeat(1000000);
+    */
+end
+
+
+// ---------------------------------------------------------------- test blocks
+// They run only with:  nawa test everything.nw
+test "functions"
+    assert fib(10) == 55;
+    assert greet("x", "hi") == "hi x";
+    assert add(2, 3) == 5;
+end
+
+test "errors can be caught in a test"
+    var message = "";
+    try
+        echo! share(1, 0);
+    catch e as Empty
+        message = e.message;
+    catch e as Error
+        message = e.message;
+    end
+    assert message == "no people";
+end
+
+
+// ---------------------------------------------------------------- main
+// The program starts here. (A file without "main" may instead write its
+// statements outside any function.)
+function main(args as Array of String) as Void
+    basics();
+    numbers();
+    sizedTypes();
+    control();
+    functions();
+    nulls();
+    texts();
+    collections();
+    anyValues();
+    recordsAndStructs();
+    classes();
+    contracts();
+    inheritance();
+    enums();
+    generics();
+    errors();
+    events();
+    extensionsAndMacros();
+    fromAnotherFile();
+    json();
+    library(args);
+    memory();
+    echo! "";
+    echo! "done";
+end

@@ -1,0 +1,267 @@
+
+== 1. Basics
+3 2.5 true N Nawa 7
+5 1.25 true x
+42
+-1
+2.5
+9 3.0 6
+
+== 2. Numbers and Decimal
+22 12 85 3 2 -17 289
+false true false false true true
+true true false
+1 21 20 -18 68 4
+1000000 255 10
+28
+3.75 1.5 1.4142135623730951 3.14
+0.30000000000000004 0.3
+59.97 2.50 0.3333333333333333
+2.68 5.00 4.5
+13.50
+inf 3
+
+== 3. Byte and the types of Nawa.Types
+400 1 -32768 8080 2147483647 -5 4294967295
+1 2 3 4 5
+0.10000000149011612 0.1 0.5
+é ن abc xyz نص
+18446744073709551615
+true
+
+== 4. Conditions and loops
+one
+two
+more
+6
+3
+full, passed with bonus, failed
+
+== 5. Functions
+أهلا أحمد
+صباح الخير سلامة
+610
+none: 0
+some: 6
+an array: 9
+3
+ab
+4
+positive 3
+60
+42
+2
+9
+11
+<8>
+
+== 6. Null safety
+hello, stranger
+hello, abc
+empty
+0
+ABC
+three
+
+== 7. Text
+8 N Nawa لغة ة
+a 97 true
+b 98 true
+5
+true true false
+نوا لغة
+[trim] MIXED mixed
+a b c
+007|7  |-----
+true A
+true
+tab	here "quoted" back\slash HI
+C:\new\${x}
+first line
+  second line
+10: 1;2;3;end
+
+0
+length
+
+== 8. Array, List, Tuple, Map, Set
+3 1 5 true
+[9, 2, 3]
+[9, 2] 3 [9, 2, 3]
+[0, 9, 2, 3, 100]
+4 3
+[50, 20, 80, 10]
+[5, 8]
+16
+5 true
+true 2
+2 5-2-8-1
+[1, 8, 2, 5, 7]
+[1, 2, 5, 7, 8]
+[1, 2, 5, 7, 8, 100]
+4 true
+[two, [3, true], null]
+Ahmed 40 1 a (1, a)
+3 0 true 2
+router,switch
+[3, 7]
+router = 3
+switch = 7
+true
+[switch: 7]
+0
+false 2
+[router] [switch] [router, switch, cable]
+true true 1
+0
+
+== 9. Any and is
+number 5
+text of 4
+float
+bool
+char
+decimal
+list of 2
+other
+
+== 10. record and struct
+Point(x: 1, y: 2)
+true false 3
+Device(name: router, note: core, ports: 8)
+Device(name: switch, note: null, ports: 4)
+router: 8
+Point(x: 3, y: 4)
+Spot(x: 1, y: 2) Spot(x: 9, y: 2)
+Spot(x: 1, y: 100) Spot(x: 1, y: 2)
+
+== 11. Classes and properties
+6 0 2
+3x4 = 12
+1 counter ab 10 1
+button clickable
+42
+hello from Nawa
+ab!
+
+== 12. Contracts
+70
+
+== 13. Inheritance, interfaces, abstract
+...
+woof ...
+4
+hello pen
+12
+area 16
+
+== 14. enum, match and patterns
+high: 10
+low
+true
+3 Figure.Circle(radius: 1)
+round or nothing
+6 Figure.Rect(width: 2, height: 3)
+wide 2
+0 Figure.Nothing()
+round or nothing
+3
+negative
+zero
+small or twenties
+small or twenties
+other
+hundred
+one
+from 1 to big
+other
+on the y axis, high
+
+== 15. Generics
+b
+7 x
+number 5
+9 pear
+16 2.25
+hello pen
+
+== 16. Errors, defer, Result
+5
+error: no people
+passed on: nothing to share
+opened
+saved
+closed
+disk is full
+half is 4
+true 4
+failed: 7 is odd
+false 0
+200
+failed: 3 is odd
+5
+get threw: 3 is odd
+
+== 17. Events
+[a one, b one, b two]
+1
+
+== 18. extend and macros
+NAWA!
+6
+2
+2 1
+
+== 19. Another file, with 'as'
+6
+mine: 0 3
+everything.Shop.Tag(name: new)
+
+== 20. Nawa.Json
+Port(number: 8, name: ?)
+{"number":8,"name":"?"}
+{"label":"a","sizes":[1,2],"level":"high"}
+{"list":[1,"two",true],"none":null}
+{
+  "list": [
+    1,
+    "two",
+    true
+  ],
+  "none": null
+}
+two
+1 true
+[a, b] object true
+1.5 false
+[2.5]
+bad JSON at line 1, column 4: expected a value
+
+== 21. Files, folders, time, random, processes
+3 3 9 4.0
+true
+list.tar.gz list.tar gz shop/data
+true
+true
+true
+from nawa
+second
+[from nawa, second]
+true
+[0, 255, 65]
+[a.txt, b.bin, inner]
+true true true false
+true
+false
+true
+true
+true
+[5, 4, 2, 1, 3] 2
+true
+true
+a line without echo!
+
+== 22. Memory
+true
+
+done

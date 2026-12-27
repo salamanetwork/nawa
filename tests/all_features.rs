@@ -278,3 +278,29 @@ fn a_mistake_in_an_imported_file_is_shown_there() {
     assert!(said.starts_with("Mod.nw:2:7: error: expected a name\n"), "{said}");
     let _ = fs::remove_dir_all(at);
 }
+
+// examples/everything.nw is the one long example to try by hand: it has to stay
+// right in the VM and when built
+#[test]
+fn the_long_example_runs_and_builds() {
+    let at = scratch("everything");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let main = examples.join("everything.nw");
+    let expected = read(&examples.join("everything.expected.txt"));
+    let ran = nawa(&[main.to_str().unwrap()], &at, "");
+    assert_eq!(text(&ran.stderr), "");
+    assert_eq!(text(&ran.stdout), expected);
+    let tested = nawa(&["test", main.to_str().unwrap()], &at, "");
+    assert!(tested.status.success(), "{}", text(&tested.stdout));
+    let program = at.join(if cfg!(windows) { "every.exe" } else { "every" });
+    let built = nawa(&["build", main.to_str().unwrap(), "-o", program.to_str().unwrap()], &at, "");
+    let said = text(&built.stderr);
+    if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+        return;
+    }
+    assert!(built.status.success(), "{said}");
+    let own = run(&program, &[], &at, "");
+    assert_eq!(text(&own.stderr), "");
+    assert_eq!(text(&own.stdout), expected);
+    let _ = fs::remove_dir_all(at);
+}
