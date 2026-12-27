@@ -6,7 +6,7 @@ Nawa is a small statically typed, object-oriented language built around
 **Programming by Contract**. It has an interpreter with its own bytecode VM and
 garbage collector, written in Rust with no external crates.
 
-> Version 0.3: a learning project, not ready for production.
+> Version 0.4: a learning project, not ready for production.
 
 The [language guide](docs/GUIDE.md) (in Arabic) explains every feature with examples.
 
