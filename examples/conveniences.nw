@@ -13,7 +13,7 @@ class User
         function display() as String
             return self.nickname ?? self.name;
         end
-end
+    end
 end
 
 function main(args as Array of String) as Void
