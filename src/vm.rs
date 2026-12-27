@@ -1256,4 +1256,40 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn generic_classes_and_functions() {
+        let source = "class Stack of T private var items as Array of T = []; end public \
+              function push(x as T) as Void self.items.add(x); end \
+              function pop() as T? if self.items.length == 0 then return null; end \
+                return self.items.removeAt(self.items.length - 1); end end end \
+            record Pair of (K, V)(key as K, value as V); \
+            function first of T(items as Array of T) as T? if items.length == 0 then return null; end return items[0]; end \
+            function pair of (A, B)(a as A, b as B) as Tuple of (A, B) return (a, b); end \
+            var s = new Stack of Int(); s.push(1); s.push(2); echo! s.pop() ?? 0; \
+            var t as Stack of String = new Stack of String(); t.push(\"x\"); echo! t.pop() ?? \"\"; \
+            var p = new Pair of (String, Int)(\"a\", 1); echo! p; echo! p == new Pair of (String, Int)(\"a\", 1); \
+            var n = first([5, 6]); if n != null then echo! n + 1; end \
+            var (a, b) = pair(\"q\", 2.5); echo! a.length; echo! b + 0.5;";
+        assert_eq!(output(source).unwrap(),
+            "2\nx\nPair of (String, Int)(key: a, value: 1)\ntrue\n6\n1\n3.0\n");
+    }
+
+    #[test]
+    fn generic_errors() {
+        const BOX: &str = "record Box of T(value as T); ";
+        for bad in [
+            "var b = new Box of Int(\"a\");",
+            "var b = new Box(1);",
+            "var b as Box = null;",
+            "var b as Box of Int = new Box of String(\"a\");",
+            "var b = new Box of (Int, Int)(1);",
+            "function f of T(a as T, b as T) as T return a; end echo! f(1, \"b\");",
+            "function f of T() as T? return null; end echo! f();",
+            "function f of T(a as T) as Int return a + 1; end",
+            "function f of T(a as T) as Box of T return new Box of T(a); end",
+        ] {
+            assert!(output(&format!("{BOX}{bad}")).is_err(), "{bad}");
+        }
+    }
 }

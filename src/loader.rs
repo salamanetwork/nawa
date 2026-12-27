@@ -84,7 +84,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }
-    crate::expand::expand(program)
+    crate::expand::expand(program)?;
+    crate::generics::expand(program)
 }
 
 fn parse(source: &str, file: usize) -> Result<Program, String> {

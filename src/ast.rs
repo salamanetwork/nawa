@@ -34,7 +34,7 @@ pub enum Expr {
         arms: Vec<(Pattern, Expr)>,
         otherwise: Option<Box<Expr>>,
     },
-    New { class: String, args: Vec<Arg> },
+    New { class: String, args: Vec<Arg>, of: Vec<Type> },
     Unary(UnaryOp, Box<Expr>),
     Binary(Box<Expr>, BinaryOp, Box<Expr>),
     Coalesce(Box<Expr>, Box<Expr>), // a ?? b
@@ -108,6 +108,7 @@ pub struct Function {
     pub body: Vec<Stmt>,
     pub line: usize,
     pub native: bool, // Written in Rust; only in the standard library
+    pub generics: Vec<String>, // "function f of T(...)"
 }
 
 #[derive(Debug, Default)]
@@ -123,7 +124,7 @@ pub struct Program {
     pub statements: Vec<Stmt>, // Temporary "script mode"
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Field {
     pub constant: bool,
     pub name: String,
@@ -132,7 +133,7 @@ pub struct Field {
     pub public: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Method {
     pub function: Function,
     pub public: bool,
@@ -140,8 +141,9 @@ pub struct Method {
     pub overrides: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Class {
+    pub generics: Vec<String>, // "class Box of T"
     pub record: bool, // Fields set once; compared and printed by value
     pub open: bool,
     pub parent: Option<String>,

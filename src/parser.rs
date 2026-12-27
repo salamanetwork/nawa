@@ -124,6 +124,7 @@ impl Parser {
             self.semicolon()?;
             methods.push(Function {
                 name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
+                generics: Vec::new(),
             });
         }
         Ok(Interface { name, methods, line })
@@ -235,6 +236,7 @@ impl Parser {
         let open = self.keyword(K::Open);
         self.expect(T::Keyword(K::Class), "'class'")?;
         let name = self.name()?;
+        let generics = self.generic_names()?;
         let parent = if self.keyword(K::Inherits) { Some(self.name()?) } else { None };
         let mut implements = Vec::new();
         if self.keyword(K::Implements) {
@@ -316,6 +318,7 @@ impl Parser {
         }
         self.end()?;
         Ok(Class {
+            generics,
             record: false,
             open, parent, implements, invariants, statics, static_methods,
             name, fields, methods, line,
@@ -324,10 +327,28 @@ impl Parser {
 
     // "record Point(x as Int, y as Int);", or with invariants and methods
     // before an "end". It is a class whose fields are set only when it is made.
+    // The names after "of" in "class Box of T" or "function f of (K, V)"
+    fn generic_names(&mut self) -> Parsed<Vec<String>> {
+        let mut names = Vec::new();
+        if self.keyword(K::Of) {
+            if self.eat(T::LParen) {
+                names.push(self.name()?);
+                while self.eat(T::Comma) {
+                    names.push(self.name()?);
+                }
+                self.expect(T::RParen, "')'")?;
+            } else {
+                names.push(self.name()?);
+            }
+        }
+        Ok(names)
+    }
+
     fn record(&mut self) -> Parsed<Class> {
         let line = self.line();
         self.advance(); // record
         let name = self.name()?;
+        let generics = self.generic_names()?;
         self.expect(T::LParen, "'('")?;
         let mut params = Vec::new();
         loop {
@@ -370,6 +391,7 @@ impl Parser {
         let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
         let constructor = Function {
             name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
+            generics: Vec::new(),
         };
         let mut methods =
             vec![Method { function: constructor, public: true, open: false, overrides: false }];
@@ -391,7 +413,7 @@ impl Parser {
             }
         }
         Ok(Class {
-            record: true, open: false, parent: None, implements, invariants,
+            generics, record: true, open: false, parent: None, implements, invariants,
             statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
@@ -429,6 +451,7 @@ impl Parser {
         let line = self.line();
         self.advance(); // function
         let name = self.name()?;
+        let generics = self.generic_names()?;
         self.expect(T::LParen, "'('")?;
         let mut params: Vec<Param> = Vec::new();
         if !self.eat(T::RParen) {
@@ -450,7 +473,7 @@ impl Parser {
         self.expect(T::Keyword(K::As), "'as'")?;
         let returns = self.type_name()?;
         Ok(Function {
-            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
+            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics,
         })
     }
 
@@ -949,9 +972,21 @@ impl Parser {
             T::Keyword(K::New) => {
                 self.advance();
                 let class = self.name()?;
+                let mut of = Vec::new();
+                if self.keyword(K::Of) {
+                    if self.eat(T::LParen) {
+                        of.push(self.type_name()?);
+                        while self.eat(T::Comma) {
+                            of.push(self.type_name()?);
+                        }
+                        self.expect(T::RParen, "')'")?;
+                    } else {
+                        of.push(self.type_name()?);
+                    }
+                }
                 self.expect(T::LParen, "'('")?;
                 let args = self.arguments(T::RParen)?;
-                return Ok(Expr::New { class, args });
+                return Ok(Expr::New { class, args, of });
             }
             T::LBracket => {
                 self.advance();

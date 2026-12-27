@@ -95,6 +95,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         body: Vec::new(),
         line: 0,
         native: false,
+        generics: Vec::new(),
     };
 
     // Give every function, constructor and method its index
@@ -1112,7 +1113,7 @@ impl<'a> Compiler<'a> {
                 self.expression(object)?;
                 self.emit(Op::GetField(index));
             }
-            Expr::New { class, args } => {
+            Expr::New { class, args, .. } => {
                 let globals = self.globals;
                 let info = globals.classes.get(class.as_str())
                     .ok_or_else(|| format!("unknown class '{class}'"))?;

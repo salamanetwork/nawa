@@ -6,11 +6,13 @@ mod classes;
 mod compiler;
 mod diagnostics;
 mod expand;
+mod generics;
 mod heap;
 mod lexer;
 mod loader;
 mod parser;
 mod token;
+mod visit;
 mod vm;
 
 use loader::SourceFile;

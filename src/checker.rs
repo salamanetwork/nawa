@@ -189,6 +189,38 @@ fn substitute(ty: &Ty, types: &HashMap<String, Ty>) -> Ty {
     }
 }
 
+// Is there a generic name anywhere in this type?
+fn mentions(ty: &Ty) -> bool {
+    match ty {
+        Ty::Param(_) => true,
+        Ty::Array(a) | Ty::Optional(a) => mentions(a),
+        Ty::Map(a, b) => mentions(a) || mentions(b),
+        Ty::Tuple(items) => items.iter().any(mentions),
+        _ => false,
+    }
+}
+
+// Matches a parameter's type with an argument's, to find the generic names
+fn unify(param: &Ty, found: &Ty, types: &mut HashMap<String, Ty>) {
+    match (param, found) {
+        // A generic name never stands for a type that may be null
+        (Ty::Param(name), found) => {
+            if !matches!(found, Ty::Optional(_) | Ty::Null | Ty::Void) {
+                types.entry(name.clone()).or_insert_with(|| found.clone());
+            }
+        }
+        (Ty::Optional(p), Ty::Optional(f)) => unify(p, f, types),
+        (Ty::Optional(p), f) => unify(p, f, types),
+        (Ty::Array(p), Ty::Array(f)) => unify(p, f, types),
+        (Ty::Map(pk, pv), Ty::Map(fk, fv)) => {
+            unify(pk, fk, types);
+            unify(pv, fv, types);
+        }
+        (Ty::Tuple(p), Ty::Tuple(f)) => p.iter().zip(f).for_each(|(p, f)| unify(p, f, types)),
+        _ => {}
+    }
+}
+
 struct Variable {
     name: String,
     ty: Ty,
@@ -288,9 +320,13 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     for f in &program.functions {
         let mut c = Checker::new(&globals, None);
+        c.generics = f.generics.clone();
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     for class in &program.classes {
+        if class.methods.iter().chain(&class.static_methods).any(|m| !m.function.generics.is_empty()) {
+            return Err(format!("line {}: only the class itself takes 'of', not its methods", class.line));
+        }
         for field in &class.fields {
             // A field default sees neither "self" nor variables
             let mut c = Checker::new(&globals, None);
@@ -530,12 +566,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn is_type_name(&self, name: &str) -> bool {
-        self.globals.classes.contains_key(name)
-            || self.globals.interfaces.contains_key(name)
-            || self.globals.enums.contains_key(name)
-    }
-
     fn field_default(&mut self, field: &Field) -> Checked {
         let expected = self.resolve(&field.ty)?;
         if expected == Ty::Void {
@@ -737,6 +767,34 @@ impl<'a> Checker<'a> {
             Ty::Number => number.ok_or_else(|| "internal error: no number".into()),
             other => Ok(other),
         }
+    }
+
+    // A call of "function f of T": T is read off the arguments
+    fn generic_call(&self, f: &Function, args: &[Arg]) -> Result<Ty, String> {
+        let mut signature = Checker::new(self.globals, None);
+        signature.generics = f.generics.clone();
+        let ordered = order_args(f, args)?;
+        let mut params = Vec::new();
+        let mut types = HashMap::new();
+        for (param, given) in f.params.iter().zip(&ordered) {
+            let ty = signature.resolve(&param.ty)?;
+            let value = given
+                .ok_or_else(|| format!("missing argument '{}' for '{}'", param.name, f.name))?;
+            if mentions(&ty) {
+                if *value != Expr::Null {
+                    unify(&ty, &self.type_of(value)?, &mut types);
+                }
+            }
+            params.push((ty, value, &param.name));
+        }
+        if let Some(name) = f.generics.iter().find(|g| !types.contains_key(*g)) {
+            return Err(format!("cannot tell what '{name}' is in this call of '{}'", f.name));
+        }
+        for (ty, value, name) in params {
+            let what = format!("argument '{name}' of '{}'", f.name);
+            self.check_value(&substitute(&ty, &types), value, &what)?;
+        }
+        Ok(substitute(&signature.resolve(&f.returns)?, &types))
     }
 
     // Is this "value.name(...)" on a String or an array?
@@ -1646,7 +1704,7 @@ impl<'a> Checker<'a> {
                 self.private_check(owner, field.public, name)?;
                 self.resolve(&field.ty)?
             }
-            Expr::New { class, args } => {
+            Expr::New { class, args, .. } => {
                 let found = self.globals.classes.get(class.as_str())
                     .ok_or_else(|| format!("unknown class '{class}'"))?;
                 match found.constructor() {
@@ -1744,6 +1802,9 @@ impl<'a> Checker<'a> {
                     }
                     _ => return Err("this cannot be called".into()),
                 };
+                if !f.generics.is_empty() {
+                    return self.generic_call(f, args);
+                }
                 if f.native {
                     return self.native_call(f, args);
                 }

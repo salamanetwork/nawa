@@ -1,0 +1,156 @@
+// Walks the whole tree and lets a visitor change types and expressions.
+use crate::ast::*;
+
+pub trait Visit {
+    fn line(&mut self, _line: usize) {}
+    fn ty(&mut self, _ty: &mut Type) {}
+    fn expr(&mut self, _e: &mut Expr) {}
+}
+
+pub fn ty(v: &mut dyn Visit, t: &mut Type) {
+    if let Some(of) = &mut t.of {
+        ty(v, of);
+    }
+    t.items.iter_mut().for_each(|item| ty(v, item));
+    v.ty(t);
+}
+
+pub fn class(v: &mut dyn Visit, class: &mut Class) {
+    v.line(class.line);
+    class.invariants.iter_mut().for_each(|c| expr(v, &mut c.condition));
+    class.fields.iter_mut().chain(class.statics.iter_mut()).for_each(|f| field(v, f));
+    for m in class.methods.iter_mut().chain(class.static_methods.iter_mut()) {
+        function(v, &mut m.function);
+    }
+}
+
+pub fn field(v: &mut dyn Visit, f: &mut Field) {
+    ty(v, &mut f.ty);
+    if let Some(value) = &mut f.default {
+        expr(v, value);
+    }
+}
+
+pub fn function(v: &mut dyn Visit, f: &mut Function) {
+    v.line(f.line);
+    for p in &mut f.params {
+        ty(v, &mut p.ty);
+        if let Some(value) = &mut p.default {
+            expr(v, value);
+        }
+    }
+    ty(v, &mut f.returns);
+    for c in &mut f.contracts {
+        v.line(c.line);
+        expr(v, &mut c.condition);
+    }
+    block(v, &mut f.body);
+}
+
+pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
+    for s in body {
+        v.line(s.line);
+        match &mut s.kind {
+            StmtKind::Var { ty: t, value, .. } => {
+                if let Some(t) = t {
+                    ty(v, t);
+                }
+                if let Some(value) = value {
+                    expr(v, value);
+                }
+            }
+            StmtKind::Const { ty: t, value, .. } => {
+                if let Some(t) = t {
+                    ty(v, t);
+                }
+                expr(v, value);
+            }
+            StmtKind::If { branches, otherwise } => {
+                for (condition, body) in branches {
+                    expr(v, condition);
+                    block(v, body);
+                }
+                block(v, otherwise);
+            }
+            StmtKind::While { condition, body } => {
+                expr(v, condition);
+                block(v, body);
+            }
+            StmtKind::For { from, to, body, .. } => {
+                expr(v, from);
+                expr(v, to);
+                block(v, body);
+            }
+            StmtKind::ForEach { items, body, .. } => {
+                expr(v, items);
+                block(v, body);
+            }
+            StmtKind::Unpack { value, .. } => expr(v, value),
+            StmtKind::Return(value) => {
+                if let Some(value) = value {
+                    expr(v, value);
+                }
+            }
+            StmtKind::MacroCall { args, .. } => {
+                args.iter_mut().for_each(|a| expr(v, &mut a.value));
+            }
+            StmtKind::Assign { target, value, .. } => {
+                expr(v, target);
+                expr(v, value);
+            }
+            StmtKind::GroupAssign { values, .. } => values.iter_mut().for_each(|e| expr(v, e)),
+            StmtKind::Expr(e) => expr(v, e),
+            StmtKind::Block(body) => block(v, body),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
+pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
+    match e {
+        Expr::Interpolation(items) | Expr::Array(items) | Expr::Tuple(items) => {
+            items.iter_mut().for_each(|i| expr(v, i));
+        }
+        Expr::Map(pairs) => {
+            for (key, value) in pairs {
+                expr(v, key);
+                expr(v, value);
+            }
+        }
+        Expr::Match { subject, arms, otherwise } => {
+            expr(v, subject);
+            for (pattern, value) in arms {
+                match pattern {
+                    Pattern::Value(a) => expr(v, a),
+                    Pattern::Range(a, b) => {
+                        expr(v, a);
+                        expr(v, b);
+                    }
+                }
+                expr(v, value);
+            }
+            if let Some(value) = otherwise {
+                expr(v, value);
+            }
+        }
+        Expr::New { args, of, .. } => {
+            of.iter_mut().for_each(|t| ty(v, t));
+            args.iter_mut().for_each(|a| expr(v, &mut a.value));
+        }
+        Expr::Old(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
+        Expr::Is(a, t) => {
+            expr(v, a);
+            ty(v, t);
+        }
+        Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
+            expr(v, a);
+            expr(v, b);
+        }
+        Expr::Call(callee, args) => {
+            expr(v, callee);
+            args.iter_mut().for_each(|a| expr(v, &mut a.value));
+        }
+        _ => {}
+    }
+    v.expr(e);
+}
