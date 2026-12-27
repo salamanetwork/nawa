@@ -5,6 +5,7 @@ use crate::heap::{Heap, ARRAY};
 use crate::text_ops::{self, position, room};
 use std::io::{BufRead, Write};
 
+// Adding a method: a name here, in find(), and its code in call()
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Builtin {
     Contains, // String
@@ -152,6 +153,7 @@ impl Builtin {
             | Builtin::DirList)
     }
 
+    // The arguments are on the stack in order, so they are popped from the last to the first
     /// Takes the receiver and the arguments from the stack, leaves the result
     pub fn call(
         self,

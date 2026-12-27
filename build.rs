@@ -6,6 +6,7 @@ fn main() {
     for used in ["runtime", "src/diagnostics.rs", "src/numbers.rs", "src/sources.rs", "src/text.rs", "src/text_ops.rs", "src/decimal.rs", "src/meter.rs", "src/system.rs", "src/tasks.rs"] {
         println!("cargo:rerun-if-changed={used}");
     }
+    // The runtime is compiled here and later embedded in the "nawa" binary with include_bytes!
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let windows = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let library = out.join(if windows { "nawart.lib" } else { "libnawart.a" });

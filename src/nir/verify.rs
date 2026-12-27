@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Checks: every block ends, registers are made before use on every path, types agree
 pub fn module(m: &Module) -> Result<(), String> {
     for f in m.functions.iter().filter(|f| !f.external) {
         function(m, f).map_err(|e| format!("in '{}': {e}", f.name))?;
@@ -20,6 +21,7 @@ fn targets(end: &Terminator) -> Vec<BlockId> {
     }
 }
 
+// At a join only what is known on all the ways in stays known
 // What is surely there at some point: registers made and locals stored
 #[derive(Clone, PartialEq)]
 struct Known {
@@ -81,6 +83,7 @@ fn function(m: &Module, f: &Function) -> Result<(), String> {
     Ok(())
 }
 
+// Repeats until nothing changes, because loops feed back into their own start
 // What is known on entry to each block that can be reached
 fn flow(f: &Function) -> Vec<Option<Known>> {
     let mut entry: Vec<Option<Known>> = vec![None; f.blocks.len()];

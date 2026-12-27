@@ -69,6 +69,8 @@ fn match_stack(stack: &[Reg], kept: &mut [bool], wanted: &[Reg]) -> Result<usize
     if good { Ok(on) } else { Err(()) }
 }
 
+// NIR has registers, the VM has a stack. A register used once, in stack order,
+// needs no store and load
 // Which registers can stay on the stack
 fn on_stack(f: &Function) -> Result<(Vec<bool>, Vec<usize>), String> {
     let mut uses = vec![0; f.regs.len()];
@@ -415,6 +417,7 @@ impl Writer<'_> {
     }
 }
 
+// One function: its blocks one after another, then the jump targets filled in
 /// The code, and where each of the function's marks ended up in it
 pub fn chunk(f: &Function, tables: &Tables) -> Result<(Chunk, Vec<usize>), String> {
     let (mut kept, uses) = on_stack(f)?;

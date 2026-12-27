@@ -14,6 +14,7 @@ A block stays open until its 'end'; an empty line gives it up.
 :reset forgets everything, :quit leaves.
 ";
 
+// Read, check with all that came before, run what is new, repeat
 pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()> {
     let mut accepted: Vec<String> = Vec::new();
     let mut session = Session::default();
@@ -43,6 +44,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()>
                 _ => {}
             }
         }
+        // An empty line ends an unfinished input
         let given_up = line.is_empty();
         typed.push_str(line);
         typed.push('\n');
@@ -73,6 +75,7 @@ fn is_unfinished(text: &str) -> bool {
     matches!(parse(text), Err(e) if e.at_end) && parse(&format!("{text};")).is_err()
 }
 
+// Without ";" the input may be an expression (show its value) or a statement
 // The forms an input may stand for, the preferred one first
 fn readings(entry: &str) -> Vec<String> {
     let text = entry.trim();
@@ -86,6 +89,7 @@ fn readings(entry: &str) -> Vec<String> {
     ]
 }
 
+// An input that does not compile is taken out again, so the session stays valid
 fn evaluate(
     entry: &str,
     accepted: &mut Vec<String>,

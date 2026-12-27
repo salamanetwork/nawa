@@ -20,6 +20,8 @@ struct Member {
     set: bool, // A method of the class may give it a value
 }
 
+// Instead of reading fields while running, the methods are generated as Nawa
+// source text and parsed, so checker and both backends need nothing special
 struct Writer<'a> {
     names: &'a Names,
     code: String,

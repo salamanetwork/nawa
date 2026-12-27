@@ -47,6 +47,7 @@ fn own_folder() -> Result<PathBuf, String> {
     Err(last.unwrap_or_else(|| "cannot make a temporary folder".into()))
 }
 
+// Writes the IR and the runtime into a private folder and runs clang on them
 pub fn program(ir: &str, output: &Path) -> Result<(), String> {
     let folder = own_folder()?;
     let windows = cfg!(target_env = "msvc");

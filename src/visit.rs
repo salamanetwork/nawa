@@ -1,6 +1,7 @@
 // Walks the whole tree and lets a visitor change types and expressions.
 use crate::ast::*;
 
+// A pass implements only what it cares about; the walking below is written once
 pub trait Visit {
     fn line(&mut self, _line: usize) {}
     fn ty(&mut self, _ty: &mut Type) {}

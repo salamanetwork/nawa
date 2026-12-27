@@ -2,6 +2,7 @@
 
 use crate::loader::{SourceFile, STRIDE};
 
+// All errors are plain text up to here; this adds the file name, the source line and "^"
 pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
     let (error, calls) = error.split_once("\n\u{1}").unwrap_or((error, ""));
     readable(render_error(path, files, error) + &render_calls(files, calls))
@@ -97,6 +98,7 @@ fn render_error(path: &str, files: &[SourceFile], error: &str) -> String {
     )
 }
 
+// Takes the line and column back out of the message
 // (line, exact column if known, message)
 fn locate(error: &str) -> Option<(usize, Option<usize>, &str)> {
     if let Some(rest) = error.strip_prefix("line ") {

@@ -1,3 +1,7 @@
+// main.rs: the "nawa" command. Picks what was asked (run, test, ir, build, repl,
+// and the hidden commands used by the tests) and reports errors.
+
+// Every source file of the compiler is one module
 mod ast;
 mod boxing;
 mod builtins;
@@ -199,12 +203,14 @@ fn read_source(path: &str) -> String {
     source.trim_start_matches('\u{feff}').to_string()
 }
 
+// All memory goes through the meter (meter.rs)
 #[global_allocator]
 static METER: meter::Meter = meter::Meter;
 
 // The compiler walks the program as a tree, so it needs room for a deep one
 const STACK: usize = 256 << 20;
 
+// The work runs on a thread with a large stack: the compiler is recursive
 fn main() {
     meter::start();
     match std::thread::Builder::new().stack_size(STACK).spawn(tool) {

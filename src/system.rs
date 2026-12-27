@@ -22,6 +22,7 @@ pub fn read_text(path: &str) -> Option<String> {
     String::from_utf8(read_file(path)?).ok()
 }
 
+// Reads a child's output in its own thread, so the child never blocks on a full pipe
 fn collect(mut from: impl Read + Send + 'static, done: mpsc::Sender<()>) -> Arc<Mutex<Vec<u8>>> {
     let held = Arc::new(Mutex::new(Vec::new()));
     let filled = held.clone();
