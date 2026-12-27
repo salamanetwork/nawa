@@ -1,0 +1,89 @@
+use std::{collections::HashMap, fmt, rc::Rc};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Nothing, // A declared variable with no value yet
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Char(char),
+    Str(Rc<str>),
+    Object(usize), // Handle into the heap
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Nothing => write!(f, "<no value>"),
+            Value::Int(v) => write!(f, "{v}"),
+            Value::Float(v) => write!(f, "{v:?}"), // Keeps "2.0"
+            Value::Bool(v) => write!(f, "{v}"),
+            Value::Char(v) => write!(f, "{v}"),
+            Value::Str(v) => write!(f, "{v}"),
+            Value::Object(_) => write!(f, "<object>"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Op {
+    Constant(usize),
+    Load(usize),
+    Store(usize),
+    Pop,
+    Add, Sub, Mul, Div, Rem, Neg, Not,
+    Eq, NotEq, Less, LessEq, Greater, GreaterEq,
+    Jump(usize),
+    JumpIfFalse(usize),
+    CheckBool,
+    CheckInt,
+    Concat(usize),
+    Print,
+    Call(usize),
+    New(usize), // Class index
+    Invoke(usize, usize), // Method slot and argument count (with self)
+    GetField(usize),
+    SetField(usize), // Pops the value, then the object
+    Dup,
+    LoadStatic(usize),
+    StoreStatic(usize),
+    Dup2,            // Copies the top two values
+    NewArray(usize), // Takes this many values from the stack
+    Args,            // The command-line arguments as an array
+    GetIndex,
+    SetIndex,
+    Length,
+    ArrayAdd,
+    InvokeNamed(usize, usize), // Interface call: name index, argument count
+    CheckInvariant,            // Runs the invariants of "self"
+    Invariant,                 // Pops the result of one "invariant"
+    Return,
+    Require,       // Pops the result of a "requires"
+    Ensure,        // Pops the result of an "ensures"
+    MissingReturn, // Reached the end of a non-Void function
+}
+
+#[derive(Debug, Default)]
+pub struct Chunk {
+    pub code: Vec<Op>,
+    pub lines: Vec<usize>, // lines[i] is the source line of code[i]
+    pub constants: Vec<Value>,
+}
+
+#[derive(Debug, Default)]
+pub struct FunctionCode {
+    pub name: String,
+    pub arity: usize,
+    pub is_method: bool, // Slot 0 holds "self"
+    pub chunk: Chunk,
+}
+
+#[derive(Debug)]
+pub struct Bytecode {
+    pub functions: Vec<FunctionCode>,
+    pub field_counts: Vec<usize>, // One entry per class
+    pub vtables: Vec<Vec<usize>>,  // Per class: slot -> function index
+    pub named: Vec<HashMap<usize, usize>>, // Per class: name index -> function
+    pub invariants: Vec<Option<usize>>,    // Per class: the checking function
+    pub entry: usize,
+}

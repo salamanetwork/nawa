@@ -1,0 +1,20 @@
+import Nawa.IO;
+
+macro swap!(a as Expr, b as Expr)
+    var temp = a;
+    a = b;
+    b = temp;
+end
+
+macro show!(name as Expr, value as Expr)
+    echo! "${name} = ${value}";
+end
+
+function main(args as Array of String) as Void
+    var temp = 1;
+    var other = 2;
+    swap! temp, other;
+
+    show! "temp", temp;
+    show! "other", other;
+end

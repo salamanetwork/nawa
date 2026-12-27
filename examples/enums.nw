@@ -1,0 +1,37 @@
+import Nawa.IO;
+
+enum Gender as String
+    define N as "None";
+    define F as "Female";
+    define M as "Male";
+end
+
+class Human
+    private
+        static var counter as Int = 0;
+        var gender as Gender = Gender.N;
+    end
+
+    public
+        function Human(gender as Gender = Gender.N) as Self
+            self.gender = gender;
+            Human.counter += 1;
+        end
+
+        static function getCounter() as Int
+            return Human.counter;
+        end
+
+        function describe() as String
+            return "Gender: ${self.gender}";
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var a = new Human(Gender.M);
+    var b = new Human();
+    echo! a.describe();
+    echo! b.describe();
+    echo! "Humans: ${Human.getCounter()}";
+end

@@ -1,0 +1,795 @@
+// Recursive descent parser: one function per EBNF rule.
+use crate::ast::*;
+use crate::expand::expand;
+use crate::lexer::Lexer;
+use crate::token::{Keyword as K, Token, TokenKind as T};
+
+#[derive(Debug)]
+pub struct ParseError {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+type Parsed<V> = Result<V, ParseError>;
+
+pub struct Parser {
+    tokens: Vec<Token>, // Always ends with Eof
+    pos: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Parser { tokens, pos: 0 }
+    }
+
+    /// Parses a list of statements (declarations come in the next step).
+    #[cfg(test)]
+    pub fn parse_statements(mut self) -> Parsed<Vec<Stmt>> {
+        let body = self.block()?;
+        if *self.peek(0) != T::Eof {
+            return Err(self.error("unexpected 'end' or 'else'"));
+        }
+        Ok(body)
+    }
+
+    /// Used for "${...}" inside strings.
+    pub fn parse_single_expression(mut self) -> Parsed<Expr> {
+        let expr = self.expression()?;
+        if *self.peek(0) != T::Eof {
+            return Err(self.error("unexpected text after expression"));
+        }
+        Ok(expr)
+    }
+
+    pub fn parse_program(mut self) -> Parsed<Program> {
+        let mut program = Program::default();
+        loop {
+            let import = if self.keyword(K::Import) {
+                true
+            } else if self.keyword(K::Package) {
+                false
+            } else {
+                break;
+            };
+            let mut path = vec![self.name()?];
+            while self.eat(T::Dot) {
+                path.push(self.name()?);
+            }
+            self.semicolon()?;
+            if import {
+                program.imports.push(path.join("."));
+            }
+        }
+        while *self.peek(0) != T::Eof {
+            if *self.peek(0) == T::Keyword(K::Const) {
+                program.consts.push(self.constant_declaration(true)?);
+            } else if *self.peek(0) == T::Keyword(K::Macro) {
+                program.macros.push(self.macro_definition()?);
+            } else if *self.peek(0) == T::Keyword(K::Enum) {
+                program.enums.push(self.enumeration()?);
+            } else if *self.peek(0) == T::Keyword(K::Interface) {
+                program.interfaces.push(self.interface()?);
+            } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open)) {
+                program.classes.push(self.class()?);
+            } else if *self.peek(0) == T::Keyword(K::Function) {
+                program.functions.push(self.function()?);
+            } else if matches!(self.peek(0), T::Keyword(K::End) | T::Keyword(K::Else)) {
+                return Err(self.error("unexpected 'end' or 'else'"));
+            } else {
+                program.statements.push(self.statement()?);
+            }
+        }
+        expand(&mut program)
+            .map_err(|(line, message)| ParseError { message, line, column: 1 })?;
+        Ok(program)
+    }
+
+    fn interface(&mut self) -> Parsed<Interface> {
+        let line = self.line();
+        self.advance(); // interface
+        let name = self.name()?;
+        let mut methods = Vec::new();
+        while !self.keyword(K::End) {
+            let line = self.line();
+            self.expect(T::Keyword(K::Function), "'function' or 'end'")?;
+            let name = self.name()?;
+            self.expect(T::LParen, "'('")?;
+            let mut params = Vec::new();
+            if !self.eat(T::RParen) {
+                loop {
+                    let name = self.name()?;
+                    self.expect(T::Keyword(K::As), "'as'")?;
+                    let ty = self.type_name()?;
+                    params.push(Param { name, ty, default: None });
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen, "')'")?;
+            }
+            self.expect(T::Keyword(K::As), "'as'")?;
+            let returns = self.type_name()?;
+            self.semicolon()?;
+            methods.push(Function {
+                name, params, returns, contracts: Vec::new(), body: Vec::new(), line,
+            });
+        }
+        Ok(Interface { name, methods, line })
+    }
+
+    fn macro_definition(&mut self) -> Parsed<Macro> {
+        let line = self.line();
+        self.advance(); // macro
+        let T::MacroName(name) = self.advance() else {
+            return Err(self.error("a macro name ends with '!'"));
+        };
+        self.expect(T::LParen, "'('")?;
+        let mut params = Vec::new();
+        if !self.eat(T::RParen) {
+            loop {
+                params.push(self.name()?);
+                self.expect(T::Keyword(K::As), "'as'")?;
+                if self.name()? != "Expr" {
+                    return Err(self.error("macro parameters are 'as Expr'"));
+                }
+                if !self.eat(T::Comma) {
+                    break;
+                }
+            }
+            self.expect(T::RParen, "')'")?;
+        }
+        let body = self.block()?;
+        self.end()?;
+        Ok(Macro { name, params, body, line })
+    }
+
+    /// Used for the built-in macros.
+    pub fn parse_single_macro(mut self) -> Parsed<Macro> {
+        self.macro_definition()
+    }
+
+    // const NAME [as Type] = value;
+    fn constant_declaration(&mut self, public: bool) -> Parsed<Field> {
+        self.advance(); // const
+        let name = self.name()?;
+        let declared = self.optional_type()?;
+        self.expect(T::Assign, "'='")?;
+        let value = self.expression()?;
+        let ty = match declared {
+            Some(t) => t,
+            None => {
+                let literal = match &value {
+                    Expr::Unary(UnaryOp::Neg, inner) => &**inner,
+                    other => other,
+                };
+                let name = match literal {
+                    Expr::Int(_) => "Int",
+                    Expr::Float(_) => "Float",
+                    Expr::Str(_) => "String",
+                    Expr::Char(_) => "Char",
+                    Expr::Bool(_) => "Bool",
+                    _ => return Err(self.error("write the type of this constant")),
+                };
+                Type { name: name.into(), of: None }
+            }
+        };
+        self.semicolon()?;
+        Ok(Field { name, ty, default: Some(value), public, constant: true })
+    }
+
+    fn enumeration(&mut self) -> Parsed<Enum> {
+        let line = self.line();
+        self.advance(); // enum
+        let name = self.name()?;
+        self.expect(T::Keyword(K::As), "'as'")?;
+        let base = self.type_name()?;
+        let mut members = Vec::new();
+        while !self.keyword(K::End) {
+            self.expect(T::Keyword(K::Define), "'define' or 'end'")?;
+            let member = self.name()?;
+            self.expect(T::Keyword(K::As), "'as'")?;
+            let value = self.expression()?;
+            self.semicolon()?;
+            members.push((member, value));
+        }
+        Ok(Enum { name, base, members, line })
+    }
+
+    fn class(&mut self) -> Parsed<Class> {
+        let line = self.line();
+        let open = self.keyword(K::Open);
+        self.expect(T::Keyword(K::Class), "'class'")?;
+        let name = self.name()?;
+        let parent = if self.keyword(K::Inherits) { Some(self.name()?) } else { None };
+        let mut implements = Vec::new();
+        if self.keyword(K::Implements) {
+            implements.push(self.name()?);
+            while self.eat(T::Comma) {
+                implements.push(self.name()?);
+            }
+        }
+        let mut invariants = Vec::new();
+        loop {
+            let line = self.line();
+            if !self.keyword(K::Invariant) {
+                break;
+            }
+            invariants.push(Contract { requires: false, condition: self.expression()?, line });
+        }
+        let mut fields = Vec::new();
+        let mut methods = Vec::new();
+        let mut statics = Vec::new();
+        let mut static_methods = Vec::new();
+        loop {
+            let public = if self.keyword(K::Public) {
+                true
+            } else if self.keyword(K::Private) {
+                false
+            } else {
+                break;
+            };
+            while !self.keyword(K::End) {
+                let shared = self.keyword(K::Static);
+                if *self.peek(0) == T::Keyword(K::Const) {
+                    statics.push(self.constant_declaration(public)?);
+                    continue;
+                }
+                if shared {
+                    if *self.peek(0) == T::Keyword(K::Function) {
+                        let function = self.function()?;
+                        static_methods
+                            .push(Method { function, public, open: false, overrides: false });
+                    } else {
+                        self.expect(T::Keyword(K::Var), "'var' or 'function'")?;
+                        let name = self.name()?;
+                        self.expect(T::Keyword(K::As), "'as'")?;
+                        let ty = self.type_name()?;
+                        self.expect(T::Assign, "'=' (a static needs a value)")?;
+                        let default = Some(self.expression()?);
+                        self.semicolon()?;
+                        statics.push(Field { name, ty, default, public, constant: false });
+                    }
+                    continue;
+                }
+                let open = self.keyword(K::Open);
+                let overrides = !open && self.keyword(K::Override);
+                if *self.peek(0) == T::Keyword(K::Function) {
+                    let function = self.function()?;
+                    methods.push(Method { function, public, open, overrides });
+                } else if open || overrides {
+                    return Err(self.error("expected 'function'"));
+                } else if self.keyword(K::Var) {
+                    let name = self.name()?;
+                    self.expect(T::Keyword(K::As), "'as'")?;
+                    let ty = self.type_name()?;
+                    let default =
+                        if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+                    self.semicolon()?;
+                    fields.push(Field { name, ty, default, public, constant: false });
+                } else {
+                    return Err(self.error("expected 'var', 'function' or 'end'"));
+                }
+            }
+        }
+        self.end()?;
+        Ok(Class {
+            open, parent, implements, invariants, statics, static_methods,
+            name, fields, methods, line,
+        })
+    }
+
+    fn function(&mut self) -> Parsed<Function> {
+        let line = self.line();
+        self.advance(); // function
+        let name = self.name()?;
+        self.expect(T::LParen, "'('")?;
+        let mut params: Vec<Param> = Vec::new();
+        if !self.eat(T::RParen) {
+            loop {
+                let name = self.name()?;
+                self.expect(T::Keyword(K::As), "'as'")?;
+                let ty = self.type_name()?;
+                let default = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+                if default.is_none() && params.iter().any(|p| p.default.is_some()) {
+                    return Err(self.error("parameters with defaults must come last"));
+                }
+                params.push(Param { name, ty, default });
+                if !self.eat(T::Comma) {
+                    break;
+                }
+            }
+            self.expect(T::RParen, "')'")?;
+        }
+        self.expect(T::Keyword(K::As), "'as'")?;
+        let returns = self.type_name()?;
+        let mut contracts = Vec::new();
+        loop {
+            let line = self.line();
+            let requires = if self.keyword(K::Requires) {
+                true
+            } else if self.keyword(K::Ensures) {
+                false
+            } else {
+                break;
+            };
+            contracts.push(Contract { requires, condition: self.expression()?, line });
+        }
+        let body = self.block()?;
+        self.end()?;
+        Ok(Function { name, params, returns, contracts, body, line })
+    }
+
+    // ---------- helpers ----------
+    fn line(&self) -> usize {
+        self.tokens[self.pos].line
+    }
+
+    fn peek(&self, offset: usize) -> &T {
+        let index = (self.pos + offset).min(self.tokens.len() - 1);
+        &self.tokens[index].kind
+    }
+
+    fn advance(&mut self) -> T {
+        let kind = self.peek(0).clone();
+        if self.pos < self.tokens.len() - 1 {
+            self.pos += 1;
+        }
+        kind
+    }
+
+    fn error(&self, message: impl Into<String>) -> ParseError {
+        let token = &self.tokens[self.pos];
+        ParseError { message: message.into(), line: token.line, column: token.column }
+    }
+
+    fn eat(&mut self, kind: T) -> bool {
+        let found = *self.peek(0) == kind;
+        if found {
+            self.advance();
+        }
+        found
+    }
+
+    fn keyword(&mut self, k: K) -> bool {
+        self.eat(T::Keyword(k))
+    }
+
+    fn expect(&mut self, kind: T, what: &str) -> Parsed<()> {
+        if self.eat(kind) {
+            Ok(())
+        } else {
+            Err(self.error(format!("expected {what}")))
+        }
+    }
+
+    fn name(&mut self) -> Parsed<String> {
+        match self.peek(0).clone() {
+            T::Ident(text) => {
+                self.advance();
+                Ok(text)
+            }
+            _ => Err(self.error("expected a name")),
+        }
+    }
+
+    // ---------- statements ----------
+    fn block(&mut self) -> Parsed<Vec<Stmt>> {
+        let mut body = Vec::new();
+        while !matches!(self.peek(0), T::Eof | T::Keyword(K::End) | T::Keyword(K::Else)) {
+            body.push(self.statement()?);
+        }
+        Ok(body)
+    }
+
+    fn end(&mut self) -> Parsed<()> {
+        self.expect(T::Keyword(K::End), "'end'")
+    }
+
+    fn semicolon(&mut self) -> Parsed<()> {
+        self.expect(T::Semicolon, "';'")
+    }
+
+    fn statement(&mut self) -> Parsed<Stmt> {
+        let line = self.line();
+        let kind = self.statement_kind()?;
+        Ok(Stmt { line, kind })
+    }
+
+    fn statement_kind(&mut self) -> Parsed<StmtKind> {
+        match self.peek(0).clone() {
+            T::Keyword(K::Var) => self.var_statement(),
+            T::Keyword(K::Const) => self.const_statement(),
+            T::Keyword(K::If) => self.if_statement(),
+            T::Keyword(K::While) => self.while_statement(),
+            T::Keyword(K::For) => self.for_statement(),
+            T::Keyword(K::Return) => {
+                self.advance();
+                let value = if *self.peek(0) == T::Semicolon {
+                    None
+                } else {
+                    Some(self.expression()?)
+                };
+                self.semicolon()?;
+                Ok(StmtKind::Return(value))
+            }
+            T::Keyword(K::Break) => {
+                self.advance();
+                self.semicolon()?;
+                Ok(StmtKind::Break)
+            }
+            T::Keyword(K::Continue) => {
+                self.advance();
+                self.semicolon()?;
+                Ok(StmtKind::Continue)
+            }
+            T::MacroName(name) => {
+                self.advance();
+                let args = self.arguments(T::Semicolon)?;
+                Ok(StmtKind::MacroCall { name, args })
+            }
+            // self.(a, b) = (x, y);
+            T::Keyword(K::SelfKw) if *self.peek(1) == T::Dot && *self.peek(2) == T::LParen => {
+                self.group_assign()
+            }
+            _ => self.assign_or_expression(),
+        }
+    }
+
+    fn type_name(&mut self) -> Parsed<Type> {
+        let name = self.name()?;
+        let of = if self.keyword(K::Of) {
+            Some(Box::new(self.type_name()?))
+        } else {
+            None
+        };
+        Ok(Type { name, of })
+    }
+
+    fn optional_type(&mut self) -> Parsed<Option<Type>> {
+        if self.keyword(K::As) {
+            Ok(Some(self.type_name()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn var_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance();
+        let name = self.name()?;
+        let ty = self.optional_type()?;
+        let value = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+        self.semicolon()?;
+        Ok(StmtKind::Var { name, ty, value })
+    }
+
+    fn const_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance();
+        let name = self.name()?;
+        let ty = self.optional_type()?;
+        self.expect(T::Assign, "'='")?;
+        let value = self.expression()?;
+        self.semicolon()?;
+        Ok(StmtKind::Const { name, ty, value })
+    }
+
+    fn if_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance();
+        let mut branches = Vec::new();
+        let mut otherwise = Vec::new();
+        loop {
+            let condition = self.expression()?;
+            self.expect(T::Keyword(K::Then), "'then'")?;
+            branches.push((condition, self.block()?));
+            if !self.keyword(K::Else) {
+                break;
+            }
+            // "else if" continues the chain and shares one "end"
+            if !self.keyword(K::If) {
+                otherwise = self.block()?;
+                break;
+            }
+        }
+        self.end()?;
+        Ok(StmtKind::If { branches, otherwise })
+    }
+
+    fn while_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance();
+        let condition = self.expression()?;
+        self.expect(T::Keyword(K::Do), "'do'")?;
+        let body = self.block()?;
+        self.end()?;
+        Ok(StmtKind::While { condition, body })
+    }
+
+    fn for_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance();
+        let name = self.name()?;
+        self.expect(T::Keyword(K::In), "'in'")?;
+        let from = self.expression()?;
+        let inclusive = if self.eat(T::DotDot) {
+            true
+        } else if self.eat(T::DotDotLess) {
+            false
+        } else {
+            return Err(self.error("expected '..' or '..<'"));
+        };
+        let to = self.expression()?;
+        self.expect(T::Keyword(K::Do), "'do'")?;
+        let body = self.block()?;
+        self.end()?;
+        Ok(StmtKind::For { name, from, to, inclusive, body })
+    }
+
+    fn group_assign(&mut self) -> Parsed<StmtKind> {
+        self.advance(); // self
+        self.advance(); // .
+        self.advance(); // (
+        let mut fields = vec![self.name()?];
+        while self.eat(T::Comma) {
+            fields.push(self.name()?);
+        }
+        self.expect(T::RParen, "')'")?;
+        self.expect(T::Assign, "'='")?;
+        self.expect(T::LParen, "'('")?;
+        let mut values = vec![self.expression()?];
+        while self.eat(T::Comma) {
+            values.push(self.expression()?);
+        }
+        self.expect(T::RParen, "')'")?;
+        if fields.len() != values.len() {
+            return Err(self.error("group assignment: the two sides differ in count"));
+        }
+        self.semicolon()?;
+        Ok(StmtKind::GroupAssign { fields, values })
+    }
+
+    fn assign_or_expression(&mut self) -> Parsed<StmtKind> {
+        let target = self.expression()?;
+        let op = match self.peek(0) {
+            T::Assign => AssignOp::Set,
+            T::PlusAssign => AssignOp::Add,
+            T::MinusAssign => AssignOp::Sub,
+            _ => {
+                self.semicolon()?;
+                return Ok(StmtKind::Expr(target));
+            }
+        };
+        if !matches!(target, Expr::Name(_) | Expr::Field(..) | Expr::Index(..)) {
+            return Err(self.error("cannot assign to this expression"));
+        }
+        self.advance();
+        let value = self.expression()?;
+        self.semicolon()?;
+        Ok(StmtKind::Assign { target, op, value })
+    }
+
+    // ---------- expressions, lowest precedence first ----------
+    pub fn expression(&mut self) -> Parsed<Expr> {
+        let mut left = self.and_expression()?;
+        while self.keyword(K::Or) {
+            left = binary(left, BinaryOp::Or, self.and_expression()?);
+        }
+        Ok(left)
+    }
+
+    fn and_expression(&mut self) -> Parsed<Expr> {
+        let mut left = self.not_expression()?;
+        while self.keyword(K::And) {
+            left = binary(left, BinaryOp::And, self.not_expression()?);
+        }
+        Ok(left)
+    }
+
+    fn not_expression(&mut self) -> Parsed<Expr> {
+        if self.keyword(K::Not) {
+            Ok(Expr::Unary(UnaryOp::Not, Box::new(self.comparison()?)))
+        } else {
+            self.comparison()
+        }
+    }
+
+    fn comparison(&mut self) -> Parsed<Expr> {
+        let left = self.sum()?;
+        let op = match self.peek(0) {
+            T::Eq => BinaryOp::Eq,
+            T::NotEq => BinaryOp::NotEq,
+            T::Less => BinaryOp::Less,
+            T::LessEq => BinaryOp::LessEq,
+            T::Greater => BinaryOp::Greater,
+            T::GreaterEq => BinaryOp::GreaterEq,
+            _ => return Ok(left),
+        };
+        self.advance();
+        Ok(binary(left, op, self.sum()?)) // No chaining: a < b < c is an error
+    }
+
+    fn sum(&mut self) -> Parsed<Expr> {
+        let mut left = self.term()?;
+        loop {
+            let op = match self.peek(0) {
+                T::Plus => BinaryOp::Add,
+                T::Minus => BinaryOp::Sub,
+                _ => return Ok(left),
+            };
+            self.advance();
+            left = binary(left, op, self.term()?);
+        }
+    }
+
+    fn term(&mut self) -> Parsed<Expr> {
+        let mut left = self.unary()?;
+        loop {
+            let op = match self.peek(0) {
+                T::Star => BinaryOp::Mul,
+                T::Slash => BinaryOp::Div,
+                T::Percent => BinaryOp::Rem,
+                _ => return Ok(left),
+            };
+            self.advance();
+            left = binary(left, op, self.unary()?);
+        }
+    }
+
+    fn unary(&mut self) -> Parsed<Expr> {
+        if self.eat(T::Minus) {
+            Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.postfix()?)))
+        } else {
+            self.postfix()
+        }
+    }
+
+    fn postfix(&mut self) -> Parsed<Expr> {
+        let mut expr = self.primary()?;
+        loop {
+            if self.eat(T::Dot) {
+                expr = Expr::Field(Box::new(expr), self.name()?);
+            } else if self.eat(T::LParen) {
+                let args = self.arguments(T::RParen)?;
+                expr = Expr::Call(Box::new(expr), args);
+            } else if self.eat(T::LBracket) {
+                let index = self.expression()?;
+                self.expect(T::RBracket, "']'")?;
+                expr = Expr::Index(Box::new(expr), Box::new(index));
+            } else {
+                return Ok(expr);
+            }
+        }
+    }
+
+    /// Reads arguments up to and including `close`.
+    fn arguments(&mut self, close: T) -> Parsed<Vec<Arg>> {
+        let mut args: Vec<Arg> = Vec::new();
+        if self.eat(close.clone()) {
+            return Ok(args);
+        }
+        loop {
+            let named = matches!(self.peek(0), T::Ident(_)) && *self.peek(1) == T::Assign;
+            let name = if named {
+                let n = self.name()?;
+                self.advance(); // =
+                Some(n)
+            } else {
+                None
+            };
+            if name.is_none() && args.iter().any(|a| a.name.is_some()) {
+                return Err(self.error("positional argument after a named one"));
+            }
+            args.push(Arg { name, value: self.expression()? });
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(close, "')' or ';'")?;
+        Ok(args)
+    }
+
+    // "Total: ${total}" is split into text and expressions
+    fn string(&self, text: &str) -> Parsed<Expr> {
+        if !text.contains("${") {
+            return Ok(Expr::Str(text.to_string()));
+        }
+        let mut parts = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("${") {
+            parts.push(Expr::Str(rest[..start].to_string()));
+            let after = &rest[start + 2..];
+            let length = after.find('}').ok_or_else(|| self.error("missing '}' in string"))?;
+            let tokens = Lexer::new(&after[..length]).tokenize()
+                .map_err(|e| self.error(e.message))?;
+            let inner = Parser::new(tokens).parse_single_expression()
+                .map_err(|e| self.error(e.message))?;
+            parts.push(inner);
+            rest = &after[length + 1..];
+        }
+        parts.push(Expr::Str(rest.to_string()));
+        Ok(Expr::Interpolation(parts))
+    }
+
+    fn primary(&mut self) -> Parsed<Expr> {
+        let expr = match self.peek(0).clone() {
+            T::Int(v) => Expr::Int(v),
+            T::Float(v) => Expr::Float(v),
+            T::Str(v) => self.string(&v)?,
+            T::Char(v) => Expr::Char(v),
+            T::Ident(v) => Expr::Name(v),
+            T::Keyword(K::True) => Expr::Bool(true),
+            T::Keyword(K::False) => Expr::Bool(false),
+            T::Keyword(K::SelfKw) => Expr::SelfRef,
+            T::Keyword(K::Super) => Expr::Super,
+            T::Keyword(K::Result) => Expr::ResultValue,
+            T::Keyword(K::Old) => {
+                self.advance();
+                self.expect(T::LParen, "'('")?;
+                let inner = self.expression()?;
+                self.expect(T::RParen, "')'")?;
+                return Ok(Expr::Old(Box::new(inner)));
+            }
+            T::Keyword(K::New) => {
+                self.advance();
+                let class = self.name()?;
+                self.expect(T::LParen, "'('")?;
+                let args = self.arguments(T::RParen)?;
+                return Ok(Expr::New { class, args });
+            }
+            T::LBracket => {
+                self.advance();
+                let mut items = Vec::new();
+                if !self.eat(T::RBracket) {
+                    items.push(self.expression()?);
+                    while self.eat(T::Comma) {
+                        items.push(self.expression()?);
+                    }
+                    self.expect(T::RBracket, "']'")?;
+                }
+                return Ok(Expr::Array(items));
+            }
+            T::LParen => {
+                self.advance();
+                let inner = self.expression()?;
+                self.expect(T::RParen, "')'")?;
+                return Ok(inner);
+            }
+            _ => return Err(self.error("expected an expression")),
+        };
+        self.advance();
+        Ok(expr)
+    }
+}
+
+fn binary(left: Expr, op: BinaryOp, right: Expr) -> Expr {
+    Expr::Binary(Box::new(left), op, Box::new(right))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(source: &str) -> Parsed<Vec<Stmt>> {
+        Parser::new(Lexer::new(source).tokenize().unwrap()).parse_statements()
+    }
+
+    #[test]
+    fn multiplication_binds_tighter() {
+        let expected = binary(
+            Expr::Int(1),
+            BinaryOp::Add,
+            binary(Expr::Int(2), BinaryOp::Mul, Expr::Int(3)),
+        );
+        assert_eq!(parse("1 + 2 * 3;").unwrap(), vec![Stmt { line: 1, kind: StmtKind::Expr(expected) }]);
+    }
+
+    #[test]
+    fn if_chain_shares_one_end() {
+        let body = parse("if a then else if b then else end").unwrap();
+        assert!(matches!(&body[0].kind, StmtKind::If { branches, .. } if branches.len() == 2));
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(parse("while x end").is_err()); // missing 'do'
+        assert!(parse("f(a = 1, 2);").is_err());
+        assert!(parse("1 = 2;").is_err());
+    }
+}

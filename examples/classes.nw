@@ -1,0 +1,32 @@
+import Nawa.IO;
+
+class Account
+    private
+        var owner as String = "NoName";
+        var balance as Float = 0.0;
+    end
+
+    public
+        function Account(owner as String) as Self
+            self.owner = owner;
+        end
+
+        function deposit(value as Float) as Void
+            requires value > 0.0
+            ensures self.balance == old(self.balance) + value
+
+            self.balance += value;
+        end
+
+        function describe() as String
+            return "${self.owner}: ${self.balance}";
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var account = new Account("Ali");
+    account.deposit(100.0);
+    account.deposit(value = 50.5);
+    echo! account.describe();
+end

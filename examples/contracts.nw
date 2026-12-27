@@ -1,0 +1,15 @@
+package org.nawalang.apps.Contracts;
+
+import Nawa.IO;
+
+function divide(a as Float, b as Float) as Float
+    requires b != 0.0
+    ensures result * b == a
+
+    return a / b;
+end
+
+function main(args as Array of String) as Void
+    echo! divide(10.0, 4.0);
+    echo! divide(1.0, 0.0);      // Breaks the contract on purpose
+end

@@ -1,0 +1,33 @@
+import Nawa.IO;
+
+interface IHuman
+    function greet() as String;
+end
+
+class Person implements IHuman
+    invariant self.age >= 0
+
+    private
+        var age as Int = 0;
+    end
+
+    public
+        function greet() as String
+            return "Hello, I am ${self.age}";
+        end
+
+        function setAge(value as Int) as Void
+            self.age = value;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var person = new Person();
+    person.setAge(40);
+
+    var human as IHuman = person;
+    echo! human.greet();
+
+    person.setAge(-1);      // Breaks the invariant on purpose
+end

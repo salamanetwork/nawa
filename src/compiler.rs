@@ -1,0 +1,903 @@
+use crate::ast::*;
+use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, Value};
+use crate::checker::{check, order_args, Owners};
+use crate::classes::{self, Classes, Info};
+use std::collections::HashMap;
+
+type Compiled = Result<(), String>;
+type Signatures<'a> = HashMap<&'a str, (usize, &'a Function)>;
+
+struct ClassCode {
+    constructor: usize,
+    vtable: Vec<usize>, // Slot -> function index
+    invariant: Option<usize>,
+}
+
+struct Globals<'a> {
+    functions: Signatures<'a>,
+    classes: Classes<'a>,
+    code: HashMap<&'a str, ClassCode>,
+    empty: &'a Function, // Constructor of a class that declares none
+    owners: Owners,
+    interfaces: HashMap<&'a str, &'a Interface>,
+    names: Vec<&'a str>, // Method names used by interfaces
+    enums: HashMap<&'a str, &'a Enum>,
+    consts: HashMap<&'a str, &'a Expr>,
+    statics: HashMap<(&'a str, &'a str), usize>, // (class, name) -> place
+    static_methods: HashMap<(&'a str, &'a str), (usize, &'a Function)>,
+}
+
+struct Local {
+    name: String,
+    constant: bool,
+}
+
+#[derive(Default)]
+struct Loop {
+    breaks: Vec<usize>,    // Jumps to patch with the loop exit
+    continues: Vec<usize>, // Jumps to patch with the next iteration
+}
+
+pub struct Compiler<'a> {
+    globals: &'a Globals<'a>,
+    class: Option<&'a str>,
+    chunk: Chunk,
+    locals: Vec<Local>, // Index in this list = slot in the VM
+    scope_start: usize,
+    loops: Vec<Loop>,
+    line: usize,
+    // Set only while compiling a function
+    returns_void: Option<bool>,
+    return_slot: usize,
+    returns: Vec<usize>, // Jumps to patch with the "ensures" checks
+    // Set only while compiling "ensures"
+    result_slot: Option<usize>,
+    olds: Vec<(Expr, usize)>,
+}
+
+pub fn compile(program: &Program) -> Result<Bytecode, String> {
+    let owners = check(program)?; // Type errors stop here, before any code runs
+
+    let empty = Function {
+        name: String::new(),
+        params: Vec::new(),
+        returns: Type { name: "Self".into(), of: None },
+        contracts: Vec::new(),
+        body: Vec::new(),
+        line: 0,
+    };
+
+    // Give every function, constructor and method its index
+    let classes = classes::build(program)?;
+    let mut signatures = Signatures::new();
+    for (index, f) in program.functions.iter().enumerate() {
+        signatures.insert(f.name.as_str(), (index, f));
+    }
+    let mut next = program.functions.len();
+    let mut methods: HashMap<(&str, &str), usize> = HashMap::new();
+    for def in &program.classes {
+        methods.insert((def.name.as_str(), def.name.as_str()), next); // The constructor
+        next += 1;
+        for m in def.methods.iter().filter(|m| m.function.name != def.name) {
+            methods.insert((def.name.as_str(), m.function.name.as_str()), next);
+            next += 1;
+        }
+        if !classes[def.name.as_str()].invariants.is_empty() {
+            next += 1; // The function that checks the invariants
+        }
+    }
+    let mut statics = HashMap::new();
+    let mut static_methods = HashMap::new();
+    for def in &program.classes {
+        for field in &def.statics {
+            let place = statics.len();
+            statics.insert((def.name.as_str(), field.name.as_str()), place);
+        }
+        for m in &def.static_methods {
+            let key = (def.name.as_str(), m.function.name.as_str());
+            static_methods.insert(key, (next, &m.function));
+            next += 1;
+        }
+    }
+    let enums = program.enums.iter().map(|e| (e.name.as_str(), e)).collect();
+    let consts = program.consts.iter()
+        .filter_map(|c| c.default.as_ref().map(|value| (c.name.as_str(), value)))
+        .collect();
+    let mut code = HashMap::new();
+    for def in &program.classes {
+        let vtable = classes[def.name.as_str()].vtable.iter()
+            .map(|s| methods[&(s.owner.name.as_str(), s.method.function.name.as_str())])
+            .collect();
+        let constructor = methods[&(def.name.as_str(), def.name.as_str())];
+        let count = def.methods.iter().filter(|m| m.function.name != def.name).count();
+        let has = !classes[def.name.as_str()].invariants.is_empty();
+        let invariant = has.then(|| constructor + count + 1);
+        code.insert(def.name.as_str(), ClassCode { constructor, vtable, invariant });
+    }
+    let mut interfaces = HashMap::new();
+    let mut names: Vec<&str> = Vec::new();
+    for i in &program.interfaces {
+        interfaces.insert(i.name.as_str(), i);
+        for m in &i.methods {
+            if !names.contains(&m.name.as_str()) {
+                names.push(&m.name);
+            }
+        }
+    }
+    let globals = Globals {
+        functions: signatures, classes, code, empty: &empty, owners, interfaces, names,
+        enums, statics, static_methods, consts,
+    };
+
+    // Compile in the same order as the indexes
+    let mut functions = Vec::new();
+    for f in &program.functions {
+        functions.push(unit(&globals, f, None, false, false, &f.contracts)?);
+    }
+    for def in &program.classes {
+        let info = &globals.classes[def.name.as_str()];
+        let f = info.constructor().map_or(globals.empty, |m| &m.function);
+        functions.push(unit(&globals, f, Some(info), true, false, &f.contracts)?);
+        for m in def.methods.iter().filter(|m| m.function.name != def.name) {
+            // An override runs with the contracts of the first declaration
+            let (_, slot) = info.slot(&m.function.name).ok_or("internal error: no slot")?;
+            let contracts = &slot.root.function.contracts;
+            functions.push(unit(&globals, &m.function, Some(info), false, m.public, contracts)?);
+        }
+        if !info.invariants.is_empty() {
+            functions.push(invariant_unit(&globals, info)?);
+        }
+    }
+    for def in &program.classes {
+        for m in &def.static_methods {
+            let f = &m.function;
+            functions.push(unit(&globals, f, None, false, false, &f.contracts)?);
+        }
+    }
+
+    // Top-level statements run first, then main (if there is one)
+    let mut script = Compiler::new(&globals, None);
+    // Static values are set before anything runs
+    for def in &program.classes {
+        for field in &def.statics {
+            if let Some(value) = &field.default {
+                script.line = def.line;
+                script.expression(value).map_err(|m| format!("line {}: {m}", def.line))?;
+                let place = globals.statics[&(def.name.as_str(), field.name.as_str())];
+                script.emit(Op::StoreStatic(place));
+            }
+        }
+    }
+    for s in &program.statements {
+        script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
+    }
+    if let Some((index, main)) = globals.functions.get("main") {
+        script.line = main.line;
+        for _ in &main.params {
+            script.emit(Op::Args);
+        }
+        script.emit(Op::Call(*index));
+        script.emit(Op::Pop);
+    }
+    let entry = functions.len();
+    functions.push(FunctionCode {
+        name: "script".into(), arity: 0, is_method: false, chunk: script.chunk,
+    });
+    let field_counts = program.classes.iter()
+        .map(|c| globals.classes[c.name.as_str()].fields.len())
+        .collect();
+    let vtables = program.classes.iter()
+        .map(|c| globals.code[c.name.as_str()].vtable.clone())
+        .collect();
+    let named: Vec<HashMap<usize, usize>> = program.classes.iter()
+        .map(|c| {
+            let info = &globals.classes[c.name.as_str()];
+            let table = &globals.code[c.name.as_str()].vtable;
+            globals.names.iter().enumerate()
+                .filter_map(|(id, name)| info.slot(name).map(|(slot, _)| (id, table[slot])))
+                .collect()
+        })
+        .collect();
+    let invariants = program.classes.iter()
+        .map(|c| globals.code[c.name.as_str()].invariant)
+        .collect();
+    Ok(Bytecode { functions, field_counts, vtables, named, invariants, entry })
+}
+
+fn unit<'a>(
+    globals: &'a Globals<'a>,
+    f: &'a Function,
+    class: Option<&'a Info<'a>>,
+    constructor: bool,
+    public: bool, // A public method checks the invariants
+    contracts: &'a [Contract],
+) -> Result<FunctionCode, String> {
+    let mut c = Compiler::new(globals, class.map(|i| i.def.name.as_str()));
+    c.function(f, class, constructor, public, contracts)
+        .map_err(|m| format!("line {}: {m}", c.line))?;
+    let name = match class {
+        Some(info) if constructor => info.def.name.clone(),
+        Some(info) => format!("{}.{}", info.def.name, f.name),
+        None => f.name.clone(),
+    };
+    let arity = f.params.len() + usize::from(class.is_some());
+    let is_method = class.is_some();
+    Ok(FunctionCode { name, arity, is_method, chunk: c.chunk })
+}
+
+fn invariant_unit<'a>(
+    globals: &'a Globals<'a>,
+    info: &'a Info<'a>,
+) -> Result<FunctionCode, String> {
+    let name = info.def.name.clone();
+    let mut c = Compiler::new(globals, Some(info.def.name.as_str()));
+    c.declare("self", true)?;
+    for invariant in &info.invariants {
+        c.line = invariant.line;
+        c.expression(&invariant.condition)
+            .map_err(|m| format!("line {}: {m}", c.line))?;
+        c.emit(Op::Invariant);
+    }
+    c.constant(Value::Nothing);
+    c.emit(Op::Return);
+    Ok(FunctionCode { name, arity: 1, is_method: true, chunk: c.chunk })
+}
+
+// Finds every old(...) so its value can be saved on entry
+fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
+    match e {
+        Expr::Old(inner) => found.push(&**inner),
+        Expr::Unary(_, a) | Expr::Field(a, _) => collect_old(a, found),
+        Expr::Binary(a, _, b) | Expr::Index(a, b) => {
+            collect_old(a, found);
+            collect_old(b, found);
+        }
+        Expr::Call(callee, args) => {
+            collect_old(callee, found);
+            args.iter().for_each(|a| collect_old(&a.value, found));
+        }
+        Expr::New { args, .. } => args.iter().for_each(|a| collect_old(&a.value, found)),
+        Expr::Interpolation(items) | Expr::Array(items) => items.iter().for_each(|i| collect_old(i, found)),
+        _ => {}
+    }
+}
+
+impl<'a> Compiler<'a> {
+    fn new(globals: &'a Globals<'a>, class: Option<&'a str>) -> Self {
+        Compiler {
+            globals,
+            class,
+            chunk: Chunk::default(),
+            locals: Vec::new(),
+            scope_start: 0,
+            loops: Vec::new(),
+            line: 1,
+            returns_void: None,
+            return_slot: 0,
+            returns: Vec::new(),
+            result_slot: None,
+            olds: Vec::new(),
+        }
+    }
+
+    fn function(
+        &mut self,
+        f: &Function,
+        class: Option<&'a Info<'a>>,
+        constructor: bool,
+        public: bool,
+        contracts: &[Contract],
+    ) -> Compiled {
+        self.line = f.line;
+        let void = constructor || f.returns.name == "Void";
+        self.returns_void = Some(void);
+        // "self" and the parameters take the first slots, where the VM puts them
+        if class.is_some() {
+            self.declare("self", true)?;
+        }
+        for p in &f.params {
+            self.declare(&p.name, false)?;
+        }
+        self.return_slot = self.declare("return value", true)?;
+
+        if public {
+            self.emit(Op::CheckInvariant);
+            self.emit(Op::Pop);
+        }
+        for c in contracts.iter().filter(|c| c.requires) {
+            self.line = c.line;
+            self.expression(&c.condition)?;
+            self.emit(Op::Require);
+        }
+
+        let mut olds = Vec::new();
+        for c in contracts.iter().filter(|c| !c.requires) {
+            self.line = c.line;
+            let mut found = Vec::new();
+            collect_old(&c.condition, &mut found);
+            for inner in found {
+                self.expression(inner)?;
+                let slot = self.declare(&format!("old {}", self.locals.len()), true)?;
+                self.emit(Op::Store(slot));
+                olds.push((inner.clone(), slot));
+            }
+        }
+
+        // A constructor: first the parent, then this class's field defaults
+        let mut skip = 0;
+        if let Some(info) = class.filter(|_| constructor) {
+            if let Some(parent) = &info.def.parent {
+                let globals = self.globals;
+                let base = &globals.classes[parent.as_str()];
+                let target = base.constructor().map_or(globals.empty, |m| &m.function);
+                let mut args: &[Arg] = &[];
+                if let Some(StmtKind::Expr(Expr::Call(callee, given))) =
+                    f.body.first().map(|s| &s.kind)
+                {
+                    if **callee == Expr::Super {
+                        args = given;
+                        skip = 1;
+                    }
+                }
+                self.emit(Op::Load(0));
+                self.arguments(target, args)?;
+                self.emit(Op::Call(globals.code[parent.as_str()].constructor));
+                self.emit(Op::Pop);
+            }
+            for field in &info.def.fields {
+                if let Some(default) = &field.default {
+                    let index = Self::field_index(info, &field.name)?;
+                    self.emit(Op::Load(0));
+                    self.isolated(default)?;
+                    self.emit(Op::SetField(index));
+                }
+            }
+        }
+
+        self.block(&f.body[skip..])?;
+        if void {
+            self.constant(Value::Nothing);
+            self.emit(Op::Store(self.return_slot));
+        } else {
+            self.emit(Op::MissingReturn);
+        }
+
+        for jump in std::mem::take(&mut self.returns) {
+            self.patch(jump, self.here());
+        }
+        self.olds = olds;
+        self.result_slot = if void { None } else { Some(self.return_slot) };
+        for c in contracts.iter().filter(|c| !c.requires) {
+            self.line = c.line;
+            self.expression(&c.condition)?;
+            self.emit(Op::Ensure);
+        }
+        if public {
+            self.emit(Op::CheckInvariant);
+            self.emit(Op::Pop);
+        }
+        if constructor {
+            self.emit(Op::Load(0)); // "new" gives back the object
+        } else if void {
+            self.constant(Value::Nothing);
+        } else {
+            self.emit(Op::Load(self.return_slot));
+        }
+        self.emit(Op::Return);
+        Ok(())
+    }
+
+    // Compiles an expression that must not see the current variables
+    fn isolated(&mut self, e: &Expr) -> Compiled {
+        let hidden = std::mem::take(&mut self.locals);
+        let outer = std::mem::replace(&mut self.scope_start, 0);
+        let compiled = self.expression(e);
+        self.locals = hidden;
+        self.scope_start = outer;
+        compiled
+    }
+
+    // The class of "object" in the node "object.member"
+    fn owner(&self, node: &Expr) -> Result<&'a Info<'a>, String> {
+        let globals = self.globals;
+        globals.owners.get(&(node as *const Expr))
+            .and_then(|name| globals.classes.get(name.as_str()))
+            .ok_or_else(|| "internal error: unknown object type".to_string())
+    }
+
+    // Set when the call "object.member" goes through an interface
+    fn interface(&self, node: &Expr) -> Option<&'a Interface> {
+        let globals = self.globals;
+        globals.owners.get(&(node as *const Expr))
+            .and_then(|name| globals.interfaces.get(name.as_str()).copied())
+    }
+
+    fn on_array(&self, node: &Expr) -> bool {
+        let owner = self.globals.owners.get(&(node as *const Expr));
+        owner.map_or(false, |name| name == "Array")
+    }
+
+    // For "Type.member": ("enum" or "static", the type's name)
+    fn type_member(&self, node: &Expr) -> Option<(&'a str, &'a str)> {
+        let globals = self.globals;
+        globals.owners.get(&(node as *const Expr))?.split_once(':')
+    }
+
+    fn static_place(&self, class: &str, name: &str) -> Result<usize, String> {
+        self.globals.statics.get(&(class, name)).copied()
+            .ok_or_else(|| format!("no static '{name}'"))
+    }
+
+    fn field_index(class: &Info, name: &str) -> Result<usize, String> {
+        class.field(name).map(|(index, _, _)| index)
+            .ok_or_else(|| format!("no field '{name}'"))
+    }
+
+    fn arguments(&mut self, f: &Function, args: &[Arg]) -> Compiled {
+        // Named arguments are evaluated in parameter order
+        let ordered = order_args(f, args)?;
+        for (param, given) in f.params.iter().zip(ordered) {
+            match (given, &param.default) {
+                (Some(value), _) => self.expression(value)?,
+                (None, Some(default)) => self.isolated(default)?,
+                (None, None) => return Err(format!("missing argument '{}'", param.name)),
+            }
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, callee: &Expr, args: &[Arg]) -> Compiled {
+        let globals = self.globals;
+        match callee {
+            _ if is_console(callee) => {
+                let value = args.first().ok_or("'writeLine' takes one value")?;
+                self.expression(&value.value)?;
+                self.emit(Op::Print);
+                self.constant(Value::Nothing); // "writeLine" is Void
+            }
+            Expr::Field(object, _) if self.on_array(callee) => {
+                self.expression(object)?;
+                let value = args.first().ok_or("'add' takes one value")?;
+                self.expression(&value.value)?;
+                self.emit(Op::ArrayAdd);
+            }
+            Expr::Field(_, name) if self.type_member(callee).is_some() => {
+                let (_, class) = self.type_member(callee).ok_or("not a type")?;
+                let (index, f) = *globals.static_methods.get(&(class, name.as_str()))
+                    .ok_or_else(|| format!("no static '{name}'"))?;
+                self.arguments(f, args)?;
+                self.emit(Op::Call(index));
+            }
+            Expr::Name(name) => {
+                let (index, f) = *globals.functions.get(name.as_str())
+                    .ok_or_else(|| format!("unknown function '{name}'"))?;
+                self.arguments(f, args)?;
+                self.emit(Op::Call(index));
+            }
+            Expr::Field(object, name) if self.interface(callee).is_some() => {
+                let interface = self.interface(callee).ok_or("no interface")?;
+                let signature = interface.methods.iter().find(|m| m.name == *name)
+                    .ok_or_else(|| format!("no method '{name}'"))?;
+                let id = globals.names.iter().position(|n| n == name)
+                    .ok_or("internal error: unknown name")?;
+                self.expression(object)?;
+                self.arguments(signature, args)?;
+                self.emit(Op::InvokeNamed(id, signature.params.len() + 1));
+            }
+            Expr::Field(object, name) => {
+                let info = self.owner(callee)?;
+                let (number, slot) = info.slot(name)
+                    .ok_or_else(|| format!("no method '{name}'"))?;
+                let parent_call = **object == Expr::Super;
+                if parent_call {
+                    let own = self.resolve("self")?;
+                    self.emit(Op::Load(own));
+                } else {
+                    self.expression(object)?; // Becomes "self"
+                }
+                self.arguments(&slot.root.function, args)?;
+                if parent_call {
+                    // "super.f()" always runs the parent's code
+                    let index = globals.code[info.def.name.as_str()].vtable[number];
+                    self.emit(Op::Call(index));
+                } else {
+                    let count = slot.root.function.params.len() + 1;
+                    self.emit(Op::Invoke(number, count));
+                }
+            }
+            _ => return Err("this cannot be called".into()),
+        }
+        Ok(())
+    }
+
+    // ---------- helpers ----------
+    fn emit(&mut self, op: Op) -> usize {
+        self.chunk.code.push(op);
+        self.chunk.lines.push(self.line);
+        self.chunk.code.len() - 1
+    }
+
+    fn here(&self) -> usize {
+        self.chunk.code.len()
+    }
+
+    fn patch(&mut self, at: usize, target: usize) {
+        self.chunk.code[at] = match self.chunk.code[at] {
+            Op::Jump(_) => Op::Jump(target),
+            Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
+            other => other,
+        };
+    }
+
+    fn constant(&mut self, value: Value) {
+        self.chunk.constants.push(value);
+        self.emit(Op::Constant(self.chunk.constants.len() - 1));
+    }
+
+    fn declare(&mut self, name: &str, constant: bool) -> Result<usize, String> {
+        if self.locals[self.scope_start..].iter().any(|l| l.name == name) {
+            return Err(format!("'{name}' is already declared in this block"));
+        }
+        self.locals.push(Local { name: name.to_string(), constant });
+        Ok(self.locals.len() - 1)
+    }
+
+    fn resolve(&self, name: &str) -> Result<usize, String> {
+        self.locals
+            .iter()
+            .rposition(|l| l.name == name)
+            .ok_or_else(|| format!("'{name}' is not declared"))
+    }
+
+    fn block(&mut self, statements: &[Stmt]) -> Compiled {
+        let outer = self.scope_start;
+        self.scope_start = self.locals.len();
+        for s in statements {
+            self.statement(s)?;
+        }
+        self.locals.truncate(self.scope_start);
+        self.scope_start = outer;
+        Ok(())
+    }
+
+    // ---------- statements ----------
+    fn statement(&mut self, statement: &Stmt) -> Compiled {
+        self.line = statement.line;
+        match &statement.kind {
+            StmtKind::Var { name, value, .. } => {
+                // The value is compiled first: "var x = x;" is an error
+                match value {
+                    Some(v) => self.expression(v)?,
+                    None => self.constant(Value::Nothing),
+                }
+                let slot = self.declare(name, false)?;
+                self.emit(Op::Store(slot));
+            }
+            StmtKind::Const { name, value, .. } => {
+                self.expression(value)?;
+                let slot = self.declare(name, true)?;
+                self.emit(Op::Store(slot));
+            }
+            StmtKind::Assign { target, op, value } => {
+                let arithmetic = match op {
+                    AssignOp::Set => None,
+                    AssignOp::Add => Some(Op::Add),
+                    AssignOp::Sub => Some(Op::Sub),
+                };
+                match target {
+                    Expr::Name(name) => {
+                        let slot = self.resolve(name)?;
+                        if self.locals[slot].constant {
+                            return Err(format!("cannot change the constant '{name}'"));
+                        }
+                        if arithmetic.is_some() {
+                            self.emit(Op::Load(slot));
+                        }
+                        self.expression(value)?;
+                        if let Some(op) = arithmetic {
+                            self.emit(op);
+                        }
+                        self.emit(Op::Store(slot));
+                    }
+                    Expr::Field(_, name) if self.type_member(target).is_some() => {
+                        let (_, class) = self.type_member(target).ok_or("not a type")?;
+                        let place = self.static_place(class, name)?;
+                        if arithmetic.is_some() {
+                            self.emit(Op::LoadStatic(place));
+                        }
+                        self.expression(value)?;
+                        if let Some(op) = arithmetic {
+                            self.emit(op);
+                        }
+                        self.emit(Op::StoreStatic(place));
+                    }
+                    Expr::Field(object, name) => {
+                        let index = Self::field_index(self.owner(target)?, name)?;
+                        self.expression(object)?;
+                        if arithmetic.is_some() {
+                            self.emit(Op::Dup);
+                            self.emit(Op::GetField(index));
+                        }
+                        self.expression(value)?;
+                        if let Some(op) = arithmetic {
+                            self.emit(op);
+                        }
+                        self.emit(Op::SetField(index));
+                    }
+                    Expr::Index(array, index) => {
+                        self.expression(array)?;
+                        self.expression(index)?;
+                        if arithmetic.is_some() {
+                            self.emit(Op::Dup2);
+                            self.emit(Op::GetIndex);
+                        }
+                        self.expression(value)?;
+                        if let Some(op) = arithmetic {
+                            self.emit(op);
+                        }
+                        self.emit(Op::SetIndex);
+                    }
+                    _ => return Err("cannot assign to this".into()),
+                }
+            }
+            StmtKind::If { branches, otherwise } => {
+                let mut exits = Vec::new();
+                for (condition, body) in branches {
+                    self.expression(condition)?;
+                    let skip = self.emit(Op::JumpIfFalse(0));
+                    self.block(body)?;
+                    exits.push(self.emit(Op::Jump(0)));
+                    self.patch(skip, self.here());
+                }
+                self.block(otherwise)?;
+                for exit in exits {
+                    self.patch(exit, self.here());
+                }
+            }
+            StmtKind::While { condition, body } => {
+                let top = self.here();
+                self.expression(condition)?;
+                let exit = self.emit(Op::JumpIfFalse(0));
+                self.loops.push(Loop::default());
+                self.block(body)?;
+                self.emit(Op::Jump(top));
+                self.patch(exit, self.here());
+                self.close_loop(top);
+            }
+            StmtKind::For { name, from, to, inclusive, body } => {
+                let outer = self.scope_start;
+                let mark = self.locals.len();
+                self.scope_start = mark;
+
+                self.expression(from)?;
+                self.emit(Op::CheckInt);
+                self.expression(to)?;
+                self.emit(Op::CheckInt);
+                // A space in the name means user code can never reach it
+                let end = self.declare("for end", true)?;
+                let counter = self.declare(name, false)?;
+                self.emit(Op::Store(end));
+                self.emit(Op::Store(counter));
+
+                let top = self.here();
+                self.emit(Op::Load(counter));
+                self.emit(Op::Load(end));
+                self.emit(if *inclusive { Op::LessEq } else { Op::Less });
+                let exit = self.emit(Op::JumpIfFalse(0));
+                self.loops.push(Loop::default());
+                self.block(body)?;
+                let step = self.here();
+                self.emit(Op::Load(counter));
+                self.constant(Value::Int(1));
+                self.emit(Op::Add);
+                self.emit(Op::Store(counter));
+                self.emit(Op::Jump(top));
+                self.patch(exit, self.here());
+                self.close_loop(step);
+
+                self.locals.truncate(mark);
+                self.scope_start = outer;
+            }
+            StmtKind::Break => {
+                let jump = self.emit(Op::Jump(0));
+                self.loops.last_mut().ok_or("'break' outside a loop")?.breaks.push(jump);
+            }
+            StmtKind::Continue => {
+                let jump = self.emit(Op::Jump(0));
+                self.loops.last_mut().ok_or("'continue' outside a loop")?.continues.push(jump);
+            }
+            StmtKind::MacroCall { .. } => return Err("internal error: macro not expanded".into()),
+            StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Expr(e) => {
+                self.expression(e)?;
+                self.emit(Op::Pop);
+            }
+            StmtKind::Return(value) => {
+                let Some(void) = self.returns_void else {
+                    return Err("'return' outside a function".into());
+                };
+                match (value, void) {
+                    (Some(v), false) => self.expression(v)?,
+                    (None, true) => self.constant(Value::Nothing),
+                    (Some(_), true) => return Err("a Void function cannot return a value".into()),
+                    (None, false) => return Err("'return' needs a value here".into()),
+                }
+                self.emit(Op::Store(self.return_slot));
+                let jump = self.emit(Op::Jump(0));
+                self.returns.push(jump);
+            }
+            StmtKind::GroupAssign { fields, values } => {
+                let globals = self.globals;
+                let class = self.class.and_then(|name| globals.classes.get(name))
+                    .ok_or("group assignment is only for methods")?;
+                // All values are computed before any field changes
+                let mark = self.locals.len();
+                let mut temps = Vec::new();
+                for value in values {
+                    self.expression(value)?;
+                    let slot = self.declare(&format!("temp {}", self.locals.len()), true)?;
+                    self.emit(Op::Store(slot));
+                    temps.push(slot);
+                }
+                let object = self.resolve("self")?;
+                for (name, temp) in fields.iter().zip(temps) {
+                    self.emit(Op::Load(object));
+                    self.emit(Op::Load(temp));
+                    self.emit(Op::SetField(Self::field_index(class, name)?));
+                }
+                self.locals.truncate(mark);
+            }
+        }
+        Ok(())
+    }
+
+    fn close_loop(&mut self, next: usize) {
+        if let Some(finished) = self.loops.pop() {
+            for jump in finished.breaks {
+                self.patch(jump, self.here());
+            }
+            for jump in finished.continues {
+                self.patch(jump, next);
+            }
+        }
+    }
+
+    // ---------- expressions ----------
+    fn expression(&mut self, expression: &Expr) -> Compiled {
+        match expression {
+            Expr::Int(v) => self.constant(Value::Int(*v)),
+            Expr::Float(v) => self.constant(Value::Float(*v)),
+            Expr::Bool(v) => self.constant(Value::Bool(*v)),
+            Expr::Char(v) => self.constant(Value::Char(*v)),
+            Expr::Str(text) => self.constant(Value::Str(text.as_str().into())),
+            Expr::Interpolation(parts) => {
+                for part in parts {
+                    self.expression(part)?;
+                }
+                self.emit(Op::Concat(parts.len()));
+            }
+            // The checker marks the names that mean a top-level constant
+            Expr::Name(name)
+                if self.globals.owners.contains_key(&(expression as *const Expr)) =>
+            {
+                let value = *self.globals.consts.get(name.as_str())
+                    .ok_or("internal error: unknown constant")?;
+                self.expression(value)?;
+            }
+            Expr::Name(name) => {
+                let slot = self.resolve(name)?;
+                self.emit(Op::Load(slot));
+            }
+            Expr::Unary(op, inner) => {
+                self.expression(inner)?;
+                self.emit(match op {
+                    UnaryOp::Not => Op::Not,
+                    UnaryOp::Neg => Op::Neg,
+                });
+            }
+            // "and" / "or" skip the right side when the left decides
+            Expr::Binary(left, BinaryOp::And, right) => {
+                self.expression(left)?;
+                let no = self.emit(Op::JumpIfFalse(0));
+                self.expression(right)?;
+                self.emit(Op::CheckBool);
+                let done = self.emit(Op::Jump(0));
+                self.patch(no, self.here());
+                self.constant(Value::Bool(false));
+                self.patch(done, self.here());
+            }
+            Expr::Binary(left, BinaryOp::Or, right) => {
+                self.expression(left)?;
+                let try_right = self.emit(Op::JumpIfFalse(0));
+                self.constant(Value::Bool(true));
+                let done = self.emit(Op::Jump(0));
+                self.patch(try_right, self.here());
+                self.expression(right)?;
+                self.emit(Op::CheckBool);
+                self.patch(done, self.here());
+            }
+            Expr::Binary(left, op, right) => {
+                self.expression(left)?;
+                self.expression(right)?;
+                self.emit(match op {
+                    BinaryOp::Add => Op::Add,
+                    BinaryOp::Sub => Op::Sub,
+                    BinaryOp::Mul => Op::Mul,
+                    BinaryOp::Div => Op::Div,
+                    BinaryOp::Rem => Op::Rem,
+                    BinaryOp::Eq => Op::Eq,
+                    BinaryOp::NotEq => Op::NotEq,
+                    BinaryOp::Less => Op::Less,
+                    BinaryOp::LessEq => Op::LessEq,
+                    BinaryOp::Greater => Op::Greater,
+                    BinaryOp::GreaterEq => Op::GreaterEq,
+                    BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
+                });
+            }
+            Expr::Call(callee, args) => self.call(callee, args)?,
+            Expr::SelfRef => {
+                let slot = self.resolve("self")?;
+                self.emit(Op::Load(slot));
+            }
+            Expr::Array(items) => {
+                for item in items {
+                    self.expression(item)?;
+                }
+                self.emit(Op::NewArray(items.len()));
+            }
+            Expr::Index(array, index) => {
+                self.expression(array)?;
+                self.expression(index)?;
+                self.emit(Op::GetIndex);
+            }
+            Expr::Field(_, name) if self.type_member(expression).is_some() => {
+                let (kind, owner) = self.type_member(expression).ok_or("not a type")?;
+                if kind == "static" {
+                    let place = self.static_place(owner, name)?;
+                    self.emit(Op::LoadStatic(place));
+                } else {
+                    let globals = self.globals;
+                    let (_, value) = globals.enums[owner].members.iter()
+                        .find(|(m, _)| m == name)
+                        .ok_or("internal error: unknown enum value")?;
+                    self.expression(value)?;
+                }
+            }
+            Expr::Field(object, _) if self.on_array(expression) => {
+                self.expression(object)?; // Only "length"
+                self.emit(Op::Length);
+            }
+            Expr::Field(object, name) => {
+                let index = Self::field_index(self.owner(expression)?, name)?;
+                self.expression(object)?;
+                self.emit(Op::GetField(index));
+            }
+            Expr::New { class, args } => {
+                let globals = self.globals;
+                let info = globals.classes.get(class.as_str())
+                    .ok_or_else(|| format!("unknown class '{class}'"))?;
+                let target = info.constructor().map_or(globals.empty, |m| &m.function);
+                self.emit(Op::New(info.index));
+                self.arguments(target, args)?;
+                let code = &globals.code[class.as_str()];
+                self.emit(Op::Call(code.constructor));
+                if let Some(check) = code.invariant {
+                    self.emit(Op::Dup);
+                    self.emit(Op::Call(check));
+                    self.emit(Op::Pop);
+                }
+            }
+            Expr::ResultValue => {
+                let slot = self.result_slot.ok_or("'result' is only for 'ensures' of a non-Void function")?;
+                self.emit(Op::Load(slot));
+            }
+            Expr::Old(inner) => {
+                let slot = self.olds.iter().find(|(e, _)| e == &**inner).map(|(_, slot)| *slot)
+                    .ok_or("'old' is only allowed in 'ensures'")?;
+                self.emit(Op::Load(slot));
+            }
+            _ => return Err("this expression is not supported yet".into()),
+        }
+        Ok(())
+    }
+}

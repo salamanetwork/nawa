@@ -1,0 +1,64 @@
+#[derive(Debug, Clone, PartialEq)]
+pub enum TokenKind {
+    // Literals and names
+    Int(i64),
+    Float(f64),
+    Str(String),       // Raw text; "${...}" is split later by the parser
+    Char(char),
+    Ident(String),
+    MacroName(String), // e.g. echo!
+    Keyword(Keyword),
+
+    // Operators
+    Plus, Minus, Star, Slash, Percent,
+    Assign, PlusAssign, MinusAssign,
+    Eq, NotEq, Less, LessEq, Greater, GreaterEq,
+    Dot, DotDot, DotDotLess,
+
+    // Punctuation
+    Comma, Semicolon, LParen, RParen, LBracket, RBracket,
+
+    Eof,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub line: usize,
+    pub column: usize,
+}
+
+macro_rules! keywords {
+    ($($variant:ident => $text:literal),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        pub enum Keyword { $($variant),* }
+
+        impl Keyword {
+            pub fn lookup(text: &str) -> Option<Keyword> {
+                match text {
+                    $($text => Some(Keyword::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+keywords! {
+    And => "and", As => "as", Break => "break", Class => "class",
+    Const => "const", Continue => "continue", Define => "define", Do => "do",
+    Else => "else", End => "end", Ensures => "ensures", Enum => "enum",
+    False => "false", For => "for", Function => "function", If => "if",
+    Implements => "implements", Import => "import", In => "in",
+    Inherits => "inherits", Interface => "interface", Invariant => "invariant",
+    Macro => "macro", New => "new", Not => "not", Of => "of", Old => "old",
+    Open => "open", Or => "or", Override => "override", Package => "package",
+    Private => "private", Public => "public", Requires => "requires",
+    Result => "result", Return => "return", SelfKw => "self",
+    Static => "static", Super => "super", Then => "then", True => "true",
+    Var => "var", While => "while",
+    // Reserved for future versions
+    When => "when", Default => "default", Match => "match", Record => "record",
+    Struct => "struct", Test => "test", Throws => "throws", Try => "try",
+    Catch => "catch", Async => "async", Await => "await",
+}

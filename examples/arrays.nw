@@ -1,0 +1,19 @@
+import Nawa.IO;
+
+function sum(items as Array of Int) as Int
+    var total = 0;
+    for i in 0..<items.length do
+        total += items[i];
+    end
+    return total;
+end
+
+function main(args as Array of String) as Void
+    var numbers = [1, 2, 3];
+    numbers.add(4);
+    echo! "Sum: ${sum(numbers)}";
+
+    for i in 0..<args.length do
+        echo! "Argument ${i}: ${args[i]}";
+    end
+end

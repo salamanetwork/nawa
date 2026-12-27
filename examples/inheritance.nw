@@ -1,0 +1,31 @@
+import Nawa.IO;
+
+open class Human
+    public
+        open function greet() as String
+            return "I am a human";
+        end
+    end
+end
+
+class Person inherits Human
+    private
+        var name as String;
+    end
+
+    public
+        function Person(name as String) as Self
+            super();
+            self.name = name;
+        end
+
+        override function greet() as String
+            return "${super.greet()} called ${self.name}";
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var someone as Human = new Person("Ali");
+    echo! someone.greet();
+end

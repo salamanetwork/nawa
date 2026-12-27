@@ -1,0 +1,6 @@
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    echo! "This line never runs";
+    var x as Int = "hello";
+end

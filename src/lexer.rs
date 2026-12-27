@@ -1,0 +1,248 @@
+use crate::token::{Keyword, Token, TokenKind};
+
+#[derive(Debug, PartialEq)]
+pub struct LexError {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub struct Lexer {
+    chars: Vec<char>,
+    pos: usize,
+    line: usize,
+    column: usize,
+}
+
+impl Lexer {
+    pub fn new(source: &str) -> Self {
+        Lexer { chars: source.chars().collect(), pos: 0, line: 1, column: 1 }
+    }
+
+    pub fn tokenize(mut self) -> Result<Vec<Token>, LexError> {
+        let mut tokens = Vec::new();
+        loop {
+            self.skip_trivia()?;
+            let (line, column) = (self.line, self.column);
+            let kind = match self.peek(0) {
+                None => TokenKind::Eof,
+                Some(c) if c.is_alphabetic() || c == '_' => self.word(),
+                Some(c) if c.is_ascii_digit() => self.number()?,
+                Some('"') => self.string()?,
+                Some('\'') => self.character()?,
+                Some(_) => self.symbol()?,
+            };
+            let done = kind == TokenKind::Eof;
+            tokens.push(Token { kind, line, column });
+            if done {
+                return Ok(tokens);
+            }
+        }
+    }
+
+    fn peek(&self, offset: usize) -> Option<char> {
+        self.chars.get(self.pos + offset).copied()
+    }
+
+    fn advance(&mut self) -> Option<char> {
+        let c = self.peek(0)?;
+        self.pos += 1;
+        if c == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
+        }
+        Some(c)
+    }
+
+    fn error(&self, message: impl Into<String>) -> LexError {
+        LexError { message: message.into(), line: self.line, column: self.column }
+    }
+
+    // Whitespace and comments
+    fn skip_trivia(&mut self) -> Result<(), LexError> {
+        loop {
+            match (self.peek(0), self.peek(1)) {
+                // '\u{feff}' is the BOM that some Windows editors add
+                (Some(c), _) if c.is_whitespace() || c == '\u{feff}' => {
+                    self.advance();
+                }
+                (Some('/'), Some('/')) => {
+                    while !matches!(self.peek(0), None | Some('\n')) {
+                        self.advance();
+                    }
+                }
+                (Some('/'), Some('*')) => {
+                    let start = self.error("unterminated block comment");
+                    self.advance();
+                    self.advance();
+                    while !(self.peek(0) == Some('*') && self.peek(1) == Some('/')) {
+                        if self.advance().is_none() {
+                            return Err(start);
+                        }
+                    }
+                    self.advance();
+                    self.advance();
+                }
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    // Identifiers, keywords and macro names
+    fn word(&mut self) -> TokenKind {
+        let mut text = String::new();
+        while let Some(c) = self.peek(0) {
+            if !(c.is_alphanumeric() || c == '_') {
+                break;
+            }
+            text.push(c);
+            self.advance();
+        }
+        // "echo!" is a macro name, but "a!=b" is a comparison
+        if self.peek(0) == Some('!') && self.peek(1) != Some('=') {
+            self.advance();
+            text.push('!');
+            return TokenKind::MacroName(text);
+        }
+        match Keyword::lookup(&text) {
+            Some(k) => TokenKind::Keyword(k),
+            None => TokenKind::Ident(text),
+        }
+    }
+
+    fn digits(&mut self, text: &mut String) {
+        while let Some(c) = self.peek(0).filter(|c| c.is_ascii_digit()) {
+            text.push(c);
+            self.advance();
+        }
+    }
+
+    fn number(&mut self) -> Result<TokenKind, LexError> {
+        let mut text = String::new();
+        self.digits(&mut text);
+        // A dot starts a fraction only if a digit follows, so "1..3" still works
+        let is_float = self.peek(0) == Some('.')
+            && self.peek(1).map_or(false, |c| c.is_ascii_digit());
+        if is_float {
+            self.advance();
+            text.push('.');
+            self.digits(&mut text);
+            text.parse()
+                .map(TokenKind::Float)
+                .map_err(|_| self.error("invalid float"))
+        } else {
+            text.parse()
+                .map(TokenKind::Int)
+                .map_err(|_| self.error("integer is too large"))
+        }
+    }
+
+    fn escape(&mut self) -> Result<char, LexError> {
+        match self.advance() {
+            Some('n') => Ok('\n'),
+            Some('t') => Ok('\t'),
+            Some('"') => Ok('"'),
+            Some('\'') => Ok('\''),
+            Some('\\') => Ok('\\'),
+            _ => Err(self.error("unknown escape sequence")),
+        }
+    }
+
+    fn string(&mut self) -> Result<TokenKind, LexError> {
+        let start = self.error("unterminated string");
+        self.advance(); // opening quote
+        let mut text = String::new();
+        loop {
+            match self.advance() {
+                Some('"') => return Ok(TokenKind::Str(text)),
+                Some('\\') => text.push(self.escape()?),
+                Some('\n') | None => return Err(start),
+                Some(c) => text.push(c),
+            }
+        }
+    }
+
+    fn character(&mut self) -> Result<TokenKind, LexError> {
+        self.advance(); // opening quote
+        let c = match self.advance() {
+            Some('\\') => self.escape()?,
+            Some(c) if c != '\'' && c != '\n' => c,
+            _ => return Err(self.error("invalid char literal")),
+        };
+        if self.advance() != Some('\'') {
+            return Err(self.error("char literal must hold one character"));
+        }
+        Ok(TokenKind::Char(c))
+    }
+
+    fn symbol(&mut self) -> Result<TokenKind, LexError> {
+        use TokenKind::*;
+        // Longest match first: 3 characters, then 2, then 1
+        let a = self.peek(0);
+        let b = self.peek(1);
+        let c = self.peek(2);
+        let (kind, length) = match (a, b, c) {
+            (Some('.'), Some('.'), Some('<')) => (DotDotLess, 3),
+            (Some('.'), Some('.'), _) => (DotDot, 2),
+            (Some('='), Some('='), _) => (Eq, 2),
+            (Some('!'), Some('='), _) => (NotEq, 2),
+            (Some('<'), Some('='), _) => (LessEq, 2),
+            (Some('>'), Some('='), _) => (GreaterEq, 2),
+            (Some('+'), Some('='), _) => (PlusAssign, 2),
+            (Some('-'), Some('='), _) => (MinusAssign, 2),
+            (Some('+'), _, _) => (Plus, 1),
+            (Some('-'), _, _) => (Minus, 1),
+            (Some('*'), _, _) => (Star, 1),
+            (Some('/'), _, _) => (Slash, 1),
+            (Some('%'), _, _) => (Percent, 1),
+            (Some('='), _, _) => (Assign, 1),
+            (Some('<'), _, _) => (Less, 1),
+            (Some('>'), _, _) => (Greater, 1),
+            (Some('.'), _, _) => (Dot, 1),
+            (Some(','), _, _) => (Comma, 1),
+            (Some(';'), _, _) => (Semicolon, 1),
+            (Some('('), _, _) => (LParen, 1),
+            (Some(')'), _, _) => (RParen, 1),
+            (Some('['), _, _) => (LBracket, 1),
+            (Some(']'), _, _) => (RBracket, 1),
+            _ => {
+                return Err(self.error(format!("unexpected character {:?}", a.unwrap_or(' '))))
+            }
+        };
+        for _ in 0..length {
+            self.advance();
+        }
+        Ok(kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TokenKind::*;
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        Lexer::new(source).tokenize().unwrap().into_iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn range_is_not_a_float() {
+        assert_eq!(kinds("1..3"), vec![Int(1), DotDot, Int(3), Eof]);
+        assert_eq!(kinds("0..<10"), vec![Int(0), DotDotLess, Int(10), Eof]);
+        assert_eq!(kinds("2.5"), vec![Float(2.5), Eof]);
+    }
+
+    #[test]
+    fn macro_name_and_not_equal() {
+        assert_eq!(kinds("echo!")[0], MacroName("echo!".into()));
+        assert_eq!(kinds("a!=b")[1], NotEq);
+    }
+
+    #[test]
+    fn reports_unterminated_string() {
+        let error = Lexer::new("var x = \"abc").tokenize().unwrap_err();
+        assert_eq!((error.line, error.column), (1, 9));
+    }
+}

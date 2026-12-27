@@ -1,0 +1,622 @@
+use crate::bytecode::{Bytecode, Op, Value};
+use crate::heap::Heap;
+use std::io::Write;
+
+fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
+    stack.pop().ok_or_else(|| "internal error: empty stack".to_string())
+}
+
+struct Frame {
+    function: usize,
+    ip: usize,
+    slots: Vec<Value>,
+}
+
+// Arrays live in the same heap as objects, so the GC handles both
+const ARRAY: usize = usize::MAX;
+
+fn pop_handle(stack: &mut Vec<Value>) -> Result<usize, String> {
+    match pop(stack)? {
+        Value::Object(handle) => Ok(handle),
+        _ => Err("internal error: not an object".into()),
+    }
+}
+
+fn pop_int(stack: &mut Vec<Value>) -> Result<i64, String> {
+    match pop(stack)? {
+        Value::Int(v) => Ok(v),
+        _ => Err("internal error: not an Int".into()),
+    }
+}
+
+fn position(index: i64, length: usize) -> Result<usize, String> {
+    usize::try_from(index).ok()
+        .filter(|i| *i < length)
+        .ok_or_else(|| format!("index {index} is out of range (length {length})"))
+}
+
+pub fn run(program: &Bytecode, args: &[String], out: &mut impl Write) -> Result<(), String> {
+    let mut line = 0;
+    execute(program, args, out, &mut line).map_err(|message| format!("line {line}: {message}"))
+}
+
+fn execute(
+    program: &Bytecode,
+    args: &[String],
+    out: &mut impl Write,
+    line: &mut usize,
+) -> Result<(), String> {
+    let mut stack: Vec<Value> = Vec::new();
+    let mut heap = Heap::new();
+    let mut statics: Vec<Value> = Vec::new();
+    let mut frames = vec![Frame { function: program.entry, ip: 0, slots: Vec::new() }];
+
+    while let Some(frame) = frames.last_mut() {
+        let function = &program.functions[frame.function];
+        let chunk = &function.chunk;
+        if frame.ip >= chunk.code.len() {
+            break; // Only the script ends without "Return"
+        }
+        let op = chunk.code[frame.ip];
+        *line = chunk.lines[frame.ip];
+        frame.ip += 1;
+        match op {
+            Op::Constant(i) => stack.push(chunk.constants[i].clone()),
+            Op::Load(slot) => match frame.slots.get(slot) {
+                Some(Value::Nothing) | None => return Err("variable has no value yet".into()),
+                Some(v) => stack.push(v.clone()),
+            },
+            Op::Store(slot) => {
+                if slot >= frame.slots.len() {
+                    frame.slots.resize(slot + 1, Value::Nothing);
+                }
+                frame.slots[slot] = pop(&mut stack)?;
+            }
+            Op::Pop => {
+                pop(&mut stack)?;
+            }
+            Op::Jump(target) => frame.ip = target,
+            Op::JumpIfFalse(target) => match pop(&mut stack)? {
+                Value::Bool(false) => frame.ip = target,
+                Value::Bool(true) => {}
+                v => return Err(format!("expected Bool, found '{v}'")),
+            },
+            Op::CheckBool => {
+                if !matches!(stack.last(), Some(Value::Bool(_))) {
+                    return Err("expected Bool".into());
+                }
+            }
+            Op::CheckInt => {
+                if !matches!(stack.last(), Some(Value::Int(_))) {
+                    return Err("range bounds must be Int".into());
+                }
+            }
+            Op::Not => match pop(&mut stack)? {
+                Value::Bool(v) => stack.push(Value::Bool(!v)),
+                _ => return Err("'not' needs a Bool".into()),
+            },
+            Op::Neg => match pop(&mut stack)? {
+                Value::Int(v) => stack.push(Value::Int(v.checked_neg().ok_or("integer overflow")?)),
+                Value::Float(v) => stack.push(Value::Float(-v)),
+                _ => return Err("'-' needs a number".into()),
+            },
+            Op::Concat(count) => {
+                let start = stack.len() - count;
+                let text: String = stack.drain(start..).map(|v| v.to_string()).collect();
+                stack.push(Value::Str(text.into()));
+            }
+            Op::Print => {
+                let value = pop(&mut stack)?;
+                writeln!(out, "{value}").map_err(|e| e.to_string())?;
+            }
+            Op::Call(index) => {
+                let start = stack.len() - program.functions[index].arity;
+                let arguments = stack.split_off(start);
+                if frames.len() >= 10_000 {
+                    return Err("stack overflow".into());
+                }
+                frames.push(Frame { function: index, ip: 0, slots: arguments });
+            }
+            Op::New(class) => {
+                if heap.is_full() {
+                    // Roots: the stack and the variables of every frame
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                stack.push(Value::Object(heap.allocate(class, program.field_counts[class])));
+            }
+            Op::GetField(index) => match pop(&mut stack)? {
+                Value::Object(handle) => match &heap.fields(handle)?[index] {
+                    Value::Nothing => return Err("field has no value yet".into()),
+                    value => stack.push(value.clone()),
+                },
+                _ => return Err("internal error: not an object".into()),
+            },
+            Op::SetField(index) => {
+                let value = pop(&mut stack)?;
+                match pop(&mut stack)? {
+                    Value::Object(handle) => heap.fields(handle)?[index] = value,
+                    _ => return Err("internal error: not an object".into()),
+                }
+            }
+            Op::Dup => {
+                let top = stack.last().cloned().ok_or("internal error: empty stack")?;
+                stack.push(top);
+            }
+            Op::Invoke(slot, count) => {
+                // The object's real class decides which method runs
+                let start = stack.len() - count;
+                let Value::Object(handle) = stack[start] else {
+                    return Err("internal error: not an object".into());
+                };
+                let index = program.vtables[heap.class_of(handle)?][slot];
+                let arguments = stack.split_off(start);
+                if frames.len() >= 10_000 {
+                    return Err("stack overflow".into());
+                }
+                frames.push(Frame { function: index, ip: 0, slots: arguments });
+            }
+            Op::InvokeNamed(name, count) => {
+                let start = stack.len() - count;
+                let Value::Object(handle) = stack[start] else {
+                    return Err("internal error: not an object".into());
+                };
+                let index = program.named[heap.class_of(handle)?][&name];
+                let arguments = stack.split_off(start);
+                if frames.len() >= 10_000 {
+                    return Err("stack overflow".into());
+                }
+                frames.push(Frame { function: index, ip: 0, slots: arguments });
+            }
+            Op::CheckInvariant => {
+                let object = frame.slots[0].clone();
+                let Value::Object(handle) = object else {
+                    return Err("internal error: not an object".into());
+                };
+                // A call from inside the same object is not checked: the object
+                // may be half-way through a change
+                let internal = frames.len() >= 2 && {
+                    let caller = &frames[frames.len() - 2];
+                    program.functions[caller.function].is_method
+                        && caller.slots.first() == Some(&object)
+                };
+                match program.invariants[heap.class_of(handle)?] {
+                    Some(index) if !internal => {
+                        frames.push(Frame { function: index, ip: 0, slots: vec![object] });
+                    }
+                    _ => stack.push(Value::Nothing),
+                }
+            }
+            Op::Invariant => {
+                if pop(&mut stack)? != Value::Bool(true) {
+                    return Err(format!("'invariant' failed in '{}'", function.name));
+                }
+            }
+            Op::NewArray(count) => {
+                if heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                let handle = heap.allocate(ARRAY, 0);
+                *heap.fields(handle)? = stack.split_off(stack.len() - count);
+                stack.push(Value::Object(handle));
+            }
+            Op::Args => {
+                let handle = heap.allocate(ARRAY, 0);
+                *heap.fields(handle)? =
+                    args.iter().map(|a| Value::Str(a.as_str().into())).collect();
+                stack.push(Value::Object(handle));
+            }
+            Op::Dup2 => {
+                let start = stack.len() - 2;
+                stack.extend_from_within(start..);
+            }
+            Op::GetIndex => {
+                let index = pop_int(&mut stack)?;
+                let items = heap.fields(pop_handle(&mut stack)?)?;
+                stack.push(items[position(index, items.len())?].clone());
+            }
+            Op::SetIndex => {
+                let value = pop(&mut stack)?;
+                let index = pop_int(&mut stack)?;
+                let items = heap.fields(pop_handle(&mut stack)?)?;
+                let at = position(index, items.len())?;
+                items[at] = value;
+            }
+            Op::Length => {
+                let length = heap.fields(pop_handle(&mut stack)?)?.len();
+                stack.push(Value::Int(length as i64));
+            }
+            Op::ArrayAdd => {
+                let value = pop(&mut stack)?;
+                heap.fields(pop_handle(&mut stack)?)?.push(value);
+                stack.push(Value::Nothing); // "add" is Void
+            }
+            Op::LoadStatic(index) => stack.push(statics[index].clone()),
+            Op::StoreStatic(index) => {
+                if index >= statics.len() {
+                    statics.resize(index + 1, Value::Nothing);
+                }
+                statics[index] = pop(&mut stack)?;
+            }
+            Op::Return => {
+                frames.pop(); // The return value stays on the stack
+            }
+            Op::Require | Op::Ensure => {
+                if pop(&mut stack)? != Value::Bool(true) {
+                    let kind = if op == Op::Require { "requires" } else { "ensures" };
+                    return Err(format!("'{kind}' contract failed in '{}'", function.name));
+                }
+            }
+            Op::MissingReturn => {
+                return Err(format!("'{}' ended without 'return'", function.name));
+            }
+            _ => {
+                let right = pop(&mut stack)?;
+                let left = pop(&mut stack)?;
+                stack.push(binary(op, left, right)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+// No implicit conversion: both sides must have the same type
+fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
+    use Value::{Bool, Char, Float, Int, Str};
+    let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
+    match (op, left, right) {
+        (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
+        (Op::Sub, Int(a), Int(b)) => int(a.checked_sub(b)),
+        (Op::Mul, Int(a), Int(b)) => int(a.checked_mul(b)),
+        (Op::Div | Op::Rem, Int(_), Int(0)) => Err("division by zero".into()),
+        (Op::Div, Int(a), Int(b)) => int(a.checked_div(b)),
+        (Op::Rem, Int(a), Int(b)) => int(a.checked_rem(b)),
+        (Op::Add, Float(a), Float(b)) => Ok(Float(a + b)),
+        (Op::Sub, Float(a), Float(b)) => Ok(Float(a - b)),
+        (Op::Mul, Float(a), Float(b)) => Ok(Float(a * b)),
+        (Op::Div, Float(a), Float(b)) => Ok(Float(a / b)),
+        (Op::Rem, Float(a), Float(b)) => Ok(Float(a % b)),
+        (Op::Add, Str(a), Str(b)) => Ok(Str(format!("{a}{b}").into())),
+        (op, Int(a), Int(b)) => compare(op, a, b),
+        (op, Float(a), Float(b)) => compare(op, a, b),
+        (op, Char(a), Char(b)) => compare(op, a, b),
+        (op, Str(a), Str(b)) => compare(op, a, b),
+        (op, Bool(a), Bool(b)) if matches!(op, Op::Eq | Op::NotEq) => compare(op, a, b),
+        (Op::Eq, Value::Object(a), Value::Object(b)) => Ok(Bool(a == b)),
+        (Op::NotEq, Value::Object(a), Value::Object(b)) => Ok(Bool(a != b)),
+        (op, a, b) => Err(format!("cannot apply {op:?} to '{a}' and '{b}'")),
+    }
+}
+
+fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
+    let result = match op {
+        Op::Eq => a == b,
+        Op::NotEq => a != b,
+        Op::Less => a < b,
+        Op::LessEq => a <= b,
+        Op::Greater => a > b,
+        Op::GreaterEq => a >= b,
+        _ => return Err(format!("cannot apply {op:?} to these values")),
+    };
+    Ok(Value::Bool(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{compiler::compile, lexer::Lexer, parser::Parser};
+
+    fn output(source: &str) -> Result<String, String> {
+        let source = &format!("import Nawa.IO; {source}");
+        let tokens = Lexer::new(source).tokenize().map_err(|e| e.message)?;
+        let tree = Parser::new(tokens).parse_program().map_err(|e| e.message)?;
+        let code = compile(&tree)?;
+        let mut out = Vec::new();
+        run(&code, &[], &mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn loops_and_interpolation() {
+        let source = "var t = 0; for i in 1..5 do if i == 2 then continue; end \
+                      if i == 4 then break; end t += i; end echo! \"t=${t}\";";
+        assert_eq!(output(source).unwrap(), "t=4\n");
+    }
+
+    #[test]
+    fn short_circuit_and_errors() {
+        assert_eq!(output("echo! false and 1 / 0 == 1;").unwrap(), "false\n");
+        assert!(output("echo! 1 / 0;").is_err());
+        assert!(output("echo! 1 + 2.0;").is_err());
+        assert!(output("const x = 1; x = 2;").is_err());
+    }
+
+    #[test]
+    fn functions_and_contracts() {
+        let source = "function add(a as Int, b as Int = 10) as Int \
+                      requires a > 0 ensures result == old(a) + b return a + b; end \
+                      echo! add(1); echo! add(b = 2, a = 5);";
+        assert_eq!(output(source).unwrap(), "11\n7\n");
+        let bad = "function f(a as Int) as Int requires a > 0 return a; end echo! f(0);";
+        assert!(output(bad).unwrap_err().contains("requires"));
+        let wrong = "function g() as Int ensures result > 0 return 0; end echo! g();";
+        assert!(output(wrong).unwrap_err().contains("ensures"));
+    }
+
+    #[test]
+    fn type_errors_stop_before_running() {
+        for source in [
+            "var x as Int = \"hello\";",
+            "function f(a as Int) as Int return a; end echo! f(true);",
+            "function f() as Int return 1.5; end",
+            "function f(a as Int) as Int if a > 0 then return a; end end",
+            "function f() as Void requires 1 end",
+        ] {
+            assert!(output(source).is_err(), "{source}");
+        }
+        // Nothing is printed when a later line has a type error
+        assert!(output("echo! 1; var y as Bool = 2;").unwrap_err().contains("expected Bool"));
+    }
+
+    const COUNTER: &str = "class Counter \
+        private var value as Int = 0; end \
+        public \
+          function Counter(start as Int = 0) as Self requires start >= 0 self.value = start; end \
+          function add(step as Int = 1) as Void ensures self.value == old(self.value) + step \
+            self.value += step; end \
+          function get() as Int return self.value; end \
+        end end ";
+
+    #[test]
+    fn objects_keep_their_state() {
+        let source = format!("{COUNTER} var a = new Counter(); var b = new Counter(start = 10); \
+            a.add(); a.add(step = 4); echo! \"${{a.get()}} ${{b.get()}}\";");
+        assert_eq!(output(&source).unwrap(), "5 10\n");
+    }
+
+    #[test]
+    fn class_errors() {
+        for bad in ["var a = new Counter(); echo! a.value;", "new Counter(-1);",
+                    "var a = new Counter(); echo! a;", "new Counter().nothing();"] {
+            assert!(output(&format!("{COUNTER}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn many_objects_and_group_assignment() {
+        let source = "class P private var a as Int; var b as Int; end public \
+            function P(x as Int) as Self self.(a, b) = (x, x * 2); end \
+            function sum() as Int return self.a + self.b; end end end \
+            var kept = new P(1); for i in 1..10000 do var t = new P(i); end echo! kept.sum();";
+        assert_eq!(output(source).unwrap(), "3\n");
+    }
+
+    const ANIMALS: &str = "open class Animal \
+        private var name as String; end \
+        public \
+          function Animal(name as String = \"x\") as Self self.name = name; end \
+          open function speak() as String return \"...\"; end \
+          function intro() as String return self.name + \": \" + self.speak(); end \
+          open function eat(n as Int = 1) as Int requires n > 0 return n; end \
+        end end \
+        class Dog inherits Animal public \
+          function Dog() as Self super(\"Rex\"); end \
+          override function speak() as String return \"Woof \" + super.speak(); end \
+          override function eat(n as Int) as Int return n * 2; end \
+        end end ";
+
+    #[test]
+    fn child_methods_run_through_the_parent_type() {
+        let source = format!("{ANIMALS} var a as Animal = new Dog(); \
+            echo! a.intro(); echo! a.eat();");
+        assert_eq!(output(&source).unwrap(), "Rex: Woof ...\n2\n");
+    }
+
+    #[test]
+    fn overrides_inherit_contracts() {
+        let error = output(&format!("{ANIMALS} new Dog().eat(0);")).unwrap_err();
+        assert!(error.contains("requires"), "{error}");
+    }
+
+    #[test]
+    fn inheritance_errors() {
+        for bad in [
+            "class A end class B inherits A end",
+            "open class A inherits A end",
+            "open class A public function f() as Void end end end \
+             class B inherits A public override function f() as Void end end end",
+            "open class A public function A(x as Int) as Self end end end \
+             class B inherits A public function B() as Self end end end",
+            "var d as Dog = new Animal();",
+        ] {
+            assert!(output(&format!("{ANIMALS}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    const BOX: &str = "open class Box invariant self.size >= 0 \
+        private var size as Int = 0; end \
+        public \
+          function add(n as Int) as Void self.size += n; end \
+          function swing() as Void self.size = -1; self.add(2); end \
+        end end \
+        class Small inherits Box invariant self.marker < 1 \
+          public var marker as Int = 0; \
+            function grow() as Void self.marker = 5; end end end ";
+
+    #[test]
+    fn invariants_are_checked_for_outside_calls() {
+        let fine = format!("{BOX} var b = new Box(); b.swing(); echo! 1;");
+        assert_eq!(output(&fine).unwrap(), "1\n");
+        for bad in ["new Box().add(-1);", "new Small().add(-1);", "new Small().grow();"] {
+            let error = output(&format!("{BOX}{bad}")).unwrap_err();
+            assert!(error.contains("invariant"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn invariants_are_checked_after_construction() {
+        let source = "class A invariant self.x > 0 public var x as Int = 0; end end new A();";
+        assert!(output(source).unwrap_err().contains("invariant"));
+    }
+
+    const SPEAKERS: &str = "interface ISpeak function speak(times as Int) as String; end \
+        class Cat implements ISpeak public \
+          function speak(times as Int) as String return \"meow ${times}\"; end end end \
+        class Dog implements ISpeak public \
+          function other() as Void end \
+          function speak(times as Int) as String return \"woof ${times}\"; end end end \
+        function say(s as ISpeak) as Void echo! s.speak(times = 2); end ";
+
+    #[test]
+    fn calls_through_an_interface() {
+        let source = format!("{SPEAKERS} say(new Cat()); say(new Dog());");
+        assert_eq!(output(&source).unwrap(), "meow 2\nwoof 2\n");
+    }
+
+    #[test]
+    fn interface_errors() {
+        for bad in ["class X implements ISpeak end", "var s = new ISpeak();",
+                    "var s as ISpeak = new Dog(); s.other();"] {
+            assert!(output(&format!("{SPEAKERS}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn open_constructors_cannot_let_self_escape() {
+        for body in ["self.f();", "take(self);", "var me = self;"] {
+            let source = format!("function take(a as A) as Void end \
+                open class A public function A() as Self {body} end \
+                open function f() as Void end end end");
+            assert!(output(&source).unwrap_err().contains("constructor"), "{body}");
+        }
+    }
+
+    #[test]
+    fn arrays_work() {
+        let source = "var a = [1, 2]; a.add(3); a[0] += 10; var total = 0; \
+                      for i in 0..<a.length do total += a[i]; end echo! total; \
+                      var names as Array of String = []; echo! names.length;";
+        assert_eq!(output(source).unwrap(), "16\n0\n");
+    }
+
+    #[test]
+    fn array_errors() {
+        assert!(output("var a = [1]; echo! a[1];").unwrap_err().contains("out of range"));
+        assert!(output("var a = [1]; echo! a[-1];").unwrap_err().contains("out of range"));
+        for bad in ["var a = [];", "var a = [1, true];", "var a = [1]; a.add(\"x\");",
+                    "var a = [1]; echo! a;"] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn arrays_survive_collection() {
+        let source = "var keep = [[7]]; for i in 1..1000 do var t = [i, i]; end echo! keep[0][0];";
+        assert_eq!(output(source).unwrap(), "7\n");
+    }
+
+    #[test]
+    fn fields_change_only_through_self() {
+        let class = "class A public var x as Int = 1; var list as Array of Int = []; end end ";
+        for bad in ["var a = new A(); a.x = 2;", "var a = new A(); a.list.add(2);"] {
+            assert!(output(&format!("{class}{bad}")).is_err(), "{bad}");
+        }
+        let read = format!("{class}var a = new A(); echo! a.x;");
+        assert_eq!(output(&read).unwrap(), "1\n");
+    }
+
+    const GENDER: &str = "enum Gender as String define N as \"None\"; define M as \"Male\"; end ";
+
+    #[test]
+    fn enums() {
+        let source = format!("{GENDER} var g as Gender = Gender.M; \
+            echo! g; echo! g == Gender.M; echo! g != Gender.N;");
+        assert_eq!(output(&source).unwrap(), "Male\ntrue\ntrue\n");
+        for bad in ["var g as Gender = \"Male\";", "echo! Gender.X;", "Gender.M = Gender.N;"] {
+            assert!(output(&format!("{GENDER}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    const COUNTED: &str = "class H \
+        private static var count as Int = 0; static var all as Array of Int = []; end \
+        public \
+          function H() as Self H.count += 1; H.all.add(H.count); end \
+          static function total() as Int return H.count; end \
+          static function last() as Int return H.all[H.all.length - 1]; end \
+        end end ";
+
+    #[test]
+    fn statics_are_shared_and_survive_collection() {
+        let source = format!("{COUNTED} for i in 1..500 do var x = new H(); end \
+            echo! H.total(); echo! H.last();");
+        assert_eq!(output(&source).unwrap(), "500\n500\n");
+    }
+
+    #[test]
+    fn static_errors() {
+        for bad in ["echo! H.count;", "H.count = 5;", "var x = new H(); x.total();",
+                    "echo! H.nothing();"] {
+            assert!(output(&format!("{COUNTED}{bad}")).is_err(), "{bad}");
+        }
+        assert!(output("class A static var y as Int = 1; end").is_err());
+        let own = "class A public static function f() as Int return self.x; end end end";
+        assert!(output(own).is_err());
+    }
+
+    #[test]
+    fn public_statics_are_read_only_outside() {
+        let class = "class A public static var x as Int = -3; end end ";
+        assert_eq!(output(&format!("{class}echo! A.x;")).unwrap(), "-3\n");
+        assert!(output(&format!("{class}A.x = 1;")).is_err());
+    }
+
+    const SWAP: &str = "macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end \
+                        macro show!(x as Expr) echo! \"value: ${x}\"; end ";
+
+    #[test]
+    fn macros_expand_and_nest() {
+        let source = format!("{SWAP} var x = 1; var y = 2; swap! x, y; show! x * 10 + y;");
+        assert_eq!(output(&source).unwrap(), "value: 21\n");
+    }
+
+    #[test]
+    fn macros_are_hygienic() {
+        // The caller's "temp" must not be captured by the macro's "temp"
+        let source = format!("{SWAP} var temp = 1; var y = 2; swap! temp, y; \
+            echo! temp; echo! y;");
+        assert_eq!(output(&source).unwrap(), "2\n1\n");
+    }
+
+    #[test]
+    fn macro_errors() {
+        for bad in [
+            "macro a!() a!; end",
+            "macro a!() echo! secret; end",
+            "macro a!() return; end",
+            "macro echo!(x as Expr) end",
+            "missing! 1;",
+            "var x = 1; swap! x;",
+            "var x = 1; swap! x, 2;",
+        ] {
+            assert!(output(&format!("{SWAP}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn constants() {
+        let source = "const LIMIT = 10; class A public const NAME as String = \"nawa\"; end end \
+                      function f() as Int return LIMIT * 2; end \
+                      echo! f(); echo! A.NAME;";
+        assert_eq!(output(source).unwrap(), "20\nnawa\n");
+        assert!(output("const X = 1; function f() as Void X = 2; end").is_err());
+        assert!(output("class A public const N = 1; function f() as Void A.N = 2; end end end")
+            .is_err());
+    }
+
+    #[test]
+    fn unknown_modules_are_rejected() {
+        let error = output("import Nawa.Magic;").unwrap_err();
+        assert!(error.contains("unknown module"), "{error}");
+    }
+}

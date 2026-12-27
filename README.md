@@ -1,0 +1,76 @@
+# Nawa
+
+لغة برمجة كائنية ثابتة الأنواع، هويتها **البرمجة بالعقود**.
+
+Nawa is a small statically typed, object-oriented language built around
+**Programming by Contract**. It has an interpreter with its own bytecode VM and
+garbage collector, written in Rust with no external crates.
+
+> Version 0.1: a learning project, not ready for production.
+
+## Example
+
+```
+import Nawa.IO;
+
+class Account
+    invariant self.balance >= 0.0
+
+    private
+        var balance as Float = 0.0;
+    end
+
+    public
+        function deposit(value as Float) as Void
+            requires value > 0.0
+            ensures self.balance == old(self.balance) + value
+
+            self.balance += value;
+        end
+
+        function total() as Float
+            return self.balance;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var account = new Account();
+    account.deposit(50.0);
+    echo! "Balance: ${account.total()}";
+end
+```
+
+## Run
+
+```
+cargo test
+cargo run -- examples/classes.nw
+```
+
+## Features
+
+- Contracts: `requires`, `ensures`, `invariant`, `result`, `old()`
+- Static type checking before execution
+- Classes, single inheritance (`open` / `override`), interfaces, `static`, `const`
+- `enum`, arrays, default and named arguments
+- Hygienic AST macros (`echo!` is one)
+- Mark-and-sweep garbage collector
+
+## Design rules
+
+- Methods and classes are closed unless marked `open`.
+- A field can only be changed through `self`.
+- In the constructor of an `open` class, `self` is only used for fields.
+- Invariants are checked for calls from outside the object.
+
+## Known limitations
+
+- Arrays are passed by reference, so a copy of the reference can change
+  another object's array.
+- `Nawa.IO` is the only module.
+- No `null` safety, generics, `match` or error handling yet.
+
+## Layout
+
+`lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`)
