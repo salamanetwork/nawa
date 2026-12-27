@@ -55,11 +55,18 @@ fn same_program(name: &str, program: &str) -> String {
     let program = std::env::temp_dir()
         .join(format!("nawa-test-{}-{name}{ending}", std::process::id()));
     link::program(&text, &program).unwrap();
-    let ran = Command::new(&program).output().unwrap();
+    // Once as usual, and once collecting at every allocation
+    for stress in [false, true] {
+        let mut command = Command::new(&program);
+        if stress {
+            command.env("NAWA_GC_STRESS", "1");
+        }
+        let ran = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), printed, "{name} {stress}");
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), report, "{name} {stress}");
+        assert_eq!(ran.status.code(), Some(i32::from(!report.is_empty())), "{name} {stress}");
+    }
     let _ = std::fs::remove_file(&program);
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), printed, "{name}");
-    assert_eq!(String::from_utf8_lossy(&ran.stderr), report, "{name}");
-    assert_eq!(ran.status.code(), Some(i32::from(!report.is_empty())), "{name}");
     report
 }
 
@@ -368,7 +375,57 @@ fn errors_are_reported_as_by_the_vm() {
 
 #[test]
 fn what_is_not_built_yet_is_refused_with_its_line() {
-    let source = "import Nawa.IO;\nfunction main() as Void\n  var s = \"a\";\nend";
+    let source = "import Nawa.IO;\nfunction main() as Void\n  var s = 'a';\nend";
     let error = ir(source).unwrap_err();
-    assert!(error.starts_with("line 3: not supported by 'nawa build' yet: String"), "{error}");
+    assert!(error.starts_with("line 3: not supported by 'nawa build' yet: Char"), "{error}");
+}
+
+#[test]
+fn texts_are_made_compared_and_collected() {
+    same_program("texts", r#"
+function shout(a as String) as String
+  return a + "!";
+end
+
+// A reference held by every frame of a deep recursion
+function join(n as Int) as String
+  if n == 0 then return ""; end
+  var mine = "${n},";
+  var rest = join(n - 1);
+  return mine + rest;
+end
+
+function main() as Void
+  var s = "x";
+  s += "y";
+  const C = "نوى";
+  var u as UnsignedInteger64 = 9;
+  echo! "${s} ${1} ${2.0} ${true} ${u} " + C;
+  echo! shout(shout(s));
+  echo! s == "xy";
+  echo! s != "xy";
+  echo! "abc" < "abd";
+  echo! "b" >= "c";
+  echo! join(60);
+  var kept = shout("kept");
+  var long = "";
+  for i in 0..<300 do
+    long += "${i % 10}";
+    var lost = shout(long) + shout("temporary ${i}");
+    if i % 100 == 99 then echo! lost; end
+  end
+  echo! long;
+  assert kept == "kept!";
+  var later as String;
+  later = shout("set");
+  echo! later;
+  assert s + "z" == "no";
+end
+"#);
+}
+
+#[test]
+fn a_text_with_no_value_is_reported() {
+    let report = same("unset", "  var s as String;\n  echo! s;");
+    assert!(report.contains("no value"), "{report}");
 }

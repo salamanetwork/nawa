@@ -15,6 +15,7 @@ import features.Extensions;
 import features.Texts;
 import features.Printing;
 import features.Calls;
+import features.Strings;
 import features.SizedTypes;
 import features.System;
 import Nawa.IO;
@@ -52,6 +53,8 @@ function main(args as Array of String) as Void
     printingSection();
     title("Calls");
     callsSection();
+    title("Strings");
+    stringsSection();
     title("SizedTypes");
     sizedTypesSection();
     title("System");

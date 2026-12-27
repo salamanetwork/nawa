@@ -10,6 +10,10 @@ mod numbers;
 #[allow(dead_code)]
 #[path = "../src/sources.rs"]
 mod sources;
+#[allow(dead_code)]
+#[path = "../src/text.rs"]
+mod text;
+mod heap;
 
 // What diagnostics.rs expects to find
 mod loader {
@@ -106,6 +110,10 @@ pub unsafe extern "C" fn nawa_rt_function(id: i32, name: *const u8, length: usiz
 #[no_mangle]
 pub extern "C" fn nawa_rt_finish() {
     let _ = std::io::stdout().flush();
+    if std::env::var_os("NAWA_GC_STATS").is_some() {
+        let (collections, objects) = heap::statistics();
+        eprintln!("gc: {collections} collections, {objects} objects left");
+    }
 }
 
 /// A source file, for error reports. The source is empty with --no-source
@@ -146,11 +154,6 @@ pub extern "C" fn nawa_rt_print_f64(value: f64, line: i64) {
 #[no_mangle]
 pub extern "C" fn nawa_rt_print_bool(value: u8, line: i64) {
     print(value != 0, line)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nawa_rt_print_str(at: *const u8, length: usize, line: i64) {
-    print(text(at, length), line)
 }
 
 #[no_mangle]
@@ -230,4 +233,72 @@ pub extern "C" fn nawa_rt_unsigned(
     };
     let op = numbers::Unsigned::ALL[op as usize];
     or_fail(numbers::unsigned(op, wide(a, a_is_int), wide(b, b_is_int)), line)
+}
+
+/// Where the program keeps its newest frame of references
+#[no_mangle]
+pub extern "C" fn nawa_rt_roots(roots: *const *const heap::Frame) {
+    heap::set_roots(roots)
+}
+
+/// Makes a text written in the program, once, before it runs
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_constant(to: *mut *mut heap::Header, at: *const u8, length: usize) {
+    *to = heap::constant(text(at, length).into());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_concat(
+    parts: *const *const heap::Header,
+    count: usize,
+) -> *mut heap::Header {
+    let parts = std::slice::from_raw_parts(parts, count);
+    // Copied out before the new text is made, which may collect
+    let whole: String = parts.iter().map(|&part| &**heap::read(part)).collect();
+    heap::text(whole.into())
+}
+
+fn new_text(value: impl Display) -> *mut heap::Header {
+    heap::text(value.to_string().into())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_text_i64(value: i64) -> *mut heap::Header {
+    new_text(value)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_text_u64(value: u64) -> *mut heap::Header {
+    new_text(value)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_text_f64(value: f64) -> *mut heap::Header {
+    new_text(format_args!("{value:?}"))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_text_bool(value: u8) -> *mut heap::Header {
+    new_text(value != 0)
+}
+
+/// -1, 0 or 1
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_compare(a: *const heap::Header, b: *const heap::Header) -> i32 {
+    heap::read(a).cmp(heap::read(b)) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_print_text(value: *const heap::Header, line: i64) {
+    print(heap::read(value), line)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_text_not_equal(
+    left: *const heap::Header,
+    right: *const heap::Header,
+    line: i64,
+) -> ! {
+    let (left, right) = (heap::read(left), heap::read(right));
+    fail(line, &format!("assert failed: left is {left}, right is {right}"))
 }

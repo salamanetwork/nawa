@@ -1,0 +1,25 @@
+// String values that "nawa build" makes: joined, compared, passed around
+import Nawa.IO;
+
+function welcome(name as String, mark as String = "!") as String
+    return "hello ${name}" + mark;
+end
+
+function countdown(n as Int) as String
+    if n == 0 then return "go"; end
+    return "${n}.. " + countdown(n - 1);
+end
+
+function stringsSection() as Void
+    var name = "نوى";
+    echo! welcome(name);
+    echo! welcome("Nawa", "?");
+    echo! countdown(3);
+    var line = "";
+    for i in 1..5 do
+        line += "${i}${i < 5}" + " ";
+    end
+    echo! line;
+    echo! "abc" < "abd";
+    assert welcome("x") == "hello x!";
+end
