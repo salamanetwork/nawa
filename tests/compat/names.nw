@@ -1,0 +1,14 @@
+import Nawa.IO;
+
+// Words that later versions give a meaning to must stay usable as names
+
+function main(args as Array of String) as Void
+    var step = 1;
+    var type = 2;
+    var defer = 3;
+    var abstract = 4;
+    var property = 5;
+    var variant = 6;
+    var d = 7;
+    echo! step + type + defer + abstract + property + variant + d;
+end

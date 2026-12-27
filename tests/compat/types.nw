@@ -1,0 +1,39 @@
+import Nawa.IO;
+
+// Any holds any value; "is" tells which type it has
+function describe(value as Any?) as String
+    if value == null then
+        return "nothing";
+    end
+    if value is Int then
+        return "number ${value + 1}";
+    end
+    if value is String then
+        return "text of ${value.length}";
+    end
+    if value is List then
+        return "list of ${value.length}";
+    end
+    return "something else";
+end
+
+// A Tuple has a fixed size and cannot be changed
+function measure(numbers as Array of Int) as Tuple of (Int, Int)
+    var total = 0;
+    for n in numbers do
+        total += n;
+    end
+    return (numbers.length, total);
+end
+
+function main(args as Array of String) as Void
+    // A List mixes types and nests
+    var items as List = [1, "two", true, null, [3, "four"]];
+    items.add(5.5);
+    for item in items do
+        echo! describe(item);
+    end
+
+    var (count, total) = measure([4, 8, 15]);
+    echo! "count ${count}, total ${total}";
+end

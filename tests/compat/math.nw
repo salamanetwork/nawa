@@ -1,0 +1,16 @@
+import Nawa.IO;
+import Nawa.Math;
+
+function divide(a as Float, b as Float) as Float
+    requires b != 0.0
+    ensures Math.approxEqual(result * b, a)
+
+    return a / b;
+end
+
+function main(args as Array of String) as Void
+    var third = divide(1.0, 49.0);
+    echo! third * 49.0;
+    echo! third * 49.0 == 1.0;
+    echo! Math.approxEqual(third * 49.0, 1.0);
+end

@@ -1,0 +1,188 @@
+import Nawa.IO;
+import Nawa.File;
+
+// A small store: items and stock movements, read from a file
+enum Kind as String
+    define In as "in";
+    define Out as "out";
+end
+
+record Movement(code as String, kind as Kind, quantity as Int)
+    invariant self.quantity > 0
+end
+
+class StockError inherits Error
+    public
+        function StockError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+class Item
+    invariant self.quantity >= 0
+
+    private
+        var code as String = "";
+        var name as String = "";
+        var quantity as Int = 0;
+    end
+
+    public
+        function Item(code as String, name as String, quantity as Int) as Self
+            requires quantity >= 0
+
+            self.code = code;
+            self.name = name;
+            self.quantity = quantity;
+        end
+
+        function move(movement as Movement) as Void throws StockError
+            if movement.kind == Kind.Out then
+                if movement.quantity > self.quantity then
+                    throw new StockError("${self.name}: ${movement.quantity} wanted, ${self.quantity} left");
+                end
+                self.quantity -= movement.quantity;
+            else
+                self.quantity += movement.quantity;
+            end
+        end
+
+        function stock() as Int
+            return self.quantity;
+        end
+
+        function describe() as String
+            return "${self.code} ${self.name}: ${self.quantity}";
+        end
+    end
+end
+
+class Store
+    private
+        var items as Map of (String, Item) = [:];
+        var movements as Array of Movement = [];
+    end
+
+    public
+        function add(code as String, name as String, quantity as Int) as Void throws StockError
+            if self.items.has(code) then
+                throw new StockError("${code} is already in the store");
+            end
+            self.items[code] = new Item(code, name, quantity);
+        end
+
+        function item(code as String) as Item throws StockError
+            var found = self.items[code];
+            if found == null then
+                throw new StockError("no item ${code}");
+            end
+            return found;
+        end
+
+        function move(movement as Movement) as Void throws StockError
+            var item = self.item(movement.code);
+            item.move(movement);
+            self.movements.add(movement);
+        end
+
+        function low(limit as Int) as Array of Item
+            var found as Array of Item = [];
+            for item in self.items.values() do
+                if item.stock() < limit then
+                    found.add(item);
+                end
+            end
+            return found;
+        end
+
+        function all() as Array of Item
+            return self.items.values();
+        end
+
+        function count() as Int
+            return self.movements.length;
+        end
+    end
+end
+
+function number(text as String) as Int throws StockError
+    var value = Int(text.trim());
+    if value == null or value <= 0 then
+        throw new StockError("'${text}' is not a quantity");
+    end
+    return value;
+end
+
+// One line: "add;code;name;quantity", "in;code;quantity" or "out;code;quantity"
+function apply(store as Store, line as String) as Void throws StockError
+    var parts = line.split(";");
+    if parts.length == 4 and parts[0] == "add" then
+        store.add(parts[1], parts[2], number(parts[3]));
+    else
+        var kind = Kind.from(parts[0]);
+        if kind == null or parts.length != 3 then
+            throw new StockError("unknown command '${line}'");
+        end
+        store.move(new Movement(parts[1], kind, number(parts[2])));
+    end
+end
+
+function main(args as Array of String) as Void
+    var path = "examples/inventory.txt";
+    if args.length > 0 then
+        path = args[0];
+    end
+    var text = File.read(path);
+    if text == null then
+        echo! "cannot read ${path}";
+        return;
+    end
+
+    var store = new Store();
+    var number = 0;
+    for line in text.split("\n") do
+        number += 1;
+        if line.trim() != "" then
+            try
+                apply(store, line.trim());
+            catch e as StockError
+                echo! "line ${number}: ${e.message}";
+            end
+        end
+    end
+
+    echo! "--- stock ---";
+    for item in store.all() do
+        echo! item.describe();
+    end
+    echo! "--- low stock ---";
+    for item in store.low(10) do
+        echo! item.describe();
+    end
+    echo! "movements: ${store.count()}";
+end
+
+test "stock cannot go below zero"
+    var item = new Item("A", "a", 2);
+    var refused = false;
+    try
+        item.move(new Movement("A", Kind.Out, 3));
+    catch e as StockError
+        refused = true;
+    end
+    assert refused;
+    assert item.stock() == 2;
+end
+
+test "a code is used once"
+    var store = new Store();
+    var refused = false;
+    try
+        store.add("A", "a", 1);
+        store.add("A", "b", 1);
+    catch e as StockError
+        refused = true;
+    end
+    assert refused;
+end

@@ -1,0 +1,15 @@
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var total = 0;
+    var done = false;
+    for i in 1..3 do
+        total += i * 2;
+    end
+
+    if total > 10 and not done then
+        echo! "Big: ${total}";
+    else
+        echo! "Small";
+    end
+end

@@ -1711,4 +1711,39 @@ mod tests {
         assert!(!error.contains("note"), "{error}");
         assert_eq!(output("if false then\n else\n if true then echo! 1; end").unwrap(), "1\n");
     }
+
+    // Programs written for older versions keep printing what they printed.
+    // NAWA_BLESS=1 writes a missing ".out" file.
+    #[test]
+    fn old_programs_still_work() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compat");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().map_or(true, |e| e != "nw") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            let read = |_: &str| Err("no files here".to_string());
+            let mut out = Vec::new();
+            let result = crate::loader::load("compat.nw", &source, &read, &mut Vec::new())
+                .and_then(|tree| compile(&tree))
+                .and_then(|code| run(&code, &[], &mut "".as_bytes(), &mut out));
+            let mut found = String::from_utf8(out).unwrap();
+            if let Err(error) = result {
+                // Only the first line: the list of calls may grow
+                found.push_str(&format!("error: {}\n", error.lines().next().unwrap_or("")));
+            }
+            let expected = path.with_extension("out");
+            if !expected.exists() && std::env::var_os("NAWA_BLESS").is_some() {
+                std::fs::write(&expected, &found).unwrap();
+            }
+            let wanted = std::fs::read_to_string(&expected)
+                .unwrap_or_else(|_| panic!("no {}", expected.display()))
+                .replace("\r\n", "\n");
+            assert_eq!(found, wanted, "{}", path.display());
+            count += 1;
+        }
+        assert!(count > 10);
+    }
 }

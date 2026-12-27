@@ -1,0 +1,27 @@
+import Nawa.IO;
+
+enum Level as String
+    define Low as "low";
+    define High as "high";
+end
+
+function grade(score as Int) as String
+    return match score
+        case 100    => "Full mark";
+        case 50..99 => "Passed";
+        else        => "Failed";
+    end;
+end
+
+function main(args as Array of String) as Void
+    echo! grade(100);
+    echo! grade(70);
+    echo! grade(10);
+
+    var level = Level.High;
+    var priority = match level
+        case Level.Low  => 1;
+        case Level.High => 10;
+    end;                        // No "else": every value has a case
+    echo! "Priority: ${priority}";
+end

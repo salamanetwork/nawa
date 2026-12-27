@@ -1,0 +1,13 @@
+line 5: Switch: 9 wanted, 4 left
+line 8: P1 is already in the store
+line 9: no item P9
+line 10: 'abc' is not a quantity
+line 11: unknown command 'move;P1;2'
+--- stock ---
+P1 Router: 7
+P2 Switch: 10
+P3 Cable: 5
+--- low stock ---
+P1 Router: 7
+P3 Cable: 5
+movements: 3
