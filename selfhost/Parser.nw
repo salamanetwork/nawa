@@ -603,7 +603,7 @@ class Parser
                 end
             end
             var arrow as Array of Expr = [];
-            var lambda = Expr.Lambda(params, found.returns, arrow, body, own);
+            var lambda = Expr.Lambda(params, found.returns, arrow, body, own, found.line);
             var noType as Array of TypeRef = [];
             return StmtKind.VarDecl(found.name, noType, [lambda]);
         end
@@ -1512,7 +1512,7 @@ class Parser
                     return Expr.Call(target, [value]);
                 case Member(owner, name) then
                     return Expr.Call(target, [value]);
-                case Lambda(params, returns, arrow, body, own) then
+                case Lambda(params, returns, arrow, body, own, at) then
                     return Expr.Call(target, [value]);
                 else
                     throw self.fail("after '|>' comes a function: x |> name, or x |> name(more)");
@@ -2222,6 +2222,7 @@ class Parser
         // ---------------------------------------------------- lambdas
         // function(x as Int) => x * 2      function(x as Int) ... end
         function lambda() as Expr throws ParseError, LexError
+            var line = self.line();
             self.advance(); // function
             self.expect("LParen", "'('");
             var params as Array of LambdaParam = [];
@@ -2252,7 +2253,7 @@ class Parser
                     returns.add(namedType("Void"));
                 end
             end
-            return Expr.Lambda(params, returns, arrow, body, "");
+            return Expr.Lambda(params, returns, arrow, body, "", line);
         end
 
         // ---------------------------------------------------- types

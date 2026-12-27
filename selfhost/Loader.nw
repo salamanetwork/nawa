@@ -1,0 +1,337 @@
+// Loader.nw: turns the main file and everything it imports into one program.
+// Does the job of src/loader.rs, up to the point where the macros are expanded:
+//
+//   1. read a file, lex it, parse it
+//   2. follow its imports, each file once
+//   3. apply "as" names between the files     (Namespaces.nw)
+//   4. add the parts of the standard library
+//   5. expand macros                          (Expand.nw)
+//
+// The later steps (type names, generics, shorthand forms) are not written in
+// Nawa yet.
+import Nawa.File;
+import Nawa.Text;
+import Lexer;
+import Parser;
+import Ast;
+import Namespaces;
+import Expand;
+
+// What stops the loading, already written the way it is shown
+class LoadError inherits Error
+    public
+        function LoadError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+// A line number carries the file too: file * STRIDE + line in that file
+const STRIDE = 1000000;
+const LIBRARY = 4000;   // File numbers from here on are the standard library
+
+// The position in this list is the module's number, as in loader.rs
+function standardModules() as Array of String
+    return ["Core", "IO", "Math", "File", "Text", "Decimal", "Set", "Types", "Memory", "Result",
+            "Process", "Path", "Directory", "Env", "Time", "Random", "Json", "Event", "Tasks"];
+end
+
+// Added even without "import": built-in types or syntax need them
+function alwaysThere() as Array of String
+    return ["Core", "Decimal", "Set", "Memory", "Result", "Tasks"];
+end
+
+// Modules added after version 0.3: a program's own type of the same name wins
+function newerModules() as Array of String
+    return ["Process", "Text", "Decimal", "Set", "Memory", "Result", "Path", "Directory", "Env",
+            "Time", "Random", "Json", "Event", "Tasks"];
+end
+
+class Loader
+    private
+        var library as String = "";     // The folder with Core.nw, IO.nw ...
+        var folder as String = "";      // Of the main file: modules are looked up there
+        var files as Int = 0;           // How many files of the program were read
+    end
+
+    public
+        function Loader(library as String) as Self
+            self.library = library;
+        end
+
+        // The whole front end for one main file
+        function load(path as String) as ProgramTree throws LoadError
+            var source = File.read(path);
+            if source == null then
+                throw new LoadError("cannot read ${path}");
+            end
+            self.folder = folderOf(path);
+            var own = self.parse(source, 0);
+            self.files = 1;
+            script(own);
+            var program = self.combine(own);
+            self.link(program);
+            return program;
+        end
+
+        // Lexes and parses one file; "file" is its number
+        function parse(source as String, file as Int) as ProgramTree throws LoadError
+            try
+                var tokens = new Lexer(source.replace("\r", ""), file * STRIDE + 1).tokenize();
+                return new Parser(tokens).file();
+            catch e as ParseError
+                throw new LoadError("${e.line}:${e.column}: ${e.message}");
+            catch e as LexError
+                throw new LoadError("${e.line}:${e.column}: ${e.message}");
+            end
+        end
+
+        // Loads "a.b" from a/b.nw, which may hold declarations only
+        function read(module as String) as ProgramTree throws LoadError
+            var name = self.folder + module.replace(".", "/") + ".nw";
+            var source = File.read(name);
+            if source == null then
+                throw new LoadError("cannot load module '${module}': ${name}");
+            end
+            var number = self.files;
+            self.files += 1;
+            var part = self.parse(source, number);
+            if part.statements.length > 0 then
+                throw new LoadError("line ${part.statements[0].line}: statements must be inside a function");
+            end
+            return part;
+        end
+
+        // Reads every file the program imports, each once, then puts them all
+        // together. "parts" grows while it is walked: reading a file may show
+        // more imports
+        function combine(own as ProgramTree) as ProgramTree throws LoadError
+            var program = new ProgramTree();
+            var parts = [own];
+            var names = [""];                               // Of each part; the main file has none
+            var imports as Array of Array of String = [];   // What each part imports
+            var modules as Map of (String, ModuleInfo) = [:];
+            var next = 0;
+            while next < parts.length do
+                var wanted as Array of String = [];
+                for written in parts[next].imports do
+                    // The standard modules are added by "link"
+                    if written.startsWith("Nawa.") then
+                        program.addImports(written);
+                        continue;
+                    end
+                    var module = written;
+                    var plain = true;
+                    var at = written.indexOf("=");
+                    if at != null then
+                        module = written[0..<at];
+                        plain = false;
+                    end
+                    if not modules.has(module) then
+                        var part = self.read(module);
+                        modules[module] = new ModuleInfo(declared(part));
+                        parts.add(part);
+                        names.add(module);
+                    end
+                    // One import without "as" makes the names shared by everyone
+                    var info = modules[module];
+                    if plain and info != null then
+                        info.apart = false;
+                    end
+                    wanted.add(written);
+                end
+                imports.add(wanted);
+                next += 1;
+            end
+            // Names are resolved only now: "as" must know what the other file declares
+            for i in 0..<parts.length do
+                var problem = resolveNames(parts[i], names[i], imports[i], modules);
+                if problem != "" then
+                    throw new LoadError(problem);
+                end
+                append(program, parts[i]);
+            end
+            return program;
+        end
+
+        // Adds the standard library the program asks for, then expands the macros
+        function link(program as ProgramTree) as Void throws LoadError
+            var modules = standardModules();
+            var asked = program.imports;
+            var none as Array of String = [];
+            program.imports = none;
+            for one in asked do
+                // Every name here starts with "Nawa."
+                if not modules.contains(one[5..<one.length]) then
+                    throw new LoadError("1:1: unknown module '${one}'");
+                end
+            end
+            // Names the program declares itself
+            var own = new Set of String();
+            for c in program.classes do
+                own.add(c.name);
+            end
+            for i in program.interfaces do
+                own.add(i.name);
+            end
+            for e in program.enums do
+                own.add(e.name);
+            end
+            var functions = new Set of String();
+            for f in program.functions do
+                functions.add(f.name);
+            end
+            var always = alwaysThere();
+            var newer = newerModules();
+            for number in 0..<modules.length do
+                var name = modules[number];
+                if not always.contains(name) and not asked.contains("Nawa.${name}") then
+                    continue;
+                end
+                var source = File.read("${self.library}/${name}.nw");
+                if source == null then
+                    throw new LoadError("cannot read the standard library: ${self.library}/${name}.nw");
+                end
+                var part = self.parse(source, LIBRARY + number);
+                // A newer module never takes a name the program already uses
+                if newer.contains(name) then
+                    dropTaken(part, own);
+                end
+                // "startJob" makes a "Task": a program with its own goes without both
+                if name == "Tasks" and (own.contains("Task") or functions.contains("startJob")) then
+                    var kept as Array of ClassDecl = [];
+                    for c in part.classes do
+                        if c.name != "Task" then
+                            kept.add(c);
+                        end
+                    end
+                    part.classes = kept;
+                    var empty as Array of FunctionDecl = [];
+                    part.functions = empty;
+                end
+                for c in part.classes do
+                    program.addClasses(c);
+                end
+                for i in part.interfaces do
+                    program.addInterfaces(i);
+                end
+                for f in part.functions do
+                    if not functions.contains(f.name) and not own.contains(f.name) then
+                        program.addFunctions(f);
+                    end
+                end
+                for m in part.macros do
+                    program.addMacros(m);
+                end
+                for x in part.extensions do
+                    program.addExtensions(x);
+                end
+            end
+            try
+                expandMacros(program);
+            catch e as MacroError
+                throw new LoadError("${e.line}:1: ${e.message}");
+            end
+        end
+    end
+end
+
+// "a/b/main.nw" gives "a/b/"; "main.nw" gives ""
+function folderOf(path as String) as String
+    var parts = path.replace("\\", "/").split("/");
+    var folder = "";
+    for i in 0..<parts.length - 1 do
+        folder += parts[i] + "/";
+    end
+    return folder;
+end
+
+// Statements written outside any function are the body of "main"
+function script(part as ProgramTree) as Void throws LoadError
+    if part.statements.length == 0 then
+        return;
+    end
+    var line = part.statements[0].line;
+    for f in part.functions do
+        if f.name == "main" then
+            throw new LoadError("line ${line}: with a 'main', statements must be inside a function");
+        end
+    end
+    var none as Array of TypeRef = [];
+    var nothing as Array of Expr = [];
+    var texts = new TypeRef("Array", false, [new TypeRef("String", false, none, none)], none);
+    var made = new FunctionDecl();
+    made.name = "main";
+    made.params = [new ParamDecl("args", texts, nothing, false)];
+    made.returns = [new TypeRef("Void", false, none, none)];
+    made.body = part.statements;
+    made.line = line;
+    made.mayThrow = true;
+    part.addFunctions(made);
+    var empty as Array of Stmt = [];
+    part.statements = empty;
+end
+
+// Takes out of a library module what the program declares itself
+function dropTaken(part as ProgramTree, own as Set of String)
+    var classes as Array of ClassDecl = [];
+    for c in part.classes do
+        // "Result.Ok" goes with "Result"
+        if not own.contains(c.name.split(".")[0]) then
+            classes.add(c);
+        end
+    end
+    part.classes = classes;
+    var interfaces as Array of InterfaceDecl = [];
+    for i in part.interfaces do
+        if not own.contains(i.name) then
+            interfaces.add(i);
+        end
+    end
+    part.interfaces = interfaces;
+    var extensions as Array of ExtensionDecl = [];
+    for x in part.extensions do
+        var target = x.target.name;
+        for one in x.target.inner do
+            target = one.name;
+        end
+        if not own.contains(target) then
+            extensions.add(x);
+        end
+    end
+    part.extensions = extensions;
+end
+
+// Adds one file's declarations and statements
+function append(program as ProgramTree, part as ProgramTree)
+    for f in part.functions do
+        program.addFunctions(f);
+    end
+    for c in part.classes do
+        program.addClasses(c);
+    end
+    for i in part.interfaces do
+        program.addInterfaces(i);
+    end
+    for e in part.enums do
+        program.addEnums(e);
+    end
+    for c in part.consts do
+        program.addConsts(c);
+    end
+    for a in part.aliases do
+        program.addAliases(a);
+    end
+    for m in part.macros do
+        program.addMacros(m);
+    end
+    for x in part.extensions do
+        program.addExtensions(x);
+    end
+    for t in part.tests do
+        program.addTests(t);
+    end
+    for s in part.statements do
+        program.addStatements(s);
+    end
+end

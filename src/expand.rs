@@ -37,9 +37,11 @@ pub fn expand(program: &mut Program) -> Expanded {
     types.extend(program.enums.iter().map(|e| e.name.clone()));
     types.extend(program.consts.iter().map(|c| c.name.clone()));
     let mut macros = HashMap::new();
+    let mut definitions = Vec::new(); // In the order they were written
     for m in std::mem::take(&mut program.macros) {
         let line = m.line;
         let name = m.name.clone();
+        definitions.push((name.clone(), m.params.len(), line));
         // insert gives back the old value, so "was there one already?" costs nothing
         if macros.insert(name.clone(), m).is_some() {
             return Err((line, format!("macro '{name}' is defined twice")));
@@ -50,12 +52,8 @@ pub fn expand(program: &mut Program) -> Expanded {
 
     // A macro that is never called would never be looked at, and a mistake in it
     // would hide until the day someone calls it. So each one is expanded once with
-    // "false" for every argument, and the result thrown away. The list is collected
-    // first: "call" changes the expander, so it cannot be borrowed while walking
-    // Check every definition, even the unused ones
-    let definitions: Vec<(String, usize, usize)> = expander.macros.values()
-        .map(|m| (m.name.clone(), m.params.len(), m.line))
-        .collect();
+    // "false" for every argument, and the result thrown away. They are taken in
+    // the order written, so the same mistake is always the one reported
     for (name, count, line) in definitions {
         let dummy = vec![Arg { name: None, value: Expr::Bool(false) }; count];
         expander.call(&name, &dummy, line)?;
@@ -323,8 +321,12 @@ impl Rewrite<'_> {
                     self.expr(subject)?;
                     for (arm, b) in arms {
                         for pattern in &mut arm.patterns {
-                            if let Pattern::Value(value) | Pattern::Test(value) = pattern {
-                                self.expr(value)?;
+                            match pattern {
+                                Pattern::Value(value) | Pattern::Test(value) => self.expr(value)?,
+                                Pattern::Range(from, to) => {
+                                    self.expr(from)?;
+                                    self.expr(to)?;
+                                }
                             }
                         }
                         if let Some(guard) = &mut arm.guard {

@@ -29,8 +29,11 @@ class Lexer
     end
 
     public
-        function Lexer(source as String) as Self
+        // "firstLine" is the number of the first line: the loader gives every
+        // file its own range of numbers (see Loader.nw)
+        function Lexer(source as String, firstLine as Int = 1) as Self
             self.source = source;
+            self.line = firstLine;
             // The mark some Windows editors put first is not part of the text
             while self.peek() == '\u{feff}' do
                 self.pos += 1;

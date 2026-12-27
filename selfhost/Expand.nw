@@ -1,0 +1,459 @@
+// Expand.nw: macros. Does the job of src/expand.rs.
+//
+// A macro call is replaced by a copy of the macro's body, with the arguments
+// put where the parameters were. This happens on the tree, not on the text, so
+// an argument stays one whole expression: "double!(1 + 2)" cannot turn into
+// "1 + 2 * 2".
+//
+// The copy is "hygienic": a variable declared inside the macro is renamed to
+// "name#3", which no program can write, so it cannot collide with a variable of
+// the caller.
+import Nawa.Text;
+import Ast;
+import Walk;
+
+// A mistake in a macro, at a line (the line of the call)
+class MacroError inherits Error
+    public
+        property line as Int private set;
+
+        function MacroError(message as String, line as Int) as Self
+            super(message);
+            self.line = line;
+        end
+    end
+end
+
+// What to change inside one copy of a macro body. The first mistake is kept in
+// "problem" and the walk goes on; the caller throws it afterwards
+class Hygiene inherits Walker
+    private
+        var given as Map of (String, Expr) = [:];        // Parameter -> argument
+        var renames as Map of (String, String) = [:];   // Local -> its new name
+        var known as Set of String = new Set of String();   // Names a body may use freely
+        var line as Int = 0;        // Every copied statement gets the call's line
+        var loops as Int = 0;       // The loops opened INSIDE the macro
+    end
+
+    public
+        property problem as String = "";
+
+        function Hygiene(given as Map of (String, Expr), renames as Map of (String, String),
+                         known as Set of String, line as Int) as Self
+            super();
+            self.given = given;
+            self.renames = renames;
+            self.known = known;
+            self.line = line;
+        end
+
+        function note(message as String)
+            if self.problem == "" then
+                self.problem = message;
+            end
+        end
+
+        function renamed(name as String) as String
+            return self.renames[name] ?? name;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            return new Stmt(self.line, self.kind(s.kind));
+        end
+
+        override function catches(items as Array of Catch) as Array of Catch
+            var made as Array of Catch = [];
+            for one in items do
+                made.add(new Catch(self.renamed(one.name), one.kind, self.block(one.body), self.line));
+            end
+            return made;
+        end
+
+        // The names a statement declares are renamed here; the expressions in it
+        // are changed by "expr" below. Types are not touched
+        override function kind(k as StmtKind) as StmtKind
+            match k
+                case VarDecl(name, type_, value) then
+                    return StmtKind.VarDecl(self.renamed(name), type_, self.all(value));
+                case ConstDecl(name, type_, value) then
+                    return StmtKind.ConstDecl(self.renamed(name), type_, self.expr(value));
+                case Unpack(names, value) then
+                    var made as Array of String = [];
+                    for name in names do
+                        made.add(self.renamed(name));
+                    end
+                    return StmtKind.Unpack(made, self.expr(value));
+                case WhileLoop(condition, body) then
+                    var test_ = self.expr(condition);
+                    return StmtKind.WhileLoop(test_, self.looped(body));
+                case ForRange(name, from, to, step, inclusive, body) then
+                    var low = self.expr(from);
+                    var high = self.expr(to);
+                    var by = self.all(step);
+                    return StmtKind.ForRange(self.renamed(name), low, high, by, inclusive,
+                                             self.looped(body));
+                case ForEachIn(name, items, body) then
+                    var over = self.expr(items);
+                    return StmtKind.ForEachIn(self.renamed(name), over, self.looped(body));
+                // "break" may leave only a loop the macro itself opened: leaving
+                // a loop of the caller would be a jump the reader cannot see
+                case BreakLoop then
+                    if self.loops == 0 then
+                        self.note("a macro cannot use 'self', 'return' or leave a loop");
+                    end
+                    return k;
+                case ContinueLoop then
+                    if self.loops == 0 then
+                        self.note("a macro cannot use 'self', 'return' or leave a loop");
+                    end
+                    return k;
+                case ReturnWith(value) then
+                    self.note("a macro cannot use 'self', 'return' or leave a loop");
+                    return k;
+                case GroupAssign(fields, values) then
+                    self.note("a macro cannot use 'self', 'return' or leave a loop");
+                    return k;
+                else
+            end
+            return super.kind(k);
+        end
+
+        function looped(body as Array of Stmt) as Array of Stmt
+            self.loops += 1;
+            var made = self.block(body);
+            self.loops -= 1;
+            return made;
+        end
+
+        // A name in the body is a parameter (it becomes the argument), a local of
+        // the macro (renamed) or a type. Anything else would silently mean
+        // "whatever the caller happens to have", so it is refused.
+        // This decides before the parts are walked: the argument put in belongs
+        // to the caller and must stay as it is
+        override function expr(e as Expr) as Expr
+            match e
+                case Name(name) then
+                    var argument = self.given[name];
+                    if argument != null then
+                        return argument;
+                    end
+                    var new_name = self.renames[name];
+                    if new_name != null then
+                        return Expr.Name(new_name);
+                    end
+                    if not self.known.contains(name) then
+                        self.note("a macro cannot use the outside variable '${name}'");
+                    end
+                    return e;
+                case SelfRef then
+                    self.note("a macro cannot use 'self'");
+                    return e;
+                case SuperRef then
+                    self.note("a macro cannot use 'self'");
+                    return e;
+                case Lambda(params, returns, arrow, body, own, line) then
+                    self.note("a macro cannot create a function value");
+                    return e;
+                // In the Rust tree "spawn" holds a function value
+                case Spawn(call) then
+                    self.note("a macro cannot create a function value");
+                    return e;
+                case Call(callee, args) then
+                    var called = callee;
+                    match callee
+                        case Name(function_name) then
+                            // A plain name here is the name of a function
+                        else
+                            called = self.expr(callee);
+                    end
+                    return Expr.Call(called, self.args(args));
+                else
+            end
+            return self.parts(e);
+        end
+    end
+end
+
+// The names declared anywhere in a macro body, in the order they are written
+function macroLocals(body as Array of Stmt, found as Array of String)
+    for s in body do
+        match s.kind
+            case VarDecl(name, type_, value) then
+                found.add(name);
+            case ConstDecl(name, type_, value) then
+                found.add(name);
+            case Unpack(names, value) then
+                for name in names do
+                    found.add(name);
+                end
+            case ForRange(name, from, to, step, inclusive, inside) then
+                found.add(name);
+                macroLocals(inside, found);
+            case ForEachIn(name, items, inside) then
+                found.add(name);
+                macroLocals(inside, found);
+            case WhileLoop(condition, inside) then
+                macroLocals(inside, found);
+            case MatchBlocks(subject, cases, otherwise) then
+                for one in cases do
+                    macroLocals(one.body, found);
+                end
+                for rest in otherwise do
+                    macroLocals(rest, found);
+                end
+            case TryCatch(inside, catches) then
+                macroLocals(inside, found);
+                for c in catches do
+                    found.add(c.name);
+                    macroLocals(c.body, found);
+                end
+            case IfChain(branches, otherwise) then
+                for branch in branches do
+                    macroLocals(branch.body, found);
+                end
+                macroLocals(otherwise, found);
+            else
+        end
+    end
+end
+
+class Expander
+    private
+        var macros as Map of (String, MacroDecl) = [:];
+        var types as Set of String = new Set of String();
+        var active as Array of String = [];     // Macros being expanded, to stop recursion
+        var counter as Int = 0;                 // Makes the names of macro locals unique
+    end
+
+    public
+        function Expander(macros as Map of (String, MacroDecl), types as Set of String) as Self
+            self.macros = macros;
+            self.types = types;
+        end
+
+        // Replaces every macro call in a list of statements
+        function block(body as Array of Stmt) as Array of Stmt throws MacroError
+            var made as Array of Stmt = [];
+            for s in body do
+                made.add(self.statement(s));
+            end
+            return made;
+        end
+
+        function statement(s as Stmt) as Stmt throws MacroError
+            match s.kind
+                // The call becomes a block holding the copy, in the same place
+                case MacroCall(name, args) then
+                    var copy = self.call(name, args, s.line);
+                    return new Stmt(s.line, StmtKind.BlockOf(copy));
+                case IfChain(branches, otherwise) then
+                    var made as Array of Branch = [];
+                    for one in branches do
+                        made.add(new Branch(one.condition, self.block(one.body)));
+                    end
+                    return new Stmt(s.line, StmtKind.IfChain(made, self.block(otherwise)));
+                case WhileLoop(condition, body) then
+                    return new Stmt(s.line, StmtKind.WhileLoop(condition, self.block(body)));
+                case ForRange(name, from, to, step, inclusive, body) then
+                    var inside = self.block(body);
+                    return new Stmt(s.line, StmtKind.ForRange(name, from, to, step, inclusive, inside));
+                case ForEachIn(name, items, body) then
+                    return new Stmt(s.line, StmtKind.ForEachIn(name, items, self.block(body)));
+                case BlockOf(body) then
+                    return new Stmt(s.line, StmtKind.BlockOf(self.block(body)));
+                case Deferred(later) then
+                    return new Stmt(s.line, StmtKind.Deferred(self.statement(later)));
+                case MatchBlocks(subject, cases, otherwise) then
+                    var made as Array of CaseBlock = [];
+                    for one in cases do
+                        made.add(new CaseBlock(one.patterns, one.guard, self.block(one.body)));
+                    end
+                    var rest as Array of Array of Stmt = [];
+                    for one in otherwise do
+                        rest.add(self.block(one));
+                    end
+                    return new Stmt(s.line, StmtKind.MatchBlocks(subject, made, rest));
+                case TryCatch(body, catches) then
+                    var inside = self.block(body);
+                    var caught as Array of Catch = [];
+                    for c in catches do
+                        caught.add(new Catch(c.name, c.kind, self.block(c.body), c.line));
+                    end
+                    return new Stmt(s.line, StmtKind.TryCatch(inside, caught));
+                else
+            end
+            return s;
+        end
+
+        // One expansion. It is recursive: the copy may call further macros
+        function call(name as String, args as Array of Arg, line as Int) as Array of Stmt throws MacroError
+            var definition = self.macros[name];
+            if definition == null then
+                throw new MacroError("unknown macro '${name}' (echo! needs: import Nawa.IO;)", line);
+            end
+            // "active" is the chain being expanded; a repeat would never end
+            if self.active.contains(name) then
+                throw new MacroError("macro '${name}' calls itself", line);
+            end
+            var plain = args.length == definition.params.length;
+            for arg in args do
+                if arg.name != "" then
+                    plain = false;
+                end
+            end
+            if not plain then
+                throw new MacroError("'${name}' takes ${definition.params.length} plain argument(s)", line);
+            end
+
+            // Hygiene: locals of the macro get names that user code cannot write.
+            // Every expansion has its own number, so two calls differ
+            var declared as Array of String = [];
+            macroLocals(definition.body, declared);
+            self.counter += 1;
+            var renames as Map of (String, String) = [:];
+            for one in declared do
+                if definition.params.contains(one) then
+                    throw new MacroError("'${one}' is both a parameter and a variable", line);
+                end
+                renames[one] = "${one}#${self.counter}";
+            end
+            var given as Map of (String, Expr) = [:];
+            for i in 0..<args.length do
+                given[definition.params[i]] = args[i].value;
+            end
+            var hygiene = new Hygiene(given, renames, self.types, line);
+            var body = hygiene.block(definition.body);
+            if hygiene.problem != "" then
+                throw new MacroError(hygiene.problem, line);
+            end
+
+            // A macro may use other macros
+            self.active.add(name);
+            body = self.block(body);
+            self.active.removeAt(self.active.length - 1);
+            return body;
+        end
+    end
+end
+
+// The statements inside function values. A macro call there sits inside an
+// expression, so a walk finds every lambda and expands its body
+class InLambdas inherits Walker
+    private
+        var expander as Expander;
+    end
+
+    public
+        property problem as String = "";
+        property problemLine as Int = 0;
+
+        function InLambdas(expander as Expander) as Self
+            super();
+            self.expander = expander;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case Lambda(params, returns, arrow, body, own, line) then
+                    try
+                        var made = self.expander.block(body);
+                        return Expr.Lambda(params, returns, arrow, made, own, line);
+                    catch error as MacroError
+                        if self.problem == "" then
+                            self.problem = error.message;
+                            self.problemLine = error.line;
+                        end
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Expands every macro of a program. The macros themselves are then gone
+function expandMacros(program as ProgramTree) as Void throws MacroError
+    var types = new Set of String();    // A macro body may mention these names
+    for c in program.classes do
+        types.add(c.name);
+    end
+    for e in program.enums do
+        types.add(e.name);
+    end
+    for c in program.consts do
+        types.add(c.name);
+    end
+    var macros as Map of (String, MacroDecl) = [:];
+    var definitions = program.macros;
+    for m in definitions do
+        if macros.has(m.name) then
+            throw new MacroError("macro '${m.name}' is defined twice", m.line);
+        end
+        macros[m.name] = m;
+    end
+    var none as Array of MacroDecl = [];
+    program.macros = none;
+    var expander = new Expander(macros, types);
+
+    // A macro that is never called would never be looked at. So each one is
+    // expanded once with "false" for every argument, and the result thrown away
+    for m in definitions do
+        var dummy as Array of Arg = [];
+        for i in 0..<m.params.length do
+            dummy.add(new Arg("", Expr.BoolValue(false)));
+        end
+        expander.call(m.name, dummy, m.line);
+    end
+
+    program.statements = expander.block(program.statements);
+    for f in program.tests do
+        f.body = expander.block(f.body);
+    end
+    for f in program.functions do
+        f.body = expander.block(f.body);
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            m.code.body = expander.block(m.code.body);
+        end
+    end
+    for c in program.classes do
+        for m in c.methods do
+            m.code.body = expander.block(m.code.body);
+        end
+        for m in c.staticMethods do
+            m.code.body = expander.block(m.code.body);
+        end
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            f.body = expander.block(f.body);
+        end
+    end
+
+    // Then the function values, in the same order as expand.rs
+    var inner = new InLambdas(expander);
+    program.statements = inner.block(program.statements);
+    for f in program.tests do
+        inner.functionDecl(f);
+    end
+    for f in program.functions do
+        inner.functionDecl(f);
+    end
+    for c in program.classes do
+        inner.classDecl(c);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            inner.functionDecl(f);
+        end
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            inner.functionDecl(m.code);
+        end
+    end
+    if inner.problem != "" then
+        throw new MacroError(inner.problem, inner.problemLine);
+    end
+end

@@ -117,7 +117,7 @@ enum Expr
     // A lambda has "=> value" (arrow) or statements (body): one of the two is
     // empty. "own" is the name of a local function that calls itself, or ""
     define Lambda(params as Array of LambdaParam, returns as Array of TypeRef,
-                  arrow as Array of Expr, body as Array of Stmt, own as String);
+                  arrow as Array of Expr, body as Array of Stmt, own as String, line as Int);
     define Spawn(call as Expr);                         // spawn f(x)
     define IsType(value as Expr, kind as TypeRef);      // x is Int
     define Member(owner as Expr, name as String);       // a.b
@@ -154,7 +154,7 @@ enum Expr
             case Binary(left, op, right) => "(${op} ${left.describe()} ${right.describe()})";
             case OrElse(left, right) => "(?? ${left.describe()} ${right.describe()})";
             case Safe(value, body) => "(safe ${value.describe()} ${body.describe()})";
-            case Lambda(params, returns, arrow, body, own) => writtenLambda(params, returns, arrow, body, own);
+            case Lambda(params, returns, arrow, body, own, line) => writtenLambda(params, returns, arrow, body, own);
             case Spawn(call) => "(spawn ${call.describe()})";
             case IsType(value, kind) => "(is ${value.describe()} ${kind.describe()})";
             case Member(owner, name) => "(field ${owner.describe()} ${name})";
@@ -313,6 +313,7 @@ enum StmtKind
     define MatchBlocks(subject as Expr, cases as Array of CaseBlock,
                        otherwise as Array of Array of Stmt);
     define Deferred(later as Stmt);                             // defer f();
+    define BlockOf(body as Array of Stmt);                      // Made by a macro call
 
     function describe() as String
         return match self
@@ -341,6 +342,7 @@ enum StmtKind
             case Evaluate(value) => "do ${value.describe()}";
             case MatchBlocks(subject, cases, otherwise) => writtenCases(subject, cases, otherwise);
             case Deferred(later) => "defer ${later.describe()}";
+            case BlockOf(body) => "block ${writtenBlock(body)}";
         end;
     end
 end

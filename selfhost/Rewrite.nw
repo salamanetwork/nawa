@@ -1,16 +1,15 @@
 // Rewrite.nw: makes a copy of a piece of tree with some names changed.
-// The parser needs it for properties, as parser.rs uses its "Visit" trait:
+// The parser needs it for properties:
 //
 //   1. inside "get" and "set", the word "field" is the value the property keeps;
 //   2. inside the constructor, "self.x" of a simple property is that value
 //      itself, not the property (which may have no "set").
 //
-// The tree is made of enums, which cannot be changed, so each function takes a
-// node apart and builds it again from the rewritten parts. The parts are done
-// first, then the node itself.
+// Walk.nw does the walking; this file only says what to change.
 import Ast;
+import Walk;
 
-class Rewriter
+class Rewriter inherits Walker
     private
         var own as Array of Expr = [];          // What "field" stands for (none, or one)
         var stored as Array of String = [];     // The properties kept in the constructor
@@ -20,117 +19,13 @@ class Rewriter
         property used as Bool = false private set;  // Was "field" found?
 
         function Rewriter(own as Array of Expr, stored as Array of String) as Self
+            super();
             self.own = own;
             self.stored = stored;
         end
 
-        function block(body as Array of Stmt) as Array of Stmt
-            var made as Array of Stmt = [];
-            for one in body do
-                made.add(self.statement(one));
-            end
-            return made;
-        end
-
-        function statement(s as Stmt) as Stmt
-            return new Stmt(s.line, self.kind(s.kind));
-        end
-
-        function kind(k as StmtKind) as StmtKind
-            return match k
-                case VarDecl(name, type_, value) => StmtKind.VarDecl(name, type_, self.all(value));
-                case ConstDecl(name, type_, value) => StmtKind.ConstDecl(name, type_, self.expr(value));
-                case IfChain(branches, otherwise) =>
-                    StmtKind.IfChain(self.branches(branches), self.block(otherwise));
-                case WhileLoop(condition, body) =>
-                    StmtKind.WhileLoop(self.expr(condition), self.block(body));
-                case ForRange(name, from, to, step, inclusive, body) =>
-                    StmtKind.ForRange(name, self.expr(from), self.expr(to), self.all(step),
-                                      inclusive, self.block(body));
-                case ForEachIn(name, items, body) =>
-                    StmtKind.ForEachIn(name, self.expr(items), self.block(body));
-                case ThrowError(value) => StmtKind.ThrowError(self.expr(value));
-                case AssertThat(value) => StmtKind.AssertThat(self.expr(value));
-                case TryCatch(body, catches) => StmtKind.TryCatch(self.block(body), self.catches(catches));
-                case Unpack(names, value) => StmtKind.Unpack(names, self.expr(value));
-                case ReturnWith(value) => StmtKind.ReturnWith(self.all(value));
-                case BreakLoop => k;
-                case ContinueLoop => k;
-                case MacroCall(name, args) => StmtKind.MacroCall(name, self.args(args));
-                case Assign(target, op, value) =>
-                    StmtKind.Assign(self.expr(target), op, self.expr(value));
-                case GroupAssign(fields, values) => StmtKind.GroupAssign(fields, self.all(values));
-                case Evaluate(value) => StmtKind.Evaluate(self.expr(value));
-                case MatchBlocks(subject, cases, otherwise) =>
-                    StmtKind.MatchBlocks(self.expr(subject), self.cases(cases), self.blocks(otherwise));
-                case Deferred(later) => StmtKind.Deferred(self.statement(later));
-            end;
-        end
-
-        function branches(items as Array of Branch) as Array of Branch
-            var made as Array of Branch = [];
-            for one in items do
-                made.add(new Branch(self.expr(one.condition), self.block(one.body)));
-            end
-            return made;
-        end
-
-        function catches(items as Array of Catch) as Array of Catch
-            var made as Array of Catch = [];
-            for one in items do
-                made.add(new Catch(one.name, one.kind, self.block(one.body), one.line));
-            end
-            return made;
-        end
-
-        function cases(items as Array of CaseBlock) as Array of CaseBlock
-            var made as Array of CaseBlock = [];
-            for one in items do
-                made.add(new CaseBlock(self.patterns(one.patterns), self.all(one.guard),
-                                       self.block(one.body)));
-            end
-            return made;
-        end
-
-        function blocks(items as Array of Array of Stmt) as Array of Array of Stmt
-            var made as Array of Array of Stmt = [];
-            for one in items do
-                made.add(self.block(one));
-            end
-            return made;
-        end
-
-        function patterns(items as Array of Pattern) as Array of Pattern
-            var made as Array of Pattern = [];
-            for one in items do
-                made.add(match one
-                    case Value(value) => Pattern.Value(self.expr(value));
-                    case Between(from, to) => Pattern.Between(self.expr(from), self.expr(to));
-                    case Test(question) => Pattern.Test(self.expr(question));
-                end);
-            end
-            return made;
-        end
-
-        function args(items as Array of Arg) as Array of Arg
-            var made as Array of Arg = [];
-            for one in items do
-                made.add(new Arg(one.name, self.expr(one.value)));
-            end
-            return made;
-        end
-
-        function all(items as Array of Expr) as Array of Expr
-            var made as Array of Expr = [];
-            for one in items do
-                made.add(self.expr(one));
-            end
-            return made;
-        end
-
-        function expr(e as Expr) as Expr
-            var made = self.parts(e);
-            match made
+        override function atExpr(e as Expr) as Expr
+            match e
                 case Name(name) then
                     if name == "field" and self.own.length > 0 then
                         self.used = true;
@@ -142,46 +37,7 @@ class Rewriter
                     end
                 else
             end
-            return made;
-        end
-
-        // The same node, with everything inside it rewritten
-        function parts(e as Expr) as Expr
-            return match e
-                case Interpolation(parts) => Expr.Interpolation(self.all(parts));
-                case ListOf(items) => Expr.ListOf(self.all(items));
-                case TupleOf(items) => Expr.TupleOf(self.all(items));
-                case MapOf(keys, values) => Expr.MapOf(self.all(keys), self.all(values));
-                case MatchOf(subject, arms, otherwise) =>
-                    Expr.MatchOf(self.expr(subject), self.arms(arms), self.all(otherwise));
-                case NewObject(owner, args, types) => Expr.NewObject(owner, self.args(args), types);
-                case Lambda(params, returns, arrow, body, own) =>
-                    Expr.Lambda(params, returns, self.all(arrow), self.block(body), own);
-                case Old(inner) => Expr.Old(self.expr(inner));
-                case Spawn(call) => Expr.Spawn(self.expr(call));
-                case TryCall(inner) => Expr.TryCall(self.expr(inner));
-                case Unary(op, value) => Expr.Unary(op, self.expr(value));
-                case Member(owner, name) => Expr.Member(self.expr(owner), name);
-                case IsType(value, type_) => Expr.IsType(self.expr(value), type_);
-                case Span(from, to, step, inclusive) =>
-                    Expr.Span(self.expr(from), self.expr(to), self.all(step), inclusive);
-                case Slice(whole, from, to, inclusive) =>
-                    Expr.Slice(self.expr(whole), self.expr(from), self.expr(to), inclusive);
-                case Binary(left, op, right) => Expr.Binary(self.expr(left), op, self.expr(right));
-                case Index(whole, at) => Expr.Index(self.expr(whole), self.expr(at));
-                case OrElse(left, right) => Expr.OrElse(self.expr(left), self.expr(right));
-                case Safe(value, body) => Expr.Safe(self.expr(value), self.expr(body));
-                case Call(callee, args) => Expr.Call(self.expr(callee), self.args(args));
-                else => e;      // It holds no other expression
-            end;
-        end
-
-        function arms(items as Array of Arm) as Array of Arm
-            var made as Array of Arm = [];
-            for one in items do
-                made.add(new Arm(self.patterns(one.patterns), self.all(one.guard), self.expr(one.value)));
-            end
-            return made;
+            return e;
         end
     end
 end

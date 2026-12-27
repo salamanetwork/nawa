@@ -1,0 +1,332 @@
+// Walk.nw: walks over a whole tree and builds it again. It does the job of
+// src/visit.rs.
+//
+// Several passes need to go everywhere in the tree and change a few things:
+// renaming (Namespaces.nw), macros (Expand.nw), properties (Rewrite.nw). The
+// walking is long and always the same, so it is written once, here. A pass
+// inherits from Walker and changes only what it cares about:
+//
+//     atExpr(e)   every expression, AFTER what is inside it was walked
+//     atType(t)   every written type, after the types inside it
+//     atLine(n)   the line we are on now, for error messages
+//
+// The tree is made of enums and records, which cannot be changed. So each
+// function takes a node apart and builds a new one from the walked parts.
+//
+// The ORDER of the walk is the same as in visit.rs. It matters: the first
+// error found is the one reported, and macros count their copies in this order.
+import Ast;
+
+open class Walker
+    public
+        // ------------------------------------------------ what a pass changes
+        open function atLine(line as Int)
+        end
+
+        open function atType(t as TypeRef) as TypeRef
+            return t;
+        end
+
+        open function atExpr(e as Expr) as Expr
+            return e;
+        end
+
+        // ------------------------------------------------ types
+        function typeRef(t as TypeRef) as TypeRef
+            var inner = self.types(t.inner);
+            var items = self.types(t.items);
+            return self.atType(new TypeRef(t.name, t.nullable, inner, items));
+        end
+
+        function types(items as Array of TypeRef) as Array of TypeRef
+            var made as Array of TypeRef = [];
+            for one in items do
+                made.add(self.typeRef(one));
+            end
+            return made;
+        end
+
+        // ------------------------------------------------ declarations
+        // These are classes: their parts are replaced in place
+        function functionDecl(f as FunctionDecl)
+            self.atLine(f.line);
+            var params as Array of ParamDecl = [];
+            for p in f.params do
+                var kind = self.typeRef(p.kind);
+                params.add(new ParamDecl(p.name, kind, self.all(p.fallback), p.rest));
+            end
+            f.params = params;
+            f.returns = self.types(f.returns);
+            f.contracts = self.contracts(f.contracts);
+            f.body = self.block(f.body);
+        end
+
+        function contracts(items as Array of Contract) as Array of Contract
+            var made as Array of Contract = [];
+            for c in items do
+                self.atLine(c.line);
+                made.add(new Contract(c.requiresIt, self.expr(c.condition), c.line));
+            end
+            return made;
+        end
+
+        function fieldDecl(f as FieldDecl) as FieldDecl
+            var kind = self.typeRef(f.kind);
+            return new FieldDecl(f.name, kind, self.all(f.fallback), f.visible, f.constant);
+        end
+
+        function fields(items as Array of FieldDecl) as Array of FieldDecl
+            var made as Array of FieldDecl = [];
+            for one in items do
+                made.add(self.fieldDecl(one));
+            end
+            return made;
+        end
+
+        function classDecl(c as ClassDecl)
+            self.atLine(c.line);
+            c.invariants = self.contracts(c.invariants);
+            c.fields = self.fields(c.fields);
+            c.statics = self.fields(c.statics);
+            for m in c.methods do
+                self.functionDecl(m.code);
+            end
+            for m in c.staticMethods do
+                self.functionDecl(m.code);
+            end
+        end
+
+        // ------------------------------------------------ statements
+        function block(body as Array of Stmt) as Array of Stmt
+            var made as Array of Stmt = [];
+            for one in body do
+                made.add(self.statement(one));
+            end
+            return made;
+        end
+
+        open function statement(s as Stmt) as Stmt
+            self.atLine(s.line);
+            return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        open function kind(k as StmtKind) as StmtKind
+            match k
+                case VarDecl(name, type_, value) then
+                    var kinds = self.types(type_);
+                    return StmtKind.VarDecl(name, kinds, self.all(value));
+                case ConstDecl(name, type_, value) then
+                    var kinds = self.types(type_);
+                    return StmtKind.ConstDecl(name, kinds, self.expr(value));
+                case IfChain(branches, otherwise) then
+                    var made = self.branches(branches);
+                    return StmtKind.IfChain(made, self.block(otherwise));
+                case WhileLoop(condition, body) then
+                    var test_ = self.expr(condition);
+                    return StmtKind.WhileLoop(test_, self.block(body));
+                case ForRange(name, from, to, step, inclusive, body) then
+                    var low = self.expr(from);
+                    var high = self.expr(to);
+                    var by = self.all(step);
+                    return StmtKind.ForRange(name, low, high, by, inclusive, self.block(body));
+                case ForEachIn(name, items, body) then
+                    var over = self.expr(items);
+                    return StmtKind.ForEachIn(name, over, self.block(body));
+                case ThrowError(value) then
+                    return StmtKind.ThrowError(self.expr(value));
+                case AssertThat(value) then
+                    return StmtKind.AssertThat(self.expr(value));
+                case TryCatch(body, catches) then
+                    var made = self.block(body);
+                    return StmtKind.TryCatch(made, self.catches(catches));
+                case Unpack(names, value) then
+                    return StmtKind.Unpack(names, self.expr(value));
+                case ReturnWith(value) then
+                    return StmtKind.ReturnWith(self.all(value));
+                case MacroCall(name, args) then
+                    return StmtKind.MacroCall(name, self.args(args));
+                case Assign(target, op, value) then
+                    var place = self.expr(target);
+                    return StmtKind.Assign(place, op, self.expr(value));
+                case GroupAssign(fields, values) then
+                    return StmtKind.GroupAssign(fields, self.all(values));
+                case Evaluate(value) then
+                    return StmtKind.Evaluate(self.expr(value));
+                case MatchBlocks(subject, cases, otherwise) then
+                    var on = self.expr(subject);
+                    var made = self.cases(cases);
+                    return StmtKind.MatchBlocks(on, made, self.blocks(otherwise));
+                case Deferred(later) then
+                    return StmtKind.Deferred(self.statement(later));
+                case BlockOf(body) then
+                    return StmtKind.BlockOf(self.block(body));
+                case BreakLoop then
+                    return k;
+                case ContinueLoop then
+                    return k;
+            end
+        end
+
+        function branches(items as Array of Branch) as Array of Branch
+            var made as Array of Branch = [];
+            for one in items do
+                var condition = self.expr(one.condition);
+                made.add(new Branch(condition, self.block(one.body)));
+            end
+            return made;
+        end
+
+        open function catches(items as Array of Catch) as Array of Catch
+            var made as Array of Catch = [];
+            for one in items do
+                self.atLine(one.line);
+                var kind = self.typeRef(one.kind);
+                made.add(new Catch(one.name, kind, self.block(one.body), one.line));
+            end
+            return made;
+        end
+
+        function cases(items as Array of CaseBlock) as Array of CaseBlock
+            var made as Array of CaseBlock = [];
+            for one in items do
+                var patterns = self.patterns(one.patterns);
+                var guard = self.all(one.guard);
+                made.add(new CaseBlock(patterns, guard, self.block(one.body)));
+            end
+            return made;
+        end
+
+        function blocks(items as Array of Array of Stmt) as Array of Array of Stmt
+            var made as Array of Array of Stmt = [];
+            for one in items do
+                made.add(self.block(one));
+            end
+            return made;
+        end
+
+        // ------------------------------------------------ expressions
+        function patterns(items as Array of Pattern) as Array of Pattern
+            var made as Array of Pattern = [];
+            for one in items do
+                match one
+                    case Value(value) then
+                        made.add(Pattern.Value(self.expr(value)));
+                    case Between(from, to) then
+                        var low = self.expr(from);
+                        made.add(Pattern.Between(low, self.expr(to)));
+                    case Test(question) then
+                        made.add(Pattern.Test(self.expr(question)));
+                end
+            end
+            return made;
+        end
+
+        function arms(items as Array of Arm) as Array of Arm
+            var made as Array of Arm = [];
+            for one in items do
+                var patterns = self.patterns(one.patterns);
+                var guard = self.all(one.guard);
+                made.add(new Arm(patterns, guard, self.expr(one.value)));
+            end
+            return made;
+        end
+
+        function args(items as Array of Arg) as Array of Arg
+            var made as Array of Arg = [];
+            for one in items do
+                made.add(new Arg(one.name, self.expr(one.value)));
+            end
+            return made;
+        end
+
+        function all(items as Array of Expr) as Array of Expr
+            var made as Array of Expr = [];
+            for one in items do
+                made.add(self.expr(one));
+            end
+            return made;
+        end
+
+        // What is inside first, then the node itself
+        open function expr(e as Expr) as Expr
+            return self.atExpr(self.parts(e));
+        end
+
+        // The same node, with everything inside it walked
+        function parts(e as Expr) as Expr
+            match e
+                case Interpolation(parts) then
+                    return Expr.Interpolation(self.all(parts));
+                case ListOf(items) then
+                    return Expr.ListOf(self.all(items));
+                case TupleOf(items) then
+                    return Expr.TupleOf(self.all(items));
+                case MapOf(keys, values) then
+                    // Key, value, key, value: in the order they are written
+                    var newKeys as Array of Expr = [];
+                    var newValues as Array of Expr = [];
+                    for i in 0..<keys.length do
+                        newKeys.add(self.expr(keys[i]));
+                        newValues.add(self.expr(values[i]));
+                    end
+                    return Expr.MapOf(newKeys, newValues);
+                case MatchOf(subject, arms, otherwise) then
+                    var on = self.expr(subject);
+                    var made = self.arms(arms);
+                    return Expr.MatchOf(on, made, self.all(otherwise));
+                case NewObject(owner, args, types) then
+                    var kinds = self.types(types);
+                    return Expr.NewObject(owner, self.args(args), kinds);
+                case Generic(name, types) then
+                    return Expr.Generic(name, self.types(types));
+                case Lambda(params, returns, arrow, body, own, line) then
+                    self.atLine(line);
+                    var newParams as Array of LambdaParam = [];
+                    for p in params do
+                        newParams.add(new LambdaParam(p.name, self.types(p.kind)));
+                    end
+                    var newReturns = self.types(returns);
+                    var newArrow = self.all(arrow);
+                    return Expr.Lambda(newParams, newReturns, newArrow, self.block(body), own, line);
+                case Old(inner) then
+                    return Expr.Old(self.expr(inner));
+                case Spawn(call) then
+                    return Expr.Spawn(self.expr(call));
+                case TryCall(inner) then
+                    return Expr.TryCall(self.expr(inner));
+                case Unary(op, value) then
+                    return Expr.Unary(op, self.expr(value));
+                case Member(owner, name) then
+                    return Expr.Member(self.expr(owner), name);
+                case IsType(value, type_) then
+                    var tested = self.expr(value);
+                    return Expr.IsType(tested, self.typeRef(type_));
+                case Span(from, to, step, inclusive) then
+                    var low = self.expr(from);
+                    var high = self.expr(to);
+                    return Expr.Span(low, high, self.all(step), inclusive);
+                case Slice(whole, from, to, inclusive) then
+                    var cut = self.expr(whole);
+                    var low = self.expr(from);
+                    return Expr.Slice(cut, low, self.expr(to), inclusive);
+                case Binary(left, op, right) then
+                    var first = self.expr(left);
+                    return Expr.Binary(first, op, self.expr(right));
+                case Index(whole, at) then
+                    var first = self.expr(whole);
+                    return Expr.Index(first, self.expr(at));
+                case OrElse(left, right) then
+                    var first = self.expr(left);
+                    return Expr.OrElse(first, self.expr(right));
+                case Safe(value, body) then
+                    var first = self.expr(value);
+                    return Expr.Safe(first, self.expr(body));
+                case Call(callee, args) then
+                    var called = self.expr(callee);
+                    return Expr.Call(called, self.args(args));
+                else
+            end
+            return e;       // It holds no other expression
+        end
+    end
+end

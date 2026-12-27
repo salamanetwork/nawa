@@ -1,0 +1,23 @@
+// Loads a program the way "nawa" does, up to the expanded macros, and writes
+// the tree of the whole of it, standard library included:
+//
+//   nawa selfhost/link.nw lib/Nawa program.nw
+//
+// "nawa linked program.nw" writes the same from the loader written in Rust.
+import Nawa.IO;
+import Nawa.Env;
+import Loader;
+import Ast;
+
+function main(args as Array of String) as Void
+    if args.length != 2 then
+        Console.error("usage: nawa selfhost/link.nw <library folder> <file.nw>");
+        Env.exit(2);
+    end
+    try
+        var program = new Loader(args[0]).load(args[1]);
+        echo! program.describe();
+    catch e as LoadError
+        echo! "error " + e.message;
+    end
+end

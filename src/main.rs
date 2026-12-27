@@ -194,6 +194,24 @@ fn tree(path: &str) {
     }
 }
 
+// "nawa linked file.nw": the tree of the whole program, the standard library
+// included, as it is once the macros are expanded. For comparing with the
+// loader written in Nawa
+fn linked(path: &str) {
+    let source = read_source(path);
+    let folder = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+    let read = move |name: &str| {
+        let full = folder.join(name);
+        let shown = full.display().to_string();
+        let source = fs::read_to_string(&full).map_err(|e| format!("{shown}: {e}"))?;
+        Ok(loader::SourceFile { path: shown, source })
+    };
+    match loader::linked(path, &source, &read, &mut Vec::new()) {
+        Ok(program) => println!("{}", dump::program(&program)),
+        Err(message) => println!("error {message}"),
+    }
+}
+
 fn read_source(path: &str) -> String {
     let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
@@ -247,6 +265,9 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "tree") && args.len() == 2 {
         return tree(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "linked") && args.len() == 2 {
+        return linked(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

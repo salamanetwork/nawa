@@ -1,0 +1,400 @@
+// Namespaces.nw: does the job of src/namespaces.rs.
+//
+// "import shop.Order as o;" gives the file's declarations a name of their own.
+// A module that every importer names with "as" keeps them apart, as
+// "shop.Order.total", and "o.total" reaches them. A module that any file
+// imports without "as" shares its names, and "o.total" still works.
+//
+// Nothing of this is left when the program runs: after this pass a declaration
+// kept apart is simply CALLED "shop.Order.total".
+import Nawa.Text;
+import Ast;
+import Walk;
+
+// What is known about one imported file
+class ModuleInfo
+    public
+        property names as Set of String;    // What the file declares
+        property apart as Bool = true;      // Every import of it has an "as"
+
+        function ModuleInfo(names as Set of String) as Self
+            self.names = names;
+        end
+    end
+end
+
+// Is "name" the name of a case such as "Shape.Circle"? Those follow their enum
+function hasDot(name as String) as Bool
+    return name.indexOf(".") != null;
+end
+
+// The names a file declares
+function declared(part as ProgramTree) as Set of String
+    var names = new Set of String();
+    for f in part.functions do
+        names.add(f.name);
+    end
+    for c in part.classes do
+        if not hasDot(c.name) then
+            names.add(c.name);
+        end
+    end
+    for i in part.interfaces do
+        names.add(i.name);
+    end
+    for e in part.enums do
+        names.add(e.name);
+    end
+    for c in part.consts do
+        names.add(c.name);
+    end
+    return names;
+end
+
+// ---------------------------------------------------- the locals of a function
+// Inside a function, a variable named like a top-level declaration or like an
+// alias wins. So the names a function declares are collected first.
+
+// The names that "case Circle(r)" declares
+function boundBy(patterns as Array of Pattern, into as Set of String)
+    for pattern in patterns do
+        match pattern
+            case Value(value) then
+                match value
+                    case Call(callee, args) then
+                        for arg in args do
+                            match arg.value
+                                case Name(name) then
+                                    into.add(name);
+                                else
+                            end
+                        end
+                    else
+                end
+            else
+        end
+    end
+end
+
+// The names declared by statements (not looking inside expressions)
+function declaredIn(body as Array of Stmt, into as Set of String)
+    for s in body do
+        match s.kind
+            case VarDecl(name, type_, value) then
+                into.add(name);
+            case ConstDecl(name, type_, value) then
+                into.add(name);
+            case Unpack(names, value) then
+                for name in names do
+                    into.add(name);
+                end
+            case ForRange(name, from, to, step, inclusive, inside) then
+                into.add(name);
+                declaredIn(inside, into);
+            case ForEachIn(name, items, inside) then
+                into.add(name);
+                declaredIn(inside, into);
+            case WhileLoop(condition, inside) then
+                declaredIn(inside, into);
+            case BlockOf(inside) then
+                declaredIn(inside, into);
+            case IfChain(branches, otherwise) then
+                for branch in branches do
+                    declaredIn(branch.body, into);
+                end
+                declaredIn(otherwise, into);
+            case TryCatch(inside, catches) then
+                declaredIn(inside, into);
+                for c in catches do
+                    into.add(c.name);
+                    declaredIn(c.body, into);
+                end
+            case MatchBlocks(subject, cases, otherwise) then
+                for one in cases do
+                    boundBy(one.patterns, into);
+                    declaredIn(one.body, into);
+                end
+                for rest in otherwise do
+                    declaredIn(rest, into);
+                end
+            else
+        end
+    end
+end
+
+// Finds what expressions declare: lambdas and match values. It changes nothing
+class FindLocals inherits Walker
+    public
+        property found as Set of String;
+
+        function FindLocals(found as Set of String) as Self
+            super();
+            self.found = found;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case Lambda(params, returns, arrow, body, own, line) then
+                    for p in params do
+                        self.found.add(p.name);
+                    end
+                    declaredIn(body, self.found);
+                case MatchOf(subject, arms, otherwise) then
+                    for arm in arms do
+                        boundBy(arm.patterns, self.found);
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Every name a function declares anywhere in it
+function localsOf(f as FunctionDecl) as Set of String
+    var found = new Set of String();
+    for p in f.params do
+        found.add(p.name);
+    end
+    // The walk replaces the parts of a function, so it gets a copy to walk
+    var copy = new FunctionDecl();
+    copy.params = f.params;
+    copy.returns = f.returns;
+    copy.contracts = f.contracts;
+    copy.body = f.body;
+    new FindLocals(found).functionDecl(copy);
+    declaredIn(f.body, found);
+    return found;
+end
+
+// ---------------------------------------------------- renaming
+class Names inherits Walker
+    private
+        var own as Map of (String, String) = [:];       // What this file declares, if kept apart
+        var aliases as Map of (String, String) = [:];   // alias -> module
+        var modules as Map of (String, ModuleInfo) = [:];
+    end
+
+    public
+        property locals as Set of String = new Set of String();  // They win
+        property line as Int = 1;
+        property problem as String = "";        // The first mistake, "" if none
+        property problemLine as Int = 0;
+
+        function Names(own as Map of (String, String), aliases as Map of (String, String),
+                       modules as Map of (String, ModuleInfo)) as Self
+            super();
+            self.own = own;
+            self.aliases = aliases;
+            self.modules = modules;
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        // "o.x" where "o" is an alias: what "x" is really called. A mistake is
+        // kept and the walk goes on
+        function member(alias as String, name as String) as String
+            var module = self.aliases[alias] ?? "";
+            var info = self.modules[module];
+            var apart = false;
+            if info != null then
+                if not info.names.contains(name) and self.problem == "" then
+                    self.problem = "module '${module}' has no '${name}'";
+                    self.problemLine = self.line;
+                end
+                apart = info.apart;
+            end
+            if apart then
+                return "${module}.${name}";
+            end
+            return name;
+        end
+
+        // A name where a type or a class is written: an alias at the front
+        // ("o.Item"), or a name of this same file
+        function rename(name as String) as String
+            var dot = name.indexOf(".");
+            if dot != null then
+                var head = name[0..<dot];
+                if self.aliases.has(head) then
+                    var rest = name[dot + 1..<name.length];
+                    var next = rest.indexOf(".");
+                    if next != null then
+                        var first = rest[0..<next];
+                        return self.member(head, first) + rest[next..<rest.length];
+                    end
+                    return self.member(head, rest);
+                end
+            end
+            // "Shape.Circle" goes with "Shape"
+            var cut = dot ?? name.length;
+            var full = self.own[name[0..<cut]];
+            if full != null then
+                return full + name[cut..<name.length];
+            end
+            return name;
+        end
+
+        function renameAll(items as Array of String) as Array of String
+            var made as Array of String = [];
+            for one in items do
+                made.add(self.rename(one));
+            end
+            return made;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            return new TypeRef(self.rename(t.name), t.nullable, t.inner, t.items);
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case Name(name) then
+                    var full = self.own[name];
+                    if not self.locals.contains(name) and full != null then
+                        return Expr.Name(full);
+                    end
+                case NewObject(owner, args, types) then
+                    return Expr.NewObject(self.rename(owner), args, types);
+                case Generic(name, types) then
+                    return Expr.Generic(self.rename(name), types);
+                // "o.total" was parsed as a member of "o"; with "o" an alias it
+                // is one name
+                case Member(owner, member) then
+                    match owner
+                        case Name(alias) then
+                            if self.aliases.has(alias) and not self.locals.contains(alias) then
+                                return Expr.Name(self.member(alias, member));
+                            end
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+
+        // One function, with its own locals
+        function renameIn(f as FunctionDecl)
+            self.locals = localsOf(f);
+            self.functionDecl(f);
+            f.errors = self.renameAll(f.errors);
+            self.locals = new Set of String();
+        end
+    end
+end
+
+// Rewrites one file. "module" is its name ("" for the main file), "wanted" what
+// it imports, each written "module" or "module=alias".
+// Gives the mistake as "<line>:1: <message>", or "" when there is none
+function resolveNames(part as ProgramTree, module as String, wanted as Array of String,
+                      modules as Map of (String, ModuleInfo)) as String
+    var own as Map of (String, String) = [:];
+    var info = modules[module];
+    if info != null then
+        if info.apart then
+            for name in info.names.items() do
+                own[name] = "${module}.${name}";
+            end
+        end
+    end
+    var aliases as Map of (String, String) = [:];
+    for one in wanted do
+        var at = one.indexOf("=");
+        if at != null then
+            aliases[one[at + 1..<one.length]] = one[0..<at];
+        end
+    end
+    // The usual case: no "as" anywhere, so nothing to do
+    if own.keys().length == 0 and aliases.keys().length == 0 then
+        return "";
+    end
+    var names = new Names(own, aliases, modules);
+    for c in part.classes do
+        var constructor = c.name;
+        names.line = c.line;
+        c.name = names.rename(c.name);
+        if c.parent != "" then
+            c.parent = names.rename(c.parent);
+        end
+        c.interfaces = names.renameAll(c.interfaces);
+        c.cases = names.renameAll(c.cases);
+        c.invariants = names.contracts(c.invariants);
+        c.fields = names.fields(c.fields);
+        c.statics = names.fields(c.statics);
+        for m in c.methods do
+            // The constructor is named like its class, so it is renamed with it
+            if m.code.name == constructor then
+                m.code.name = c.name;
+            end
+            names.renameIn(m.code);
+        end
+        for m in c.staticMethods do
+            if m.code.name == constructor then
+                m.code.name = c.name;
+            end
+            names.renameIn(m.code);
+        end
+    end
+    var interfaces as Array of InterfaceDecl = [];
+    for i in part.interfaces do
+        var name = names.rename(i.name);
+        var parents = names.renameAll(i.parents);
+        for f in i.methods do
+            names.renameIn(f);
+        end
+        interfaces.add(new InterfaceDecl(name, parents, i.methods, i.hasBody, i.line));
+    end
+    part.interfaces = interfaces;
+    for f in part.functions do
+        names.line = f.line;
+        f.name = names.rename(f.name);
+        names.renameIn(f);
+    end
+    for f in part.tests do
+        names.renameIn(f);
+    end
+    var enums as Array of EnumDecl = [];
+    for e in part.enums do
+        enums.add(new EnumDecl(names.rename(e.name), e.base, e.names, e.values, e.line));
+    end
+    part.enums = enums;
+    var consts as Array of FieldDecl = [];
+    for c in part.consts do
+        var name = names.rename(c.name);
+        var walked = names.fieldDecl(c);
+        consts.add(new FieldDecl(name, walked.kind, walked.fallback, walked.visible, walked.constant));
+    end
+    part.consts = consts;
+    var extensions as Array of ExtensionDecl = [];
+    for x in part.extensions do
+        var target = names.typeRef(x.target);
+        for m in x.methods do
+            names.renameIn(m.code);
+        end
+        extensions.add(new ExtensionDecl(target, x.methods, x.line));
+    end
+    part.extensions = extensions;
+    // Parameters and locals of a macro are never renamed
+    var macros as Array of MacroDecl = [];
+    for m in part.macros do
+        var locals = new Set of String();
+        for p in m.params do
+            locals.add(p);
+        end
+        declaredIn(m.body, locals);
+        names.locals = locals;
+        macros.add(new MacroDecl(m.name, m.params, names.block(m.body), m.line));
+        names.locals = new Set of String();
+    end
+    part.macros = macros;
+    var locals = new Set of String();
+    declaredIn(part.statements, locals);
+    names.locals = locals;
+    part.statements = names.block(part.statements);
+    if names.problem != "" then
+        return "${names.problemLine}:1: ${names.problem}";
+    end
+    return "";
+end

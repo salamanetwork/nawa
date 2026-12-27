@@ -173,3 +173,102 @@ fn nawa_files(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+// Small programs for the loader and the macros, mistakes included. A "@name"
+// line starts another file of the same program
+const PROGRAMS: &[&str] = &[
+    "import Nawa.IO;\nboom! 1;\n",
+    "echo! 1;\n",
+    "import Nawa.IO;\nmacro a!(x as Expr)\n    a! x;\nend\n",
+    "import Nawa.IO;\nmacro a!(x as Expr)\n    echo! x;\nend\na! 1, 2;\n",
+    "import Nawa.IO;\nmacro a!(x as Expr)\n    var x = 1;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    echo! y;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    echo! self;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    var f = function () as Int => 1;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    return;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    break;\nend\n",
+    "import Nawa.IO;\nmacro a!()\n    echo! 1;\nend\nmacro a!()\nend\n",
+    // Two bad definitions: the first one written is reported
+    "import Nawa.IO;\nmacro b!()\n    echo! q;\nend\nmacro a!()\n    echo! p;\nend\n",
+    "import Nawa.IO;\nmacro a!(n as Expr)\n    for i in 0..<n do\n        if i == 2 then break; end\n        \
+     echo! i;\n    end\nend\na! 5;\na! 3;\n",
+    "import Nawa.IO;\nmacro a!(n as Expr, low as Expr)\n    var x = 0;\n    match n\n        \
+     case low..10 then echo! x;\n        else echo! low;\n    end\nend\na! 5, 1;\n",
+    "import Nawa.IO;\nmacro twice!(x as Expr)\n    echo! x;\n    echo! x;\nend\n\
+     var g = function (n as Int) as Void\n    twice! n;\nend;\n",
+    "import Nawa.IO;\nvar g = function (n as Int) as Void\n    nothing! n;\nend;\n",
+    "import Nawa.Nothing;\n",
+    "var x = 1;\nfunction main(args as Array of String) as Void\nend\n",
+    "var x = ;\n",
+    "var x = \"abc\n",
+    // A program's own names win over the newer modules
+    "import Nawa.Random;\nimport Nawa.Tasks;\nimport Nawa.IO;\nclass Task\nend\nclass Random\nend\n",
+    "import Nawa.IO;\nimport shop.Order as o;\nimport util;\nvar t = new o.Item(\"a\");\n\
+     echo! o.total([t]) + helper() + o.LIMIT;\nvar s as o.Item? = none;\n\
+     @shop/Order.nw\nimport util;\nclass Item\n    public\n        property name as String;\n        \
+     function Item(name as String) as Self\n            self.name = name;\n        end\n    end\nend\n\
+     function total(items as Array of Item) as Int\n    var total = items.length;\n    \
+     var f = function (x as Int) as Int => x + total + LIMIT;\n    return f(0);\nend\n\
+     const LIMIT = 3;\nenum Color\n    define RED;\nend\nmacro say!(x as Expr)\n    var twice = x;\nend\n\
+     @util.nw\nfunction helper() as Int\n    return 1;\nend\n",
+    "import Nawa.IO;\nimport lib as l;\necho! l.missing(1);\n@lib.nw\nfunction f() as Int\n    return 1;\nend\n",
+    "import lib;\n@lib.nw\nvar x = 1;\n",
+    "import lib;\n",
+];
+
+// The loader and the macro expansion in Nawa give the same program as
+// src/loader.rs and src/expand.rs, the standard library included
+#[test]
+fn the_loader_written_in_nawa_builds_the_same_program() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));
+    let link = root.join("selfhost/link.nw");
+    let library = root.join("lib/Nawa");
+    let scratch = std::env::temp_dir().join(format!("nawa-loader-{}", std::process::id()));
+    fs::create_dir_all(&scratch).unwrap();
+    let built = scratch.join(if cfg!(windows) { "link.exe" } else { "link" });
+    let made = Command::new(nawa).arg("build").arg(&link).arg("-o").arg(&built).output().unwrap();
+    let said = text(&made.stderr);
+    let clang = !said.contains("cannot run 'clang'")
+        || std::env::var_os("NAWA_REQUIRE_CLANG").is_some();
+    if clang {
+        assert!(made.status.success(), "{said}");
+    }
+
+    let mut files = Vec::new();
+    for folder in ["examples", "tests", "bench", "selfhost"] {
+        nawa_files(&root.join(folder), &mut files);
+    }
+    files.sort();
+    for (number, program) in PROGRAMS.iter().enumerate() {
+        let folder = scratch.join(format!("program{number}"));
+        for (place, part) in program.split('@').enumerate() {
+            // The first part is the main file, the others say their names
+            let (name, source) = match place {
+                0 => ("main.nw", part),
+                _ => part.split_once('\n').unwrap(),
+            };
+            let path = folder.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, source).unwrap();
+        }
+        files.push(folder.join("main.nw"));
+    }
+
+    // What the system says about a missing file differs, so only the start of
+    // that message is compared
+    let comparable = |output: String| match output.strip_prefix("error cannot load module ") {
+        Some(rest) => rest.split(':').next().unwrap_or("").to_string(),
+        None => output,
+    };
+    for file in &files {
+        let wanted = comparable(output(nawa, &[Path::new("linked"), file]));
+        let found = comparable(output(nawa, &[&link, &library, file]));
+        assert_eq!(found, wanted, "{}", file.display());
+        if clang {
+            let found = comparable(output(&built, &[&library, file]));
+            assert_eq!(found, wanted, "built: {}", file.display());
+        }
+    }
+    let _ = fs::remove_dir_all(scratch);
+}

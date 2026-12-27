@@ -227,7 +227,38 @@ fn import(
 // Returns (line, message), because at this point every mistake belongs to a
 // line that already carries its file number
 /// Adds the standard library the program asks for, then expands the macros
+/// and runs the passes that simplify the tree
 pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
+    let types = add_library(program)?;
+    // The order matters: macros first, because their bodies may use type aliases
+    // and generics; desugar last, because the others may create the forms it removes
+    crate::expand::expand(program)?;
+    crate::types::rename(program, types)?;
+    crate::generics::expand(program)?;
+    crate::desugar::desugar(program)
+}
+
+/// The program as it is once the macros are expanded, for "nawa linked": the
+/// loader written in Nawa (selfhost/Loader.nw) goes this far
+pub fn linked(
+    path: &str,
+    source: &str,
+    read: &dyn Fn(&str) -> Result<SourceFile, String>,
+    files: &mut Vec<SourceFile>,
+) -> Result<Program, String> {
+    files.push(SourceFile { path: path.into(), source: source.into() });
+    let mut program = Program::default();
+    let mut own = parse(source, 0)?;
+    script(&mut own)?;
+    combine(&mut program, vec![(None, own)], read, files)?;
+    add_library(&mut program)
+        .and_then(|_| crate::expand::expand(&mut program))
+        .map_err(|(line, message)| format!("{line}:1: {message}"))?;
+    Ok(program)
+}
+
+// Adds the standard modules. True if "Nawa.Types" was asked for
+fn add_library(program: &mut Program) -> Result<bool, (usize, String)> {
     let imports = std::mem::take(&mut program.imports);
     if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
         return Err((1, format!("unknown module '{other}'")));
@@ -269,12 +300,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }
-    // The order matters: macros first, because their bodies may use type aliases
-    // and generics; desugar last, because the others may create the forms it removes
-    crate::expand::expand(program)?;
-    crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"))?;
-    crate::generics::expand(program)?;
-    crate::desugar::desugar(program)
+    Ok(imports.iter().any(|i| i == "Nawa.Types"))
 }
 
 fn parse(source: &str, file: usize) -> Result<Program, String> {
