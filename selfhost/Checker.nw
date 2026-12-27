@@ -1,0 +1,128 @@
+// Checker.nw: finds type mistakes before anything runs (src/checker.rs).
+//
+// This is the first part of the type checker: the names the program declares
+// and the layout of its classes. Bodies of functions are not checked yet.
+import Nawa.Set;
+import Ast;
+import Classes;
+
+// What "declarations" finds, for the parts of the checker that follow
+class Declared
+    public
+        property classes as Map of (String, Info) = [:];
+        property interfaces as Map of (String, InterfaceDecl) = [:];
+        property enums as Map of (String, EnumDecl) = [:];
+        property functions as Map of (String, FunctionDecl) = [:];
+    end
+end
+
+// The names of the program and the layout of its classes. Nothing inside a body
+// is looked at
+function declarations(program as ProgramTree) as Declared throws CheckError
+    var found = new Declared();
+    var functions as Map of (String, FunctionDecl) = [:];
+    for f in program.functions do
+        if f.name == "Int" or f.name == "Float" or f.name == "String" then
+            throw new CheckError("line ${f.line}: '${f.name}' is a built-in name");
+        end
+        if functions.has(f.name) then
+            throw new CheckError("line ${f.line}: '${f.name}' is defined twice");
+        end
+        functions[f.name] = f;
+    end
+    // Classes, interfaces and enums share one set of names
+    var builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self",
+                   "Printable", "Number", "Any", "List", "Tuple", "Map"];
+    var taken = new Set of String();
+    for c in program.classes do
+        if builtin.contains(c.name) or taken.contains(c.name) then
+            throw new CheckError("line ${c.line}: the name '${c.name}' is taken");
+        end
+        taken.add(c.name);
+        var members = new Set of String();
+        var names as Array of String = [];
+        for one in c.fields do
+            names.add(one.name);
+        end
+        for one in c.methods do
+            names.add(one.code.name);
+        end
+        for one in c.statics do
+            names.add(one.name);
+        end
+        for one in c.staticMethods do
+            names.add(one.code.name);
+        end
+        for name in names do
+            if members.contains(name) then
+                throw new CheckError("line ${c.line}: duplicate member in '${c.name}'");
+            end
+            members.add(name);
+        end
+    end
+
+    var interfaces as Map of (String, InterfaceDecl) = [:];
+    for i in program.interfaces do
+        if taken.contains(i.name) then
+            throw new CheckError("line ${i.line}: the name '${i.name}' is taken");
+        end
+        taken.add(i.name);
+        interfaces[i.name] = i;
+    end
+    var enums as Map of (String, EnumDecl) = [:];
+    for e in program.enums do
+        if taken.contains(e.name) then
+            throw new CheckError("line ${e.line}: the name '${e.name}' is taken");
+        end
+        taken.add(e.name);
+        checkEnum(e);
+        enums[e.name] = e;
+    end
+    found.functions = functions;
+    found.interfaces = interfaces;
+    found.enums = enums;
+    found.classes = new Layouts(program).build(program);
+    return found;
+end
+
+// The values of "enum ... as T" are literals of the base type, and no two
+// names or values are the same
+function checkEnum(e as EnumDecl) as Void throws CheckError
+    var names = new Set of String();
+    var values = new Set of String();
+    for i in 0..<e.names.length do
+        var name = e.names[i];
+        var fits = match e.values[i]
+            case TextValue(value) => e.base.name == "String";
+            case CharValue(value) => e.base.name == "Char";
+            case IntValue(value) => e.base.name == "Int";
+            else => false;
+        end;
+        if not fits or e.base.inner.length > 0 or e.base.nullable then
+            throw new CheckError("line ${e.line}: '${name}' is not a ${e.base.name} value");
+        end
+        var value = e.values[i].describe();
+        if names.contains(name) or values.contains(value) then
+            throw new CheckError("line ${e.line}: '${name}' repeats a name or a value in '${e.name}'");
+        end
+        names.add(name);
+        values.add(value);
+    end
+end
+
+// What "nawa declarations" writes: "ok" and one line for each class
+function declarationsReport(program as ProgramTree) as String
+    try
+        var found = declarations(program);
+        var made = "ok";
+        for c in program.classes do
+            var info = found.classes[c.name];
+            if info != null then
+                made += "\n" + info.describe();
+            end
+        end
+        return made;
+    catch e as CheckError
+        return "error " + e.message;
+    end
+end

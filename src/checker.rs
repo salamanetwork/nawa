@@ -423,9 +423,9 @@ fn covered(classes: &Classes, error: &str, list: &[String]) -> bool {
     false
 }
 
-// The entry point
-pub fn check_all(program: &Program) -> CheckResult {
-    let mut globals = Globals {
+// Everything about the program that is known before any declaration is read
+fn empty_globals(program: &Program) -> Globals<'_> {
+    Globals {
         templates: program.templates.iter().map(|f| (f.name.as_str(), f)).collect(),
         requests: RefCell::default(),
         inferred: RefCell::default(),
@@ -444,7 +444,12 @@ pub fn check_all(program: &Program) -> CheckResult {
         owners: RefCell::default(),
         narrows: RefCell::default(),
         added: Vec::new(),
-    };
+    }
+}
+
+// The entry point
+pub fn check_all(program: &Program) -> CheckResult {
+    let mut globals = empty_globals(program);
     let result = check_with(&mut globals, program);
     let inferred = globals.inferred.take().iter()
         .map(|(name, ty)| (name.clone(), written_type(ty)))
@@ -452,10 +457,9 @@ pub fn check_all(program: &Program) -> CheckResult {
     CheckResult { result, requests: globals.requests.take(), inferred }
 }
 
-fn check_with<'a>(
-    globals: &mut Globals<'a>,
-    program: &'a Program,
-) -> Result<(Owners, Narrows), String> {
+// The names of the program, and the layout of its classes. Nothing inside a
+// body is looked at yet
+fn declare<'a>(globals: &mut Globals<'a>, program: &'a Program) -> Result<(), String> {
     for f in &program.functions {
         if is_conversion(&f.name) {
             return Err(format!("line {}: '{}' is a built-in name", f.line, f.name));
@@ -500,6 +504,43 @@ fn check_with<'a>(
     }
     // classes.rs works out inheritance, field order and the virtual table
     globals.classes = classes::build(program)?;
+    Ok(())
+}
+
+/// "nawa declarations file.nw": what "declare" finds, one line for each class.
+/// For comparing with the checker written in Nawa
+pub fn declarations(program: &Program) -> Result<String, String> {
+    let mut globals = empty_globals(program);
+    declare(&mut globals, program)?;
+    let mut made = String::from("ok");
+    for class in &program.classes {
+        let info = &globals.classes[class.name.as_str()];
+        let fields: Vec<String> = info.fields.iter()
+            .map(|(f, owner)| format!("{}@{}", f.name, owner.name))
+            .collect();
+        let methods: Vec<String> = info.vtable.iter()
+            .map(|s| {
+                let (name, first) = (&s.method.function.name, s.root.function.line);
+                format!("{name}@{}:{first}", s.owner.name)
+            })
+            .collect();
+        made += &format!(
+            "\nclass {} fields={} methods={} invariants={} interfaces={}",
+            class.name,
+            fields.join(","),
+            methods.join(","),
+            info.invariants.len(),
+            info.interfaces.join(","),
+        );
+    }
+    Ok(made)
+}
+
+fn check_with<'a>(
+    globals: &mut Globals<'a>,
+    program: &'a Program,
+) -> Result<(Owners, Narrows), String> {
+    declare(globals, program)?;
     for field in &program.consts {
         let mut c = Checker::new(&globals, None);
         c.constant(field).map_err(|m| format!("constant '{}': {m}", field.name))?;

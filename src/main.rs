@@ -198,6 +198,22 @@ fn tree(path: &str) {
 // included, as it is once the macros are expanded. For comparing with the
 // loader written in Nawa
 fn linked(path: &str) {
+    match whole(path) {
+        Ok(program) => println!("{}", dump::program(&program)),
+        Err(message) => println!("error {message}"),
+    }
+}
+
+// "nawa declarations file.nw": the names and class layouts the checker finds
+fn declarations(path: &str) {
+    match whole(path).and_then(|program| checker::declarations(&program)) {
+        Ok(found) => println!("{found}"),
+        Err(message) => println!("error {message}"),
+    }
+}
+
+// The program in "path" with everything it imports, ready for the checker
+fn whole(path: &str) -> Result<ast::Program, String> {
     let source = read_source(path);
     let folder = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
     let read = move |name: &str| {
@@ -206,10 +222,7 @@ fn linked(path: &str) {
         let source = fs::read_to_string(&full).map_err(|e| format!("{shown}: {e}"))?;
         Ok(loader::SourceFile { path: shown, source })
     };
-    match loader::linked(path, &source, &read, &mut Vec::new()) {
-        Ok(program) => println!("{}", dump::program(&program)),
-        Err(message) => println!("error {message}"),
-    }
+    loader::linked(path, &source, &read, &mut Vec::new())
 }
 
 fn read_source(path: &str) -> String {
@@ -268,6 +281,9 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "linked") && args.len() == 2 {
         return linked(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "declarations") && args.len() == 2 {
+        return declarations(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

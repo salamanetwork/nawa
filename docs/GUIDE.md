@@ -1519,6 +1519,7 @@ end
 | `nawa statements file` | قطع كود بينها سطر `---`، ويطبع شجرة كل قطعة. و `nawa selfhost/parse.nw statements file` نفس الكلام |
 | `nawa tree file.nw` | يطبع شجرة التعريفات اللي في الملف. و `nawa selfhost/parse.nw tree file.nw` نفس الكلام بالـ parser المكتوب بـ Nawa |
 | `nawa linked file.nw` | يطبع شجرة البرنامج كله (مع الملفات المستوردة والمكتبة) بعد توسيع الـ macros. و `nawa selfhost/link.nw lib/Nawa file.nw` نفس الكلام بـ loader مكتوب بـ Nawa |
+| `nawa declarations file.nw` | أول مرحلة من فحص الأنواع: أسماء التعريفات وترتيب كل class (الحقول والـ methods). و `nawa selfhost/check.nw lib/Nawa file.nw` نفس الكلام بـ Nawa |
 | `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 

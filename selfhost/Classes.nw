@@ -1,0 +1,301 @@
+// Classes.nw: what each class really holds once inheritance is applied
+// (the same as src/classes.rs).
+//
+// Fields: the parent's come first, so code written for the parent finds them
+// at the same numbers in a child. Methods: each one has a number (a "slot");
+// an override takes the place of the parent's method and keeps the number, so
+// a call of "slot 2" runs the child's code on a child object.
+import Nawa.Set;
+import Ast;
+
+// Why the checker stops: the message is what the program's writer reads
+class CheckError inherits Error
+    public
+        function CheckError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+// One field of an object, and the class that declares it
+record FieldIn(field as FieldDecl, owner as ClassDecl)
+end
+
+// One method number: the class whose code runs, that code, and the first
+// declaration (it gives the defaults and the contracts)
+record Slot(owner as ClassDecl, method as MethodDecl, root as MethodDecl)
+end
+
+// Everything about one class
+class Info
+    public
+        property def as ClassDecl;
+        property fields as Array of FieldIn = [];       // The parent's come first
+        property vtable as Array of Slot = [];          // The parent's keep their place
+        property invariants as Array of Contract = [];  // The parent's come first
+        property interfaces as Array of String = [];    // The parent's too
+
+        function Info(def as ClassDecl) as Self
+            self.def = def;
+        end
+
+        function field(name as String) as FieldIn?
+            for one in self.fields do
+                if one.field.name == name then
+                    return one;
+                end
+            end
+            return null;
+        end
+
+        // The number of the method with this name, or -1
+        function slot(name as String) as Int
+            for number in 0..<self.vtable.length do
+                if self.vtable[number].method.code.name == name then
+                    return number;
+                end
+            end
+            return -1;
+        end
+
+        function constructor() as MethodDecl?
+            for one in self.def.methods do
+                if one.code.name == self.def.name then
+                    return one;
+                end
+            end
+            return null;
+        end
+
+        // The layout as one line, as "nawa declarations" writes it
+        function describe() as String
+            var fields as Array of String = [];
+            for one in self.fields do
+                fields.add("${one.field.name}@${one.owner.name}");
+            end
+            var methods as Array of String = [];
+            for one in self.vtable do
+                methods.add("${one.method.code.name}@${one.owner.name}:${one.root.code.line}");
+            end
+            return "class ${self.def.name} fields=" + fields.joinText(",")
+                + " methods=" + methods.joinText(",")
+                + " invariants=${self.invariants.length}"
+                + " interfaces=" + self.interfaces.joinText(",");
+        end
+    end
+end
+
+// Builds the layout of every class of the program. A parent is built before its
+// children, whatever the order in the file
+class Layouts
+    private
+        var classes as Map of (String, Info) = [:];
+        var declared as Map of (String, ClassDecl) = [:];
+        var interfaces as Map of (String, InterfaceDecl) = [:];
+        // The path being built, to notice a class that inherits from itself
+        var chain as Array of String = [];
+    end
+
+    public
+        function Layouts(program as ProgramTree) as Self
+            for one in program.classes do
+                self.declared[one.name] = one;
+            end
+            for one in program.interfaces do
+                if not self.interfaces.has(one.name) then
+                    self.interfaces[one.name] = one;
+                end
+            end
+        end
+
+        function build(program as ProgramTree) as Map of (String, Info) throws CheckError
+            for one in program.classes do
+                self.add(one.name);
+            end
+            return self.classes;
+        end
+    end
+
+    private
+        function add(name as String) as Void throws CheckError
+            if self.classes.has(name) then
+                return;
+            end
+            var def = self.declared[name];
+            if def == null then
+                throw new CheckError("unknown class '${name}'");
+            end
+            if self.chain.contains(name) then
+                self.fail(def, "'${name}' inherits from itself");
+            end
+            self.chain.add(name);
+
+            var made = new Info(def);
+            var fields as Array of FieldIn = [];
+            var vtable as Array of Slot = [];
+            var invariants as Array of Contract = [];
+            var interfaces as Array of String = [];
+            if def.parent != "" then
+                self.add(def.parent);
+                var up = self.classes[def.parent];
+                if up != null then
+                    // Only its own cases are children of an enum
+                    if up.def.cases.length > 0 and not up.def.cases.contains(def.name) then
+                        self.fail(def, "'${def.parent}' is an enum: add a case to it instead");
+                    end
+                    if not up.def.isOpen then
+                        self.fail(def, "'${def.parent}' is not 'open', so it cannot be inherited");
+                    end
+                    // Copies: what is added here must not reach the parent
+                    fields = up.fields.copy();
+                    vtable = up.vtable.copy();
+                    invariants = up.invariants.copy();
+                    interfaces = up.interfaces.copy();
+                end
+            end
+
+            // Its own fields come after the inherited ones
+            var taken = new Set of String();
+            for one in fields do
+                taken.add(one.field.name);
+            end
+            for one in vtable do
+                taken.add(one.method.code.name);
+            end
+            for field in def.fields do
+                if taken.contains(field.name) then
+                    self.fail(def, "'${field.name}' already exists in a parent class");
+                end
+                taken.add(field.name);
+                fields.add(new FieldIn(field, def));
+            end
+
+            for method in def.methods do
+                self.addMethod(def, method, fields, vtable);
+            end
+            for slot in vtable do
+                if slot.method.isAbstract and not def.isAbstract then
+                    self.fail(def, "'${name}' needs 'override function ${slot.method.code.name}', "
+                        + "or be 'abstract' itself");
+                end
+            end
+            // Every interface method needs a public method with the same signature
+            for wanted in def.interfaces do
+                var found = self.interfaces[wanted];
+                if found == null then
+                    throw new CheckError("line ${def.line}: unknown interface '${wanted}'");
+                end
+                for signature in found.methods do
+                    if not answers(vtable, signature) then
+                        self.fail(def, "'${name}' needs a public '${signature.name}' "
+                            + "that matches '${wanted}'");
+                    end
+                end
+                interfaces.add(found.name);
+            end
+            for one in def.invariants do
+                invariants.add(one);
+            end
+
+            self.chain.removeAt(self.chain.length - 1);
+            made.fields = fields;
+            made.vtable = vtable;
+            made.invariants = invariants;
+            made.interfaces = interfaces;
+            self.classes[def.name] = made;
+        end
+
+        // Puts one method of "def" into the table: a new number, or an override
+        function addMethod(def as ClassDecl, method as MethodDecl, fields as Array of FieldIn,
+                           vtable as Array of Slot) as Void throws CheckError
+            var f = method.code;
+            if f.name == def.name then
+                if method.isOpen or method.overrides then
+                    self.fail(def, "a constructor cannot be 'open' or 'override'");
+                end
+                return;
+            end
+            if method.isAbstract and not def.isAbstract then
+                self.fail(def, "only an 'abstract class' has an abstract method like '${f.name}'");
+            end
+            if method.isOpen and not method.visible and not def.guarded.contains(f.name) then
+                self.fail(def, "private method '${f.name}' cannot be 'open'");
+            end
+            for one in fields do
+                if one.field.name == f.name then
+                    self.fail(def, "'${f.name}' is already a field");
+                end
+            end
+            // The name of a parent's method: an override, which must repeat the
+            // signature. A new name: a new number
+            var number = -1;
+            for i in 0..<vtable.length do
+                if vtable[i].method.code.name == f.name then
+                    number = i;
+                    break;
+                end
+            end
+            if number < 0 then
+                if method.overrides then
+                    self.fail(def, "'${f.name}' has nothing to override");
+                end
+                vtable.add(new Slot(def, method, method));
+                return;
+            end
+            var up = vtable[number];
+            if not method.overrides then
+                self.fail(def, "'${f.name}' exists in a parent: write 'override'");
+            end
+            if not (up.method.isOpen or up.method.overrides) then
+                self.fail(def, "'${f.name}' is not 'open' in the parent");
+            end
+            var base = up.root.code;
+            var guarded = def.guarded.contains(f.name);
+            var same = method.visible == up.method.visible
+                and guarded == up.owner.guarded.contains(f.name)
+                and sameShape(f, base);
+            if not same then
+                self.fail(def, "'${f.name}' does not match the parent's signature");
+            end
+            var own = f.contracts.length > 0;
+            for param in f.params do
+                if param.fallback.length > 0 then
+                    own = true;
+                end
+            end
+            if own then
+                self.fail(def, "'${f.name}' inherits contracts and defaults and cannot add its own");
+            end
+            vtable[number] = new Slot(def, method, up.root);
+        end
+
+        function fail(def as ClassDecl, message as String) as Void throws CheckError
+            throw new CheckError("line ${def.line}: ${message}");
+        end
+    end
+end
+
+// The same result, names and types of the parameters
+function sameShape(a as FunctionDecl, b as FunctionDecl) as Bool
+    if writtenTypes(a.returns) != writtenTypes(b.returns) or a.params.length != b.params.length then
+        return false;
+    end
+    for i in 0..<a.params.length do
+        if a.params[i].name != b.params[i].name
+            or a.params[i].kind.describe() != b.params[i].kind.describe() then
+            return false;
+        end
+    end
+    return true;
+end
+
+// Is there a public method that does what the interface asks for?
+function answers(vtable as Array of Slot, signature as FunctionDecl) as Bool
+    for slot in vtable do
+        if slot.method.code.name == signature.name then
+            var f = slot.root.code;
+            return slot.method.visible and f.generics.length == 0 and sameShape(f, signature);
+        end
+    end
+    return false;
+end

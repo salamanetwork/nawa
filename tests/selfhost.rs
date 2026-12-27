@@ -265,15 +265,54 @@ const PROGRAMS: &[&str] = &[
 
 // The loader and the macro expansion in Nawa give the same program as
 // src/loader.rs and src/expand.rs, the standard library included
+// Mistakes the checker finds in the declarations alone
+const DECLARATIONS: &[&str] = &[
+    "function String() as Void end",
+    "function f() as Void end function f() as Void end",
+    "class Int public end end",
+    "class A public end end enum A as Int define B as 1; end",
+    "class A public var x as Int; function x() as Void end end end",
+    "interface I function f() as Void; end class I public end end",
+    "enum E as Int define A as 1; define B as 1; end",
+    "enum E as Int define A as \"x\"; end",
+    "class A inherits B public end end",
+    "class A inherits B public end end class B inherits A public end end",
+    "class B public end end class A inherits B public end end",
+    "open class B public var x as Int; end end class A inherits B public var x as Int; end end",
+    "open class B public open function f() as Void end end end \
+     class A inherits B public function f() as Void end end end",
+    "open class B public function f() as Void end end end \
+     class A inherits B public override function f() as Void end end end",
+    "open class B public open function f() as Void end end end \
+     class A inherits B public override function f(x as Int) as Void end end end",
+    "class A public override function f() as Void end end end",
+    "abstract class A public abstract function f() as Void; end end class B inherits A public end end",
+    "interface I function f() as Int; end class A implements I public end end",
+    "class A implements Missing public end end",
+    "open class B public var x as Int; open function f() as Void end end end \
+     class A inherits B public var y as Int; override function f() as Void end end end",
+];
+
 #[test]
 fn the_loader_written_in_nawa_builds_the_same_program() {
+    same_as_rust("link.nw", "linked", PROGRAMS);
+}
+
+#[test]
+fn the_checker_written_in_nawa_finds_the_same_declarations() {
+    same_as_rust("check.nw", "declarations", DECLARATIONS);
+}
+
+// Runs "selfhost/<script>" and "nawa <command>" on every program of the project
+// and on each of "programs": both must write the same
+fn same_as_rust(script: &str, command: &str, programs: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));
-    let link = root.join("selfhost/link.nw");
+    let link = root.join("selfhost").join(script);
     let library = root.join("lib/Nawa");
-    let scratch = std::env::temp_dir().join(format!("nawa-loader-{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("nawa-{command}-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
-    let built = scratch.join(if cfg!(windows) { "link.exe" } else { "link" });
+    let built = scratch.join(if cfg!(windows) { "self.exe" } else { "self" });
     let made = Command::new(nawa).arg("build").arg(&link).arg("-o").arg(&built).output().unwrap();
     let said = text(&made.stderr);
     let clang = !said.contains("cannot run 'clang'")
@@ -287,7 +326,7 @@ fn the_loader_written_in_nawa_builds_the_same_program() {
         nawa_files(&root.join(folder), &mut files);
     }
     files.sort();
-    for (number, program) in PROGRAMS.iter().enumerate() {
+    for (number, program) in programs.iter().enumerate() {
         let folder = scratch.join(format!("program{number}"));
         for (place, part) in program.split('@').enumerate() {
             // The first part is the main file, the others say their names
@@ -309,7 +348,7 @@ fn the_loader_written_in_nawa_builds_the_same_program() {
         None => output,
     };
     for file in &files {
-        let wanted = comparable(output(nawa, &[Path::new("linked"), file]));
+        let wanted = comparable(output(nawa, &[Path::new(command), file]));
         let found = comparable(output(nawa, &[&link, &library, file]));
         assert_eq!(found, wanted, "{}", file.display());
         if clang {
