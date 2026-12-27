@@ -124,8 +124,8 @@ fn needs_types(templates: &HashMap<String, Class>, f: &Function) -> bool {
 }
 
 // Puts the given types in place of the generic names
-struct Substitute<'a> {
-    types: &'a HashMap<&'a str, &'a Type>,
+pub struct Substitute<'a> {
+    pub types: &'a HashMap<&'a str, &'a Type>,
 }
 
 impl Visit for Substitute<'_> {

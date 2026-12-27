@@ -27,6 +27,7 @@ mod numbers;
 mod parser;
 mod repl;
 mod sources;
+mod templates;
 mod token;
 mod visit;
 mod vm;

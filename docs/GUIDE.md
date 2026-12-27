@@ -887,6 +887,30 @@ end
 number 5
 ```
 
+### شروط على T
+
+`of T as Comparable` (أرقام ونصوص وحروف، تتقارن بـ `<`)، و `of T as Number` (تتحسب)،
+و `of T as Name` لـ class أو interface. بيتعمل نسخة لكل نوع.
+
+```nawa
+import Nawa.IO;
+
+function biggest of T as Comparable(a as T, b as T) as T
+    if a > b then
+        return a;
+    end
+    return b;
+end
+
+echo! biggest(3, 9);
+echo! biggest("pear", "apple");
+```
+
+```text
+9
+pear
+```
+
 ## 14. الدوال كقيم
 
 `function(x as Int) => x * 2` دالة من غير اسم، ونوعها `function(Int) as Int`.
@@ -990,6 +1014,32 @@ saved.emit("b.txt");
 ```text
 saved a.txt
 ```
+
+### باراميترات من غير نوع
+
+دالة برا الـ class ممكن ما تكتبش نوع الباراميتر. المترجم بياخده من كل نداء، ويعمل نسخة لكل
+مجموعة أنواع ويفحصها، فالغلط بيطلع وقت الترجمة. ونوع الرجوع بيتعرف من أول `return`.
+
+```nawa
+import Nawa.IO;
+
+function add(a, b)
+    return a + b;
+end
+
+echo! add(1, 2);
+echo! add("a", "b");
+```
+
+```text
+3
+ab
+```
+
+- دالة بتنادي نفسها لازم تكتب نوع رجوعها.
+- ما تتبعتش كقيمة (`var f = add;`) لأن مالهاش نوع واحد.
+- دالة محدش بيناديها ما بتتفحصش.
+- الـ `function(a, b)` اللي من غير اسم بتاخد الأنواع من المكان اللي بياخدها، مش من النداء.
 
 ## 15. الأخطاء
 

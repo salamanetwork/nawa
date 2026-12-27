@@ -214,7 +214,7 @@ pub fn program(
         native: false,
         generics: Vec::new(),
         throws: false,
-        errors: Vec::new(),
+        errors: Vec::new(), bounds: Vec::new(),
     }));
     let mut units: Vec<(String, Lowered<Signature>, Unit)> = program.functions.iter()
         .map(|f| (f.name.clone(), signature(program, f), Unit::Free(f)))
@@ -804,6 +804,10 @@ impl<'a> Builder<'a> {
         let context = self.context;
         let (used, found) = self.mark(node)?.strip_prefix("captures:")?.split_once('|')?;
         let mut found = found.split(';').map(|written| {
+            // A class of a generic one has its whole text for a name
+            if context.classes.contains_key(written) {
+                return Some(ast::Type { name: written.into(), of: None, nullable: false, items: Vec::new() });
+            }
             let tokens = crate::lexer::Lexer::new(written).tokenize().ok()?;
             crate::parser::Parser::new(tokens).type_name().ok()
         });

@@ -16,6 +16,19 @@ fn readable(mut text: String) -> String {
             .map_or(text.len(), |n| start + "#anonymous".len() + n);
         text.replace_range(start..digits, "new class");
     }
+    // "add#0" is a copy of "add", and "n#" the box of a parameter "n"
+    let mut from = 0;
+    while let Some(start) = text[from..].find('#').map(|p| p + from) {
+        let named = text[..start].chars().last().map_or(false, |c| c.is_alphanumeric() || c == '_');
+        if !named {
+            from = start + 1;
+            continue;
+        }
+        let end = text[start + 1..].find(|c: char| !c.is_ascii_digit())
+            .map_or(text.len(), |n| start + 1 + n);
+        text.replace_range(start..end, "");
+        from = start;
+    }
     text
 }
 

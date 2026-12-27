@@ -33,6 +33,7 @@ import features.Writing;
 import features.Json;
 import features.Flow;
 import features.Locals;
+import features.Inferred;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -104,6 +105,8 @@ function main(args as Array of String) as Void
     flowSection();
     title("Locals");
     localsSection();
+    title("Inferred");
+    inferredSection();
 end
 
 test "functions"

@@ -1,0 +1,73 @@
+// Parameters with no type, and "of T as ..." that says what T must be
+import Nawa.IO;
+
+interface Labelled
+    function label() as String;
+end
+
+class Sticker(text as String) implements Labelled
+    public
+        function label() as String
+            return "#" + self.text;
+        end
+    end
+end
+
+function joined(a, b)
+    return a + b;
+end
+
+function shout(x)
+    echo! x;
+end
+
+function firstItem(items)
+    return items[0];
+end
+
+function countDown(n) as Int
+    if n <= 0 then
+        return 0;
+    end
+    return 1 + countDown(n - 1);
+end
+
+function eachTwice(items)
+    return items.map(function(x) => joined(x, x));
+end
+
+function largest of T as Comparable(a as T, b as T) as T
+    if a > b then
+        return a;
+    end
+    return b;
+end
+
+function summed of T as Number(items as Array of T) as T
+    var sum = items[0];
+    for i in 1..<items.length do
+        sum += items[i];
+    end
+    return sum;
+end
+
+function allLabels of T as Labelled(items as Array of T) as String
+    return items.map(function(x) => x.label()).join(",");
+end
+
+function inferredSection()
+    echo! joined(1, 2);
+    echo! joined("a", "b");
+    echo! joined(1.5, 2.0);
+    echo! joined(b = 3, a = 4);
+    shout([1, 2]);
+    echo! firstItem(["z", "y"]);
+    echo! countDown(5);
+    echo! eachTwice([1, 2]);
+    echo! eachTwice(["a"]);
+    echo! largest(3, 9);
+    echo! largest("pear", "apple");
+    echo! summed([1, 2, 3]);
+    echo! summed([1.5, 2.5]);
+    echo! allLabels([new Sticker("a"), new Sticker("b")]);
+end

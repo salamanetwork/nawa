@@ -2,7 +2,7 @@
 // path through NIR: nir::lower, nir::verify, then nir::bytegen.
 use crate::ast::*;
 use crate::bytecode::{Bytecode, FunctionCode};
-use crate::checker::{check, Narrows, Owners};
+use crate::checker::{Narrows, Owners};
 use crate::classes::{self, Classes};
 use crate::nir::lower::Root;
 use std::collections::HashMap;
@@ -45,7 +45,9 @@ impl Globals<'_> {
 }
 
 pub fn compile(program: &Program) -> Result<Bytecode, String> {
-    let (owners, narrows) = check(program)?; // Type errors stop here, before any code runs
+    // Type errors stop here, before any code runs
+    let (program, owners, narrows) = crate::templates::prepare(program)?;
+    let program = &*program;
 
     // Give every function, constructor and method its index
     let classes = classes::build(program)?;
@@ -194,7 +196,8 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
 
 /// The NIR of a whole program for "nawa build", and where its script is
 pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), String> {
-    let (owners, narrows) = check(program)?;
+    let (program, owners, narrows) = crate::templates::prepare(program)?;
+    let program = &*program;
     let entry = script_index(program)?;
     let roots = [(entry, Root::Script)];
     let (mut module, _) = checked_nir(program, &owners, &narrows, entry + 1, &roots)?;
@@ -235,7 +238,8 @@ fn script_index(program: &Program) -> Result<usize, String> {
 
 /// The NIR of the program's own functions, as "nawa ir" shows it
 pub fn nir_text(program: &Program) -> Result<String, String> {
-    let (owners, narrows) = check(program)?;
+    let (program, owners, narrows) = crate::templates::prepare(program)?;
+    let program = &*program;
     let (module, _) = checked_nir(program, &owners, &narrows, 0, &[])?;
     Ok(crate::nir::print::module(&module))
 }

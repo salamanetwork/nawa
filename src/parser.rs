@@ -97,6 +97,7 @@ pub fn joined(items: Vec<Expr>) -> Expr {
 }
 
 pub struct Parser {
+    bounds: Vec<(String, String)>, // Of the function being read
     depth: usize,
     anonymous: Vec<Class>, // Classes written inside expressions
     tokens: Vec<Token>, // Always ends with Eof
@@ -107,7 +108,7 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0, split_else_if: None, depth: 0, anonymous: Vec::new() }
+        Parser { tokens, pos: 0, split_else_if: None, depth: 0, anonymous: Vec::new(), bounds: Vec::new() }
     }
 
     /// Parses a list of statements (declarations come in the next step).
@@ -673,7 +674,7 @@ impl Parser {
             let returns = if kind == "set" { void.clone() } else { ty.clone() };
             Function {
                 name: format!("{kind}#{name}"), params, returns, contracts, body, line,
-                native: false, generics: Vec::new(), throws: false, errors: Vec::new(),
+                native: false, generics: Vec::new(), throws: false, errors: Vec::new(), bounds: Vec::new(),
             }
         };
         let method = |function, public| Method {
@@ -753,16 +754,26 @@ impl Parser {
         let mut names = Vec::new();
         if self.keyword(K::Of) {
             if self.eat(T::LParen) {
-                names.push(self.name()?);
+                names.push(self.bounded_name()?);
                 while self.eat(T::Comma) {
-                    names.push(self.name()?);
+                    names.push(self.bounded_name()?);
                 }
                 self.expect(T::RParen, "')'")?;
             } else {
-                names.push(self.name()?);
+                names.push(self.bounded_name()?);
             }
         }
         Ok(names)
+    }
+
+    // "T" or "T as Comparable"
+    fn bounded_name(&mut self) -> Parsed<String> {
+        let name = self.name()?;
+        if self.eat(T::Keyword(K::As)) {
+            let bound = self.qualified()?;
+            self.bounds.push((name.clone(), bound));
+        }
+        Ok(name)
     }
 
     fn record(&mut self) -> Parsed<Class> {
@@ -830,7 +841,7 @@ impl Parser {
         let returns = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
         Ok(Function {
             name, params: Vec::new(), returns, contracts: Vec::new(), body, line, native: false,
-            generics: Vec::new(), throws: true, errors: Vec::new(),
+            generics: Vec::new(), throws: true, errors: Vec::new(), bounds: Vec::new(),
         })
     }
 
@@ -896,7 +907,9 @@ impl Parser {
         let line = self.line();
         self.advance(); // function
         let name = self.name()?;
+        self.bounds.clear();
         let generics = self.generic_names()?;
+        let bounds = std::mem::take(&mut self.bounds);
         self.expect(T::LParen, "'('")?;
         let mut params: Vec<Param> = Vec::new();
         if !self.eat(T::RParen) {
@@ -911,9 +924,15 @@ impl Parser {
                     return Err(self.error("'params' is the last parameter"));
                 }
                 let name = self.name()?;
-                self.expect(T::Keyword(K::As), "'as'")?;
-                let ty = self.type_name()?;
+                // Without "as" the type is what each call gives
+                let ty = match self.eat(T::Keyword(K::As)) {
+                    true => self.type_name()?,
+                    false => Type { name: String::new(), of: None, nullable: false, items: Vec::new() },
+                };
                 let default = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+                if ty.name.is_empty() && (default.is_some() || rest) {
+                    return Err(self.error("a parameter with no type takes no default and is not 'params'"));
+                }
                 if default.is_none() && params.iter().any(|p| p.default.is_some()) {
                     return Err(self.error("parameters with defaults must come last"));
                 }
@@ -930,11 +949,15 @@ impl Parser {
         // Without "as" it gives nothing back
         let returns = match self.optional_type()? {
             Some(returns) => returns,
+            // With parameters of no type, what it returns is found too
+            None if params.iter().any(|p| p.ty.name.is_empty()) => {
+                Type { name: String::new(), of: None, nullable: false, items: Vec::new() }
+            }
             None => Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() },
         };
         let (throws, errors) = self.throws_clause()?;
         Ok(Function {
-            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws, errors,
+            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws, errors, bounds,
         })
     }
 
@@ -2140,7 +2163,7 @@ fn record_class(name: String, params: Vec<Param>, line: usize) -> Class {
     let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
     let constructor = Function {
         name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
-        generics: Vec::new(), throws: false, errors: Vec::new(),
+        generics: Vec::new(), throws: false, errors: Vec::new(), bounds: Vec::new(),
     };
     let methods =
         vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];

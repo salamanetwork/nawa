@@ -100,6 +100,11 @@ pub fn desugar(program: &mut Program) -> Result<(), Failed> {
         .map(|m| &mut m.function)
         .chain(program.extensions.iter_mut().flat_map(|x| &mut x.methods).map(|m| &mut m.function));
     members.for_each(crate::boxing::function);
+    // What is copied for each call is set aside
+    let (templates, plain) = std::mem::take(&mut program.functions).into_iter()
+        .partition(|f: &Function| !f.bounds.is_empty() || f.params.iter().any(|p| p.ty.name.is_empty()));
+    program.templates = templates;
+    program.functions = plain;
     let mut done: HashMap<String, (Vec<String>, Vec<Wanted>)> = HashMap::new();
     for i in 0..program.interfaces.len() {
         let name = program.interfaces[i].name.clone();

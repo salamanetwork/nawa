@@ -84,7 +84,7 @@ fn script(part: &mut Program) -> Result<(), String> {
         native: false,
         generics: Vec::new(),
         throws: true,
-        errors: Vec::new(),
+        errors: Vec::new(), bounds: Vec::new(),
     });
     Ok(())
 }

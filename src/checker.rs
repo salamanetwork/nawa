@@ -197,6 +197,45 @@ struct Globals<'a> {
     owners: RefCell<Owners>,
     narrows: RefCell<Narrows>, // Values to check on their way into a sized type
     added: Vec<Added<'a>>,
+    templates: HashMap<&'a str, &'a Function>,
+    requests: RefCell<Vec<Request>>,        // Copies still to be made
+    inferred: RefCell<HashMap<String, Ty>>, // What copies with no "as" return
+    inferring: RefCell<Vec<(String, Option<Ty>)>>,
+    notes: &'a HashMap<String, String>,
+}
+
+/// A call that needs a copy of a template
+pub struct Request {
+    pub node: *const Expr, // The name called
+    pub template: String,
+    pub types: Vec<(String, Type)>, // By parameter, or by generic name
+    pub line: usize,
+}
+
+pub struct CheckResult {
+    pub result: Result<(Owners, Narrows), String>,
+    pub requests: Vec<Request>,
+    pub inferred: HashMap<String, Type>,
+}
+
+// What stands for "not known yet" in a function that returns what it returns
+const UNKNOWN: &str = "?";
+
+fn written_type(ty: &Ty) -> Type {
+    let named = |name: &str| Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
+    let with = |name: &str, of: &Ty| Type { of: Some(Box::new(written_type(of))), ..named(name) };
+    match ty {
+        Ty::Array(of) => with("Array", of),
+        Ty::Optional(inner) => Type { nullable: true, ..written_type(inner) },
+        Ty::Map(key, value) => {
+            Type { items: vec![written_type(key), written_type(value)], ..named("Map") }
+        }
+        Ty::Tuple(items) => Type { items: items.iter().map(written_type).collect(), ..named("Tuple") },
+        Ty::Function(params, returns) => {
+            Type { items: params.iter().map(written_type).collect(), ..with("function", returns) }
+        }
+        other => named(&other.to_string()),
+    }
 }
 
 // A method added by "extend", with its types worked out
@@ -352,8 +391,13 @@ fn covered(classes: &Classes, error: &str, list: &[String]) -> bool {
     false
 }
 
-pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
+pub fn check_all(program: &Program) -> CheckResult {
     let mut globals = Globals {
+        templates: program.templates.iter().map(|f| (f.name.as_str(), f)).collect(),
+        requests: RefCell::default(),
+        inferred: RefCell::default(),
+        inferring: RefCell::default(),
+        notes: &program.notes,
         functions: HashMap::new(),
         classes: Classes::new(),
         interfaces: HashMap::new(),
@@ -368,6 +412,17 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
         narrows: RefCell::default(),
         added: Vec::new(),
     };
+    let result = check_with(&mut globals, program);
+    let inferred = globals.inferred.take().iter()
+        .map(|(name, ty)| (name.clone(), written_type(ty)))
+        .collect();
+    CheckResult { result, requests: globals.requests.take(), inferred }
+}
+
+fn check_with<'a>(
+    globals: &mut Globals<'a>,
+    program: &'a Program,
+) -> Result<(Owners, Narrows), String> {
     for f in &program.functions {
         if is_conversion(&f.name) {
             return Err(format!("line {}: '{}' is a built-in name", f.line, f.name));
@@ -432,9 +487,12 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     for f in &program.functions {
-        let mut c = Checker::new(&globals, None);
+        let mut c = Checker::new(globals, None);
         c.generics = f.generics.clone();
-        c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
+        c.function(f, false).map_err(|m| {
+            let note = program.notes.get(&f.name).map_or("", String::as_str);
+            format!("line {}: {m}{note}", c.line)
+        })?;
     }
     for class in &program.classes {
         // "function f of U(...)": each call gets its own copy, so it is not virtual
@@ -593,7 +651,7 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
             ));
         }
     }
-    Ok((globals.owners.into_inner(), globals.narrows.into_inner()))
+    Ok((globals.owners.take(), globals.narrows.take()))
 }
 
 // The library may declare only what builtins.rs really has
@@ -714,6 +772,9 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve(&self, t: &Type) -> Result<Ty, String> {
+        if t.name.is_empty() {
+            return Err("write the type: only a function outside a class may leave it out".into());
+        }
         let ty = self.resolve_base(t)?;
         match ty {
             Ty::Void if t.nullable => Err("'Void' cannot be nullable".into()),
@@ -1190,6 +1251,99 @@ impl<'a> Checker<'a> {
         }
         self.mark(node, &format!("captures:{}|{}", used.join(","), found.join(";")));
         Ok(Ty::Function(params, Box::new(returns)))
+    }
+
+    // What a copy with no "as" returns: its body is read now if need be
+    fn returned_by(&self, f: &Function) -> Result<Ty, String> {
+        if let Some(known) = self.globals.inferred.borrow().get(&f.name) {
+            return Ok(known.clone());
+        }
+        let name = f.name.split('#').next().unwrap_or(&f.name);
+        if self.globals.inferring.borrow().iter().any(|(n, _)| *n == f.name) {
+            return Err(format!("'{name}' calls itself: write what it returns, as ..."));
+        }
+        let f = self.globals.functions.get(f.name.as_str()).copied().ok_or("no function")?;
+        let mut c = Checker::new(self.globals, None);
+        c.function(f, false).map_err(|m| {
+            let note = self.globals.notes.get(&f.name).map_or("", String::as_str);
+            format!("{m}{note}")
+        })?;
+        let found = self.globals.inferred.borrow().get(&f.name).cloned();
+        found.ok_or_else(|| format!("write what '{name}' returns"))
+    }
+
+    // The types a call gives to a template. The "error" returned only stops
+    // the check: the copy is made and everything is checked again
+    fn ask_copy(&self, callee: &Expr, name: &str, args: &[Arg]) -> Result<String, String> {
+        let f = self.globals.templates[name];
+        let ordered = order_args(f, args)?;
+        let mut signature = Checker::new(self.globals, None);
+        signature.generics = f.generics.clone();
+        let mut bound = HashMap::new(); // Generic names
+        let mut types = Vec::new();
+        for (param, given) in f.params.iter().zip(&ordered) {
+            let Some(value) = given else {
+                if param.default.is_some() {
+                    continue;
+                }
+                return Err(format!("missing argument '{}' for '{name}'", param.name));
+            };
+            if param.ty.name.is_empty() {
+                let found = self.type_of(value)?;
+                if found == Ty::Null {
+                    return Err(format!("'null' does not say what '{}' of '{name}' is", param.name));
+                }
+                types.push((param.name.clone(), written_type(&found)));
+                continue;
+            }
+            let ty = signature.resolve(&param.ty)?;
+            if mentions(&ty) && **value != Expr::Null {
+                let found = self.argument_type(value, &ty, &bound)?;
+                unify(&ty, &found, &mut bound);
+            }
+        }
+        for generic in &f.generics {
+            let found = bound.get(generic)
+                .ok_or_else(|| format!("cannot tell what '{generic}' is in this call of '{name}'"))?;
+            for (_, wanted) in f.bounds.iter().filter(|(g, _)| g == generic) {
+                if !self.is_one(found, wanted)? {
+                    return Err(format!("'{name}' needs {generic} to be {wanted}; {found} is not"));
+                }
+            }
+            types.push((generic.clone(), written_type(found)));
+        }
+        let node = callee as *const Expr;
+        let mut requests = self.globals.requests.borrow_mut();
+        if !requests.iter().any(|r| r.node == node) {
+            requests.push(Request { node, template: name.to_string(), types, line: self.line });
+        }
+        Ok(format!("the types of this call of '{name}' are not known yet"))
+    }
+
+    // Is a value of type "ty" allowed where "of T as wanted" asks?
+    fn is_one(&self, ty: &Ty, wanted: &str) -> Result<bool, String> {
+        let number = matches!(ty, Ty::Int | Ty::Float | Ty::Decimal | Ty::ULong | Ty::Sized(_));
+        Ok(match wanted {
+            "Number" => number,
+            "Comparable" => number || matches!(ty, Ty::Str | Ty::Char),
+            _ => {
+                let class = self.globals.classes.get(wanted);
+                if class.is_none() && !self.globals.interfaces.contains_key(wanted) {
+                    return Err(format!("'{wanted}' is not 'Number', 'Comparable', a class or an interface"));
+                }
+                let Ty::Object(name) = ty else {
+                    return Ok(false);
+                };
+                let mut current = Some(name.as_str());
+                let mut found = name == wanted;
+                while let Some(info) = current.and_then(|n| self.globals.classes.get(n)) {
+                    found |= info.def.name == wanted
+                        || info.def.implements.iter().any(|i| i == wanted);
+                    current = info.def.parent.as_deref();
+                }
+                found
+            }
+        })
     }
 
     // The type of an argument of a generic call, given what is known so far
@@ -1862,7 +2016,12 @@ impl<'a> Checker<'a> {
     }
 
     fn lookup(&self, name: &str) -> Result<Ty, String> {
-        let index = self.position(name).ok_or_else(|| format!("'{name}' is not declared"))?;
+        let index = self.position(name).ok_or_else(|| {
+            if self.globals.templates.contains_key(name) {
+                return format!("'{name}' takes its types from each call: call it, or write its types to use it as a value");
+            }
+            format!("'{name}' is not declared")
+        })?;
         if index < self.captured {
             let mut used = self.used.borrow_mut();
             if !used.iter().any(|u| u == name) {
@@ -1939,6 +2098,15 @@ impl<'a> Checker<'a> {
                 return Err("a constructor is declared 'as Self'".into());
             }
             Ty::Void
+        } else if f.returns.name.is_empty() {
+            let known = self.globals.inferred.borrow().get(&f.name).cloned();
+            match known {
+                Some(known) => known,
+                None => {
+                    self.globals.inferring.borrow_mut().push((f.name.clone(), None));
+                    Ty::Param(UNKNOWN.into())
+                }
+            }
         } else {
             self.resolve(&f.returns)?
         };
@@ -1980,6 +2148,14 @@ impl<'a> Checker<'a> {
         }
         self.block(&f.body[skip..])?;
         self.allowed.clear();
+        let returns = if returns == Ty::Param(UNKNOWN.into()) {
+            let found = self.globals.inferring.borrow_mut().pop().and_then(|(_, t)| t);
+            let found = found.unwrap_or(Ty::Void);
+            self.globals.inferred.borrow_mut().insert(f.name.clone(), found.clone());
+            found
+        } else {
+            returns
+        };
         if returns != Ty::Void && !self.no_body && !always_returns(&f.body) {
             self.line = f.line;
             return Err(format!("not every path in '{}' returns a value", f.name));
@@ -2348,7 +2524,27 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::Return(value) => {
-                let expected = self.returns.clone().ok_or("'return' outside a function")?;
+                let mut expected = self.returns.clone().ok_or("'return' outside a function")?;
+                // The first "return" says what a function with no "as" returns
+                if expected == Ty::Param(UNKNOWN.into()) {
+                    let known = self.globals.inferring.borrow().last().and_then(|(_, t)| t.clone());
+                    expected = match (known, value) {
+                        (Some(known), _) => known,
+                        (None, found) => {
+                            let found = match found {
+                                Some(v) => self.type_of(v)?,
+                                None => Ty::Void,
+                            };
+                            if found == Ty::Null {
+                                return Err("write what the function returns: as T?".into());
+                            }
+                            if let Some(entry) = self.globals.inferring.borrow_mut().last_mut() {
+                                entry.1 = Some(found.clone());
+                            }
+                            found
+                        }
+                    };
+                }
                 match value {
                     Some(_) if expected == Ty::Void => {
                         return Err("a Void function cannot return a value".into());
@@ -2867,6 +3063,9 @@ impl<'a> Checker<'a> {
             }
             Expr::Call(callee, args) => {
                 let f: &Function = match &**callee {
+                    Expr::Name(name) if self.globals.templates.contains_key(name.as_str()) => {
+                        return Err(self.ask_copy(callee, name, args)?);
+                    }
                     Expr::Name(name) => self.globals.functions.get(name.as_str()).copied()
                         .ok_or_else(|| match name.as_str() {
                             "#spread" => "'..' puts items in '[...]' or for a 'params' parameter".into(),
@@ -2933,6 +3132,9 @@ impl<'a> Checker<'a> {
                     return self.native_call(f, args);
                 }
                 self.arguments(f, args)?;
+                if f.returns.name.is_empty() {
+                    return self.returned_by(f);
+                }
                 // "resolve" reports "Self" as unknown, so it cannot be returned here
                 self.resolve(&f.returns)?
             }

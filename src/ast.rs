@@ -142,10 +142,13 @@ pub struct Function {
     pub generics: Vec<String>, // "function f of T(...)"
     pub throws: bool,          // Callers have to deal with its errors
     pub errors: Vec<String>,   // Which errors; none named means any "Error"
+    pub bounds: Vec<(String, String)>, // "of T as Comparable"
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Program {
+    pub templates: Vec<Function>, // Copied for the types of each call
+    pub notes: std::collections::HashMap<String, String>, // Of those copies
     pub functions: Vec<Function>,
     pub classes: Vec<Class>,
     pub interfaces: Vec<Interface>,
@@ -197,7 +200,7 @@ pub struct Class {
     pub line: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Interface {
     pub name: String,
     pub parents: Vec<String>, // "interface B inherits A"
@@ -206,7 +209,7 @@ pub struct Interface {
     pub line: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Enum {
     pub name: String,
     pub base: Type,
@@ -238,14 +241,14 @@ pub struct Arm {
 }
 
 /// "extend String ... end": methods added to a built-in type
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Extension {
     pub target: Type, // String, or Array of something
     pub methods: Vec<ExtensionMethod>,
     pub line: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ExtensionMethod {
     pub function: Function,
     pub mutating: bool, // Changes the array it is called on
