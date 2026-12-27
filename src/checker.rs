@@ -1545,6 +1545,9 @@ impl<'a> Checker<'a> {
                     _ => None,
                 };
                 if let Expr::Index(whole, key) = target {
+                    if self.type_of(whole)? == Ty::Str {
+                        return Err("a String cannot be changed".into());
+                    }
                     if let Ty::Map(wanted, held) = self.type_of(whole)? {
                         if *op != AssignOp::Set {
                             return Err("a key may be missing: write m[k] = (m[k] ?? 0) + 1;".into());
@@ -1632,6 +1635,7 @@ impl<'a> Checker<'a> {
                 let element = match self.type_of(items)? {
                     Ty::Array(element) => *element,
                     Ty::List => any_or_null(),
+                    Ty::Str => Ty::Char,
                     other @ Ty::Optional(_) => {
                         return Err(format!("cannot loop over {other}; {NULL_HINT}"));
                     }
@@ -1804,6 +1808,7 @@ impl<'a> Checker<'a> {
                 match whole {
                     Ty::Array(element) => *element,
                     Ty::List => any_or_null(),
+                    Ty::Str => Ty::Char,
                     Ty::Tuple(types) => match &**index {
                         // The position decides the type, so it must be written out
                         Expr::Int(i) => usize::try_from(*i).ok()

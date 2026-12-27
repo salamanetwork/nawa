@@ -476,6 +476,18 @@ fn execute(
             }
             Op::GetIndex => {
                 let index = pop(&mut stack)?;
+                if let Some(Value::Str(text)) = stack.last().cloned() {
+                    stack.pop();
+                    let Value::Int(index) = index else {
+                        return Err("internal error: not an Int".into());
+                    };
+                    let found = usize::try_from(index).ok().and_then(|i| text.chars().nth(i));
+                    stack.push(Value::Char(found.ok_or_else(|| {
+                        let length = text.chars().count();
+                        format!("index {index} is out of range (length {length})")
+                    })?));
+                    continue;
+                }
                 let handle = pop_handle(&mut stack)?;
                 let value = if heap.class_of(handle)? == MAP {
                     heap.map_get(handle, &index)?.unwrap_or(Value::Null)
@@ -1796,6 +1808,16 @@ mod tests {
                    "true\n9\n729\n");
         for bad in ["echo! 1 << 64;", "echo! 1 >> -1;", "echo! 2 ** -1;", "echo! 2 ** 63;",
                     "echo! 1.0 & 2.0;", "echo! true | false;", "echo! 2 ** 2.0;", "echo! ~1.5;"] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn characters_of_a_string() {
+        let source = "var s = \"نوى!\"; echo! s[0]; echo! s[3]; for c in s do echo! c; end \
+            for c in \"\" do echo! c; end echo! s[1] == 'و';";
+        assert_eq!(output(source).unwrap(), "ن\n!\nن\nو\nى\n!\ntrue\n");
+        for bad in ["echo! \"ab\"[2];", "echo! \"ab\"[-1];", "var s = \"ab\"; s[0] = 'x';"] {
             assert!(output(bad).is_err(), "{bad}");
         }
     }

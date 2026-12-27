@@ -188,7 +188,11 @@ impl Builtin {
                 Value::Object(handle)
             }
             Copy => {
-                let items = heap.fields(pop_array(stack)?)?.clone();
+                let items = match pop(stack)? {
+                    Value::Str(text) => text.chars().map(Value::Char).collect(),
+                    Value::Object(handle) => heap.fields(handle)?.clone(),
+                    _ => return Err("internal error: nothing to loop over".into()),
+                };
                 let handle = heap.allocate(ARRAY, 0);
                 *heap.fields(handle)? = items;
                 Value::Object(handle)
