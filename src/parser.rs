@@ -8,6 +8,7 @@ pub struct ParseError {
     pub message: String,
     pub line: usize,
     pub column: usize,
+    pub at_end: bool, // The text stopped too early
 }
 
 type Parsed<V> = Result<V, ParseError>;
@@ -46,7 +47,7 @@ impl Parser {
     pub fn parse_program(self) -> Parsed<Program> {
         let mut program = self.parse_file()?;
         crate::loader::link(&mut program)
-            .map_err(|(line, message)| ParseError { message, line, column: 1 })?;
+            .map_err(|(line, message)| ParseError { message, line, column: 1, at_end: false })?;
         Ok(program)
     }
 
@@ -518,7 +519,8 @@ impl Parser {
 
     fn error(&self, message: impl Into<String>) -> ParseError {
         let token = &self.tokens[self.pos];
-        ParseError { message: message.into(), line: token.line, column: token.column }
+        let at_end = token.kind == T::Eof;
+        ParseError { message: message.into(), line: token.line, column: token.column, at_end }
     }
 
     fn eat(&mut self, kind: T) -> bool {

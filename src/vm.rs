@@ -27,7 +27,7 @@ pub fn run(
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    execute_traced(program, program.entry, args, input, out)
+    fresh(program, program.entry, args, input, out)
 }
 
 /// Runs one "test" block, with fresh memory
@@ -37,21 +37,102 @@ pub fn run_test(
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    execute_traced(program, entry, &[], input, out)
+    fresh(program, entry, &[], input, out)
 }
 
-// An error is "line N: message", then one "\u{1}name\u{1}line" for each call
-// that led there, the innermost first. diagnostics.rs shows them.
-fn execute_traced(
+// Runs from "entry" with nothing left over from before
+fn fresh(
     program: &Bytecode,
     entry: usize,
     args: &[String],
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    let mut line = 0;
     let mut frames = vec![Frame { function: entry, ip: 0, slots: Vec::new() }];
-    execute(program, &mut frames, args, input, out, &mut line).map_err(|message| {
+    let (mut heap, mut statics) = (Heap::new(), Vec::new());
+    execute_traced(program, &mut frames, &mut heap, &mut statics, args, input, out)
+}
+
+/// What a REPL keeps from one input to the next
+#[derive(Default)]
+pub struct Session {
+    heap: Heap,
+    statics: Vec<Value>,
+    slots: Vec<Value>, // The top-level variables
+    done: usize,       // Top-level statements that have run
+    // The last program's names, to find the same things in the next one
+    classes: Vec<String>,
+    static_names: Vec<String>,
+    callables: Vec<(usize, String)>,
+}
+
+impl Session {
+    /// Runs what `program` has beyond the programs before it
+    pub fn resume(
+        &mut self,
+        mut program: Bytecode,
+        input: &mut dyn BufRead,
+        out: &mut impl Write,
+    ) -> Result<(), String> {
+        let (classes, callables) = (&self.classes, &self.callables);
+        self.heap.renumber(
+            |old| program.shapes.iter().position(|s| s.name == classes[old]).unwrap_or(old),
+            |old| {
+                let name = callables.iter().find(|(i, _)| *i == old).map(|(_, n)| n);
+                program.callables.iter().find(|(_, n)| Some(n) == name).map_or(old, |(i, _)| *i)
+            },
+        );
+        let mut statics = vec![Value::Nothing; program.statics.len()];
+        let code = &mut program.functions[program.entry].chunk.code;
+        // Jump over everything that has already happened
+        for (place, (name, start, end)) in program.statics.iter().enumerate() {
+            if let Some(old) = self.static_names.iter().position(|n| n == name) {
+                statics[place] = self.statics.get(old).cloned().unwrap_or(Value::Nothing);
+                code[*start] = Op::Jump(*end);
+            }
+        }
+        let count = program.statements.len() - 1;
+        let (first, next, end) = (
+            program.statements[0],
+            program.statements[self.done.min(count)],
+            program.statements[count],
+        );
+        if next > first {
+            code[first] = Op::Jump(next);
+        }
+        code.truncate(end); // No "main"
+        self.statics = statics;
+        self.done = count;
+        self.classes = program.shapes.iter().map(|s| s.name.clone()).collect();
+        self.static_names = program.statics.iter().map(|(n, _, _)| n.clone()).collect();
+        self.callables = program.callables.clone();
+
+        let slots = std::mem::take(&mut self.slots);
+        let mut frames = vec![Frame { function: program.entry, ip: 0, slots }];
+        let result = execute_traced(
+            &program, &mut frames, &mut self.heap, &mut self.statics, &[], input, out,
+        );
+        if let Some(script) = frames.into_iter().next() {
+            self.slots = script.slots;
+        }
+        result
+    }
+}
+
+// An error is "line N: message", then one "\u{1}name\u{1}line" for each call
+// that led there, the innermost first. diagnostics.rs shows them.
+fn execute_traced(
+    program: &Bytecode,
+    frames: &mut Vec<Frame>,
+    heap: &mut Heap,
+    statics: &mut Vec<Value>,
+    args: &[String],
+    input: &mut dyn BufRead,
+    out: &mut impl Write,
+) -> Result<(), String> {
+    let mut line = 0;
+    heap.shapes = program.shapes.clone();
+    execute(program, frames, heap, statics, args, input, out, &mut line).map_err(|message| {
         let mut report = format!("line {line}: {message}");
         for frame in frames.iter().rev() {
             let function = &program.functions[frame.function];
@@ -67,15 +148,14 @@ fn execute_traced(
 fn execute(
     program: &Bytecode,
     frames: &mut Vec<Frame>,
+    heap: &mut Heap,
+    statics: &mut Vec<Value>,
     args: &[String],
     input: &mut dyn BufRead,
     out: &mut impl Write,
     line: &mut usize,
 ) -> Result<(), String> {
     let mut stack: Vec<Value> = Vec::new();
-    let mut heap = Heap::new();
-    heap.shapes = program.shapes.clone();
-    let mut statics: Vec<Value> = Vec::new();
     // Open "try" blocks: frames, stack size and where to continue
     let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
     let mut thrown_at = 0;
@@ -169,7 +249,7 @@ fn execute(
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
-                builtin.call(&mut stack, &mut heap, input, out)?;
+                builtin.call(&mut stack, heap, input, out)?;
             }
             Op::Is(test) => {
                 let found = match (test, pop(&mut stack)?) {

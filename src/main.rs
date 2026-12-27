@@ -11,6 +11,7 @@ mod heap;
 mod lexer;
 mod loader;
 mod parser;
+mod repl;
 mod token;
 mod visit;
 mod vm;
@@ -82,8 +83,16 @@ fn main() {
     if testing {
         args.remove(0);
     }
+    if !testing && (args.is_empty() || args[0] == "repl") {
+        let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
+        if let Err(e) = result {
+            eprintln!("{e}");
+            process::exit(1);
+        }
+        return;
+    }
     if args.is_empty() {
-        eprintln!("usage: nawa <file.nw> [arguments]\n       nawa test <file.nw>");
+        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>");
         process::exit(2);
     }
     let path = args.remove(0);

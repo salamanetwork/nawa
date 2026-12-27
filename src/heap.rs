@@ -42,6 +42,12 @@ pub struct Heap {
     threshold: usize,                 // Collect when this many are alive
 }
 
+impl Default for Heap {
+    fn default() -> Self {
+        Heap::new()
+    }
+}
+
 impl Heap {
     pub fn new() -> Self {
         Heap { maps: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
@@ -118,6 +124,20 @@ impl Heap {
         index.values_mut().filter(|p| **p > place).for_each(|p| *p -= 1);
         self.fields(map)?.drain(place * 2..place * 2 + 2);
         Ok(true)
+    }
+
+    /// After the program is compiled again, classes and functions may have
+    /// new numbers
+    pub fn renumber(&mut self, class: impl Fn(usize) -> usize, function: impl Fn(usize) -> usize) {
+        for (tag, fields) in self.objects.iter_mut().flatten() {
+            if *tag == CLOSURE {
+                if let Some(Value::Int(index)) = fields.first_mut() {
+                    *index = function(*index as usize) as i64;
+                }
+            } else if *tag < CLOSURE {
+                *tag = class(*tag);
+            }
+        }
     }
 
     fn object(&self, handle: usize) -> Option<&(usize, Vec<Value>)> {

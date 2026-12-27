@@ -105,6 +105,10 @@ pub struct Bytecode {
     pub invariants: Vec<Option<usize>>,    // Per class: the checking function
     pub entry: usize,
     pub tests: Vec<(String, usize)>, // Name and where running it starts
+    // What a REPL session needs to go on where it stopped
+    pub statements: Vec<usize>, // Where each top-level statement starts, and the end
+    pub statics: Vec<(String, usize, usize)>, // By place: name and the code that sets it
+    pub callables: Vec<(usize, String)>, // Functions that can be values, by a fixed name
     pub shapes: Vec<crate::heap::Shape>, // One per class
     pub class_sets: Vec<Vec<bool>>, // Which classes count as one type
 }

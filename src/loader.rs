@@ -8,7 +8,7 @@ use crate::parser::Parser;
 /// A line number holds the file too: file * STRIDE + line in that file
 pub const STRIDE: usize = 1_000_000;
 /// File numbers from here on belong to the standard library
-pub const LIBRARY: usize = 1_000;
+pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
 const STANDARD: [(&str, &str); 4] = [
@@ -48,26 +48,69 @@ pub fn load(
             program.imports.push(module);
             continue;
         }
-        let name = format!("{}.nw", module.replace('.', "/"));
-        let file = read(&name).map_err(|e| format!("cannot load module '{module}': {e}"))?;
-        let number = files.len();
-        let mut part = parse(file.source.trim_start_matches('\u{feff}'), number)?;
-        files.push(file);
-        if let Some(statement) = part.statements.first() {
-            return Err(format!("line {}: statements must be inside a function", statement.line));
-        }
-        wanted.append(&mut part.imports);
-        program.functions.append(&mut part.functions);
-        program.tests.append(&mut part.tests);
-        program.classes.append(&mut part.classes);
-        program.interfaces.append(&mut part.interfaces);
-        program.enums.append(&mut part.enums);
-        program.consts.append(&mut part.consts);
-        program.macros.append(&mut part.macros);
-        program.extensions.append(&mut part.extensions);
+        wanted.append(&mut import(&module, &mut program, read, files)?);
     }
     link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
+}
+
+/// The inputs of a REPL session, in order. Files that an input imports are
+/// numbered right after it, so earlier lines keep their numbers.
+pub fn load_session(
+    inputs: &[String],
+    read: &dyn Fn(&str) -> Result<SourceFile, String>,
+    files: &mut Vec<SourceFile>,
+) -> Result<Program, String> {
+    let mut program = Program::default();
+    // A session may use the whole standard library without asking
+    program.imports = STANDARD.iter().map(|(name, _)| name.to_string()).collect();
+    let mut seen: Vec<String> = Vec::new();
+    for input in inputs {
+        let number = files.len();
+        files.push(SourceFile { path: "input".into(), source: input.clone() });
+        let mut wanted = append(&mut program, parse(input, number)?);
+        while let Some(module) = wanted.pop() {
+            if module.starts_with("Nawa.") {
+                program.imports.push(module);
+            } else if !seen.contains(&module) {
+                seen.push(module.clone());
+                wanted.append(&mut import(&module, &mut program, read, files)?);
+            }
+        }
+    }
+    link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
+    Ok(program)
+}
+
+// Adds one file's declarations and statements; gives back what it imports
+fn append(program: &mut Program, mut part: Program) -> Vec<String> {
+    program.functions.append(&mut part.functions);
+    program.classes.append(&mut part.classes);
+    program.interfaces.append(&mut part.interfaces);
+    program.enums.append(&mut part.enums);
+    program.consts.append(&mut part.consts);
+    program.macros.append(&mut part.macros);
+    program.extensions.append(&mut part.extensions);
+    program.tests.append(&mut part.tests);
+    program.statements.append(&mut part.statements);
+    part.imports
+}
+
+// Loads "a.b" from a/b.nw, which may hold declarations only
+fn import(
+    module: &str,
+    program: &mut Program,
+    read: &dyn Fn(&str) -> Result<SourceFile, String>,
+    files: &mut Vec<SourceFile>,
+) -> Result<Vec<String>, String> {
+    let name = format!("{}.nw", module.replace('.', "/"));
+    let file = read(&name).map_err(|e| format!("cannot load module '{module}': {e}"))?;
+    let part = parse(file.source.trim_start_matches('\u{feff}'), files.len())?;
+    files.push(file);
+    if let Some(statement) = part.statements.first() {
+        return Err(format!("line {}: statements must be inside a function", statement.line));
+    }
+    Ok(append(program, part))
 }
 
 /// Adds the standard library the program asks for, then expands the macros

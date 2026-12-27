@@ -216,10 +216,13 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
 
     // Top-level statements run first, then main (if there is one)
     let mut script = Compiler::new(&globals, None);
-    set_statics(&mut script, program)?;
+    let statics = set_statics(&mut script, program)?;
+    let mut statements = Vec::new();
     for s in &program.statements {
+        statements.push(script.here());
         script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
     }
+    statements.push(script.here());
     if let Some((index, main)) = globals.functions.get("main") {
         script.line = main.line;
         for _ in &main.params {
@@ -235,6 +238,18 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let mut bodies = Vec::new();
     for test in &program.tests {
         bodies.push(unit(&globals, test, None, false, false, &[])?);
+    }
+    let mut callables: Vec<(usize, String)> = program.functions.iter().enumerate()
+        .map(|(index, f)| (index, f.name.clone()))
+        .collect();
+    // Two function values on one line are told apart by their order
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (place, lambda) in globals.lambdas.borrow().iter().enumerate() {
+        let line = lambda.chunk.lines.first().copied().unwrap_or(0);
+        let key = format!("{} {line}", lambda.name);
+        let number = seen.entry(key.clone()).or_default();
+        *number += 1;
+        callables.push((globals.first_lambda + place, format!("{key}#{number}")));
     }
     functions.append(&mut globals.lambdas.borrow_mut());
     let mut tests = Vec::new();
@@ -282,11 +297,15 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
             record: c.record,
         })
         .collect();
-    Ok(Bytecode { tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
+    Ok(Bytecode { statements, statics, callables, tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
 }
 
 // Static values are set before anything runs
-fn set_statics(script: &mut Compiler, program: &Program) -> Compiled {
+fn set_statics(
+    script: &mut Compiler,
+    program: &Program,
+) -> Result<Vec<(String, usize, usize)>, String> {
+    let mut set = Vec::new();
     let globals = script.globals;
     for def in &program.classes {
         for field in &def.statics {
@@ -295,10 +314,12 @@ fn set_statics(script: &mut Compiler, program: &Program) -> Compiled {
                 script.expression(value).map_err(|m| format!("line {}: {m}", def.line))?;
                 let place = globals.statics[&(def.name.as_str(), field.name.as_str())];
                 script.emit(Op::StoreStatic(place));
+                let from = set.last().map_or(0, |(_, _, end)| *end);
+                set.push((format!("{}.{}", def.name, field.name), from, script.here()));
             }
         }
     }
-    Ok(())
+    Ok(set)
 }
 
 fn unit<'a>(

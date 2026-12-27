@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- `nawa` with no file starts a REPL
 - A runtime error shows the calls that led to it
 - `test "name" ... end` with `assert`, run by `nawa test file.nw`
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws` on functions
