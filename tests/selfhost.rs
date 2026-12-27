@@ -316,6 +316,28 @@ fn the_templates_written_in_nawa_give_the_same_program() {
     same_as_rust("ready.nw", "prepared", &[], PREPARED);
 }
 
+// The part of the language that the compiler in Nawa handles so far
+const LOWERED: &[&str] = &[
+    "import Nawa.IO; function fib(n as Int) as Int if n < 2 then return n; end \
+     return fib(n - 1) + fib(n - 2); end function main() as Void echo! fib(10); end",
+    "import Nawa.IO; function f(a as Int) as Int var s = 0; for i in 0..<a do \
+     if i % 2 == 0 then s += i; else s -= 1; end end while s > 10 do s = s / 2; end return s; end \
+     function main() as Void echo! f(20); end",
+    "import Nawa.IO; function main() as Void var i = 0; while true do i += 1; \
+     if i > 3 and i < 9 or not (i != 2) then continue; end if i == 10 then break; end end \
+     for k in 1..3 do echo! \"k = ${k} and ${i * 2}\"; end end",
+    "import Nawa.IO; function half(x as Float) as Float return x / 2.0; end \
+     function show(label as String, on as Bool) as Void echo! label + \"!\\n\"; \
+     if on then return; end echo! -1; end \
+     function main() as Void var x as Float = half(Float(7)); echo! Int(x); \
+     show(String(x), x >= 1.5); const y = 2 ** 10; echo! y << 2 | 1; end",
+];
+
+#[test]
+fn the_compiler_written_in_nawa_writes_the_same_nir() {
+    same_as_rust("ir.nw", "ir", &[], LOWERED);
+}
+
 #[test]
 fn the_loader_written_in_nawa_builds_the_same_program() {
     same_as_rust("link.nw", "linked", &[], PROGRAMS);
@@ -356,8 +378,12 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     }
 
     let mut files = Vec::new();
-    for folder in ["examples", "tests", "bench", "selfhost"] {
-        nawa_files(&root.join(folder), &mut files);
+    // The first step of the compiler handles a part of the language only, so it
+    // is not run on the programs of the project
+    if command != "ir" {
+        for folder in ["examples", "tests", "bench", "selfhost"] {
+            nawa_files(&root.join(folder), &mut files);
+        }
     }
     files.sort();
     for (number, program) in programs.iter().enumerate() {

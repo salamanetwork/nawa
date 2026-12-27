@@ -1,0 +1,473 @@
+// Lower.nw: from the checked tree to NIR, the job of src/nir/lower.rs.
+//
+// This is the FIRST STEP of the compiler in Nawa. It handles functions over
+// Int, Float, Bool and String: variables, assignments, "if", "while", "for"
+// over a range of numbers, "break", "continue", "return", operators, calls,
+// Int() Float() String() and Console.writeLine. Anything else is refused with
+// NotYet, so what it does write is exactly what "nawa ir" writes.
+import Nawa.Text;
+import Ast;
+import Nir;
+
+class NotYet inherits Error
+    public
+        function NotYet(what as String) as Self
+            super("not yet: " + what);
+        end
+    end
+end
+
+// A name seen here, and its local
+record Seen(name as String, slot as Int)
+end
+
+// Where "continue" and "break" of a loop go
+record Round(again as Int, out as Int)
+end
+
+class Lowering
+    private
+        var functions as Map of (String, FunctionDecl) = [:];
+        var f as Code;
+        var at as Int = 0;                       // The block instructions go to
+        var scope as Array of Seen = [];
+        var loops as Array of Round = [];
+    end
+
+    public
+        function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
+            self.functions = functions;
+            self.f = f;
+        end
+
+        // ------------------------------------------------ small helpers
+        function value(kind as String, op as Op) as Int
+            var answer = self.f.register(kind);
+            self.f.blocks[self.at].add(new Inst(answer, op));
+            return answer;
+        end
+
+        function effect(op as Op)
+            self.f.blocks[self.at].add(new Inst(-1, op));
+        end
+
+        // Ends the current block and goes on in "next"
+        function leave(ending as Ending, next as Int)
+            self.f.blocks[self.at].ending = ending;
+            self.at = next;
+        end
+
+        function declare(name as String, kind as String) as Int
+            var slot = self.f.local(name, kind);
+            self.scope.add(new Seen(name, slot));
+            return slot;
+        end
+
+        function find(name as String) as Int throws NotYet
+            var i = self.scope.length - 1;
+            while i >= 0 do
+                if self.scope[i].name == name then
+                    return self.scope[i].slot;
+                end
+                i -= 1;
+            end
+            throw new NotYet("the name '${name}' is not a local");
+        end
+
+        function load(slot as Int) as Int
+            return self.value(self.f.localKinds[slot], Op.Load(slot));
+        end
+
+        function number(written as Int) as Int
+            return self.value("i64", Op.Constant("i64", "${written}"));
+        end
+
+        function kindOf(r as Int) as String
+            return self.f.kinds[r];
+        end
+
+        // Nothing is converted yet: the types have to be the same
+        function fits(r as Int, wanted as String) as Int throws NotYet
+            if self.kindOf(r) != wanted then
+                throw new NotYet("a ${self.kindOf(r)} where a ${wanted} goes");
+            end
+            return r;
+        end
+
+        // ------------------------------------------------ statements
+        function block(body as Array of Stmt) as Void throws NotYet
+            var outer = self.scope.length;
+            for one in body do
+                self.statement(one);
+            end
+            self.forget(outer);
+        end
+
+        // The names declared since "mark" are gone
+        function forget(mark as Int)
+            while self.scope.length > mark do
+                self.scope.removeAt(self.scope.length - 1);
+            end
+        end
+
+        function statement(s as Stmt) as Void throws NotYet
+            match s.kind
+                case VarDecl(name, kind, value) then
+                    if value.length == 0 then
+                        throw new NotYet("a variable without a value");
+                    end
+                    self.declareWith(name, kind, value[0]);
+                case ConstDecl(name, kind, value) then
+                    self.declareWith(name, kind, value);
+                case Assign(target, op, value) then
+                    self.assign(target, op, value);
+                case IfChain(branches, otherwise) then
+                    var done = self.f.block();
+                    for one in branches do
+                        var test_ = self.fits(self.expression(one.condition), "bool");
+                        var yes = self.f.block();
+                        var next = self.f.block();
+                        self.leave(Ending.Branch(test_, yes, next), yes);
+                        self.block(one.body);
+                        self.leave(Ending.Jump(done), next);
+                    end
+                    self.block(otherwise);
+                    self.leave(Ending.Jump(done), done);
+                case WhileLoop(condition, body) then
+                    var head = self.f.block();
+                    var inside = self.f.block();
+                    var out = self.f.block();
+                    self.leave(Ending.Jump(head), head);
+                    var test_ = self.fits(self.expression(condition), "bool");
+                    self.leave(Ending.Branch(test_, inside, out), inside);
+                    self.loops.add(new Round(head, out));
+                    self.block(body);
+                    self.loops.removeAt(self.loops.length - 1);
+                    self.leave(Ending.Jump(head), out);
+                case ForRange(name, from, to, step, inclusive, body) then
+                    if step.length > 0 then
+                        throw new NotYet("a range with a step");
+                    end
+                    self.countThrough(name, from, to, inclusive, body);
+                case ReturnWith(value) then
+                    var answer = -1;
+                    if value.length > 0 then
+                        answer = self.fits(self.expression(value[0]), self.f.returns);
+                    end
+                    // What follows a jump is never run, but has to go somewhere
+                    var dead = self.f.block();
+                    self.leave(Ending.Give(answer), dead);
+                case BreakLoop then
+                    var dead = self.f.block();
+                    self.leave(Ending.Jump(self.loops[self.loops.length - 1].out), dead);
+                case ContinueLoop then
+                    var dead = self.f.block();
+                    self.leave(Ending.Jump(self.loops[self.loops.length - 1].again), dead);
+                case Evaluate(value) then
+                    self.any(value);
+                case BlockOf(body) then
+                    self.block(body);
+                else
+                    throw new NotYet("this statement");
+            end
+        end
+
+        function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
+            // The value comes first: the name is not in it yet
+            var answer = self.expression(value);
+            if kind.length > 0 then
+                self.fits(answer, kindName(kind[0]));
+            end
+            var slot = self.declare(name, self.kindOf(answer));
+            self.effect(Op.Store(slot, answer));
+        end
+
+        function assign(target as Expr, op as String, value as Expr) as Void throws NotYet
+            var name = "";
+            match target
+                case Name(written) then
+                    name = written;
+                else
+                    throw new NotYet("assigning to this");
+            end
+            var slot = self.find(name);
+            var kind = self.f.localKinds[slot];
+            var answer = -1;
+            if op == "Set" then
+                answer = self.fits(self.expression(value), kind);
+            else
+                var before = self.load(slot);
+                var added = self.fits(self.expression(value), kind);
+                answer = self.value(kind, Op.Binary(op.toLower(), before, added));
+            end
+            self.effect(Op.Store(slot, answer));
+        end
+
+        // "for i in a..<b": the test at the top, the step at the bottom
+        function countThrough(name as String, from as Expr, to as Expr, inclusive as Bool,
+                              body as Array of Stmt) as Void throws NotYet
+            var outer = self.scope.length;
+            var start = self.fits(self.expression(from), "i64");
+            var limit = self.fits(self.expression(to), "i64");
+            // A space in the name means user code can never reach it
+            var end_ = self.declare("for end", "i64");
+            var counter = self.declare(name, "i64");
+            self.effect(Op.Store(end_, limit));
+            self.effect(Op.Store(counter, start));
+            var head = self.f.block();
+            var inside = self.f.block();
+            var step = self.f.block();
+            var out = self.f.block();
+            self.leave(Ending.Jump(head), head);
+            var now = self.load(counter);
+            var last = self.load(end_);
+            var test_ = "lt";
+            if inclusive then
+                test_ = "le";
+            end
+            var more = self.value("bool", Op.Binary(test_, now, last));
+            self.leave(Ending.Branch(more, inside, out), inside);
+            self.loops.add(new Round(step, out));
+            self.block(body);
+            self.loops.removeAt(self.loops.length - 1);
+            self.leave(Ending.Jump(step), step);
+            var again = self.load(counter);
+            var one = self.number(1);
+            var next = self.value("i64", Op.Binary("add", again, one));
+            self.effect(Op.Store(counter, next));
+            self.leave(Ending.Jump(head), out);
+            self.forget(outer);
+        end
+
+        // ------------------------------------------------ expressions
+        // A register, or -1 for a call that gives nothing
+        function any(e as Expr) as Int throws NotYet
+            match e
+                case IntValue(written) then
+                    return self.number(written);
+                case FloatValue(written) then
+                    return self.value("f64", Op.Constant("f64", "${written}"));
+                case BoolValue(written) then
+                    return self.value("bool", Op.Constant("bool", "${written}"));
+                case TextValue(written) then
+                    return self.value("str", Op.Constant("str", quoted(written)));
+                case Name(name) then
+                    return self.load(self.find(name));
+                case Interpolation(parts) then
+                    var texts as Array of Int = [];
+                    for part in parts do
+                        var r = self.expression(part);
+                        if self.kindOf(r) != "str" then
+                            r = self.value("str", Op.AsText(r));
+                        end
+                        texts.add(r);
+                    end
+                    return self.value("str", Op.Concat(texts));
+                case Unary(op, inner) then
+                    var r = self.expression(inner);
+                    return self.value(self.kindOf(r), Op.Unary(op.toLower(), r));
+                case Binary(left, op, right) then
+                    if op == "And" or op == "Or" then
+                        return self.shortCircuit(left, op == "And", right);
+                    end
+                    return self.binary(left, op, right);
+                case Call(callee, args) then
+                    return self.call(callee, args);
+                else
+                    throw new NotYet("this expression");
+            end
+        end
+
+        function expression(e as Expr) as Int throws NotYet
+            var r = self.any(e);
+            if r < 0 then
+                throw new NotYet("a call that gives nothing used as a value");
+            end
+            return r;
+        end
+
+        // The right side runs only when the left one does not decide
+        function shortCircuit(left as Expr, both as Bool, right as Expr) as Int throws NotYet
+            var first = self.fits(self.expression(left), "bool");
+            var answer = self.f.local("and/or", "bool");
+            var more = self.f.block();
+            var decided = self.f.block();
+            var done = self.f.block();
+            var yes = decided;
+            var no = more;
+            if both then
+                yes = more;
+                no = decided;
+            end
+            self.leave(Ending.Branch(first, yes, no), more);
+            var second = self.fits(self.expression(right), "bool");
+            self.effect(Op.Store(answer, second));
+            self.leave(Ending.Jump(done), decided);
+            var known = self.value("bool", Op.Constant("bool", "${not both}"));
+            self.effect(Op.Store(answer, known));
+            self.leave(Ending.Jump(done), done);
+            return self.load(answer);
+        end
+
+        function binary(left as Expr, op as String, right as Expr) as Int throws NotYet
+            var a = self.expression(left);
+            var b = self.fits(self.expression(right), self.kindOf(a));
+            var kind = self.kindOf(a);
+            var name = match op
+                case "Eq" => "eq";
+                case "NotEq" => "ne";
+                case "Less" => "lt";
+                case "LessEq" => "le";
+                case "Greater" => "gt";
+                case "GreaterEq" => "ge";
+                else => "";
+            end;
+            if name != "" then
+                return self.value("bool", Op.Binary(name, a, b));
+            end
+            return self.value(kind, Op.Binary(op.toLower(), a, b));
+        end
+
+        function values(args as Array of Arg) as Array of Int throws NotYet
+            var made as Array of Int = [];
+            for one in args do
+                if one.name != "" then
+                    throw new NotYet("named arguments");
+                end
+                made.add(self.expression(one.value));
+            end
+            return made;
+        end
+
+        function call(callee as Expr, args as Array of Arg) as Int throws NotYet
+            match callee
+                case Name(name) then
+                    if name == "Int" or name == "Float" or name == "String" then
+                        return self.convert(name, args);
+                    end
+                    var found = self.functions[name];
+                    if found == null then
+                        throw new NotYet("a call of '${name}'");
+                    end
+                    if args.length != found.params.length then
+                        throw new NotYet("default or missing arguments");
+                    end
+                    var made = self.values(args);
+                    for i in 0..<made.length do
+                        self.fits(made[i], kindName(found.params[i].kind));
+                    end
+                    var returns = kindName(found.returns[0]);
+                    if returns == "void" then
+                        self.effect(Op.Call(name, made));
+                        return -1;
+                    end
+                    return self.value(returns, Op.Call(name, made));
+                case Member(owner, name) then
+                    if owner == Expr.Name("Console") and name == "writeLine" then
+                        self.effect(Op.Native("Console.writeLine", self.values(args)));
+                        return -1;
+                    end
+                    throw new NotYet("a method call");
+                else
+                    throw new NotYet("this call");
+            end
+        end
+
+        function convert(name as String, args as Array of Arg) as Int throws NotYet
+            var value = self.values(args)[0];
+            var from = self.kindOf(value);
+            if name == "String" then
+                return self.value("str", Op.AsText(value));
+            end
+            if from == "str" then
+                throw new NotYet("reading a number from text");
+            end
+            if name == "Int" then
+                return self.value("i64", Op.Convert(value));
+            end
+            return self.value("f64", Op.Convert(value));
+        end
+
+        // The whole of one function
+        function whole(decl as FunctionDecl) as Void throws NotYet
+            if decl.contracts.length > 0 then
+                throw new NotYet("requires and ensures");
+            end
+            for i in 0..<decl.params.length do
+                var kind = kindName(decl.params[i].kind);
+                self.f.register(kind);
+                var slot = self.declare(decl.params[i].name, kind);
+                self.effect(Op.Store(slot, i));
+            end
+            self.f.params = decl.params.length;
+            self.block(decl.body);
+            if self.f.returns == "void" then
+                self.f.blocks[self.at].ending = Ending.Give(-1);
+            else
+                self.f.blocks[self.at].ending = Ending.MissingReturn;
+            end
+            self.f.prune();
+        end
+    end
+end
+
+// The NIR name of a written type
+function kindName(t as TypeRef) as String throws NotYet
+    if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
+        match t.name
+            case "Int" then
+                return "i64";
+            case "Float" then
+                return "f64";
+            case "Bool" then
+                return "bool";
+            case "String" then
+                return "str";
+            case "Void" then
+                return "void";
+            else
+        end
+    end
+    throw new NotYet("the type ${t.name}");
+end
+
+// A text as it is written in NIR
+function quoted(text as String) as String
+    var made = text.replace("\\", "\\\\").replace("\"", "\\\"");
+    made = made.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    return "\"" + made + "\"";
+end
+
+// The text of the NIR of every function of the program itself. "program" is
+// what prepare() (Prepare.nw) left
+function lower(program as ProgramTree) as String throws NotYet
+    for one in program.classes do
+        if one.line < 4000000000 then
+            throw new NotYet("classes");
+        end
+    end
+    var functions as Map of (String, FunctionDecl) = [:];
+    for f in program.functions do
+        functions[f.name] = f;
+    end
+    var texts as Array of String = [];
+    for decl in program.functions do
+        // The standard library is not written out
+        if decl.line >= 4000000000 or decl.isNative then
+            continue;
+        end
+        var code = new Code(decl.name);
+        code.returns = kindName(decl.returns[0]);
+        new Lowering(functions, code).whole(decl);
+        var text = code.describe();
+        texts.add(text[0..<text.length - 1]);      // Without its last new line
+    end
+    var made = new StringBuilder();
+    for i in 0..<texts.length do
+        if i > 0 then
+            made.add("\n\n");
+        end
+        made.add(texts[i]);
+    end
+    return made.toString();
+end

@@ -1,0 +1,33 @@
+// Loads a program, checks it and writes its NIR, all in Nawa:
+//
+//   nawa selfhost/ir.nw lib/Nawa program.nw
+//
+// "nawa ir program.nw" writes the same from the compiler in Rust. Only a part of
+// the language is handled so far (see Lower.nw); for the rest it writes
+// "not yet: ..." and nothing more.
+import Nawa.IO;
+import Nawa.Env;
+import Loader;
+import Prepare;
+import Lower;
+import Ast;
+
+function main(args as Array of String) as Void
+    if args.length != 2 then
+        Console.error("usage: nawa selfhost/ir.nw <library folder> <file.nw>");
+        Env.exit(2);
+    end
+    try
+        var program = new Loader(args[0]).load(args[1]);
+        var mistake = prepare(program);
+        if mistake == "" then
+            echo! lower(program);
+        else
+            echo! "error " + mistake;
+        end
+    catch e as LoadError
+        echo! "error " + e.message;
+    catch e as NotYet
+        echo! e.message;
+    end
+end
