@@ -88,7 +88,10 @@ impl Parser {
                 program.interfaces.push(self.interface()?);
             } else if *self.peek(0) == T::Keyword(K::Record) {
                 program.classes.push(self.record()?);
-            } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open)) {
+            } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open))
+                || self.word("abstract")
+                    && matches!(self.peek(1), T::Keyword(K::Class) | T::Keyword(K::Open))
+            {
                 program.classes.push(self.class()?);
             } else if *self.peek(0) == T::Keyword(K::Test) {
                 program.tests.push(self.test_block()?);
@@ -109,35 +112,33 @@ impl Parser {
         let line = self.line();
         self.advance(); // interface
         let name = self.name()?;
-        let mut methods = Vec::new();
-        while !self.keyword(K::End) {
-            let line = self.line();
-            self.expect(T::Keyword(K::Function), "'function' or 'end'")?;
-            let name = self.name()?;
-            self.expect(T::LParen, "'('")?;
-            let mut params = Vec::new();
-            if !self.eat(T::RParen) {
-                loop {
-                    let name = self.name()?;
-                    self.expect(T::Keyword(K::As), "'as'")?;
-                    let ty = self.type_name()?;
-                    params.push(Param { name, ty, default: None });
-                    if !self.eat(T::Comma) {
-                        break;
-                    }
-                }
-                self.expect(T::RParen, "')'")?;
+        let mut parents = Vec::new();
+        if self.keyword(K::Inherits) {
+            parents.push(self.name()?);
+            while self.eat(T::Comma) {
+                parents.push(self.name()?);
             }
-            self.expect(T::Keyword(K::As), "'as'")?;
-            let returns = self.type_name()?;
-            let (throws, errors) = self.throws_clause()?;
-            self.semicolon()?;
-            methods.push(Function {
-                name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
-                generics: Vec::new(), throws, errors,
-            });
         }
-        Ok(Interface { name, methods, line })
+        let mut methods = Vec::new();
+        let mut bodies = Vec::new();
+        while !self.keyword(K::End) {
+            if *self.peek(0) != T::Keyword(K::Function) {
+                return Err(self.error("expected 'function' or 'end'"));
+            }
+            let mut function = self.signature()?;
+            if function.params.iter().any(|p| p.default.is_some()) {
+                return Err(self.error("an interface method cannot have default values"));
+            }
+            self.contracts(&mut function)?;
+            let body = !self.eat(T::Semicolon);
+            if body {
+                function.body = self.block()?;
+                self.end()?;
+            }
+            methods.push(function);
+            bodies.push(body);
+        }
+        Ok(Interface { name, parents, methods, bodies, line })
     }
 
     fn macro_definition(&mut self) -> Parsed<Macro> {
@@ -244,7 +245,12 @@ impl Parser {
 
     fn class(&mut self) -> Parsed<Class> {
         let line = self.line();
-        let open = self.keyword(K::Open);
+        // "abstract" is a name everywhere else
+        let abstract_ = self.word("abstract");
+        if abstract_ {
+            self.advance();
+        }
+        let open = self.keyword(K::Open) || abstract_;
         self.expect(T::Keyword(K::Class), "'class'")?;
         let name = self.name()?;
         let generics = self.generic_names()?;
@@ -288,13 +294,13 @@ impl Parser {
                         self.advance();
                         let function = self.native_function()?;
                         static_methods
-                            .push(Method { function, public, open: false, overrides: false });
+                            .push(Method { function, public, open: false, overrides: false, abstract_: false });
                         continue;
                     }
                     if *self.peek(0) == T::Keyword(K::Function) {
                         let function = self.function()?;
                         static_methods
-                            .push(Method { function, public, open: false, overrides: false });
+                            .push(Method { function, public, open: false, overrides: false, abstract_: false });
                     } else {
                         self.expect(T::Keyword(K::Var), "'var' or 'function'")?;
                         let name = self.name()?;
@@ -307,11 +313,21 @@ impl Parser {
                     }
                     continue;
                 }
+                if self.word("abstract") && *self.peek(1) == T::Keyword(K::Function) {
+                    self.advance();
+                    let mut function = self.signature()?;
+                    self.contracts(&mut function)?;
+                    self.semicolon()?;
+                    methods.push(Method {
+                        function, public, open: true, overrides: false, abstract_: true,
+                    });
+                    continue;
+                }
                 let open = self.keyword(K::Open);
                 let overrides = !open && self.keyword(K::Override);
                 if *self.peek(0) == T::Keyword(K::Function) {
                     let function = self.function()?;
-                    methods.push(Method { function, public, open, overrides });
+                    methods.push(Method { function, public, open, overrides, abstract_: false });
                 } else if open || overrides {
                     return Err(self.error("expected 'function'"));
                 } else if self.keyword(K::Var) {
@@ -331,7 +347,7 @@ impl Parser {
         Ok(Class {
             generics,
             record: false,
-            open, parent, implements, invariants, statics, static_methods,
+            open, abstract_, parent, implements, invariants, statics, static_methods,
             name, fields, methods, line,
         })
     }
@@ -405,7 +421,7 @@ impl Parser {
             generics: Vec::new(), throws: false, errors: Vec::new(),
         };
         let mut methods =
-            vec![Method { function: constructor, public: true, open: false, overrides: false }];
+            vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];
         let mut invariants = Vec::new();
         if !self.eat(T::Semicolon) {
             loop {
@@ -420,11 +436,11 @@ impl Parser {
                     return Err(self.error("expected 'function' or 'end'"));
                 }
                 let function = self.function()?;
-                methods.push(Method { function, public: true, open: false, overrides: false });
+                methods.push(Method { function, public: true, open: false, overrides: false, abstract_: false });
             }
         }
         Ok(Class {
-            generics, record: true, open: false, parent: None, implements, invariants,
+            generics, record: true, open: false, abstract_: false, parent: None, implements, invariants,
             statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
@@ -458,6 +474,13 @@ impl Parser {
 
     fn function(&mut self) -> Parsed<Function> {
         let mut function = self.signature()?;
+        self.contracts(&mut function)?;
+        function.body = self.block()?;
+        self.end()?;
+        Ok(function)
+    }
+
+    fn contracts(&mut self, function: &mut Function) -> Parsed<()> {
         loop {
             let line = self.line();
             let requires = if self.keyword(K::Requires) {
@@ -465,13 +488,10 @@ impl Parser {
             } else if self.keyword(K::Ensures) {
                 false
             } else {
-                break;
+                return Ok(());
             };
             function.contracts.push(Contract { requires, condition: self.expression()?, line });
         }
-        function.body = self.block()?;
-        self.end()?;
-        Ok(function)
     }
 
     // "throws" or "throws A, B". A newline means nothing elsewhere, but here the

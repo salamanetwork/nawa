@@ -21,6 +21,7 @@ import features.Records;
 import features.SizedTypes;
 import features.System;
 import features.Cleanup;
+import features.Interfaces;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -68,6 +69,8 @@ function main(args as Array of String) as Void
     systemSection(args);
     title("Cleanup");
     cleanupSection();
+    title("Interfaces");
+    interfacesSection();
 end
 
 test "functions"

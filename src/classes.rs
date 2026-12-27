@@ -98,6 +98,9 @@ fn add<'a>(
             }
             continue;
         }
+        if method.abstract_ && !def.abstract_ {
+            return fail(format!("only an 'abstract class' has an abstract method like '{}'", f.name));
+        }
         if method.open && !method.public {
             return fail(format!("private method '{}' cannot be 'open'", f.name));
         }
@@ -135,6 +138,12 @@ fn add<'a>(
             }
             None => vtable.push(Slot { owner: def, method, root: method }),
         }
+    }
+    if let Some(slot) = vtable.iter().find(|s| s.method.abstract_ && !def.abstract_) {
+        return fail(format!(
+            "'{name}' needs 'override function {}', or be 'abstract' itself",
+            slot.method.function.name
+        ));
     }
     // Every interface method needs a public method with the same signature
     for wanted in &def.implements {

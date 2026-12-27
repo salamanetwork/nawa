@@ -168,6 +168,7 @@ pub struct Method {
     pub public: bool,
     pub open: bool,
     pub overrides: bool,
+    pub abstract_: bool, // No body: every child class that can be made has one
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +176,7 @@ pub struct Class {
     pub generics: Vec<String>, // "class Box of T"
     pub record: bool, // Fields set once; compared and printed by value
     pub open: bool,
+    pub abstract_: bool, // Only its children are made
     pub parent: Option<String>,
     pub implements: Vec<String>,
     pub invariants: Vec<Contract>,
@@ -189,7 +191,9 @@ pub struct Class {
 #[derive(Debug)]
 pub struct Interface {
     pub name: String,
-    pub methods: Vec<Function>, // Signatures only: no body, no contracts
+    pub parents: Vec<String>, // "interface B inherits A"
+    pub methods: Vec<Function>,
+    pub bodies: Vec<bool>, // Which methods have one of their own
     pub line: usize,
 }
 

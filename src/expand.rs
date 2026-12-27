@@ -62,12 +62,20 @@ pub fn expand(program: &mut Program) -> Expanded {
             expander.block(&mut m.function.body)?;
         }
     }
+    for interface in &mut program.interfaces {
+        for f in &mut interface.methods {
+            expander.block(&mut f.body)?;
+        }
+    }
     // Macro calls inside function values
     let mut inner = InLambdas { expander, error: None };
     visit::block(&mut inner, &mut program.statements);
     program.tests.iter_mut().for_each(|f| visit::function(&mut inner, f));
     program.functions.iter_mut().for_each(|f| visit::function(&mut inner, f));
     program.classes.iter_mut().for_each(|c| visit::class(&mut inner, c));
+    for interface in &mut program.interfaces {
+        interface.methods.iter_mut().for_each(|f| visit::function(&mut inner, f));
+    }
     for extension in &mut program.extensions {
         for m in &mut extension.methods {
             visit::function(&mut inner, &mut m.function);

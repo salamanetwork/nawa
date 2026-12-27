@@ -5,6 +5,7 @@ mod checker;
 mod classes;
 mod compiler;
 mod decimal;
+mod desugar;
 mod diagnostics;
 mod expand;
 mod generics;

@@ -310,6 +310,90 @@ end
 woof ...
 ```
 
+### وراثة الواجهات ودوال ليها جسم
+
+الواجهة ممكن ترث واجهة أو أكتر، وممكن دالة فيها يبقى ليها جسم. الـ class اللي ما كتبتش
+الدالة بتاخد الجسم ده، واللي كتبتها بتاعتها هي اللي تشتغل. الجسم بيشوف دوال الواجهة بس.
+
+```nawa
+import Nawa.IO;
+
+interface Named
+    function name() as String;
+    function hello() as String
+        return "hello ${self.name()}";
+    end
+end
+
+interface Priced
+    function total(count as Int) as Int
+        requires count > 0;
+end
+
+interface Product inherits Named, Priced
+end
+
+class Pen implements Product
+    public
+        function name() as String
+            return "pen";
+        end
+        function total(count as Int) as Int
+            return 3 * count;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var pen as Product = new Pen();
+    echo! pen.hello();
+    echo! pen.total(4);
+end
+```
+
+```text
+hello pen
+12
+```
+
+- `requires` و`ensures` المكتوبين في الواجهة بيلزموا **كل** class ينفذها.
+- لو واجهتين ادّوا نفس الدالة بجسمين مختلفين، لازم تكتبها بإيدك.
+
+### abstract
+
+`abstract class` ما يتعملش منها `new`. والدالة الـ `abstract` من غير جسم، وكل ابن يتعمل منه
+object لازم يكتبها بـ `override`.
+
+```nawa
+import Nawa.IO;
+
+abstract class Shape
+    public
+        abstract function area() as Int;
+        function describe() as String
+            return "area ${self.area()}";
+        end
+    end
+end
+
+class Square inherits Shape
+    public
+        override function area() as Int
+            return 16;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var shape as Shape = new Square();
+    echo! shape.describe();
+end
+```
+
+```text
+area 16
+```
+
 ## 9. enum و match
 
 `match` تعبير بيرجّع قيمة. بتقبل قيم، ومدى، وأكتر من قيمة، وشرط `when`.

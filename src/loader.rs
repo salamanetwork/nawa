@@ -151,7 +151,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
     }
     crate::expand::expand(program)?;
     crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"));
-    crate::generics::expand(program)
+    crate::generics::expand(program)?;
+    crate::desugar::desugar(program)
 }
 
 fn parse(source: &str, file: usize) -> Result<Program, String> {

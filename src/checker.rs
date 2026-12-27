@@ -303,6 +303,7 @@ struct Checker<'a> {
     in_ensures: bool,
     static_of: Option<&'a str>, // Set inside a static method
     restricted: bool, // In the constructor of an "open" class
+    no_body: bool,    // An abstract method: it is never the code that runs
     this: Option<Ty>,  // The type of "self" inside "extend"
     mutating: bool,    // In a "mutating" method of "extend"
     generics: Vec<String>, // Names like "T" that are types here
@@ -513,6 +514,7 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
         for method in &class.methods {
             let mut c = Checker::new(&globals, Some(info));
             let constructor = method.function.name == class.name;
+            c.no_body = method.abstract_;
             c.function(&method.function, constructor)
                 .map_err(|m| format!("line {}: {m}", c.line))?;
         }
@@ -659,6 +661,7 @@ impl<'a> Checker<'a> {
             result: None,
             in_ensures: false,
             restricted: false,
+            no_body: false,
             this: None,
             mutating: false,
             generics: Vec::new(),
@@ -765,6 +768,13 @@ impl<'a> Checker<'a> {
             }
             return Err(format!("{ty} has no members"));
         };
+        if self.globals.interfaces.contains_key(name.as_str()) {
+            let member = match node {
+                Expr::Field(_, member) => member.as_str(),
+                _ => "this",
+            };
+            return Err(format!("'{name}' is an interface and has methods only, not '{member}'"));
+        }
         self.globals.owners.borrow_mut().insert(node as *const Expr, name.clone());
         self.globals.classes.get(name.as_str())
             .ok_or_else(|| format!("unknown class '{name}'{}", crate::types::hint(name)))
@@ -810,6 +820,7 @@ impl<'a> Checker<'a> {
                 let info = self.globals.classes.get(name);
                 if name == parent
                     || info.map_or(false, |i| i.interfaces.iter().any(|x| *x == parent.as_str()))
+                    || self.globals.interfaces.get(name).map_or(false, |i| i.parents.contains(parent))
                 {
                     return Ok(());
                 }
@@ -1540,7 +1551,7 @@ impl<'a> Checker<'a> {
         }
         self.block(&f.body[skip..])?;
         self.allowed.clear();
-        if returns != Ty::Void && !always_returns(&f.body) {
+        if returns != Ty::Void && !self.no_body && !always_returns(&f.body) {
             self.line = f.line;
             return Err(format!("not every path in '{}' returns a value", f.name));
         }
@@ -2205,6 +2216,9 @@ impl<'a> Checker<'a> {
             Expr::New { class, args, .. } => {
                 let found = self.globals.classes.get(class.as_str())
                     .ok_or_else(|| format!("unknown class '{class}'"))?;
+                if found.def.abstract_ {
+                    return Err(format!("'{class}' is abstract: make one of its children"));
+                }
                 match found.constructor() {
                     Some(m) => {
                         self.private_check(found.def, m.public, class)?;
@@ -2365,6 +2379,9 @@ impl<'a> Checker<'a> {
                             .ok_or_else(|| format!("no method '{name}' in the parent"))?;
                         if !slot.method.public {
                             return Err(format!("'{name}' is private in the parent"));
+                        }
+                        if slot.method.abstract_ {
+                            return Err(format!("'{name}' is abstract in the parent: there is no code to run"));
                         }
                         let node: &Expr = callee;
                         self.globals.owners.borrow_mut()

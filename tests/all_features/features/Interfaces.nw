@@ -1,0 +1,67 @@
+// Interfaces that inherit, bodies and contracts in them, and abstract classes
+import Nawa.IO;
+
+interface Named
+    function name() as String;
+
+    // A class that has no "hello" of its own gets this one
+    function hello() as String
+        return "hello ${self.name()}";
+    end
+end
+
+interface Priced
+    // Every class that implements it is bound by its contracts
+    function total(count as Int) as Int
+        requires count > 0
+        ensures result >= 0
+        return self.price() * count;
+    end
+
+    function price() as Int;
+end
+
+interface Product inherits Named, Priced
+end
+
+class Pen implements Product
+    public
+        function name() as String
+            return "pen";
+        end
+
+        function price() as Int
+            return 3;
+        end
+    end
+end
+
+abstract class Shape
+    public
+        abstract function area() as Int;
+
+        function describe() as String
+            return "area ${self.area()}";
+        end
+    end
+end
+
+class Square inherits Shape
+    public
+        override function area() as Int
+            return 16;
+        end
+    end
+end
+
+function introduce(who as Named) as Void
+    echo! who.hello();
+end
+
+function interfacesSection() as Void
+    var pen as Product = new Pen();
+    introduce(pen);
+    echo! pen.total(4);
+    var shape as Shape = new Square();
+    echo! shape.describe();
+end

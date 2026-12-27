@@ -1775,6 +1775,58 @@ mod tests {
         assert_eq!(output(source).unwrap(), "[xy]\n");
     }
 
+    #[test]
+    fn interfaces_inherit_and_have_bodies() {
+        let source = "interface A function a() as String; function twice() as String \
+            return self.a() + self.a(); end end \
+            interface B inherits A function b() as Int \n return self.twice().length; end end \
+            class C implements B public function a() as String return \"xy\"; end end end \
+            var c = new C(); echo! c.b(); var a as A = c; var b as B = c; a = b; echo! a.twice();";
+        assert_eq!(output(source).unwrap(), "4\nxyxy\n");
+        // A body may throw, and a generic class gets it too
+        let source = "interface F function go() as Void throws throw new Error(\"gone\"); end end \
+            class Box of T implements F public var item as T? = null; end end \
+            try new Box of Int().go(); catch e as Error echo! e.message; end";
+        assert_eq!(output(source).unwrap(), "gone\n");
+    }
+
+    #[test]
+    fn what_interfaces_and_abstract_classes_refuse() {
+        let refused = |source: &str, why: &str| {
+            let error = output(source).unwrap_err();
+            assert!(error.contains(why), "{source}: {error}");
+        };
+        let two = "interface A function f() as Int return 1; end end \
+                   interface B function f() as Int return 2; end end ";
+        refused(&format!("{two} class C implements A, B end"), "from two interfaces");
+        refused(&format!("{two} interface D inherits A, B end"), "declare it in 'D'");
+        refused("interface A inherits B end interface B inherits A end", "inherits from itself");
+        // A body sees only what the interface has
+        refused(
+            "interface A function f() as Int return self.hidden; end end \
+             class C implements A public var hidden as Int = 1; end end",
+            "hidden",
+        );
+        let shape = "abstract class S public abstract function area() as Int; end end ";
+        refused(&format!("{shape} echo! new S().area();"), "is abstract");
+        refused(&format!("{shape} class Q inherits S end"), "needs 'override function area'");
+        refused(
+            &format!("{shape} class Q inherits S public override function area() as Int \
+                return super.area(); end end end"),
+            "is abstract in the parent",
+        );
+        refused("class C public abstract function f() as Int; end end", "abstract class");
+        // The contract of the interface holds in every class
+        refused(
+            "interface P function f(n as Int) as Int requires n > 0; end \
+             class C implements P public function f(n as Int) as Int return n; end end end \
+             echo! new C().f(0);",
+            "'requires' contract failed in 'C.f'",
+        );
+        let source = "var abstract = 1; echo! abstract;";
+        assert_eq!(output(source).unwrap(), "1\n");
+    }
+
     // Every "nawa" block of the guide runs, and prints what the guide says it does
     #[test]
     fn the_guide_examples_work() {

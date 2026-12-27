@@ -1011,6 +1011,11 @@ impl<'a> Builder<'a> {
             (Type::Obj(class), Type::Iface(name)) if self.implements(*class, name) => {
                 self.value(wanted.clone(), Op::Wrap(r))
             }
+            (Type::Iface(child), Type::Iface(parent)) if self.context.program.interfaces.iter()
+                .any(|i| i.name == *child && i.parents.contains(parent)) =>
+            {
+                self.value(wanted.clone(), Op::Wrap(r))
+            }
             _ if erases(&found, wanted) => self.value(wanted.clone(), Op::Wrap(r)),
             _ if erases(wanted, &found) => self.value(wanted.clone(), Op::Unwrap(r)),
             _ => return None,
