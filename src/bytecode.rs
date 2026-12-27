@@ -45,6 +45,7 @@ pub enum Op {
     GetField(usize),
     SetField(usize), // Pops the value, then the object
     Dup,
+    ApproxEqual, // Math.approxEqual
     LoadStatic(usize),
     StoreStatic(usize),
     Dup2,            // Copies the top two values

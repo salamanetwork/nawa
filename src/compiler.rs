@@ -449,6 +449,12 @@ impl<'a> Compiler<'a> {
     fn call(&mut self, callee: &Expr, args: &[Arg]) -> Compiled {
         let globals = self.globals;
         match callee {
+            _ if is_approx_equal(callee) => {
+                for arg in args {
+                    self.expression(&arg.value)?;
+                }
+                self.emit(Op::ApproxEqual);
+            }
             _ if is_console(callee) => {
                 let value = args.first().ok_or("'writeLine' takes one value")?;
                 self.expression(&value.value)?;

@@ -261,6 +261,17 @@ fn execute(
     Ok(())
 }
 
+// Close enough, relative to the size of the numbers
+fn approx_equal(a: f64, b: f64) -> bool {
+    const ABSOLUTE: f64 = 1e-12; // For values near zero
+    const RELATIVE: f64 = 1e-9;
+    if a == b {
+        return true; // Also covers equal infinities
+    }
+    let difference = (a - b).abs();
+    difference.is_finite() && difference <= ABSOLUTE.max(RELATIVE * a.abs().max(b.abs()))
+}
+
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Bool, Char, Float, Int, Str};
@@ -279,6 +290,7 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Rem, Float(a), Float(b)) => Ok(Float(a % b)),
         (Op::Add, Str(a), Str(b)) => Ok(Str(format!("{a}{b}").into())),
         (op, Int(a), Int(b)) => compare(op, a, b),
+        (Op::ApproxEqual, Float(a), Float(b)) => Ok(Bool(approx_equal(a, b))),
         (op, Float(a), Float(b)) => compare(op, a, b),
         (op, Char(a), Char(b)) => compare(op, a, b),
         (op, Str(a), Str(b)) => compare(op, a, b),
@@ -618,5 +630,24 @@ mod tests {
     fn unknown_modules_are_rejected() {
         let error = output("import Nawa.Magic;").unwrap_err();
         assert!(error.contains("unknown module"), "{error}");
+    }
+
+    #[test]
+    fn approximate_float_comparison() {
+        let source = "import Nawa.Math; \
+            function f(a as Float) as Float ensures Math.approxEqual(result * a, 1.0) \
+              return 1.0 / a; end \
+            echo! 1.0 / 49.0 * 49.0 == 1.0; \
+            echo! Math.approxEqual(f(49.0) * 49.0, 1.0); \
+            echo! Math.approxEqual(1.0, 1.001); \
+            echo! Math.approxEqual(0.1 + 0.2, 0.3);";
+        assert_eq!(output(source).unwrap(), "false\ntrue\nfalse\ntrue\n");
+    }
+
+    #[test]
+    fn math_errors() {
+        let missing = output("echo! Math.approxEqual(1.0, 1.0);").unwrap_err();
+        assert!(missing.contains("import Nawa.Math"), "{missing}");
+        assert!(output("import Nawa.Math; echo! Math.approxEqual(1, 1);").is_err());
     }
 }

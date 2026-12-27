@@ -68,7 +68,7 @@ cargo run -- examples/classes.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- `Nawa.IO` is the only module.
+- Only two small modules: `Nawa.IO` (`echo!`) and `Nawa.Math` (`approxEqual`).
 - No `null` safety, generics, `match` or error handling yet.
 
 ## Layout

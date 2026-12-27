@@ -68,6 +68,7 @@ struct Globals<'a> {
     interfaces: HashMap<&'a str, &'a Interface>,
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
+    math: bool, // "import Nawa.Math;" was written
     owners: RefCell<Owners>,
 }
 
@@ -96,6 +97,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         interfaces: HashMap::new(),
         enums: HashMap::new(),
         consts: HashMap::new(),
+        math: program.imports.iter().any(|i| i == "Nawa.Math"),
         owners: RefCell::default(),
     };
     for f in &program.functions {
@@ -105,7 +107,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Console"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Console", "Math"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -478,8 +480,8 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty) -> Checked {
-        if name == "Console" {
-            return Err("'Console' is a built-in name".into());
+        if name == "Console" || name == "Math" {
+            return Err(format!("'{name}' is a built-in name"));
         }
         if self.variables[self.scope_start..].iter().any(|v| v.name == name) {
             return Err(format!("'{name}' is already declared in this block"));
@@ -795,6 +797,19 @@ impl<'a> Checker<'a> {
                     None => return Err(format!("'{class}' takes no arguments")),
                 }
                 Ty::Object(class.clone())
+            }
+            Expr::Call(callee, args) if is_approx_equal(callee) => {
+                if !self.globals.math {
+                    return Err("Math needs: import Nawa.Math;".into());
+                }
+                if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+                    return Err("'Math.approxEqual' takes two Float values".into());
+                }
+                for arg in args {
+                    let found = self.type_of(&arg.value)?;
+                    same(&Ty::Float, &found, "Math.approxEqual")?;
+                }
+                Ty::Bool
             }
             Expr::Call(callee, args) if is_console(callee) => {
                 let [arg] = args.as_slice() else {

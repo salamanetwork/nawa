@@ -163,3 +163,9 @@ pub fn is_console(callee: &Expr) -> bool {
     matches!(callee, Expr::Field(object, name)
         if name == "writeLine" && matches!(&**object, Expr::Name(n) if n == "Console"))
 }
+
+/// The built-in "Math.approxEqual"
+pub fn is_approx_equal(callee: &Expr) -> bool {
+    matches!(callee, Expr::Field(object, name)
+        if name == "approxEqual" && matches!(&**object, Expr::Name(n) if n == "Math"))
+}
