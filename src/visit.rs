@@ -137,6 +137,17 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
             of.iter_mut().for_each(|t| ty(v, t));
             args.iter_mut().for_each(|a| expr(v, &mut a.value));
         }
+        Expr::Lambda(lambda) => {
+            v.line(lambda.line);
+            lambda.params.iter_mut().for_each(|p| ty(v, &mut p.ty));
+            if let Some(returns) = &mut lambda.returns {
+                ty(v, returns);
+            }
+            if let Some(arrow) = &mut lambda.arrow {
+                expr(v, arrow);
+            }
+            block(v, &mut lambda.body);
+        }
         Expr::Old(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
         Expr::Is(a, t) => {
             expr(v, a);

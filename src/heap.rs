@@ -4,6 +4,7 @@ use crate::bytecode::Value;
 // Arrays live in the same heap as objects, so the GC handles both
 pub const ARRAY: usize = usize::MAX;
 pub const LIST: usize = usize::MAX - 1;
+pub const CLOSURE: usize = usize::MAX - 3; // Function index, then captures
 pub const MAP: usize = usize::MAX - 2; // Holds key, value, key, value, ...
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -143,6 +144,9 @@ impl Heap {
         let Some((class, fields)) = self.object(*handle) else {
             return text.push_str("<object>");
         };
+        if *class == CLOSURE {
+            return text.push_str("<function>");
+        }
         if *class == MAP {
             text.push('[');
             for (i, pair) in fields.chunks(2).enumerate() {

@@ -1,6 +1,6 @@
 use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
-use crate::heap::{Heap, ARRAY, LIST, MAP};
+use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP};
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -259,6 +259,33 @@ fn execute(
                     heap.map_set(handle, key, value)?;
                 }
                 stack.push(Value::Object(handle));
+            }
+            Op::MakeClosure(index, count) => {
+                if heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                let handle = heap.allocate(CLOSURE, 0);
+                let mut fields = vec![Value::Int(index as i64)];
+                fields.extend(stack.split_off(stack.len() - count));
+                *heap.fields(handle)? = fields;
+                stack.push(Value::Object(handle));
+            }
+            Op::CallValue(count) => {
+                let mut arguments = stack.split_off(stack.len() - count);
+                let fields = heap.fields(pop_handle(&mut stack)?)?;
+                let Some(&Value::Int(index)) = fields.first() else {
+                    return Err("internal error: not a function".into());
+                };
+                arguments.splice(0..0, fields[1..].iter().cloned());
+                let index = index as usize;
+                if index >= program.functions.len() {
+                    return Err("this function no longer exists".into());
+                }
+                if frames.len() >= 10_000 {
+                    return Err("stack overflow".into());
+                }
+                frames.push(Frame { function: index, ip: 0, slots: arguments });
             }
             Op::NewArray(count) => {
                 if heap.is_full() {
@@ -1290,6 +1317,42 @@ mod tests {
             "function f of T(a as T) as Box of T return new Box of T(a); end",
         ] {
             assert!(output(&format!("{BOX}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn functions_are_values() {
+        let source = "function double(x as Int) as Int return x * 2; end \
+            function apply(a as Array of Int, f as function(Int) as Int) as Array of Int \
+              var out as Array of Int = []; for x in a do out.add(f(x)); end return out; end \
+            function map of (A, B)(a as Array of A, f as function(A) as B) as Array of B \
+              var out as Array of B = []; for x in a do out.add(f(x)); end return out; end \
+            function adder(n as Int) as function(Int) as Int return function(x as Int) => x + n; end \
+            class C private var k as Int = 5; end public var op as function(Int) as Int = double; \
+              function all(a as Array of Int) as Array of Int return apply(a, function(x as Int) => x + self.k); end end end \
+            var r = apply([1, 2], double); echo! r[0] + r[1]; echo! adder(10)(1); \
+            var k = 3; var f = function(x as Int) => x * k; k = 100; echo! f(2); \
+            var s = map([1, 2], function(x as Int) => \"n${x}\"); echo! s[1]; \
+            var c = new C(); echo! c.all([1])[0]; echo! c.op(4); \
+            var say = function(t as String) as Void echo! t; end; say(\"hi\"); \
+            var ops = [\"d\": double]; var g = ops[\"d\"]; if g != null then echo! g(21); end \
+            var nested = function(a as Int) => function(b as Int) => a + b + k; echo! nested(1)(2); \
+            for i in 0..300 do var h = adder(i); if h(1) != i + 1 then echo! \"bad\"; end end";
+        assert_eq!(output(source).unwrap(), "6\n11\n6\nn2\n6\n8\nhi\n42\n103\n");
+    }
+
+    #[test]
+    fn function_value_errors() {
+        for bad in [
+            "var f = function(x as Int) => x; echo! f(\"a\");",
+            "var f = function(x as Int) => x; echo! f();",
+            "var n = 1; var f = function() as Void n = 2; end;",
+            "var n = 1; echo! n();",
+            "function f of T(a as T) as T return a; end var g = f;",
+            "var f as function(Int) as Int? = null; var g as function(Int) as Int = function(x as Int) => x; g = f;",
+            "class C private var k as Int = 0; end public function f() as Void var g = function() as Void self.k = 1; end; end end end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
         }
     }
 }

@@ -21,6 +21,8 @@ struct Globals<'a> {
     empty: &'a Function, // Constructor of a class that declares none
     owners: Owners,
     sets: std::cell::RefCell<Vec<String>>, // Type names used by "is"
+    lambdas: std::cell::RefCell<Vec<FunctionCode>>, // Function values
+    first_lambda: usize, // Their index among all functions
     interfaces: HashMap<&'a str, &'a Interface>,
     names: Vec<&'a str>, // Method names used by interfaces
     enums: HashMap<&'a str, &'a Enum>,
@@ -171,6 +173,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let globals = Globals {
         functions: signatures, classes, code, empty: &empty, owners, interfaces, names,
         enums, statics, static_methods, consts, added, sets: Default::default(),
+        lambdas: Default::default(), first_lambda: next + 1, // After the script
     };
 
     // Compile in the same order as the indexes
@@ -237,6 +240,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     functions.push(FunctionCode {
         name: "script".into(), arity: 0, is_method: false, chunk: script.chunk,
     });
+    functions.append(&mut globals.lambdas.borrow_mut());
     let field_counts = program.classes.iter()
         .map(|c| globals.classes[c.name.as_str()].fields.len())
         .collect();
@@ -488,6 +492,69 @@ impl<'a> Compiler<'a> {
         let globals = self.globals;
         globals.owners.get(&(node as *const Expr))
             .and_then(|name| globals.interfaces.get(name.as_str()).copied())
+    }
+
+    fn is_marked(&self, node: &Expr, mark: &str) -> bool {
+        self.globals.owners.get(&(node as *const Expr)).map_or(false, |m| m == mark)
+    }
+
+    // The function becomes code of its own, whose first values are the captures
+    fn lambda(&mut self, node: &Expr, lambda: &Lambda) -> Compiled {
+        let globals = self.globals;
+        let used = globals.owners.get(&(node as *const Expr))
+            .and_then(|m| m.strip_prefix("captures:"))
+            .ok_or("internal error: unchecked function value")?;
+        let mut captures: Vec<&str> = used.split(',').filter(|n| !n.is_empty()).collect();
+        if (self.class.is_some() || self.extension) && self.resolve("self").is_ok() {
+            captures.retain(|n| *n != "self");
+            captures.insert(0, "self");
+        }
+
+        let place = globals.lambdas.borrow().len();
+        globals.lambdas.borrow_mut().push(FunctionCode::default());
+        let mut c = Compiler::new(globals, self.class);
+        c.extension = self.extension;
+        c.line = lambda.line;
+        for name in &captures {
+            c.declare(name, false)?;
+        }
+        for p in &lambda.params {
+            c.declare(&p.name, false)?;
+        }
+        if let Some(value) = &lambda.arrow {
+            c.expression(value)?;
+        } else {
+            let void = lambda.returns.as_ref().map_or(false, |t| t.name == "Void");
+            c.returns_void = Some(void);
+            c.return_slot = c.declare("return value", true)?;
+            c.block(&lambda.body)?;
+            if void {
+                c.constant(Value::Nothing);
+                c.emit(Op::Store(c.return_slot));
+            } else {
+                c.emit(Op::MissingReturn);
+            }
+            for jump in std::mem::take(&mut c.returns) {
+                c.patch(jump, c.here());
+            }
+            if void {
+                c.constant(Value::Nothing);
+            } else {
+                c.emit(Op::Load(c.return_slot));
+            }
+        }
+        c.emit(Op::Return);
+        let name = format!("function value at line {}", lambda.line % crate::loader::STRIDE);
+        let arity = captures.len() + lambda.params.len();
+        globals.lambdas.borrow_mut()[place] =
+            FunctionCode { name, arity, is_method: false, chunk: c.chunk };
+
+        for name in &captures {
+            let slot = self.resolve(name)?;
+            self.emit(Op::Load(slot));
+        }
+        self.emit(Op::MakeClosure(globals.first_lambda + place, captures.len()));
+        Ok(())
     }
 
     fn is_length(&self, node: &Expr) -> bool {
@@ -949,6 +1016,12 @@ impl<'a> Compiler<'a> {
                 }
                 self.emit(Op::Concat(parts.len()));
             }
+            Expr::Name(name) if self.is_marked(expression, "fn") => {
+                let (index, _) = *self.globals.functions.get(name.as_str())
+                    .ok_or("internal error: unknown function")?;
+                self.emit(Op::MakeClosure(index, 0));
+            }
+            Expr::Lambda(lambda) => self.lambda(expression, lambda)?,
             // The checker marks the names that mean a top-level constant
             Expr::Name(name)
                 if self.globals.owners.contains_key(&(expression as *const Expr)) =>
@@ -1006,6 +1079,13 @@ impl<'a> Compiler<'a> {
                     BinaryOp::GreaterEq => Op::GreaterEq,
                     BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
                 });
+            }
+            Expr::Call(callee, args) if self.is_marked(expression, "value") => {
+                self.expression(callee)?;
+                for a in args {
+                    self.expression(&a.value)?;
+                }
+                self.emit(Op::CallValue(args.len()));
             }
             Expr::Call(callee, args) => self.call(callee, args)?,
             Expr::Safe(object, body) => {

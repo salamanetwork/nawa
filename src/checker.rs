@@ -22,6 +22,7 @@ enum Ty {
     Number,            // Library only: Int or Float
     Param(String),     // "T": a type that is not known here
     Map(Box<Ty>, Box<Ty>),
+    Function(Vec<Ty>, Box<Ty>),
     Any,               // Some value; "is" tells which type it has
     List,              // Holds "Any?" values
     Tuple(Vec<Ty>),    // Fixed size, each place has its own type
@@ -40,6 +41,10 @@ impl fmt::Display for Ty {
             Ty::Null => write!(f, "null"),
             Ty::Param(name) => write!(f, "{name}"),
             Ty::Map(key, value) => write!(f, "Map of ({key}, {value})"),
+            Ty::Function(params, returns) => {
+                let params: Vec<String> = params.iter().map(Ty::to_string).collect();
+                write!(f, "function({}) as {returns}", params.join(", "))
+            }
             Ty::Tuple(items) => {
                 let items: Vec<String> = items.iter().map(Ty::to_string).collect();
                 write!(f, "Tuple of ({})", items.join(", "))
@@ -181,6 +186,10 @@ fn substitute(ty: &Ty, types: &HashMap<String, Ty>) -> Ty {
         Ty::Array(element) => Ty::Array(inner(element)),
         Ty::Map(key, value) => Ty::Map(inner(key), inner(value)),
         Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| substitute(i, types)).collect()),
+        Ty::Function(params, returns) => Ty::Function(
+            params.iter().map(|p| substitute(p, types)).collect(),
+            inner(returns),
+        ),
         Ty::Optional(t) => match substitute(t, types) {
             done @ Ty::Optional(_) => done,
             other => Ty::Optional(Box::new(other)),
@@ -196,6 +205,7 @@ fn mentions(ty: &Ty) -> bool {
         Ty::Array(a) | Ty::Optional(a) => mentions(a),
         Ty::Map(a, b) => mentions(a) || mentions(b),
         Ty::Tuple(items) => items.iter().any(mentions),
+        Ty::Function(params, returns) => params.iter().any(mentions) || mentions(returns),
         _ => false,
     }
 }
@@ -217,6 +227,10 @@ fn unify(param: &Ty, found: &Ty, types: &mut HashMap<String, Ty>) {
             unify(pv, fv, types);
         }
         (Ty::Tuple(p), Ty::Tuple(f)) => p.iter().zip(f).for_each(|(p, f)| unify(p, f, types)),
+        (Ty::Function(pp, pr), Ty::Function(fp, fr)) => {
+            pp.iter().zip(fp).for_each(|(p, f)| unify(p, f, types));
+            unify(pr, fr, types);
+        }
         _ => {}
     }
 }
@@ -243,6 +257,9 @@ struct Checker<'a> {
     mutating: bool,    // In a "mutating" method of "extend"
     generics: Vec<String>, // Names like "T" that are types here
     constructing: bool, // Where a record's fields get their value
+    captured: usize, // Variables below this were copied into a function value
+    used: RefCell<Vec<String>>, // Which of them it reads
+    in_lambda: bool,
     line: usize,
 }
 
@@ -503,6 +520,9 @@ impl<'a> Checker<'a> {
             mutating: false,
             generics: Vec::new(),
             constructing: false,
+            captured: 0,
+            used: RefCell::default(),
+            in_lambda: false,
             static_of: None,
             line: 1,
         }
@@ -518,6 +538,11 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_base(&self, t: &Type) -> Result<Ty, String> {
+        if t.name == "function" {
+            let params = t.items.iter().map(|i| self.resolve(i)).collect::<Result<_, _>>()?;
+            let returns = t.of.as_ref().ok_or("a function type needs 'as'")?;
+            return Ok(Ty::Function(params, Box::new(self.resolve(returns)?)));
+        }
         if t.name == "Map" {
             let [key, value] = t.items.as_slice() else {
                 return Err("write the key and value types: Map of (String, Int)".into());
@@ -747,7 +772,7 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
+                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
                         || !self.printable(&found) => {
                         return Err("this value cannot be printed".into());
                     }
@@ -767,6 +792,80 @@ impl<'a> Checker<'a> {
             Ty::Number => number.ok_or_else(|| "internal error: no number".into()),
             other => Ok(other),
         }
+    }
+
+    // Is this a call of a function value, not of a declared function?
+    fn is_value_call(&self, callee: &Expr) -> bool {
+        match callee {
+            Expr::Name(name) => self.position(name).is_some(),
+            Expr::Field(object, name) if **object != Expr::Super => {
+                if self.type_name(object).is_some() {
+                    return false;
+                }
+                let Ok(Ty::Object(class)) = self.type_of(object) else {
+                    return false;
+                };
+                self.globals.classes.get(class.as_str())
+                    .map_or(false, |i| i.field(name).is_some() && i.slot(name).is_none())
+            }
+            Expr::Call(..) | Expr::Index(..) | Expr::Lambda(_) => true,
+            _ => false,
+        }
+    }
+
+    // A function value sees copies of the variables around it
+    fn lambda_type(&self, node: &Expr, lambda: &Lambda) -> Result<Ty, String> {
+        // In an "open" constructor "self" is not ready to be kept
+        let class = self.class.filter(|_| !self.restricted);
+        let mut c = Checker::new(self.globals, class);
+        c.static_of = self.static_of;
+        c.this = self.this.clone();
+        c.generics = self.generics.clone();
+        c.line = lambda.line;
+        c.in_lambda = true;
+        c.variables = self.variables.iter()
+            .map(|v| Variable {
+                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(),
+            })
+            .collect();
+        c.captured = c.variables.len();
+        c.scope_start = c.captured;
+        let mut params = Vec::new();
+        for p in &lambda.params {
+            let ty = c.resolve(&p.ty)?;
+            c.declare(&p.name, ty.clone())?;
+            params.push(ty);
+        }
+        let declared = lambda.returns.as_ref().map(|t| c.resolve(t)).transpose()?;
+        let returns = match (&lambda.arrow, declared) {
+            (Some(value), Some(Ty::Void)) => {
+                c.type_of(value)?;
+                Ty::Void
+            }
+            (Some(value), Some(expected)) => {
+                c.check_value(&expected, value, "function value")?;
+                expected
+            }
+            (Some(value), None) => match c.type_of(value)? {
+                Ty::Null => return Err("write what the function returns: as T? => null".into()),
+                found => found,
+            },
+            (None, declared) => {
+                let returns = declared.ok_or("a function value needs 'as'")?;
+                c.returns = Some(returns.clone());
+                c.block(&lambda.body)?;
+                if returns != Ty::Void && !always_returns(&lambda.body) {
+                    return Err("not every path in this function value returns".into());
+                }
+                returns
+            }
+        };
+        let used = c.used.take();
+        for name in &used {
+            self.lookup(name)?; // A function value around this one needs it too
+        }
+        self.mark(node, &format!("captures:{}", used.join(",")));
+        Ok(Ty::Function(params, Box::new(returns)))
     }
 
     // A call of "function f of T": T is read off the arguments
@@ -882,6 +981,9 @@ impl<'a> Checker<'a> {
 
     // A field changes only through "self", a static only inside its class
     fn check_owner(&self, object: &Expr) -> Checked {
+        if self.in_lambda && *object == Expr::SelfRef {
+            return Err("a function value cannot change 'self'".into());
+        }
         let own_static = self.type_name(object).map_or(false, |n| self.current_class() == Some(n));
         if *object == Expr::SelfRef || own_static {
             Ok(())
@@ -1088,9 +1190,15 @@ impl<'a> Checker<'a> {
     }
 
     fn lookup(&self, name: &str) -> Result<Ty, String> {
-        self.variables.iter().rev().find(|v| v.name == name)
-            .map(|v| v.narrowed.borrow().clone().unwrap_or_else(|| v.ty.clone()))
-            .ok_or_else(|| format!("'{name}' is not declared"))
+        let index = self.position(name).ok_or_else(|| format!("'{name}' is not declared"))?;
+        if index < self.captured {
+            let mut used = self.used.borrow_mut();
+            if !used.iter().any(|u| u == name) {
+                used.push(name.to_string());
+            }
+        }
+        let v = &self.variables[index];
+        Ok(v.narrowed.borrow().clone().unwrap_or_else(|| v.ty.clone()))
     }
 
     fn position(&self, name: &str) -> Option<usize> {
@@ -1288,6 +1396,13 @@ impl<'a> Checker<'a> {
                     Expr::Index(array, _) => self.check_mutable(array)?,
                     _ => {}
                 }
+                if let Expr::Name(name) = target {
+                    if self.position(name).map_or(false, |i| i < self.captured) {
+                        return Err(format!(
+                            "a function value has a copy of '{name}' and cannot change it"
+                        ));
+                    }
+                }
                 let local = match target {
                     Expr::Name(name) => self.position(name),
                     _ => None,
@@ -1436,7 +1551,7 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
+                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
                         || !self.printable(&found) => {
                             return Err("this value cannot be used in a string".into());
                         }
@@ -1445,6 +1560,22 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Str
             }
+            // A function's name used as a value
+            Expr::Name(name)
+                if self.position(name).is_none()
+                    && !self.globals.consts.contains_key(name.as_str())
+                    && self.globals.functions.contains_key(name.as_str()) =>
+            {
+                let f = self.globals.functions[name.as_str()];
+                if !f.generics.is_empty() || f.native {
+                    return Err(format!("'{name}' cannot be used as a value"));
+                }
+                self.mark(e, "fn");
+                let params =
+                    f.params.iter().map(|p| self.resolve(&p.ty)).collect::<Result<_, _>>()?;
+                Ty::Function(params, Box::new(self.resolve(&f.returns)?))
+            }
+            Expr::Lambda(lambda) => self.lambda_type(e, lambda)?,
             Expr::Name(name) => match (self.lookup(name), self.globals.consts.get(name.as_str())) {
                 (Ok(ty), _) => ty,
                 (Err(_), Some(field)) => {
@@ -1634,8 +1765,8 @@ impl<'a> Checker<'a> {
                     let (a, b) = (plain(&left), plain(&right));
                     let ok = a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
-                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
-                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
+                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
+                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
                             && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
                     if !ok {
                         return Err(format!("cannot compare {left} with {right}"));
@@ -1716,6 +1847,25 @@ impl<'a> Checker<'a> {
                     None => return Err(format!("'{class}' takes no arguments")),
                 }
                 Ty::Object(class.clone())
+            }
+            Expr::Call(callee, args) if self.is_value_call(callee) => {
+                let (params, returns) = match self.type_of(callee)? {
+                    Ty::Function(params, returns) => (params, *returns),
+                    found @ Ty::Optional(_) => {
+                        return Err(format!("{found} cannot be called; {NULL_HINT}"));
+                    }
+                    found => return Err(format!("{found} cannot be called")),
+                };
+                if args.len() != params.len() || args.iter().any(|a| a.name.is_some()) {
+                    return Err(format!(
+                        "this function takes {} value(s), without names", params.len()
+                    ));
+                }
+                for (param, arg) in params.iter().zip(args) {
+                    self.check_value(param, &arg.value, "argument")?;
+                }
+                self.mark(e, "value");
+                returns
             }
             Expr::Call(callee, args) if self.is_added_call(callee) => {
                 self.added_call(callee, args)?

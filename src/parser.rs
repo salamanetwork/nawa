@@ -593,7 +593,58 @@ impl Parser {
         }
     }
 
+    // "function(Int, String) as Bool", the type of a function value
+    fn function_type(&mut self) -> Parsed<Type> {
+        self.advance(); // function
+        let nullable = self.eat(T::Question);
+        self.expect(T::LParen, "'('")?;
+        let mut items = Vec::new();
+        if !self.eat(T::RParen) {
+            items.push(self.type_name()?);
+            while self.eat(T::Comma) {
+                items.push(self.type_name()?);
+            }
+            self.expect(T::RParen, "')'")?;
+        }
+        self.expect(T::Keyword(K::As), "'as'")?;
+        let of = Some(Box::new(self.type_name()?));
+        Ok(Type { name: "function".into(), of, nullable, items })
+    }
+
+    fn lambda(&mut self) -> Parsed<Expr> {
+        let line = self.line();
+        self.advance(); // function
+        self.expect(T::LParen, "'('")?;
+        let mut params = Vec::new();
+        if !self.eat(T::RParen) {
+            loop {
+                let name = self.name()?;
+                self.expect(T::Keyword(K::As), "'as'")?;
+                params.push(Param { name, ty: self.type_name()?, default: None });
+                if !self.eat(T::Comma) {
+                    break;
+                }
+            }
+            self.expect(T::RParen, "')'")?;
+        }
+        let returns = self.optional_type()?;
+        let (arrow, body) = if self.eat(T::FatArrow) {
+            (Some(self.expression()?), Vec::new())
+        } else {
+            if returns.is_none() {
+                return Err(self.error("expected '=>', or 'as' and a body"));
+            }
+            let body = self.block()?;
+            self.end()?;
+            (None, body)
+        };
+        Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line })))
+    }
+
     fn type_name(&mut self) -> Parsed<Type> {
+        if *self.peek(0) == T::Keyword(K::Function) {
+            return self.function_type();
+        }
         let name = self.name()?;
         // "Array? of Int" may be null itself, "Array of Int?" holds nulls
         let nullable = self.eat(T::Question);
@@ -969,6 +1020,7 @@ impl Parser {
                 return Ok(Expr::Old(Box::new(inner)));
             }
             T::Keyword(K::Match) => return self.match_expression(),
+            T::Keyword(K::Function) => return self.lambda(),
             T::Keyword(K::New) => {
                 self.advance();
                 let class = self.name()?;

@@ -42,11 +42,22 @@ pub enum Expr {
     Safe(Box<Expr>, Box<Expr>),
     It,
     Tuple(Vec<Expr>),
+    Lambda(Box<Lambda>), // function(x as Int) => x * 2
     Map(Vec<(Expr, Expr)>), // ["a": 1], or [:] when empty
     Is(Box<Expr>, Type), // value is Int
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),
+}
+
+// A function written where a value is expected
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lambda {
+    pub params: Vec<Param>,
+    pub returns: Option<Type>, // May be left out before "=>"
+    pub arrow: Option<Expr>,   // "=> expression"
+    pub body: Vec<Stmt>,       // Or statements and "end"
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]

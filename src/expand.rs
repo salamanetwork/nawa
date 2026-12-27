@@ -1,5 +1,6 @@
 // Macro expansion: works on the AST, before type checking.
 use crate::ast::*;
+use crate::visit::{self, Visit};
 use std::collections::{HashMap, HashSet};
 
 type Error = (usize, String); // Line and message
@@ -58,7 +59,32 @@ pub fn expand(program: &mut Program) -> Expanded {
             expander.block(&mut m.function.body)?;
         }
     }
-    Ok(())
+    // Macro calls inside function values
+    let mut inner = InLambdas { expander, error: None };
+    visit::block(&mut inner, &mut program.statements);
+    program.functions.iter_mut().for_each(|f| visit::function(&mut inner, f));
+    program.classes.iter_mut().for_each(|c| visit::class(&mut inner, c));
+    for extension in &mut program.extensions {
+        for m in &mut extension.methods {
+            visit::function(&mut inner, &mut m.function);
+        }
+    }
+    inner.error.map_or(Ok(()), Err)
+}
+
+struct InLambdas {
+    expander: Expander,
+    error: Option<Error>,
+}
+
+impl Visit for InLambdas {
+    fn expr(&mut self, e: &mut Expr) {
+        if let Expr::Lambda(lambda) = e {
+            if let Err(error) = self.expander.block(&mut lambda.body) {
+                self.error.get_or_insert(error);
+            }
+        }
+    }
 }
 
 impl Expander {
@@ -238,6 +264,7 @@ impl Rewrite<'_> {
                 }
             }
             Expr::SelfRef | Expr::Super => return self.fail("a macro cannot use 'self'"),
+            Expr::Lambda(_) => return self.fail("a macro cannot create a function value"),
             Expr::Call(callee, args) => {
                 if !matches!(**callee, Expr::Name(_)) {
                     self.expr(callee)?; // A plain name here is a function
