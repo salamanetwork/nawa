@@ -58,6 +58,7 @@ cargo run -- examples/classes.nw
 - Null safety: only `T?` accepts `null`, and it must be checked before use
 - Hygienic AST macros (`echo!` is one)
 - `??` gives a default for a `T?` value
+- `a?.b` reads a member or calls a method only when `a` is not `null`
 - Mark-and-sweep garbage collector
 
 ## Design rules

@@ -149,6 +149,7 @@ struct Checker<'a> {
     class: Option<&'a Info<'a>>, // Set inside a method
     variables: Vec<Variable>,
     checks: RefCell<Vec<usize>>, // Variables marked "checked", newest last
+    receivers: RefCell<Vec<(Ty, Expr)>>, // What "It" stands for inside "?."
     scope_start: usize,
     returns: Option<Ty>, // Set inside a function
     result: Option<Ty>,  // Set inside "ensures"
@@ -310,6 +311,7 @@ impl<'a> Checker<'a> {
             class,
             variables: Vec::new(),
             checks: RefCell::default(),
+            receivers: RefCell::default(),
             scope_start: 0,
             returns: None,
             result: None,
@@ -448,6 +450,13 @@ impl<'a> Checker<'a> {
         match array {
             Expr::Field(object, _) => self.check_owner(object),
             Expr::Index(inner, _) => self.check_mutable(inner),
+            Expr::Safe(object, body) if matches!(**body, Expr::Field(..)) => {
+                self.check_owner(object)
+            }
+            Expr::It => {
+                let receiver = self.receivers.borrow().last().map(|(_, e)| e.clone());
+                receiver.map_or(Ok(()), |e| self.check_mutable(&e))
+            }
             _ => Ok(()),
         }
     }
@@ -1040,6 +1049,21 @@ impl<'a> Checker<'a> {
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
             }
+            Expr::Safe(object, body) => {
+                let found = self.type_of(object)?;
+                let Ty::Optional(value) = found else {
+                    return Err(format!("'?.' needs a value that may be null, found {found}"));
+                };
+                self.receivers.borrow_mut().push((*value, (**object).clone()));
+                let result = self.type_of(body);
+                self.receivers.borrow_mut().pop();
+                match result? {
+                    done @ (Ty::Void | Ty::Optional(_)) => done,
+                    other => Ty::Optional(Box::new(other)),
+                }
+            }
+            Expr::It => self.receivers.borrow().last().map(|(ty, _)| ty.clone())
+                .ok_or("internal error: nothing before '?.'")?,
             Expr::Coalesce(left, right) => {
                 let found = self.type_of(left)?;
                 let Ty::Optional(value) = found else {

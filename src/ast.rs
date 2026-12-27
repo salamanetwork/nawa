@@ -38,6 +38,9 @@ pub enum Expr {
     Unary(UnaryOp, Box<Expr>),
     Binary(Box<Expr>, BinaryOp, Box<Expr>),
     Coalesce(Box<Expr>, Box<Expr>), // a ?? b
+    // "a?.b": the body is a member or call on "It", which stands for a non-null "a"
+    Safe(Box<Expr>, Box<Expr>),
+    It,
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),

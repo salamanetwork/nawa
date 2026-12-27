@@ -38,6 +38,7 @@ pub enum Op {
     Jump(usize),
     JumpIfFalse(usize),
     JumpIfNotNull(usize), // Keeps the value and jumps, or drops the null
+    JumpIfNull(usize),    // Jumps over a "?." and keeps the null as its result
     CheckBool,
     CheckInt,
     Concat(usize),

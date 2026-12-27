@@ -248,7 +248,7 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
         Expr::Unary(_, a) | Expr::Field(a, _) => collect_old(a, found),
-        Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) => {
+        Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
             collect_old(a, found);
             collect_old(b, found);
         }
@@ -539,6 +539,7 @@ impl<'a> Compiler<'a> {
             Op::Jump(_) => Op::Jump(target),
             Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
             Op::JumpIfNotNull(_) => Op::JumpIfNotNull(target),
+            Op::JumpIfNull(_) => Op::JumpIfNull(target),
             other => other,
         };
     }
@@ -850,6 +851,13 @@ impl<'a> Compiler<'a> {
                 });
             }
             Expr::Call(callee, args) => self.call(callee, args)?,
+            Expr::Safe(object, body) => {
+                self.expression(object)?;
+                let skip = self.emit(Op::JumpIfNull(0));
+                self.expression(body)?; // "It" is already on the stack
+                self.patch(skip, self.here());
+            }
+            Expr::It => {}
             // The right side runs only when the left one is null
             Expr::Coalesce(left, right) => {
                 self.expression(left)?;

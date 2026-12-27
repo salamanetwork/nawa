@@ -88,6 +88,11 @@ fn execute(
                     frame.ip = target;
                 }
             }
+            Op::JumpIfNull(target) => {
+                if stack.last() == Some(&Value::Null) {
+                    frame.ip = target;
+                }
+            }
             Op::CheckBool => {
                 if !matches!(stack.last(), Some(Value::Bool(_))) {
                     return Err("expected Bool".into());
@@ -759,6 +764,34 @@ mod tests {
             "var a as Int? = 1; var b as Int? = null; var c as Int = a ?? b;",
         ] {
             assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn safe_access_stops_at_null() {
+        let source = "class Node public var v as Int = 7; var next as Node? = null; \
+              var items as Array of Int = [1, 2]; \
+              function twice(n as Int) as Int return n * 2; end \
+              function hello() as Void echo! \"hi\"; end end end \
+            function loud() as Int echo! \"ran\"; return 1; end \
+            var a as Node? = null; var b as Node? = new Node(); \
+            echo! a?.v ?? 0; echo! b?.v ?? 0; echo! a?.twice(loud()) ?? -1; \
+            echo! b?.twice(loud()) ?? -1; a?.hello(); b?.hello(); \
+            echo! b?.next?.v == null; echo! b?.items?.length ?? 0;";
+        assert_eq!(output(source).unwrap(), "0\n7\n-1\nran\n2\nhi\ntrue\n2\n");
+    }
+
+    #[test]
+    fn safe_access_errors() {
+        let c = "class C public var v as Int = 1; var items as Array of Int = []; end end ";
+        for bad in [
+            "var a as C = new C(); echo! a?.v ?? 0;",
+            "var a as C? = null; var n as Int = a?.v;",
+            "var a as C? = null; a?.v = 2;",
+            "var a as C? = null; echo! a?.items.length;",
+            "var a as C? = null; a?.items?.add(1);",
+        ] {
+            assert!(output(&format!("{c}{bad}")).is_err(), "{bad}");
         }
     }
 }

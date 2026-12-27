@@ -656,6 +656,12 @@ impl Parser {
         loop {
             if self.eat(T::Dot) {
                 expr = Expr::Field(Box::new(expr), self.name()?);
+            } else if self.eat(T::QuestionDot) {
+                let mut body = Expr::Field(Box::new(Expr::It), self.name()?);
+                if self.eat(T::LParen) {
+                    body = Expr::Call(Box::new(body), self.arguments(T::RParen)?);
+                }
+                expr = Expr::Safe(Box::new(expr), Box::new(body));
             } else if self.eat(T::LParen) {
                 let args = self.arguments(T::RParen)?;
                 expr = Expr::Call(Box::new(expr), args);
