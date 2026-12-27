@@ -31,7 +31,8 @@ pub fn expand(program: &mut Program) -> Expanded {
     types.extend(program.consts.iter().map(|c| c.name.clone()));
     types.insert("Console".into());
     types.insert("Math".into());
-    if let Some(other) = program.imports.iter().find(|i| *i != "Nawa.IO" && *i != "Nawa.Math") {
+    types.insert("File".into());
+    if let Some(other) = program.imports.iter().find(|i| *i != "Nawa.IO" && *i != "Nawa.Math" && *i != "Nawa.File") {
         return Err((1, format!("unknown module '{other}'")));
     }
 

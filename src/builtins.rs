@@ -19,6 +19,8 @@ pub enum Builtin {
     Max,
     Sqrt,
     ReadLine, // Console
+    Read, // File
+    Write,
     Copy, // Used by "for x in array", not by programs
 }
 
@@ -40,6 +42,8 @@ impl Builtin {
             ("Math", "max") => Max,
             ("Math", "sqrt") => Sqrt,
             ("Console", "readLine") => ReadLine,
+            ("File", "read") => Read,
+            ("File", "write") => Write,
             _ => return None,
         })
     }
@@ -125,6 +129,17 @@ impl Builtin {
                     let line = line.strip_suffix('\n').unwrap_or(&line);
                     Value::Str(line.strip_suffix('\r').unwrap_or(line).into())
                 }
+            }
+            // A problem with the file is a value the program can check
+            Read => {
+                let path = pop_text(stack)?;
+                std::fs::read_to_string(&*path)
+                    .map_or(Value::Null, |text| Value::Str(text.into()))
+            }
+            Write => {
+                let text = pop_text(stack)?;
+                let path = pop_text(stack)?;
+                Value::Bool(std::fs::write(&*path, text.as_bytes()).is_ok())
             }
             Copy => {
                 let items = heap.fields(pop_array(stack)?)?.clone();

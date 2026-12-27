@@ -66,6 +66,7 @@ cargo run -- examples/classes.nw
 - Arrays: `add`, `contains`, `removeAt`, `sort`
 - `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
 - `Console.readLine()` gives a line, or `null` when the input ends
+- Files: `File.read(path)` and `File.write(path, text)`
 - Mark-and-sweep garbage collector
 
 ## Design rules
@@ -79,7 +80,7 @@ cargo run -- examples/classes.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- Only two small modules: `Nawa.IO` (`echo!`) and `Nawa.Math`.
+- Only three small modules: `Nawa.IO` (`echo!`), `Nawa.Math` and `Nawa.File`.
 - A `null` check narrows local variables and parameters only, not fields.
 - No generics or error handling yet.
 

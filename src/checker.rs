@@ -139,6 +139,7 @@ struct Globals<'a> {
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
     math: bool, // "import Nawa.Math;" was written
+    file: bool, // "import Nawa.File;" was written
     owners: RefCell<Owners>,
 }
 
@@ -171,6 +172,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         enums: HashMap::new(),
         consts: HashMap::new(),
         math: program.imports.iter().any(|i| i == "Nawa.Math"),
+        file: program.imports.iter().any(|i| i == "Nawa.File"),
         owners: RefCell::default(),
     };
     for f in &program.functions {
@@ -183,7 +185,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Console", "Math"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Console", "Math", "File"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -513,6 +515,9 @@ impl<'a> Checker<'a> {
         if space == "Math" && !self.globals.math {
             return Err("Math needs: import Nawa.Math;".into());
         }
+        if space == "File" && !self.globals.file {
+            return Err("File needs: import Nawa.File;".into());
+        }
         let full = format!("{space}.{name}");
         Ok(match (space, name) {
             // These work on Int or on Float, never a mix
@@ -534,6 +539,14 @@ impl<'a> Checker<'a> {
             ("Console", "readLine") => {
                 self.takes(&full, args, &[])?;
                 Ty::Optional(Box::new(Ty::Str))
+            }
+            ("File", "read") => {
+                self.takes(&full, args, &[Ty::Str])?;
+                Ty::Optional(Box::new(Ty::Str))
+            }
+            ("File", "write") => {
+                self.takes(&full, args, &[Ty::Str, Ty::Str])?;
+                Ty::Bool
             }
             _ => return Err(format!("unknown function '{full}'")),
         })
@@ -769,7 +782,7 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty) -> Checked {
-        if name == "Console" || name == "Math" {
+        if name == "Console" || name == "Math" || name == "File" {
             return Err(format!("'{name}' is a built-in name"));
         }
         if self.variables[self.scope_start..].iter().any(|v| v.name == name) {

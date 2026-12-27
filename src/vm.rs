@@ -987,4 +987,20 @@ mod tests {
         assert_eq!(output("echo! Console.readLine() ?? \"end\";").unwrap(), "end\n");
         assert!(output("var s as String = Console.readLine();").is_err());
     }
+
+    #[test]
+    fn reads_and_writes_files() {
+        let path = std::env::temp_dir().join(format!("nawa-test-{}.txt", std::process::id()));
+        // "/" works on Windows too, and needs no escaping
+        let path = path.display().to_string().replace('\\', "/");
+        let source = format!(
+            "import Nawa.File; echo! File.write(\"{path}\", \"مرحبا\\n\"); \
+             echo! File.read(\"{path}\") ?? \"-\"; echo! File.read(\"{path}.no\") == null; \
+             echo! File.write(\"{path}.no/x\", \"\");"
+        );
+        let result = output(&source);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result.unwrap(), "true\nمرحبا\n\ntrue\nfalse\n");
+        assert!(output("echo! File.read(\"a\") == null;").is_err());
+    }
 }
