@@ -55,6 +55,7 @@ cargo run -- examples/classes.nw
 - Classes, single inheritance (`open` / `override`), interfaces, `static`, `const`
 - `enum`, arrays, default and named arguments
 - `match` expressions with ranges, checked to cover every value
+- Null safety: only `T?` accepts `null`, and it must be checked before use
 - Hygienic AST macros (`echo!` is one)
 - Mark-and-sweep garbage collector
 
@@ -70,7 +71,8 @@ cargo run -- examples/classes.nw
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
 - Only two small modules: `Nawa.IO` (`echo!`) and `Nawa.Math` (`approxEqual`).
-- No `null` safety, generics, `match` or error handling yet.
+- A `null` check narrows local variables and parameters only, not fields.
+- No generics or error handling yet.
 
 ## Layout
 

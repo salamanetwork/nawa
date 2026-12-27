@@ -22,6 +22,7 @@ pub enum Expr {
     Interpolation(Vec<Expr>), // "a ${b} c"
     Char(char),
     Bool(bool),
+    Null,
     Name(String),
     SelfRef,
     Super,
@@ -45,6 +46,7 @@ pub enum Expr {
 pub struct Type {
     pub name: String,
     pub of: Option<Box<Type>>, // Array of String
+    pub nullable: bool,        // String?
 }
 
 #[derive(Debug, Clone, PartialEq)]

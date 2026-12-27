@@ -3,6 +3,7 @@ use std::{collections::HashMap, fmt, rc::Rc};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Nothing, // A declared variable with no value yet
+    Null,    // The "null" written in the program
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -15,6 +16,7 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::Nothing => write!(f, "<no value>"),
+            Value::Null => write!(f, "null"),
             Value::Int(v) => write!(f, "{v}"),
             Value::Float(v) => write!(f, "{v:?}"), // Keeps "2.0"
             Value::Bool(v) => write!(f, "{v}"),

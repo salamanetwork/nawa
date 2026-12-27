@@ -15,6 +15,7 @@ pub enum TokenKind {
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Dot, DotDot, DotDotLess,
     FatArrow, // =>
+    Question, // String?
 
     // Punctuation
     Comma, Semicolon, LParen, RParen, LBracket, RBracket,
@@ -52,7 +53,7 @@ keywords! {
     False => "false", For => "for", Function => "function", If => "if",
     Implements => "implements", Import => "import", In => "in",
     Inherits => "inherits", Interface => "interface", Invariant => "invariant",
-    Macro => "macro", New => "new", Not => "not", Of => "of", Old => "old",
+    Macro => "macro", New => "new", Not => "not", Null => "null", Of => "of", Old => "old",
     Open => "open", Or => "or", Override => "override", Package => "package",
     Private => "private", Public => "public", Requires => "requires",
     Result => "result", Return => "return", SelfKw => "self",

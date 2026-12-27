@@ -171,7 +171,7 @@ impl Parser {
                     Expr::Bool(_) => "Bool",
                     _ => return Err(self.error("write the type of this constant")),
                 };
-                Type { name: name.into(), of: None }
+                Type { name: name.into(), of: None, nullable: false }
             }
         };
         self.semicolon()?;
@@ -438,12 +438,14 @@ impl Parser {
 
     fn type_name(&mut self) -> Parsed<Type> {
         let name = self.name()?;
+        // "Array? of Int" may be null itself, "Array of Int?" holds nulls
+        let nullable = self.eat(T::Question);
         let of = if self.keyword(K::Of) {
             Some(Box::new(self.type_name()?))
         } else {
             None
         };
-        Ok(Type { name, of })
+        Ok(Type { name, of, nullable })
     }
 
     fn optional_type(&mut self) -> Parsed<Option<Type>> {
@@ -747,6 +749,7 @@ impl Parser {
             T::Ident(v) => Expr::Name(v),
             T::Keyword(K::True) => Expr::Bool(true),
             T::Keyword(K::False) => Expr::Bool(false),
+            T::Keyword(K::Null) => Expr::Null,
             T::Keyword(K::SelfKw) => Expr::SelfRef,
             T::Keyword(K::Super) => Expr::Super,
             T::Keyword(K::Result) => Expr::ResultValue,

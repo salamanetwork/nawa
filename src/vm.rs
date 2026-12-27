@@ -277,6 +277,13 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Bool, Char, Float, Int, Str};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
+        // Only "==" and "!=" reach here with a null: the checker stops the rest
+        (Op::Eq, Value::Null, other) | (Op::Eq, other, Value::Null) => {
+            Ok(Bool(other == Value::Null))
+        }
+        (Op::NotEq, Value::Null, other) | (Op::NotEq, other, Value::Null) => {
+            Ok(Bool(other != Value::Null))
+        }
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
         (Op::Sub, Int(a), Int(b)) => int(a.checked_sub(b)),
         (Op::Mul, Int(a), Int(b)) => int(a.checked_mul(b)),
@@ -671,6 +678,55 @@ mod tests {
             "echo! match 1 case 1 => 2; case 1 => 3; else => 4; end;",
             "echo! match 1 case 1 => 2; else => \"x\"; end;",
             "var n = 1; echo! match 1 case n => 2; else => 3; end;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn nullable_values_after_a_check() {
+        let source = "class Box public var label as String? = null; end end \
+            function first(s as String?) as String \
+              if s == null then return \"none\"; end return s + \"!\"; end \
+            function long(s as String?) as Bool return s != null and s > \"b\"; end \
+            echo! first(null); echo! first(\"a\"); echo! long(null); echo! long(\"c\"); \
+            var x as String? = null; echo! x == null; x = \"v\"; \
+            if x != null then echo! x; else echo! \"no\"; end \
+            var b = new Box(); var l = b.label; if not (l == null) then echo! l; end \
+            var a as Array of String? = [null, \"z\"]; echo! a[0] == null; \
+            var m = match 1 case 1 => null; else => \"q\"; end; echo! m == null; \
+            var i as Int? = 0; while i != null do echo! i + 1; i = null; end";
+        assert_eq!(output(source).unwrap(), "none\na!\nfalse\ntrue\ntrue\nv\ntrue\ntrue\n1\n");
+    }
+
+    #[test]
+    fn null_errors() {
+        for bad in [
+            "var s as String = null;",
+            "var x = null;",
+            "var s as String? = null; var t as String = s;",
+            "var s as String? = null; echo! s;",
+            "var s as String? = null; echo! \"${s}\";",
+            "var s as String? = null; echo! s + \"a\";",
+            "function f(s as String) as Void end var s as String? = null; f(s);",
+            "function f() as String return null; end",
+            "var a as Array? of Int = null; echo! a.length;",
+            "class C public var n as Int = 1; end end var c as C? = null; echo! c.n;",
+            // The check does not survive a new value
+            "var s as String? = \"a\"; if s != null then s = null; echo! s; end",
+            "var s as String? = \"a\"; var t as String? = null; \
+             if s != null then s = t; echo! s; end",
+            "var s as String? = \"a\"; if s != null then \
+             for i in 0..1 do echo! s; s = null; end end",
+            "var s as String? = \"a\"; if s != null then \
+             if true then s = null; end echo! s; end",
+            // It holds only where the condition does
+            "var s as String? = null; if s != null then end echo! s;",
+            "var s as String? = null; if s == null then echo! s; end",
+            "var s as String? = null; if s != null or true then echo! s; end",
+            // A field can change behind our back
+            "class C public var s as String? = null; end end \
+             var c = new C(); if c.s != null then echo! c.s; end",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }

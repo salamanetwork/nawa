@@ -61,7 +61,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let empty = Function {
         name: String::new(),
         params: Vec::new(),
-        returns: Type { name: "Self".into(), of: None },
+        returns: Type { name: "Self".into(), of: None, nullable: false },
         contracts: Vec::new(),
         body: Vec::new(),
         line: 0,
@@ -781,6 +781,7 @@ impl<'a> Compiler<'a> {
             Expr::Int(v) => self.constant(Value::Int(*v)),
             Expr::Float(v) => self.constant(Value::Float(*v)),
             Expr::Bool(v) => self.constant(Value::Bool(*v)),
+            Expr::Null => self.constant(Value::Null),
             Expr::Char(v) => self.constant(Value::Char(*v)),
             Expr::Str(text) => self.constant(Value::Str(text.as_str().into())),
             Expr::Interpolation(parts) => {

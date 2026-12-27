@@ -1,7 +1,7 @@
 // Static type checker: runs on the AST before any bytecode is generated.
 use crate::ast::*;
 use crate::classes::{self, Classes, Info};
-use std::{cell::RefCell, collections::HashMap, fmt};
+use std::{cell::Cell, cell::RefCell, collections::HashMap, fmt};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Ty {
@@ -14,6 +14,8 @@ enum Ty {
     Array(Box<Ty>),
     Object(String),
     Enum(String),
+    Optional(Box<Ty>), // "T?": a T or null
+    Null,              // The type of "null" itself
 }
 
 impl fmt::Display for Ty {
@@ -22,6 +24,11 @@ impl fmt::Display for Ty {
             Ty::Str => write!(f, "String"),
             Ty::Object(name) | Ty::Enum(name) => write!(f, "{name}"),
             Ty::Array(inner) => write!(f, "Array of {inner}"),
+            Ty::Optional(inner) => match &**inner {
+                Ty::Array(element) => write!(f, "Array? of {element}"),
+                other => write!(f, "{other}?"),
+            },
+            Ty::Null => write!(f, "null"),
             other => write!(f, "{other:?}"),
         }
     }
@@ -43,6 +50,65 @@ pub fn order_args<'e>(f: &Function, args: &'e [Arg]) -> Result<Vec<Option<&'e Ex
         }
     }
     Ok(ordered)
+}
+
+const NULL_HINT: &str = "it may be null: check '!= null' first \
+                         (copy a field into a variable to check it)";
+
+// The variables that are not null when "condition" turns out to be "truth"
+fn not_null_when<'e>(condition: &'e Expr, truth: bool, found: &mut Vec<&'e str>) {
+    let Expr::Binary(left, op, right) = condition else {
+        if let Expr::Unary(UnaryOp::Not, inner) = condition {
+            not_null_when(inner, !truth, found);
+        }
+        return;
+    };
+    match op {
+        BinaryOp::NotEq | BinaryOp::Eq if (*op == BinaryOp::NotEq) == truth => {
+            match (&**left, &**right) {
+                (Expr::Name(name), Expr::Null) | (Expr::Null, Expr::Name(name)) => {
+                    found.push(name);
+                }
+                _ => {}
+            }
+        }
+        // "a and b" is true, or "a or b" is false: both sides are known
+        BinaryOp::And | BinaryOp::Or if (*op == BinaryOp::And) == truth => {
+            not_null_when(left, truth, found);
+            not_null_when(right, truth, found);
+        }
+        _ => {}
+    }
+}
+
+// Every variable that is given a new value somewhere inside these statements
+fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
+    for s in body {
+        match &s.kind {
+            StmtKind::Assign { target: Expr::Name(name), .. } => found.push(name),
+            StmtKind::If { branches, otherwise } => {
+                for (_, b) in branches {
+                    assigned(b, found);
+                }
+                assigned(otherwise, found);
+            }
+            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::Block(body) => {
+                assigned(body, found);
+            }
+            _ => {}
+        }
+    }
+}
+
+// Like "always_returns", but "break" and "continue" also leave the block
+fn always_leaves(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::If { branches, otherwise } => {
+            branches.iter().all(|(_, b)| always_leaves(b)) && always_leaves(otherwise)
+        }
+        _ => false,
+    })
 }
 
 // Simple rule: a "return", or an if/else where every branch returns
@@ -75,12 +141,14 @@ struct Globals<'a> {
 struct Variable {
     name: String,
     ty: Ty,
+    checked: Cell<bool>, // A "T?" that is known to hold a T here
 }
 
 struct Checker<'a> {
     globals: &'a Globals<'a>,
     class: Option<&'a Info<'a>>, // Set inside a method
     variables: Vec<Variable>,
+    checks: RefCell<Vec<usize>>, // Variables marked "checked", newest last
     scope_start: usize,
     returns: Option<Ty>, // Set inside a function
     result: Option<Ty>,  // Set inside "ensures"
@@ -210,10 +278,14 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     if let Some(main) = globals.functions.get("main") {
         let args_ok = match main.params.as_slice() {
             [] => true,
-            [p] => p.ty.name == "Array" && p.ty.of.as_ref().map_or(false, |t| t.name == "String"),
+            [p] => {
+                p.ty.name == "Array"
+                    && !p.ty.nullable
+                    && p.ty.of.as_ref().map_or(false, |t| t.name == "String" && !t.nullable)
+            }
             _ => false,
         };
-        if !args_ok || main.returns.name != "Void" {
+        if !args_ok || main.returns.name != "Void" || main.returns.nullable {
             return Err(format!(
                 "line {}: main must be 'main(args as Array of String) as Void'",
                 main.line
@@ -237,6 +309,7 @@ impl<'a> Checker<'a> {
             globals,
             class,
             variables: Vec::new(),
+            checks: RefCell::default(),
             scope_start: 0,
             returns: None,
             result: None,
@@ -248,6 +321,15 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve(&self, t: &Type) -> Result<Ty, String> {
+        let ty = self.resolve_base(t)?;
+        match ty {
+            Ty::Void if t.nullable => Err("'Void' cannot be nullable".into()),
+            ty if t.nullable => Ok(Ty::Optional(Box::new(ty))),
+            ty => Ok(ty),
+        }
+    }
+
+    fn resolve_base(&self, t: &Type) -> Result<Ty, String> {
         match (t.name.as_str(), &t.of) {
             ("Int", None) => Ok(Ty::Int),
             ("Float", None) => Ok(Ty::Float),
@@ -284,6 +366,9 @@ impl<'a> Checker<'a> {
     fn member_class(&self, node: &Expr, object: &Expr) -> Result<&'a Info<'a>, String> {
         let ty = self.type_of(object)?;
         let Ty::Object(name) = &ty else {
+            if let Ty::Optional(_) = ty {
+                return Err(format!("{ty} has no members until checked; {NULL_HINT}"));
+            }
             return Err(format!("{ty} has no members"));
         };
         self.globals.owners.borrow_mut().insert(node as *const Expr, name.clone());
@@ -301,6 +386,20 @@ impl<'a> Checker<'a> {
 
     // A child object can go wherever its parent is expected
     fn fits(&self, expected: &Ty, found: &Ty, what: &str) -> Checked {
+        // "T?" takes null, a T, or another "T?"
+        if let Ty::Optional(inner) = expected {
+            return match found {
+                Ty::Null => Ok(()),
+                Ty::Optional(value) => self.fits(inner, value, what),
+                value => self.fits(inner, value, what),
+            }
+            .map_err(|_| format!("{what}: expected {expected}, found {found}"));
+        }
+        if let Ty::Optional(value) = found {
+            if self.fits(expected, value, what).is_ok() {
+                return Err(format!("{what}: expected {expected}, found {found}; {NULL_HINT}"));
+            }
+        }
         if let (Ty::Object(parent), Ty::Object(child)) = (expected, found) {
             let mut current = Some(child.as_str());
             while let Some(name) = current {
@@ -330,7 +429,11 @@ impl<'a> Checker<'a> {
 
     // Like "fits", but a literal takes its element type from what is expected
     fn check_value(&self, expected: &Ty, e: &Expr, what: &str) -> Checked {
-        if let (Ty::Array(element), Expr::Array(items)) = (expected, e) {
+        let plain = match expected {
+            Ty::Optional(inner) => &**inner,
+            other => other,
+        };
+        if let (Ty::Array(element), Expr::Array(items)) = (plain, e) {
             for item in items {
                 self.check_value(element, item, what)?;
             }
@@ -440,6 +543,9 @@ impl<'a> Checker<'a> {
         otherwise: Option<&Expr>,
     ) -> Result<Ty, String> {
         let subject = self.type_of(subject)?;
+        if let Ty::Optional(_) = subject {
+            return Err(format!("'match' does not work on {subject}; {NULL_HINT}"));
+        }
         if !matches!(subject, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
             return Err(format!("'match' does not work on {subject}"));
         }
@@ -486,12 +592,29 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let mut values = arms.iter().map(|(_, value)| value).chain(otherwise);
-        let first = values.next().ok_or("'match' is empty")?;
-        let result = self.type_of(first)?;
-        if result == Ty::Void {
+        // The first case that is not "null" gives the type; any null makes it "T?"
+        let values: Vec<&Expr> = arms.iter().map(|(_, value)| value).chain(otherwise).collect();
+        let mut base = None;
+        let mut nullable = false;
+        for value in &values {
+            if **value == Expr::Null {
+                nullable = true;
+                continue;
+            }
+            let found = match self.type_of(value)? {
+                Ty::Optional(inner) => {
+                    nullable = true;
+                    *inner
+                }
+                other => other,
+            };
+            base.get_or_insert(found);
+        }
+        let base = base.ok_or("'match' needs a case that is not null")?;
+        if base == Ty::Void {
             return Err("a 'case' must give a value".into());
         }
+        let result = if nullable { Ty::Optional(Box::new(base)) } else { base };
         for value in values {
             self.check_value(&result, value, "case")?;
         }
@@ -573,20 +696,48 @@ impl<'a> Checker<'a> {
         if ty == Ty::Void {
             return Err(format!("'{name}' cannot be Void"));
         }
-        self.variables.push(Variable { name: name.to_string(), ty });
+        let checked = Cell::new(false);
+        self.variables.push(Variable { name: name.to_string(), ty, checked });
         Ok(())
     }
 
     fn lookup(&self, name: &str) -> Result<Ty, String> {
         self.variables.iter().rev().find(|v| v.name == name)
-            .map(|v| v.ty.clone())
+            .map(|v| match &v.ty {
+                Ty::Optional(inner) if v.checked.get() => (**inner).clone(),
+                other => other.clone(),
+            })
             .ok_or_else(|| format!("'{name}' is not declared"))
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        self.variables.iter().rposition(|v| v.name == name)
+    }
+
+    // Remembers what "condition" being "truth" tells us about the variables
+    fn narrow(&self, condition: &Expr, truth: bool) {
+        let mut names = Vec::new();
+        not_null_when(condition, truth, &mut names);
+        for index in names.iter().filter_map(|name| self.position(name)) {
+            if !self.variables[index].checked.replace(true) {
+                self.checks.borrow_mut().push(index);
+            }
+        }
+    }
+
+    // Forgets everything learned since "mark"
+    fn widen(&self, mark: usize) {
+        for index in self.checks.borrow_mut().drain(mark..) {
+            if let Some(v) = self.variables.get(index) {
+                v.checked.set(false);
+            }
+        }
     }
 
     fn function(&mut self, f: &Function, constructor: bool) -> Checked {
         self.line = f.line;
         let returns = if constructor {
-            if f.returns.name != "Self" {
+            if f.returns.name != "Self" || f.returns.nullable {
                 return Err("a constructor is declared 'as Self'".into());
             }
             Ty::Void
@@ -637,12 +788,23 @@ impl<'a> Checker<'a> {
     fn block(&mut self, body: &[Stmt]) -> Checked {
         let outer = self.scope_start;
         self.scope_start = self.variables.len();
+        let mark = self.checks.borrow().len();
         for s in body {
             self.statement(s)?;
         }
+        self.widen(mark);
         self.variables.truncate(self.scope_start);
         self.scope_start = outer;
         Ok(())
+    }
+
+    // A loop runs again, so what it assigns is not known even at its start
+    fn forget_assigned(&self, body: &[Stmt]) {
+        let mut names = Vec::new();
+        assigned(body, &mut names);
+        for index in names.iter().filter_map(|name| self.position(name)) {
+            self.variables[index].checked.set(false);
+        }
     }
 
     fn condition(&mut self, e: &Expr) -> Checked {
@@ -665,6 +827,9 @@ impl<'a> Checker<'a> {
                     (None, Some(v)) => self.type_of(v)?,
                     (None, None) => return Err(format!("'{name}' needs a type or a value")),
                 };
+                if ty == Ty::Null {
+                    return Err(format!("write the type: var {name} as String? = null;"));
+                }
                 self.declare(name, ty)?;
             }
             StmtKind::Const { name, ty, value } => {
@@ -676,6 +841,9 @@ impl<'a> Checker<'a> {
                     }
                     None => self.type_of(value)?,
                 };
+                if ty == Ty::Null {
+                    return Err(format!("write the type: const {name} as String? = null;"));
+                }
                 self.declare(name, ty)?;
             }
             StmtKind::Assign { target, op, value } => {
@@ -687,8 +855,26 @@ impl<'a> Checker<'a> {
                     Expr::Index(array, _) => self.check_mutable(array)?,
                     _ => {}
                 }
+                let local = match target {
+                    Expr::Name(name) => self.position(name),
+                    _ => None,
+                };
                 let target = self.type_of(target)?;
-                self.check_value(&target, value, "assignment")?;
+                // "x = null" is checked against the declared type, not the narrowed one
+                let expected = match (local, op) {
+                    (Some(i), AssignOp::Set) => self.variables[i].ty.clone(),
+                    _ => target.clone(),
+                };
+                self.check_value(&expected, value, "assignment")?;
+                if let (Some(i), Expr::Null) = (local, value) {
+                    self.variables[i].checked.set(false);
+                } else if let Some(i) = local {
+                    if matches!(expected, Ty::Optional(_))
+                        && matches!(self.type_of(value)?, Ty::Optional(_))
+                    {
+                        self.variables[i].checked.set(false);
+                    }
+                }
                 let allowed = match op {
                     AssignOp::Set => true,
                     AssignOp::Add => matches!(target, Ty::Int | Ty::Float | Ty::Str),
@@ -699,21 +885,39 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::If { branches, otherwise } => {
+                let mark = self.checks.borrow().len();
                 for (condition, body) in branches {
                     self.condition(condition)?;
+                    let inside = self.checks.borrow().len();
+                    self.narrow(condition, true);
                     self.block(body)?;
+                    self.widen(inside);
+                    // The next branches run only when this condition is false
+                    self.narrow(condition, false);
                 }
                 self.block(otherwise)?;
+                self.widen(mark);
+                // "if x == null then return; end": x is not null afterwards
+                if otherwise.is_empty() && branches.iter().all(|(_, b)| always_leaves(b)) {
+                    for (condition, _) in branches {
+                        self.narrow(condition, false);
+                    }
+                }
             }
             StmtKind::While { condition, body } => {
+                self.forget_assigned(body);
                 self.condition(condition)?;
+                let mark = self.checks.borrow().len();
+                self.narrow(condition, true);
                 self.block(body)?;
+                self.widen(mark);
             }
             StmtKind::For { name, from, to, body, .. } => {
                 for bound in [from, to] {
                     let found = self.type_of(bound)?;
                     same(&Ty::Int, &found, "range")?;
                 }
+                self.forget_assigned(body);
                 let outer = self.scope_start;
                 let mark = self.variables.len();
                 self.scope_start = mark;
@@ -758,10 +962,17 @@ impl<'a> Checker<'a> {
             Expr::Bool(_) => Ty::Bool,
             Expr::Char(_) => Ty::Char,
             Expr::Str(_) => Ty::Str,
+            Expr::Null => Ty::Null,
             Expr::Interpolation(parts) => {
                 for part in parts {
-                    if matches!(self.type_of(part)?, Ty::Void | Ty::Object(_) | Ty::Array(_)) {
-                        return Err("this value cannot be used in a string".into());
+                    match self.type_of(part)? {
+                        found @ Ty::Optional(_) => {
+                            return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
+                        }
+                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
+                            return Err("this value cannot be used in a string".into());
+                        }
+                        _ => {}
                     }
                 }
                 Ty::Str
@@ -785,6 +996,9 @@ impl<'a> Checker<'a> {
                 if element == Ty::Void {
                     return Err("an array cannot hold Void".into());
                 }
+                if element == Ty::Null {
+                    return Err("write the type: var x as Array of String? = [null];".into());
+                }
                 for item in rest {
                     self.check_value(&element, item, "array element")?;
                 }
@@ -795,6 +1009,9 @@ impl<'a> Checker<'a> {
                 same(&Ty::Int, &found, "index")?;
                 match self.type_of(array)? {
                     Ty::Array(element) => *element,
+                    other @ Ty::Optional(_) => {
+                        return Err(format!("{other} cannot be indexed; {NULL_HINT}"));
+                    }
                     other => return Err(format!("{other} cannot be indexed")),
                 }
             }
@@ -804,7 +1021,16 @@ impl<'a> Checker<'a> {
                 if !self.in_ensures {
                     return Err("'old' is only allowed in 'ensures'".into());
                 }
-                self.type_of(inner)?
+                // "old" runs at entry, so later checks say nothing about it
+                let checked: Vec<usize> = self.checks.borrow().clone();
+                for &i in &checked {
+                    self.variables[i].checked.set(false);
+                }
+                let found = self.type_of(inner);
+                for &i in &checked {
+                    self.variables[i].checked.set(true);
+                }
+                found?
             }
             Expr::Unary(op, inner) => {
                 let ty = self.type_of(inner)?;
@@ -816,18 +1042,42 @@ impl<'a> Checker<'a> {
             }
             Expr::Binary(left, op, right) => {
                 use BinaryOp::*;
+                let condition: &Expr = left;
                 let left = self.type_of(left)?;
-                let right = self.type_of(right)?;
-                // A parent and a child object may be compared
-                let related = matches!(op, Eq | NotEq)
-                    && (self.fits(&left, &right, "").is_ok()
-                        || self.fits(&right, &left, "").is_ok());
-                if !related {
-                    same(&left, &right, "both sides")?;
+                // "x != null and ...", "x == null or ...": the right side knows more
+                let mark = self.checks.borrow().len();
+                if matches!(op, And | Or) {
+                    self.narrow(condition, *op == And);
                 }
+                let right = self.type_of(right);
+                self.widen(mark);
+                let right = right?;
+                if matches!(op, Eq | NotEq) {
+                    // Null can be compared with anything that may hold it, and
+                    // "T?" with a T. Comparing a plain T with null is harmless.
+                    let plain = |t: &Ty| match t {
+                        Ty::Optional(inner) => (**inner).clone(),
+                        other => other.clone(),
+                    };
+                    let (a, b) = (plain(&left), plain(&right));
+                    let ok = a == Ty::Null && b != Ty::Void
+                        || b == Ty::Null && a != Ty::Void
+                        || !matches!(a, Ty::Void | Ty::Array(_))
+                            && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
+                    if !ok {
+                        return Err(format!("cannot compare {left} with {right}"));
+                    }
+                    return Ok(Ty::Bool);
+                }
+                if let Some(found @ Ty::Optional(_)) =
+                    [&left, &right].into_iter().find(|t| matches!(t, Ty::Optional(_)))
+                {
+                    return Err(format!("this operator does not work on {found}; {NULL_HINT}"));
+                }
+                same(&left, &right, "both sides")?;
                 let (allowed, result) = match op {
                     And | Or => (left == Ty::Bool, Ty::Bool),
-                    Eq | NotEq => (!matches!(left, Ty::Void | Ty::Array(_)), Ty::Bool),
+                    Eq | NotEq => (true, Ty::Bool), // Returned above
                     Less | LessEq | Greater | GreaterEq => {
                         (matches!(left, Ty::Int | Ty::Float | Ty::Char | Ty::Str), Ty::Bool)
                     }
@@ -905,8 +1155,14 @@ impl<'a> Checker<'a> {
                 if arg.name.is_some() {
                     return Err("'Console.writeLine' takes no named arguments".into());
                 }
-                if matches!(self.type_of(&arg.value)?, Ty::Void | Ty::Object(_) | Ty::Array(_)) {
-                    return Err("this value cannot be printed".into());
+                match self.type_of(&arg.value)? {
+                    found @ Ty::Optional(_) => {
+                        return Err(format!("{found} cannot be printed; {NULL_HINT}"));
+                    }
+                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
+                        return Err("this value cannot be printed".into());
+                    }
+                    _ => {}
                 }
                 Ty::Void
             }
@@ -997,6 +1253,7 @@ impl<'a> Checker<'a> {
 fn is_constant(e: &Expr) -> bool {
     match e {
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
+        Expr::Null => true,
         Expr::Unary(UnaryOp::Neg, inner) => matches!(**inner, Expr::Int(_) | Expr::Float(_)),
         Expr::Array(items) => items.iter().all(is_constant),
         Expr::Field(object, _) => matches!(**object, Expr::Name(_)), // An enum value
@@ -1011,7 +1268,7 @@ fn check_enum(e: &Enum) -> Checked {
             (e.base.name.as_str(), value),
             ("String", Expr::Str(_)) | ("Char", Expr::Char(_)) | ("Int", Expr::Int(_))
         );
-        if !fits || e.base.of.is_some() {
+        if !fits || e.base.of.is_some() || e.base.nullable {
             return Err(format!("'{name}' is not a {} value", e.base.name));
         }
         if e.members[..index].iter().any(|(n, v)| n == name || v == value) {

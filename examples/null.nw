@@ -1,0 +1,32 @@
+import Nawa.IO;
+
+class Node
+    public
+        var value as Int = 0;
+        var next as Node? = null;
+
+        function Node(value as Int, next as Node? = null) as Self
+            self.value = value;
+            self.next = next;
+        end
+    end
+end
+
+function greet(name as String?) as String
+    if name == null then
+        return "Hello, stranger";
+    end
+    // After the check above, "name" is a String
+    return "Hello, " + name;
+end
+
+function main() as Void
+    echo! greet(null);
+    echo! greet("Nawa");
+
+    var node as Node? = new Node(1, new Node(2));
+    while node != null do
+        echo! node.value;
+        node = node.next;
+    end
+end
