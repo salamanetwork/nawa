@@ -1,0 +1,30 @@
+import Nawa.IO;
+import Nawa.Math;
+import Nawa.File;
+
+function main(args as Array of String) as Void
+    echo! "Type numbers separated by spaces:";
+    var line = Console.readLine() ?? "";
+
+    var numbers as Array of Int = [];
+    for word in line.split(" ") do
+        var number = Int(word);
+        if number != null then
+            numbers.add(number);
+        end
+    end
+    if numbers.length == 0 then
+        echo! "No numbers";
+        return;
+    end
+
+    numbers.sort();
+    var largest = numbers[numbers.length - 1];
+    var report = "count ${numbers.length}, min ${numbers[0]}, max ${largest}";
+    echo! report.toUpper();
+    echo! "sqrt of max: " + String(Math.sqrt(Float(Math.abs(largest))));
+
+    if File.write("report.txt", report) then
+        echo! File.read("report.txt") ?? "cannot read";
+    end
+end
