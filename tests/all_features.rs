@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 // The sections "nawa build" can make. Add a section here when it starts to
 // build: the test fails until this list matches what really happens
 const BUILT: &[&str] = &[
-    "Basics", "Calls", "Classes", "Control", "Nulls", "Objects", "Printing", "Records", "Strings",
+    "Basics", "Calls", "Classes", "Collections", "Control", "Nulls", "Numbers", "Objects", "Printing", "Records", "Strings",
     "Texts",
 ];
 

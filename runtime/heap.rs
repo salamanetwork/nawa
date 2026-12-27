@@ -7,6 +7,7 @@ use crate::text::Text;
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use crate::decimal::Decimal;
 
 /// The start of every object
 #[repr(C)]
@@ -19,6 +20,19 @@ pub struct Header {
 
 const TEXT: u8 = 1;
 const OBJECT: u8 = 2; // Of a class or a record
+const DECIMAL: u8 = 7;
+
+// The kinds that are an "ItemsObject"
+fn holds(kind: u8) -> bool {
+    (ARRAY..=BOXED).contains(&kind)
+}
+
+#[repr(C)]
+struct DecimalObject {
+    header: Header,
+    value: Decimal,
+}
+
 pub const ARRAY: u8 = 3;
 pub const MAP: u8 = 4;
 pub const TUPLE: u8 = 5;
@@ -172,9 +186,11 @@ fn size(text: &str) -> usize {
 impl Heap {
     fn bytes(&self, object: *const Header) -> usize {
         unsafe {
-            if (*object).kind == TEXT {
+            if (*object).kind == DECIMAL {
+                std::mem::size_of::<DecimalObject>() + 16
+            } else if (*object).kind == TEXT {
                 size(&(*object.cast::<TextObject>()).text)
-            } else if (*object).kind >= ARRAY {
+            } else if holds((*object).kind) {
                 64 + (*object.cast::<ItemsObject>()).data.len() * 8
             } else {
                 let class = (*object.cast::<ObjectHeader>()).class as usize;
@@ -212,7 +228,7 @@ impl Heap {
                     let class = (*object.cast::<ObjectHeader>()).class as usize;
                     let slots = slots(object);
                     pending.extend(self.classes[class].references().map(|i| *slots.add(i) as *mut Header));
-                } else if (*object).kind >= ARRAY {
+                } else if holds((*object).kind) {
                     let items = &*object.cast::<ItemsObject>();
                     for (i, pair) in items.data.chunks(2).enumerate() {
                         if items.code(i) == Kind::Reference && pair[1] != 0 {
@@ -247,14 +263,16 @@ impl Heap {
                 let class = (*object.cast::<ObjectHeader>()).class as usize;
                 std::ptr::write_bytes(slots(object), 0xAB, self.classes[class].slots());
             }
-            if kind >= ARRAY {
+            if holds(kind) {
                 let items = &mut *object.cast::<ItemsObject>();
                 items.data = Vec::new();
                 items.index = HashMap::new();
             }
+        } else if kind == DECIMAL {
+            drop(Box::from_raw(object.cast::<DecimalObject>()));
         } else if kind == TEXT {
             drop(Box::from_raw(object.cast::<TextObject>()));
-        } else if kind >= ARRAY {
+        } else if holds(kind) {
             drop(Box::from_raw(object.cast::<ItemsObject>()));
         } else {
             let class = (*object.cast::<ObjectHeader>()).class as usize;
@@ -318,11 +336,14 @@ impl Heap {
             if (*object).kind == TEXT {
                 return text.push_str(read(object));
             }
+            if (*object).kind == DECIMAL {
+                return text.push_str(&decimal(object).to_string());
+            }
             // A value may hold itself, so the depth is limited
             if depth >= 8 {
                 return text.push_str("...");
             }
-            if (*object).kind >= ARRAY {
+            if holds((*object).kind) {
                 return self.write_items(items(object), depth, text);
             }
             let class = &self.classes[class_of(object)];
@@ -407,7 +428,13 @@ impl Heap {
                     }
                     continue;
                 }
-                if (*a).kind >= ARRAY {
+                if (*a).kind == DECIMAL {
+                    if (*b).kind != DECIMAL || decimal(a) != decimal(b) {
+                        return false;
+                    }
+                    continue;
+                }
+                if holds((*a).kind) {
                     // Boxed values are what is in them; the rest, themselves
                     if (*a).kind != BOXED || (*b).kind != BOXED {
                         return false;
@@ -490,7 +517,7 @@ impl ItemsObject {
 }
 
 unsafe fn items<'a>(object: *const Header) -> &'a ItemsObject {
-    if object.is_null() || (*object).kind < ARRAY || (*object).dead != 0 {
+    if object.is_null() || !holds((*object).kind) || (*object).dead != 0 {
         broken();
     }
     &*object.cast::<ItemsObject>()
@@ -566,6 +593,40 @@ pub fn show(kind: Kind, bits: u64) -> String {
 
 pub fn equals(a: *const Header, b: *const Header) -> bool {
     THE_HEAP.with(|heap| heap.borrow().equals(a, b))
+}
+
+fn new_decimal_in(value: Decimal, space: u8) -> *mut Header {
+    THE_HEAP.with(|heap| {
+        let mut heap = heap.borrow_mut();
+        if space == HEAP {
+            heap.make_room();
+            heap.used += std::mem::size_of::<DecimalObject>() + 16;
+        }
+        let header = Header { kind: DECIMAL, marked: 0, space, dead: 0 };
+        let object = Box::into_raw(Box::new(DecimalObject { header, value })).cast::<Header>();
+        if space == HEAP {
+            heap.objects.push(object);
+        }
+        object
+    })
+}
+
+pub fn new_decimal(value: Decimal) -> *mut Header {
+    new_decimal_in(value, HEAP)
+}
+
+/// A Decimal written in the program
+pub fn constant_decimal(value: Decimal) -> *mut Header {
+    new_decimal_in(value, PERMANENT)
+}
+
+pub fn decimal(object: *const Header) -> Decimal {
+    unsafe {
+        if object.is_null() || (*object).kind != DECIMAL || (*object).dead != 0 {
+            broken();
+        }
+        (*object.cast::<DecimalObject>()).value
+    }
 }
 
 /// An empty array, map, tuple or boxed value
@@ -654,7 +715,13 @@ pub fn sort(array: *mut Header) {
             Kind::Float => f64::from_bits(x).total_cmp(&f64::from_bits(y)),
             Kind::Char => (x as u32).cmp(&(y as u32)),
             Kind::Reference => unsafe {
-                read(x as *const Header).cmp(read(y as *const Header))
+                // Texts or Decimals
+                let (x, y) = (x as *const Header, y as *const Header);
+                if (*x).kind == DECIMAL {
+                    decimal(x).cmp(&decimal(y))
+                } else {
+                    read(x).cmp(read(y))
+                }
             },
             _ => x.cmp(&y),
         }

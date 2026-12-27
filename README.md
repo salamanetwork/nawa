@@ -75,9 +75,11 @@ cargo run -- examples/inventory.nw
   output, so a new feature is added there too
 - `nawa build file.nw [-o name]` makes a program of its own through LLVM, many times faster
   than the VM (needs clang from LLVM 23.1; `NAWA_CLANG` names another one). So far it builds
-  numbers (also the sized types), `Bool`, `Char`, `String` and its methods, arrays, maps, sets, tuples, `StringBuilder`, `Math`, records, classes, inheritance, interfaces, `invariant`, enums, `T?` and `null`, `echo!`, conditions, loops, `match`, functions and
-  contracts; `Decimal` comes next, `List`, lambdas and `try`/`catch` later (see `docs/M4.md`). Errors
-  show the source line; `--no-source` leaves the source out
+  numbers (also the sized types and `Decimal`), `Bool`, `Char`, `String` and its methods,
+  arrays, maps, sets, tuples, `StringBuilder`, `Math`, records, classes, inheritance,
+  interfaces, `invariant`, enums, `T?` and `null`, `echo!`, conditions, loops, `match`,
+  functions and contracts; `List`, lambdas and `try`/`catch` come later (see `docs/M4.md`).
+  Errors show the source line; `--no-source` leaves the source out
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws StockError, OtherError` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`

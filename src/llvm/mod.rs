@@ -79,6 +79,15 @@ declare zeroext i8 @nawa_rt_map_has(ptr, i64)
 declare zeroext i8 @nawa_rt_map_remove(ptr, i64)
 declare ptr @nawa_rt_map_items(ptr, i32)
 declare ptr @nawa_rt_box(i32, i64)
+declare void @nawa_rt_decimal_constant(ptr, ptr, i64)
+declare ptr @nawa_rt_decimal(i32, ptr, ptr, i64)
+declare i32 @nawa_rt_decimal_compare(ptr, ptr)
+declare ptr @nawa_rt_decimal_sign(i32, ptr, i64)
+declare ptr @nawa_rt_decimal_round(ptr, i64, i64)
+declare ptr @nawa_rt_decimal_from_int(i64)
+declare ptr @nawa_rt_decimal_parse(ptr)
+declare i64 @nawa_rt_decimal_to_int(ptr, i64)
+declare double @nawa_rt_decimal_to_float(ptr)
 declare zeroext i8 @nawa_rt_equals(ptr, ptr)
 declare ptr @nawa_rt_show(ptr)
 declare i64 @nawa_rt_index_of(ptr, ptr)
@@ -115,22 +124,33 @@ fn unsupported(line: usize, what: &str) -> String {
 struct Texts {
     defined: String,
     names: HashMap<String, String>,
-    // The String values written in the program: the global that holds each
-    objects: Vec<(String, String, usize)>,
+    // The String and Decimal values written in the program: the global that holds each
+    objects: Vec<(String, String, usize, &'static str)>,
     object_names: HashMap<String, String>,
 }
 
 impl Texts {
     // The global that holds the object of a String written in the program
     fn object(&mut self, text: &str) -> String {
-        if let Some(global) = self.object_names.get(text) {
+        self.made_once(text, "nawa_rt_constant")
+    }
+
+    // The same for a Decimal written in the program
+    fn decimal(&mut self, text: &str) -> String {
+        self.made_once(text, "nawa_rt_decimal_constant")
+    }
+
+    // The global that "maker" fills from "text" before the program runs
+    fn made_once(&mut self, text: &str, maker: &'static str) -> String {
+        let key = format!("{maker} {text}");
+        if let Some(global) = self.object_names.get(&key) {
             return global.clone();
         }
         let (bytes, length) = self.add(text);
         let global = format!("@c{}", self.objects.len());
         let _ = writeln!(self.defined, "{global} = internal global ptr null");
-        self.objects.push((global.clone(), bytes, length));
-        self.object_names.insert(text.into(), global.clone());
+        self.objects.push((global.clone(), bytes, length, maker));
+        self.object_names.insert(key, global.clone());
         global
     }
 
@@ -265,8 +285,8 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
             );
         }
     }
-    for (global, bytes, length) in &texts.objects {
-        let _ = writeln!(out, "  call void @nawa_rt_constant(ptr {global}, ptr {bytes}, i64 {length})");
+    for (global, bytes, length, maker) in &texts.objects {
+        let _ = writeln!(out, "  call void @{maker}(ptr {global}, ptr {bytes}, i64 {length})");
     }
     for (index, f) in module.functions.iter().enumerate().filter(|(i, _)| written[*i]) {
         let (name, length) = texts.add(&f.name);
@@ -288,10 +308,9 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
         Type::F64 => Ok("double"),
         Type::Bool => Ok("i1"),
         Type::Str => Ok("ptr"),
-        Type::Dec => Err(unsupported(line, "Decimal")),
         Type::Obj(_) => Ok("ptr"),
         Type::Iface(_) => Ok("ptr"),
-        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::Any => Ok("ptr"),
+        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::Any | Type::Dec => Ok("ptr"),
         Type::List => Err(unsupported(line, "List")),
         // A reference is null itself; a number gets a flag beside it
         Type::Opt(inner) => match llvm_type(inner, line)? {
@@ -375,7 +394,7 @@ fn is_method(module: &Module, function: usize) -> bool {
 // Whether a value of this type is in the collector's hands
 fn is_reference(ty: &Type) -> bool {
     match ty {
-        Type::Str | Type::Obj(_) | Type::Iface(_) | Type::Any => true,
+        Type::Str | Type::Obj(_) | Type::Iface(_) | Type::Any | Type::Dec => true,
         Type::Array(_) | Type::Map(..) | Type::Tuple(_) => true,
         Type::Opt(inner) => is_reference(inner),
         _ => false,
@@ -654,6 +673,20 @@ impl Writer<'_> {
         let (x, y) = (self.value(a), self.value(b));
         match self.ty(result) {
             Type::I64 => {}
+            Type::Dec => {
+                let code = match op {
+                    BinOp::Add => 0,
+                    BinOp::Sub => 1,
+                    BinOp::Mul => 2,
+                    BinOp::Div => 3,
+                    BinOp::Rem => 4,
+                    _ => return Err(unsupported(line, "this operator on these values")),
+                };
+                self.line(&format!(
+                    "{r} = call ptr @nawa_rt_decimal(i32 {code}, ptr {x}, ptr {y}, i64 {line})"
+                ));
+                return Ok(());
+            }
             Type::Str if op == BinOp::Add => {
                 self.concat(result, &[a, b]);
                 return Ok(());
@@ -771,6 +804,13 @@ impl Writer<'_> {
             (Type::Char, Type::Char) => {
                 format!("icmp {signed} i32 {}, {}", self.value(a), self.value(b))
             }
+            (Type::Dec, Type::Dec) => {
+                let (x, y) = (self.value(a), self.value(b));
+                let order = self.temporary(&format!(
+                    "call i32 @nawa_rt_decimal_compare(ptr {x}, ptr {y})"
+                ));
+                format!("icmp {signed} i32 {order}, 0")
+            }
             _ if matches!(op, CmpOp::Eq | CmpOp::Ne) && is_reference(&left) && is_reference(&right) => {
                 let (x, y) = (self.value(a), self.value(b));
                 let same = self.temporary(&format!("call zeroext i8 @nawa_rt_equals(ptr {x}, ptr {y})"));
@@ -812,6 +852,26 @@ impl Writer<'_> {
         let x = self.value(from);
         let int = self.ints.contains(&from);
         match (self.ty(from).clone(), self.ty(result).clone()) {
+            (Type::I64, Type::Dec) => {
+                self.line(&format!("{r} = call ptr @nawa_rt_decimal_from_int(i64 {x})"));
+            }
+            (Type::Dec, Type::Dec) => self.line(&format!("{r} = select i1 true, ptr {x}, ptr null")),
+            (Type::Dec, Type::I64) => {
+                self.line(&format!("{r} = call i64 @nawa_rt_decimal_to_int(ptr {x}, i64 {line})"));
+            }
+            (Type::Dec, Type::F64) => {
+                self.line(&format!("{r} = call double @nawa_rt_decimal_to_float(ptr {x})"));
+            }
+            (Type::Str, Type::Opt(to)) if *to == Type::Dec => {
+                self.line(&format!("{r} = call ptr @nawa_rt_decimal_parse(ptr {x})"));
+            }
+            // "Int?" next to a "Decimal?": null stays null
+            (Type::Opt(from), Type::Opt(to)) if *from == Type::I64 && *to == Type::Dec => {
+                let there = self.temporary(&format!("extractvalue {{ i1, i64 }} {x}, 0"));
+                let number = self.temporary(&format!("extractvalue {{ i1, i64 }} {x}, 1"));
+                let made = self.temporary(&format!("call ptr @nawa_rt_decimal_from_int(i64 {number})"));
+                self.line(&format!("{r} = select i1 {there}, ptr {made}, ptr null"));
+            }
             (Type::I64, Type::F64) => self.line(&format!("{r} = sitofp i64 {x} to double")),
             (Type::U64, Type::F64) => {
                 let name = if int { "sitofp" } else { "uitofp" };
@@ -1453,7 +1513,7 @@ fn function(
                 Const::Char(v) => {
                     w.constants.insert(result, u32::from(*v).to_string());
                 }
-                Const::Dec(_) => return Err(unsupported(inst.line, "Decimal")),
+                Const::Dec(_) => {} // Loaded where it is made
                 Const::Null(of) => {
                     let null = if is_reference(of) { "null" } else { "zeroinitializer" };
                     w.constants.insert(result, null.into());
@@ -1548,6 +1608,10 @@ fn function(
                     let global = w.texts.object(text);
                     w.line(&format!("{r} = load ptr, ptr {global}"));
                 }
+                (Op::Const(Const::Dec(text)), Some(_)) => {
+                    let global = w.texts.decimal(text);
+                    w.line(&format!("{r} = load ptr, ptr {global}"));
+                }
                 (Op::Const(_), _) => {} // Written where it is used
                 (Op::ToString(from), Some(to)) => w.to_text(to, *from, at)?,
                 (Op::Concat(parts), Some(to)) => w.concat(to, parts),
@@ -1584,6 +1648,9 @@ fn function(
                             w.fail_if(&over, "integer overflow", at);
                             w.line(&format!("{r} = sub i64 0, {x}"));
                         }
+                        (UnOp::Neg, Type::Dec) => w.line(&format!(
+                            "{r} = call ptr @nawa_rt_decimal_sign(i32 0, ptr {x}, i64 {at})"
+                        )),
                         (UnOp::Neg, Type::F64) => w.line(&format!("{r} = fneg double {x}")),
                         (UnOp::Not, Type::Bool) => w.line(&format!("{r} = xor i1 {x}, true")),
                         (UnOp::BitNot, Type::I64) => w.line(&format!("{r} = xor i64 {x}, -1")),
@@ -1667,6 +1734,29 @@ fn function(
                         "{r} = call ptr @nawa_rt_part(ptr {x}, i64 {from}, i64 {to}, \
                          i32 {inclusive}, i64 {at})"
                     ));
+                }
+                (Op::Native(name, args), Some(_)) if name.starts_with("Decimal.") => {
+                    let x = w.value(args[0]);
+                    match name.as_str() {
+                        "Decimal.abs" => w.line(&format!(
+                            "{r} = call ptr @nawa_rt_decimal_sign(i32 1, ptr {x}, i64 {at})"
+                        )),
+                        "Decimal.round" | "Decimal.toFixed" => {
+                            let places = w.value(args[1]);
+                            let rounded = if name == "Decimal.round" {
+                                r.clone()
+                            } else {
+                                format!("%t{}", w.fresh())
+                            };
+                            w.line(&format!(
+                                "{rounded} = call ptr @nawa_rt_decimal_round(ptr {x}, i64 {places}, i64 {at})"
+                            ));
+                            if name == "Decimal.toFixed" {
+                                w.line(&format!("{r} = call ptr @nawa_rt_show(ptr {rounded})"));
+                            }
+                        }
+                        _ => return Err(unsupported(at, &format!("'{name}'"))),
+                    }
                 }
                 (Op::Native(name, args), result)
                     if name.starts_with("Array.")

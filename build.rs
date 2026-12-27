@@ -3,7 +3,7 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    for used in ["runtime", "src/diagnostics.rs", "src/numbers.rs", "src/sources.rs", "src/text.rs", "src/text_ops.rs"] {
+    for used in ["runtime", "src/diagnostics.rs", "src/numbers.rs", "src/sources.rs", "src/text.rs", "src/text_ops.rs", "src/decimal.rs"] {
         println!("cargo:rerun-if-changed={used}");
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());

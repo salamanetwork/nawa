@@ -2,6 +2,9 @@
 // outside crates: build.rs compiles it with rustc into a static library.
 // What must behave as in the VM is the VM's own code.
 #[allow(dead_code)]
+#[allow(dead_code)]
+#[path = "../src/decimal.rs"]
+mod decimal;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
 #[allow(dead_code)]
@@ -712,4 +715,93 @@ pub extern "C" fn nawa_rt_box(code: u32, bits: u64) -> *mut heap::Header {
         heap::Kind::Null => std::ptr::null_mut(),
         code => heap::boxed(code, bits),
     }
+}
+
+// --- Decimal: boxed values that never change, made by the VM's own code ---
+
+use decimal::Decimal;
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_decimal_constant(
+    to: *mut *mut heap::Header,
+    at: *const u8,
+    length: usize,
+) {
+    // The checker has read the literal already
+    *to = match Decimal::parse(&text(at, length)) {
+        Some(value) => heap::constant_decimal(value),
+        None => std::process::abort(),
+    };
+}
+
+fn made(value: Result<Decimal, String>, line: i64) -> *mut heap::Header {
+    heap::new_decimal(or_fail(value, line))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal(
+    operation: u32,
+    a: *const heap::Header,
+    b: *const heap::Header,
+    line: i64,
+) -> *mut heap::Header {
+    let (x, y) = (heap::decimal(a), heap::decimal(b));
+    let value = match operation {
+        0 => x.add(y),
+        1 => x.sub(y),
+        2 => x.mul(y),
+        3 => x.div(y),
+        _ => x.rem(y),
+    };
+    made(value, line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_compare(a: *const heap::Header, b: *const heap::Header) -> i32 {
+    heap::decimal(a).cmp(&heap::decimal(b)) as i32
+}
+
+/// "-x" (0) and "x.abs()" (1)
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_sign(
+    which: u32,
+    a: *const heap::Header,
+    line: i64,
+) -> *mut heap::Header {
+    let x = heap::decimal(a);
+    made(if which == 0 { x.negate() } else { x.abs() }, line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_round(
+    a: *const heap::Header,
+    places: i64,
+    line: i64,
+) -> *mut heap::Header {
+    if !(0..=28).contains(&places) {
+        fail(line, &format!("a Decimal has 0 to 28 places, not {places}"));
+    }
+    made(heap::decimal(a).round(places as u32), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_from_int(value: i64) -> *mut heap::Header {
+    heap::new_decimal(Decimal::from_int(value))
+}
+
+/// Null for a text that is not a number
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_decimal_parse(from: *const heap::Header) -> *mut heap::Header {
+    Decimal::parse(heap::read(from).trim()).map_or(std::ptr::null_mut(), heap::new_decimal)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_to_int(a: *const heap::Header, line: i64) -> i64 {
+    or_fail(heap::decimal(a).to_int().ok_or_else(|| "integer overflow".to_string()), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_decimal_to_float(a: *const heap::Header) -> f64 {
+    // Its digits are always a number
+    heap::decimal(a).to_string().parse().unwrap_or(f64::NAN)
 }

@@ -893,3 +893,53 @@ end
 "#,
     );
 }
+
+#[test]
+fn decimals_are_exact_and_round_as_in_the_vm() {
+    same_program("decimals", r#"
+import Nawa.Decimal;
+record Line(price as Decimal, count as Int);
+class Till
+  public
+    var total as Decimal = 0.00d;
+    static var sales as Decimal = 1.5d;
+    function add(line as Line) as Void
+      self.total = self.total + line.price * line.count;
+    end
+end end
+function main() as Void
+  var a = 0.1d + 0.2d;
+  echo! "${a} ${19.99d * 3d} ${10.00d / 4d} ${1d / 3d} ${7.5d % 2d} ${-a} ${a == 0.3d}";
+  echo! "${a < 1d} ${a >= 1d} ${a != 1d} ${2 * a} ${a + 2} ${5d == 5} ${2.675d.round(2)}";
+  echo! "${1.2d.toFixed(3)} ${(0.0d - 4.50d).abs()} ${Int(9.99d)} ${Float(a)} ${Decimal(7)}";
+  var bad = Decimal("x");
+  var good = Decimal(" 12.50 ");
+  echo! "${bad == null} ${good ?? 0d} ${good == 12.5d}";
+  var t = new Till();
+  for i in 1..200 do
+    t.add(new Line(0.05d, i));
+  end
+  var line = new Line(2.50d, 2);
+  echo! "${t.total} ${Till.sales} ${line} ${line == new Line(2.5d, 2)}";
+  var list = [2d, 1.5d, -1d];
+  list.sort();
+  echo! "${list} ${list.contains(1.50d)}";
+  echo! a;
+  echo! list;
+end
+"#);
+}
+
+#[test]
+fn decimal_errors_are_the_vms() {
+    for (name, body) in [
+        ("zero", "echo! 1d / 0d;"),
+        ("rest", "echo! 1d % 0d;"),
+        ("over", "var x = 99999999999999999999999999999999999999d;\n  echo! x + x;"),
+        ("places", "echo! 1d.round(40);"),
+    ] {
+        let program = format!("import Nawa.Decimal;\nfunction main() as Void\n  {body}\nend\n");
+        let report = same_program(name, &program);
+        assert!(!report.is_empty(), "{name}");
+    }
+}
