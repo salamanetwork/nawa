@@ -78,7 +78,7 @@ impl TokenKind {
 // A string token may hold real new lines. Printed as they are, one token would
 // take several lines, so they are written as "\n" and the like.
 // A text on one line: the new lines, the tabs and "\" are written as escapes
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     let mut made = String::new();
     for c in text.chars() {
         match c {

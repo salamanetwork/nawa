@@ -1,0 +1,41 @@
+// Reads a file in which each line is one expression, and writes the tree of
+// each one, as "nawa expressions" does:
+//
+//   nawa selfhost/parse.nw my_expressions.txt
+import Nawa.IO;
+import Nawa.File;
+import Nawa.Env;
+import Nawa.Text;
+import Lexer;
+import Parser;
+import Ast;
+
+function main(args as Array of String) as Void
+    if args.length != 1 then
+        Console.error("usage: nawa selfhost/parse.nw <file>");
+        Env.exit(2);
+    end
+    var source = File.read(args[0]);
+    if source == null then
+        Console.error("cannot read ${args[0]}");
+        Env.exit(1);
+    else
+        for line in source.split("\n") do
+            if line.trim() != "" then
+                echo! tree(line);
+            end
+        end
+    end
+end
+
+// The tree of one line, or "error <column> <message>"
+function tree(line as String) as String
+    try
+        var tokens = new Lexer(line).tokenize();
+        return new Parser(tokens).single().describe();
+    catch e as ParseError
+        return "error ${e.column} ${e.message}";
+    catch e as LexError
+        return "error ${e.column} ${e.message}";
+    end
+end

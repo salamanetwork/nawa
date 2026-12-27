@@ -82,3 +82,35 @@ fn the_lexer_written_in_nawa_reads_as_the_rust_one() {
     }
     let _ = fs::remove_dir_all(scratch);
 }
+
+// The parser in Nawa builds the same tree as src/parser.rs, or reports the
+// same mistake at the same place. Stage 1: expressions, one a line
+#[test]
+fn the_parser_written_in_nawa_builds_the_same_trees() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));
+    let cases = root.join("tests/expressions.txt");
+    let parser = root.join("selfhost/parse.nw");
+    let wanted = output(nawa, &[Path::new("expressions"), &cases]);
+    let read = |found: String, how: &str| {
+        let written = fs::read_to_string(&cases).unwrap();
+        let lines = written.lines().filter(|l| !l.trim().is_empty());
+        for ((case, wanted), found) in lines.zip(wanted.lines()).zip(found.lines()) {
+            assert_eq!(found, wanted, "{how}: {case}");
+        }
+        assert_eq!(found.lines().count(), wanted.lines().count(), "{how}");
+    };
+    read(output(nawa, &[&parser, &cases]), "run");
+
+    // The same parser, built, when clang is there
+    let scratch = std::env::temp_dir().join(format!("nawa-parser-{}", std::process::id()));
+    fs::create_dir_all(&scratch).unwrap();
+    let built = scratch.join(if cfg!(windows) { "parse.exe" } else { "parse" });
+    let made = Command::new(nawa).arg("build").arg(&parser).arg("-o").arg(&built).output().unwrap();
+    let said = text(&made.stderr);
+    if !said.contains("cannot run 'clang'") || std::env::var_os("NAWA_REQUIRE_CLANG").is_some() {
+        assert!(made.status.success(), "{said}");
+        read(output(&built, &[&cases]), "built");
+    }
+    let _ = fs::remove_dir_all(scratch);
+}

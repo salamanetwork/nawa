@@ -7,6 +7,7 @@ mod classes;
 mod compiler;
 mod decimal;
 mod desugar;
+mod dump;
 mod serial;
 mod diagnostics;
 mod expand;
@@ -143,6 +144,20 @@ fn tokens(path: &str) {
     }
 }
 
+// "nawa expressions file": each line of the file is one expression, and its
+// tree is written (dump.rs). For comparing with the parser written in Nawa
+fn expressions(path: &str) {
+    for line in read_source(path).lines().filter(|l| !l.trim().is_empty()) {
+        let found = lexer::Lexer::new(line).tokenize()
+            .map_err(|e| format!("error {} {}", e.column, e.message))
+            .and_then(|tokens| {
+                parser::Parser::new(tokens).parse_single_expression()
+                    .map_err(|e| format!("error {} {}", e.column, e.message))
+            });
+        println!("{}", found.map_or_else(|e| e, |tree| dump::expr(&tree)));
+    }
+}
+
 fn read_source(path: &str) -> String {
     let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
@@ -185,6 +200,9 @@ fn tool() {
     let building = args.first().map_or(false, |a| a == "build");
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "expressions") && args.len() == 2 {
+        return expressions(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

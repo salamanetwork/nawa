@@ -1,0 +1,1141 @@
+// Parser.nw: the parser of Nawa, written in Nawa. It reads the tokens made by
+// Lexer.nw and builds the tree of Ast.nw. It does what src/parser.rs does.
+//
+// STAGE 1: expressions and types. Statements and declarations come next.
+//
+// THE METHOD: "recursive descent". There is one function for each level of
+// the grammar, and each function calls the one below it. For operators, the
+// level says which binds tighter. From the weakest to the strongest:
+//
+//     expression      a |> f
+//     oneOf           or
+//     andExpression   and
+//     notExpression   not
+//     comparison      ==  !=  <  <=  >  >=  is
+//     coalesce        ??
+//     bitOr           |
+//     bitXor          ^
+//     bitAnd          &
+//     shift           <<  >>
+//     sum             +  -
+//     term            *  /  %
+//     unary           -x  ~x  try
+//     power           **
+//     postfix         a.b  a?.b  f(x)  a[i]
+//     primary         a number, a name, "(...)", "[...]", new, match ...
+//
+// Take  1 + 2 * 3 . "sum" asks "term" for its left side and gets 1. It sees
+// "+", so it asks "term" for the right side. "term" reads 2, sees "*", and
+// reads 3 too: it gives back (2 * 3) as one node. So "*" was done first,
+// only because "term" is below "sum". No table of precedences is needed.
+import Lexer;
+import Token;
+import Ast;
+
+// What is wrong, and where. The same messages as src/parser.rs
+class ParseError inherits Error
+    public
+        property line as Int private set;
+        property column as Int private set;
+
+        function ParseError(message as String, line as Int, column as Int) as Self
+            super(message);
+            self.line = line;
+            self.column = column;
+        end
+    end
+end
+
+class Parser
+    private
+        var tokens as Array of Token = [];  // Always ends with Eof
+        var pos as Int = 0;                 // The next token to read
+        var depth as Int = 0;               // How deep we are inside the expression
+    end
+
+    public
+        // "depth" is given when this parser reads the code inside a text, so
+        // that the count goes on from the parser around it
+        function Parser(tokens as Array of Token, depth as Int = 0) as Self
+            self.tokens = tokens;
+            self.depth = depth;
+        end
+
+        // One whole expression, with nothing after it
+        function single() as Expr throws ParseError, LexError
+            var found = self.expression();
+            if not self.at(TokenKind.Eof) then
+                throw self.fail("unexpected text after expression");
+            end
+            return found;
+        end
+
+        // ---------------------------------------------------- the levels
+
+        // The top level. "a |> f(b)" means "f(a, b)", and "a |> f" means "f(a)":
+        // the parser rewrites it here, so nothing later knows about "|>".
+        function expression() as Expr throws ParseError, LexError
+            var before = self.depth;
+            self.deeper();
+            var left = self.oneOf();
+            while self.eat("PipeTo") do
+                self.deeper();
+                var value = new Arg("", left);
+                left = self.piped(self.oneOf(), value);
+            end
+            self.depth = before;
+            return left;
+        end
+
+        // Puts "value" as the first argument of what is on the right of "|>"
+        function piped(target as Expr, value as Arg) as Expr throws ParseError
+            match target
+                case Call(callee, args) then
+                    var all = [value];
+                    for arg in args do
+                        all.add(arg);
+                    end
+                    return Expr.Call(callee, all);
+                case Name(name) then
+                    return Expr.Call(target, [value]);
+                case Member(owner, name) then
+                    return Expr.Call(target, [value]);
+                case Lambda(params, returns, arrow) then
+                    return Expr.Call(target, [value]);
+                else
+                    throw self.fail("after '|>' comes a function: x |> name, or x |> name(more)");
+            end
+        end
+
+        function oneOf() as Expr throws ParseError, LexError
+            var before = self.depth;
+            self.deeper();
+            var left = self.andExpression();
+            while self.word("or") do
+                self.deeper();
+                left = Expr.Binary(left, "Or", self.andExpression());
+            end
+            self.depth = before;
+            return left;
+        end
+
+        // Every level for a "left to right" operator has this same shape:
+        // read one side from the level below, then, as long as our operator
+        // follows, read another side and join the two. The tree grows to the
+        // left: a - b - c is (a - b) - c.
+        function andExpression() as Expr throws ParseError, LexError
+            var left = self.notExpression();
+            while self.word("and") do
+                self.deeper();
+                left = Expr.Binary(left, "And", self.notExpression());
+            end
+            return left;
+        end
+
+        function notExpression() as Expr throws ParseError, LexError
+            if self.word("not") then
+                return Expr.Unary("Not", self.comparison());
+            end
+            return self.comparison();
+        end
+
+        // At most one comparison: "a < b < c" is an error in Nawa, so there
+        // is an "if" here and no loop.
+        function comparison() as Expr throws ParseError, LexError
+            var left = self.coalesce();
+            if self.word("is") then
+                return Expr.IsType(left, self.typeName());
+            end
+            var op = self.symbolIn(["Eq", "NotEq", "Less", "LessEq", "Greater", "GreaterEq"]);
+            if op == null then
+                return left;
+            end
+            self.advance();
+            return Expr.Binary(left, op, self.coalesce());
+        end
+
+        // "a ?? b ?? c" reads from the right, a ?? (b ?? c): the function
+        // calls ITSELF for the right side instead of looping.
+        function coalesce() as Expr throws ParseError, LexError
+            var left = self.bitOr();
+            if self.eat("Coalesce") then
+                self.deeper();
+                return Expr.OrElse(left, self.coalesce());
+            end
+            return left;
+        end
+
+        // Bit operators bind tighter than comparisons:
+        // "x & 1 == 0" means "(x & 1) == 0"
+        function bitOr() as Expr throws ParseError, LexError
+            var left = self.bitXor();
+            while self.eat("Pipe") do
+                self.deeper();
+                left = Expr.Binary(left, "BitOr", self.bitXor());
+            end
+            return left;
+        end
+
+        function bitXor() as Expr throws ParseError, LexError
+            var left = self.bitAnd();
+            while self.eat("Caret") do
+                self.deeper();
+                left = Expr.Binary(left, "BitXor", self.bitAnd());
+            end
+            return left;
+        end
+
+        function bitAnd() as Expr throws ParseError, LexError
+            var left = self.shift();
+            while self.eat("Amp") do
+                self.deeper();
+                left = Expr.Binary(left, "BitAnd", self.shift());
+            end
+            return left;
+        end
+
+        function shift() as Expr throws ParseError, LexError
+            var left = self.sum();
+            while true do
+                var op = self.symbolIn(["Shl", "Shr"]);
+                if op == null then
+                    break;
+                end
+                self.advance();
+                self.deeper();
+                left = Expr.Binary(left, op, self.sum());
+            end
+            return left;
+        end
+
+        function sum() as Expr throws ParseError, LexError
+            var left = self.term();
+            while true do
+                var op = "";
+                if self.eat("Plus") then
+                    op = "Add";
+                else if self.eat("Minus") then
+                    op = "Sub";
+                else
+                    break;
+                end
+                self.deeper();
+                left = Expr.Binary(left, op, self.term());
+            end
+            return left;
+        end
+
+        function term() as Expr throws ParseError, LexError
+            var left = self.unary();
+            while true do
+                var op = "";
+                if self.eat("Star") then
+                    op = "Mul";
+                else if self.eat("Slash") then
+                    op = "Div";
+                else if self.eat("Percent") then
+                    op = "Rem";
+                else
+                    break;
+                end
+                self.deeper();
+                left = Expr.Binary(left, op, self.unary());
+            end
+            return left;
+        end
+
+        // Operators written before their value. They call "unary" again, so
+        // "- - x" and "try -x" work.
+        function unary() as Expr throws ParseError, LexError
+            if self.eat("Minus") then
+                self.deeper();
+                return Expr.Unary("Neg", self.unary());
+            end
+            if self.eat("Tilde") then
+                self.deeper();
+                return Expr.Unary("BitNot", self.unary());
+            end
+            if self.word("try") then
+                self.deeper();
+                return Expr.TryCall(self.unary());
+            end
+            return self.power();
+        end
+
+        // "**" binds tighter than a "-" before it (-2 ** 2 is -(2 ** 2)) and
+        // groups from the right (the right side goes back to "unary")
+        function power() as Expr throws ParseError, LexError
+            var base = self.postfix();
+            if self.eat("Power") then
+                return Expr.Binary(base, "Pow", self.unary());
+            end
+            return base;
+        end
+
+        // What follows a value: .name  ?.name  (args)  [index]. Any number of
+        // them, each one applied to what was read so far: a.b(1)[2].c
+        function postfix() as Expr throws ParseError, LexError
+            var found = self.primary();
+            while true do
+                if self.eat("Dot") then
+                    self.deeper();
+                    var name = self.name();
+                    found = self.member(found, name);
+                else if self.eat("QuestionDot") then
+                    self.deeper();
+                    // The body is written about "It", which stands for the
+                    // value on the left once we know it is not null
+                    var body = Expr.Member(Expr.It, self.name());
+                    if self.eat("LParen") then
+                        body = Expr.Call(body, self.arguments("RParen"));
+                    end
+                    found = Expr.Safe(found, body);
+                else if self.eat("LParen") then
+                    self.deeper();
+                    found = Expr.Call(found, self.arguments("RParen"));
+                else if self.eat("LBracket") then
+                    self.deeper();
+                    found = self.brackets(found);
+                else
+                    break;
+                end
+            end
+            return found;
+        end
+
+        // "o.name", or "o.make of Int": a generic function of a module
+        function member(owner as Expr, name as String) as Expr throws ParseError, LexError
+            match owner
+                case Name(alias) then
+                    if self.isWord("of") then
+                        return Expr.Generic("${alias}.${name}", self.typeArguments());
+                    end
+                else
+            end
+            return Expr.Member(owner, name);
+        end
+
+        // After "[": an index  a[i],  or a slice  a[from..to]
+        function brackets(whole as Expr) as Expr throws ParseError, LexError
+            var index = self.place(whole);
+            var inclusive = self.isSymbol("DotDot");
+            if self.eat("DotDot") or self.eat("DotDotLess") then
+                var last = self.place(whole);
+                self.expect("RBracket", "']'");
+                return Expr.Slice(whole, index, last, inclusive);
+            end
+            self.expect("RBracket", "']'");
+            return Expr.Index(whole, index);
+        end
+
+        // Inside "[...]", "^1" counts from the end: a[^1] is a[a.length - 1].
+        // "a" is written twice then, so it must be something that can be read
+        // twice with no effect: a variable or a field
+        function place(whole as Expr) as Expr throws ParseError, LexError
+            if not self.eat("Caret") then
+                return self.expression();
+            end
+            if not plain(whole) then
+                throw self.fail("'^' counts from the end of a variable or field: put it in one");
+            end
+            var length = Expr.Member(whole, "length");
+            return Expr.Binary(length, "Sub", self.sum());
+        end
+
+        // ---------------------------------------------------- the smallest parts
+        // Looks at one token and decides what starts here.
+        function primary() as Expr throws ParseError, LexError
+            var kind = self.peek();
+            match kind
+                case IntNumber(value) then
+                    self.advance();
+                    return Expr.IntValue(value);
+                case FloatNumber(value) then
+                    self.advance();
+                    return Expr.FloatValue(value);
+                case DecimalNumber(written) then
+                    self.advance();
+                    return Expr.DecimalValue(written);
+                case Text(value) then
+                    var found = self.text(value);
+                    self.advance();
+                    return found;
+                case RawText(value) then
+                    self.advance();
+                    return Expr.TextValue(value);
+                case Letter(value) then
+                    self.advance();
+                    return Expr.CharValue(value);
+                case Ident(name) then
+                    return self.named(name);
+                case Keyword(word) then
+                    return self.keywordValue(word);
+                case Symbol(symbol) then
+                    if symbol == "LBracket" then
+                        self.advance();
+                        return self.list();
+                    end
+                    if symbol == "LParen" then
+                        self.advance();
+                        return self.group();
+                    end
+                else
+            end
+            throw self.fail("expected an expression");
+        end
+
+        // What starts with a name. "nameof", "spawn" and "of" are not reserved
+        // words: they mean something only when the right token follows
+        function named(name as String) as Expr throws ParseError, LexError
+            var next = self.peek(1);
+            // nameof(user.name) is the text "name"
+            if name == "nameof" and next == TokenKind.Symbol("LParen") then
+                self.advance();
+                self.advance();
+                var last = self.name();
+                while self.eat("Dot") do
+                    last = self.name();
+                end
+                if not self.isSymbol("RParen") then
+                    throw self.fail("'nameof' takes a name: nameof(a.b)");
+                end
+                self.advance();
+                return Expr.TextValue(last);
+            end
+            // "max of Int": a generic function with its type written
+            if next == TokenKind.Keyword("of") then
+                self.advance();
+                return Expr.Generic(name, self.typeArguments());
+            end
+            // "spawn work(x)"
+            if name == "spawn" and self.startsCall(next) then
+                return self.spawned();
+            end
+            self.advance();
+            return Expr.Name(name);
+        end
+
+        function startsCall(next as TokenKind) as Bool
+            match next
+                case Ident(name) then
+                    return true;
+                else
+                    return next == TokenKind.Keyword("self");
+            end
+        end
+
+        function spawned() as Expr throws ParseError, LexError
+            self.advance(); // spawn
+            var call = self.expression();
+            match call
+                case Call(callee, args) then
+                    return Expr.Spawn(call);
+                else
+                    throw self.fail("'spawn' starts a call: spawn work(x)");
+            end
+        end
+
+        // The reserved words that can start a value
+        function keywordValue(word as String) as Expr throws ParseError, LexError
+            if word == "match" then
+                return self.matchValue();
+            end
+            if word == "function" then
+                return self.lambda();
+            end
+            if word == "new" then
+                return self.newObject();
+            end
+            if word == "old" then
+                self.advance();
+                self.expect("LParen", "'('");
+                var inner = self.expression();
+                self.expect("RParen", "')'");
+                return Expr.Old(inner);
+            end
+            var found = match word
+                case "true" => Expr.BoolValue(true);
+                case "false" => Expr.BoolValue(false);
+                case "null" => Expr.NullValue;
+                case "self" => Expr.SelfRef;
+                case "super" => Expr.SuperRef;
+                case "result" => Expr.ResultRef;
+                else => Expr.It;        // "It" is never written, so: not a value
+            end;
+            if found == Expr.It then
+                throw self.fail("expected an expression");
+            end
+            self.advance();
+            return found;
+        end
+
+        // new Point(1, 2)    new shop.Item of Int()
+        function newObject() as Expr throws ParseError, LexError
+            self.advance(); // new
+            var owner = self.name();
+            while self.eat("Dot") do
+                owner += "." + self.name();
+            end
+            var types = self.typeArguments();
+            self.expect("LParen", "'('");
+            return Expr.NewObject(owner, self.arguments("RParen"), types);
+        end
+
+        // After "(": brackets around one value, or a tuple (a, b)
+        function group() as Expr throws ParseError, LexError
+            var inner = self.expression();
+            if self.eat("Comma") then
+                var items = [inner, self.expression()];
+                while self.eat("Comma") do
+                    items.add(self.expression());
+                end
+                inner = Expr.TupleOf(items);
+            end
+            self.expect("RParen", "')'");
+            return inner;
+        end
+
+        // After "[": a list [1, 2], a map ["a": 1], or the empty map [:]
+        function list() as Expr throws ParseError, LexError
+            if self.eat("Colon") then
+                self.expect("RBracket", "']'");
+                var none as Array of Expr = [];
+                return Expr.MapOf(none, none);
+            end
+            var items as Array of Expr = [];
+            if not self.eat("RBracket") then
+                items.add(self.element());
+                // A ":" after the first item makes it a map
+                if self.eat("Colon") then
+                    var keys = [items[0]];
+                    var values = [self.expression()];
+                    while self.eat("Comma") do
+                        keys.add(self.expression());
+                        self.expect("Colon", "':'");
+                        values.add(self.expression());
+                    end
+                    self.expect("RBracket", "']'");
+                    return Expr.MapOf(keys, values);
+                end
+                while self.eat("Comma") do
+                    items.add(self.element());
+                end
+                self.expect("RBracket", "']'");
+            end
+            return joined(items);
+        end
+
+        // One item of a list: a value, "..a" (all of a), or a range 1..5
+        function element() as Expr throws ParseError, LexError
+            var spread = self.isSymbol("DotDot");
+            var item = self.item();
+            var inclusive = self.isSymbol("DotDot");
+            if spread or not (self.eat("DotDot") or self.eat("DotDotLess")) then
+                return item;
+            end
+            var last = self.expression();
+            var step as Array of Expr = [];
+            // "step" is a word only here
+            if self.peek() == TokenKind.Ident("step") then
+                self.advance();
+                step.add(self.expression());
+            end
+            return spreadOf(Expr.Span(item, last, step, inclusive));
+        end
+
+        // An item of a list or of a call; "..a" puts in all the items of "a"
+        function item() as Expr throws ParseError, LexError
+            if not self.eat("DotDot") then
+                return self.expression();
+            end
+            return spreadOf(self.expression());
+        end
+
+        // The arguments of a call, up to and including ")"
+        function arguments(close as String) as Array of Arg throws ParseError, LexError
+            var args as Array of Arg = [];
+            if self.eat(close) then
+                return args;
+            end
+            var named = false;      // Was one written as  name = value ?
+            while true do
+                var name = "";
+                match self.peek()
+                    case Ident(word) then
+                        if self.peek(1) == TokenKind.Symbol("Assign") then
+                            name = word;
+                            self.advance();
+                            self.advance();
+                        end
+                    else
+                end
+                if name == "" and named then
+                    throw self.fail("positional argument after a named one");
+                end
+                if name == "" then
+                    args.add(new Arg(name, self.item()));
+                else
+                    named = true;
+                    args.add(new Arg(name, self.expression()));
+                end
+                if not self.eat("Comma") then
+                    break;
+                end
+            end
+            self.expect(close, "')' or ';'");
+            return args;
+        end
+
+        // ---------------------------------------------------- texts with "${...}"
+        // The lexer left the code inside "${...}" as text. Here it is cut out,
+        // lexed and parsed by a new lexer and parser.
+        function text(value as String) as Expr throws ParseError
+            // "$" and "{" are written apart: together inside quotes they would
+            // start code
+            var marker = "$" + "{";
+            if not value.contains(marker) then
+                return Expr.TextValue(value);
+            end
+            var parts as Array of Expr = [];
+            var rest = value;
+            while true do
+                var start = rest.indexOf(marker);
+                if start == null then       // "indexOf" gives null: not there
+                    break;
+                end
+                parts.add(Expr.TextValue(rest[0..<start]));
+                var after = rest[start + 2..<rest.length];
+                var length = closingBrace(after);
+                if length < 0 then
+                    throw self.fail("missing '}' in string");
+                end
+                parts.add(self.inner(after[0..<length]));
+                rest = after[length + 1..<after.length];
+            end
+            parts.add(Expr.TextValue(rest));
+            return Expr.Interpolation(parts);
+        end
+
+        // A mistake inside "${...}" is reported at the text that holds it
+        function inner(code as String) as Expr throws ParseError
+            try
+                var parser = new Parser(new Lexer(code).tokenize(), self.depth);
+                return parser.single();
+            catch e as ParseError
+                throw self.fail(e.message);
+            catch e as LexError
+                throw self.fail(e.message);
+            end
+        end
+
+        // ---------------------------------------------------- match
+        // match x  case 1, 2 => a;  case 3..5 when y => b;  else => c;  end
+        function matchValue() as Expr throws ParseError, LexError
+            self.advance(); // match
+            var subject = self.expression();
+            var arms as Array of Arm = [];
+            var otherwise as Array of Expr = [];
+            while self.word("case") do
+                var patterns = self.patterns();
+                var guard as Array of Expr = [];
+                if self.word("when") then
+                    guard.add(self.expression());
+                end
+                self.expect("FatArrow", "'=>'");
+                arms.add(new Arm(patterns, guard, self.expression()));
+                self.semicolon();
+            end
+            if arms.length == 0 then
+                throw self.fail("'match' needs at least one 'case'");
+            end
+            if self.word("else") then
+                self.expect("FatArrow", "'=>'");
+                otherwise.add(self.expression());
+                self.semicolon();
+            end
+            if not self.word("end") then
+                throw self.fail("expected 'end'");
+            end
+            return Expr.MatchOf(subject, arms, otherwise);
+        end
+
+        // What follows "case": one or more patterns with "," between them
+        function patterns() as Array of Pattern throws ParseError, LexError
+            var found as Array of Pattern = [];
+            while true do
+                if self.asks() then
+                    // "#subject" stands for the value being matched. No program
+                    // can write "#", so the name cannot clash with anything
+                    found.add(Pattern.Test(self.question(Expr.Name("#subject"))));
+                else
+                    var first = self.expression();
+                    if self.eat("DotDot") then
+                        found.add(Pattern.Between(first, self.expression()));
+                    else
+                        found.add(Pattern.Value(first));
+                    end
+                end
+                if not self.eat("Comma") then
+                    break;
+                end
+            end
+            return found;
+        end
+
+        // Does a pattern that asks a question start here?  > 10, not 3, {x: 0}
+        function asks() as Bool
+            var symbols = ["Less", "LessEq", "Greater", "GreaterEq", "NotEq", "LBrace", "LBracket"];
+            return self.symbolIn(symbols) != null or self.isWord("not");
+        end
+
+        // A question about "about", turned into an ordinary Bool expression:
+        // "> 0 and < 10"  becomes  about > 0 and about < 10
+        function question(about as Expr) as Expr throws ParseError, LexError
+            var before = self.depth;
+            self.deeper();
+            var whole = self.oneAnd(about);
+            while self.word("or") do
+                self.deeper();
+                whole = Expr.Binary(whole, "Or", self.oneAnd(about));
+            end
+            self.depth = before;
+            return whole;
+        end
+
+        function oneAnd(about as Expr) as Expr throws ParseError, LexError
+            var whole = self.oneQuestion(about);
+            while self.word("and") do
+                self.deeper();
+                whole = Expr.Binary(whole, "And", self.oneQuestion(about));
+            end
+            return whole;
+        end
+
+        function oneQuestion(about as Expr) as Expr throws ParseError, LexError
+            if self.word("not") then
+                self.deeper();
+                return Expr.Unary("Not", self.oneQuestion(about));
+            end
+            var compare = self.symbolIn(["Less", "LessEq", "Greater", "GreaterEq", "NotEq"]);
+            if compare != null then
+                self.advance();
+                return Expr.Binary(about, compare, self.coalesce());
+            end
+            if self.eat("LBrace") then
+                return self.fields(about);
+            end
+            if self.eat("LBracket") then
+                return self.listPattern(about);
+            end
+            // A plain value, or a range
+            var value = self.coalesce();
+            if self.eat("DotDot") then
+                var low = Expr.Binary(about, "GreaterEq", value);
+                var high = Expr.Binary(about, "LessEq", self.coalesce());
+                return Expr.Binary(low, "And", high);
+            end
+            return Expr.Binary(about, "Eq", value);
+        end
+
+        // {x: 0, y: > 1}: each field that matters has its own question
+        function fields(about as Expr) as Expr throws ParseError, LexError
+            var questions as Array of Expr = [];
+            while not self.eat("RBrace") do
+                var field = Expr.Member(about, self.name());
+                while self.eat("Dot") do
+                    field = Expr.Member(field, self.name());
+                end
+                self.expect("Colon", "':'");
+                questions.add(self.question(field));
+                if not self.eat("Comma") then
+                    self.expect("RBrace", "'}'");
+                    break;
+                end
+            end
+            return every(questions);
+        end
+
+        // [1, _, ..]: "_" takes any one item, ".." any number of them.
+        //
+        // The items are read TWICE. The first round only finds where each
+        // starts and where ".." is, because the place of an item after ".."
+        // is counted from the end, and that needs the total number.
+        function listPattern(about as Expr) as Expr throws ParseError, LexError
+            var starts as Array of Int = [];    // -1 marks the ".."
+            while not self.eat("RBracket") do
+                if self.eat("DotDot") then
+                    starts.add(-1);
+                else
+                    starts.add(self.pos);
+                    self.question(Expr.Name("#item"));
+                end
+                if not self.eat("Comma") then
+                    self.expect("RBracket", "']'");
+                    break;
+                end
+            end
+            var after = self.pos;
+            var gaps = 0;
+            var gap = -1;           // Which item is the ".."
+            for i in 0..<starts.length do
+                if starts[i] < 0 then
+                    gaps += 1;
+                    if gap < 0 then
+                        gap = i;
+                    end
+                end
+            end
+            if gaps > 1 then
+                throw self.fail("a list pattern has one '..' at most");
+            end
+            var length = Expr.Member(about, "length");
+            var op = "Eq";
+            if gap >= 0 then
+                op = "GreaterEq";
+            end
+            var questions = [Expr.Binary(length, op, Expr.IntValue(starts.length - gaps))];
+            for number in 0..<starts.length do
+                if starts[number] < 0 then
+                    continue;
+                end
+                var place = Expr.IntValue(number);
+                if gap >= 0 and number > gap then
+                    place = Expr.Binary(length, "Sub", Expr.IntValue(starts.length - number));
+                end
+                self.pos = starts[number];
+                if self.peek() == TokenKind.Ident("_") then
+                    continue;
+                end
+                questions.add(self.question(Expr.Index(about, place)));
+            end
+            self.pos = after;
+            return every(questions);
+        end
+
+        // ---------------------------------------------------- lambdas
+        // function(x as Int) => x * 2.  (With a body of statements: stage 2)
+        function lambda() as Expr throws ParseError, LexError
+            self.advance(); // function
+            self.expect("LParen", "'('");
+            var params as Array of LambdaParam = [];
+            if not self.eat("RParen") then
+                while true do
+                    var name = self.name();
+                    var kind as Array of TypeRef = [];
+                    if self.word("as") then
+                        kind.add(self.typeName());
+                    end
+                    params.add(new LambdaParam(name, kind));
+                    if not self.eat("Comma") then
+                        break;
+                    end
+                end
+                self.expect("RParen", "')'");
+            end
+            var returns as Array of TypeRef = [];
+            if self.word("as") then
+                returns.add(self.typeName());
+            end
+            if not self.eat("FatArrow") then
+                throw self.fail("a lambda with statements is not read yet");
+            end
+            return Expr.Lambda(params, returns, self.expression());
+        end
+
+        // ---------------------------------------------------- types
+        function typeName() as TypeRef throws ParseError, LexError
+            var before = self.depth;
+            self.deeper();
+            var found = self.typeWritten();
+            self.depth = before;
+            return found;
+        end
+
+        function typeWritten() as TypeRef throws ParseError, LexError
+            if self.isWord("function") then
+                return self.functionType();
+            end
+            var name = self.name();
+            while self.eat("Dot") do
+                name += "." + self.name();
+            end
+            // "Array? of Int" may be null itself; "Array of Int?" holds nulls
+            var nullable = self.eat("Question");
+            var after as Array of TypeRef = [];   // ("of" is a reserved word)
+            var items as Array of TypeRef = [];
+            if self.word("of") then
+                if self.eat("LParen") then
+                    items.add(self.typeName());
+                    while self.eat("Comma") do
+                        items.add(self.typeName());
+                    end
+                    self.expect("RParen", "')'");
+                else
+                    after.add(self.typeName());
+                end
+            end
+            return new TypeRef(name, nullable, after, items);
+        end
+
+        // function(Int, String) as Bool
+        function functionType() as TypeRef throws ParseError, LexError
+            self.advance(); // function
+            var nullable = self.eat("Question");
+            self.expect("LParen", "'('");
+            var items as Array of TypeRef = [];
+            if not self.eat("RParen") then
+                items.add(self.typeName());
+                while self.eat("Comma") do
+                    items.add(self.typeName());
+                end
+                self.expect("RParen", "')'");
+            end
+            if not self.word("as") then
+                throw self.fail("expected 'as'");
+            end
+            return new TypeRef("function", nullable, [self.typeName()], items);
+        end
+
+        // "of Int" or "of (String, Int)", if it is there
+        function typeArguments() as Array of TypeRef throws ParseError, LexError
+            var found as Array of TypeRef = [];
+            if self.word("of") then
+                if self.eat("LParen") then
+                    found.add(self.typeName());
+                    while self.eat("Comma") do
+                        found.add(self.typeName());
+                    end
+                    self.expect("RParen", "')'");
+                else
+                    found.add(self.typeName());
+                end
+            end
+            return found;
+        end
+
+        // ---------------------------------------------------- reading tokens
+        // The token "offset" places ahead. Past the end it is always Eof
+        function peek(offset as Int = 0) as TokenKind
+            var at = self.pos + offset;
+            if at >= self.tokens.length then
+                at = self.tokens.length - 1;
+            end
+            return self.tokens[at].kind;
+        end
+
+        function advance()
+            if self.pos < self.tokens.length - 1 then
+                self.pos += 1;
+            end
+        end
+
+        function at(kind as TokenKind) as Bool
+            return self.peek() == kind;
+        end
+
+        function isSymbol(name as String) as Bool
+            return self.at(TokenKind.Symbol(name));
+        end
+
+        // Is the next token this reserved word?
+        function isWord(word as String) as Bool
+            return self.at(TokenKind.Keyword(word));
+        end
+
+        // "eat": take the next token only if it is this symbol, and say so
+        function eat(symbol as String) as Bool
+            var found = self.isSymbol(symbol);
+            if found then
+                self.advance();
+            end
+            return found;
+        end
+
+        // The same for a reserved word
+        function word(word as String) as Bool
+            var found = self.isWord(word);
+            if found then
+                self.advance();
+            end
+            return found;
+        end
+
+        // Which of these symbols is next, if any
+        function symbolIn(names as Array of String) as String?
+            for name in names do
+                if self.isSymbol(name) then
+                    return name;
+                end
+            end
+            return null;
+        end
+
+        // The symbol must be here; "what" is its name in the message
+        function expect(symbol as String, what as String) throws ParseError
+            if not self.eat(symbol) then
+                throw self.fail("expected ${what}");
+            end
+        end
+
+        // Every "case" and the "else" of a match end with ";"
+        function semicolon() throws ParseError
+            self.expect("Semicolon", "';'");
+        end
+
+        function name() as String throws ParseError
+            match self.peek()
+                case Ident(text) then
+                    self.advance();
+                    return text;
+                case Keyword(word) then
+                    throw self.fail("'${word}' is a reserved word: choose another name");
+                else
+                    throw self.fail("expected a name");
+            end
+        end
+
+        // Counts how deep the expression goes, so that a silly input gives a
+        // message and does not use up the stack. Nawa allows 10,000 calls one
+        // inside another, and each level of an expression takes about 15 of
+        // them, so the limit is lower here (600) than in parser.rs (6000)
+        function deeper() throws ParseError
+            self.depth += 1;
+            if self.depth > 600 then
+                throw self.fail("this is nested too deeply; split it into smaller parts");
+            end
+        end
+
+        // An error at the next token
+        function fail(message as String) as ParseError
+            var token = self.tokens[self.pos];
+            return new ParseError(message, token.line, token.column);
+        end
+    end
+end
+
+// ---------------------------------------------------------------- helpers
+
+// Can it be read twice with no effect?  a, self, a.b.c
+function plain(e as Expr) as Bool
+    return match e
+        case Name(name) => true;
+        case SelfRef => true;
+        case Member(owner, name) => plain(owner);
+        else => false;
+    end;
+end
+
+// The questions joined with "and"; no questions means "true"
+function every(questions as Array of Expr) as Expr
+    if questions.length == 0 then
+        return Expr.BoolValue(true);
+    end
+    var whole = questions[0];
+    for i in 1..<questions.length do
+        whole = Expr.Binary(whole, "And", questions[i]);
+    end
+    return whole;
+end
+
+// "..a" until the list or call around it takes it apart: a call of "#spread"
+function spreadOf(all as Expr) as Expr
+    return Expr.Call(Expr.Name("#spread"), [new Arg("", all)]);
+end
+
+// What "spreadOf" holds, or nothing if "e" is an ordinary item
+function spreadIn(e as Expr) as Array of Expr
+    match e
+        case Call(callee, args) then
+            if callee == Expr.Name("#spread") then
+                return [args[0].value];
+            end
+        else
+    end
+    return [];
+end
+
+// whole.method(args)
+function methodCall(whole as Expr, method as String, args as Array of Arg) as Expr
+    return Expr.Call(Expr.Member(whole, method), args);
+end
+
+// [a, ..b, c] is rewritten as [a].concat(b).concat([c]).
+// Without ".." it is just the list.
+function joined(items as Array of Expr) as Expr
+    // [1..5] alone is the range itself
+    if items.length == 1 then
+        for all in spreadIn(items[0]) do
+            match all
+                case Span(from, to, step, inclusive) then
+                    return all;
+                else
+            end
+        end
+    end
+    var spreads = false;
+    for item in items do
+        if spreadIn(item).length > 0 then
+            spreads = true;
+        end
+    end
+    if not spreads then
+        return Expr.ListOf(items);
+    end
+    var whole as Array of Expr = [];    // What is built so far (none, or one)
+    var run as Array of Expr = [];      // Plain items not yet added to it
+    for item in items do
+        var all = spreadIn(item);
+        if all.length == 0 then
+            run.add(item);
+            continue;
+        end
+        if run.length > 0 then
+            var next = Expr.ListOf(run);
+            if whole.length == 0 then
+                whole = [next];
+            else
+                whole = [methodCall(whole[0], "concat", [new Arg("", next)])];
+            end
+            run = [];
+        end
+        if whole.length == 0 then
+            var none as Array of Arg = [];
+            whole = [methodCall(all[0], "copy", none)];
+        else
+            whole = [methodCall(whole[0], "concat", [new Arg("", all[0])])];
+        end
+    end
+    if run.length == 0 then
+        return whole[0];
+    end
+    return methodCall(whole[0], "concat", [new Arg("", Expr.ListOf(run))]);
+end
+
+// How many characters of "code" come before the "}" that ends "${", or -1.
+// Braces are counted, and texts are skipped: a "}" inside one ends nothing
+function closingBrace(code as String) as Int
+    var depth = 0;
+    var quote = ' ';        // ' ' means: not inside a text
+    var i = 0;
+    while i < code.length do
+        var c = code[i];
+        if c == '\\' then
+            i += 1;         // The character after "\" means nothing here
+        else if quote != ' ' then
+            if c == quote then
+                quote = ' ';
+            end
+        else if c == '"' or c == '\'' then
+            quote = c;
+        else if c == '{' then
+            depth += 1;
+        else if c == '}' then
+            if depth == 0 then
+                return i;
+            end
+            depth -= 1;
+        end
+        i += 1;
+    end
+    return -1;
+end

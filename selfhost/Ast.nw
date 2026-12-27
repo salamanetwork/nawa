@@ -1,0 +1,242 @@
+// Ast.nw: the tree that the parser builds (the same shape as src/ast.rs).
+//
+// AST means "Abstract Syntax Tree". The text  a + b * 2  is a flat row of
+// tokens; the tree shows what belongs to what:
+//
+//             Binary "Add"
+//             /          \
+//        Name "a"     Binary "Mul"
+//                     /          \
+//                 Name "b"    IntValue 2
+//
+// "*" binds tighter than "+", and in a tree that means it sits lower.
+//
+// Each node can write itself as one line of text (describe), in the same form
+// as src/dump.rs, so that the two parsers can be compared.
+import Nawa.Text;
+import Token;
+
+// A type as written: "Int", "Array of String?", "Map of (String, Int)"
+record TypeRef(
+    name as String,
+    nullable as Bool,           // "String?"
+    inner as Array of TypeRef,  // Empty, or the one type after "of"
+    items as Array of TypeRef   // The types inside "of ( ... )"
+)
+    function describe() as String
+        var made = "(type " + self.name;
+        if self.nullable then
+            made += "?";
+        end
+        for one in self.inner do
+            made += " of " + one.describe();
+        end
+        for item in self.items do
+            made += " " + item.describe();
+        end
+        return made + ")";
+    end
+end
+
+// One argument of a call. "name" is "" unless written as  step = 2
+record Arg(name as String, value as Expr)
+    function describe() as String
+        if self.name == "" then
+            return self.value.describe();
+        end
+        return self.name + "=" + self.value.describe();
+    end
+end
+
+// A parameter of a lambda. "kind" is empty when the type is not written
+record LambdaParam(name as String, kind as Array of TypeRef)
+    function describe() as String
+        if self.kind.length == 0 then
+            return self.name;
+        end
+        return self.name + ":" + self.kind[0].describe();
+    end
+end
+
+// What a "case" of "match" asks about the value
+enum Pattern
+    define Value(value as Expr);                // case 1
+    define Between(from as Expr, to as Expr);   // case 2..5
+    define Test(question as Expr);              // case > 10
+
+    function describe() as String
+        return match self
+            case Value(value) => "(is ${value.describe()})";
+            case Between(from, to) => "(from ${from.describe()} ${to.describe()})";
+            case Test(question) => "(test ${question.describe()})";
+        end;
+    end
+end
+
+// "case 1, 2 when ready => value". "guard" holds the "when" part, if any
+record Arm(patterns as Array of Pattern, guard as Array of Expr, value as Expr)
+    function describe() as String
+        var made = "(arm" + writtenPatterns(self.patterns);
+        for condition in self.guard do
+            made += " (when ${condition.describe()})";
+        end
+        return made + " ${self.value.describe()})";
+    end
+end
+
+// Every kind of expression: one case for each, holding its parts.
+//
+// Something that may be missing (the "else" of a match, the step of a range)
+// is kept as an Array with no items or one item.
+enum Expr
+    define IntValue(value as Int);
+    define FloatValue(value as Float);
+    define DecimalValue(written as String);
+    define TextValue(value as String);
+    define Interpolation(parts as Array of Expr);       // "a ${b} c"
+    define CharValue(value as Char);
+    define BoolValue(value as Bool);
+    define NullValue;
+    define Name(name as String);
+    define SelfRef;
+    define SuperRef;
+    define ResultRef;                                   // "result" in "ensures"
+    define It;                                          // The "a" of "a?.b"
+    define Old(inner as Expr);                          // old(x)
+    define TryCall(inner as Expr);                      // try f()
+    define Generic(name as String, types as Array of TypeRef);
+    define ListOf(items as Array of Expr);              // [1, 2]
+    define TupleOf(items as Array of Expr);             // (1, "a")
+    define MapOf(keys as Array of Expr, values as Array of Expr);
+    define MatchOf(subject as Expr, arms as Array of Arm, otherwise as Array of Expr);
+    define NewObject(owner as String, args as Array of Arg, types as Array of TypeRef);
+    define Unary(op as String, value as Expr);          // not x, -x, ~x
+    define Binary(left as Expr, op as String, right as Expr);
+    define OrElse(left as Expr, right as Expr);         // a ?? b
+    define Safe(value as Expr, body as Expr);           // a?.b
+    define Lambda(params as Array of LambdaParam, returns as Array of TypeRef, arrow as Expr);
+    define Spawn(call as Expr);                         // spawn f(x)
+    define IsType(value as Expr, kind as TypeRef);      // x is Int
+    define Member(owner as Expr, name as String);       // a.b
+    define Call(callee as Expr, args as Array of Arg);
+    define Index(whole as Expr, at as Expr);            // a[i]
+    define Slice(whole as Expr, from as Expr, to as Expr, inclusive as Bool);
+    define Span(from as Expr, to as Expr, step as Array of Expr, inclusive as Bool);
+
+    function describe() as String
+        return match self
+            case IntValue(value) => "(int ${value})";
+            case FloatValue(value) => "(float ${value})";
+            case DecimalValue(written) => "(decimal ${written})";
+            case TextValue(value) => "(str " + oneLine(value) + ")";
+            case Interpolation(parts) => "(interpolation" + written(parts) + ")";
+            case CharValue(value) => "(char " + oneLine(String(value)) + ")";
+            case BoolValue(value) => "${value}";
+            case NullValue => "null";
+            case Name(name) => "(name ${name})";
+            case SelfRef => "self";
+            case SuperRef => "super";
+            case ResultRef => "result";
+            case It => "it";
+            case Old(inner) => "(old ${inner.describe()})";
+            case TryCall(inner) => "(try ${inner.describe()})";
+            case Generic(name, types) => "(generic ${name}" + writtenTypes(types) + ")";
+            case ListOf(items) => "(array" + written(items) + ")";
+            case TupleOf(items) => "(tuple" + written(items) + ")";
+            case MapOf(keys, values) => "(map" + writtenPairs(keys, values) + ")";
+            case MatchOf(subject, arms, otherwise) => writtenMatch(subject, arms, otherwise);
+            case NewObject(owner, args, types) =>
+                "(new ${owner}" + writtenTypes(types) + writtenArgs(args) + ")";
+            case Unary(op, value) => "(${op} ${value.describe()})";
+            case Binary(left, op, right) => "(${op} ${left.describe()} ${right.describe()})";
+            case OrElse(left, right) => "(?? ${left.describe()} ${right.describe()})";
+            case Safe(value, body) => "(safe ${value.describe()} ${body.describe()})";
+            case Lambda(params, returns, arrow) => writtenLambda(params, returns, arrow);
+            case Spawn(call) => "(spawn ${call.describe()})";
+            case IsType(value, kind) => "(is ${value.describe()} ${kind.describe()})";
+            case Member(owner, name) => "(field ${owner.describe()} ${name})";
+            case Call(callee, args) => "(call ${callee.describe()}" + writtenArgs(args) + ")";
+            case Index(whole, at) => "(index ${whole.describe()} ${at.describe()})";
+            case Slice(whole, from, to, inclusive) =>
+                "(slice ${whole.describe()} ${from.describe()} ${to.describe()} ${inclusive})";
+            case Span(from, to, step, inclusive) => writtenSpan(from, to, step, inclusive);
+        end;
+    end
+end
+
+// ---------------------------------------------------------------- writing lists
+// Each one writes the items of a list with a space before every item.
+
+function written(items as Array of Expr) as String
+    var made = new StringBuilder();
+    for item in items do
+        made.add(" " + item.describe());
+    end
+    return made.toString();
+end
+
+function writtenArgs(args as Array of Arg) as String
+    var made = "";
+    for arg in args do
+        made += " " + arg.describe();
+    end
+    return made;
+end
+
+function writtenTypes(types as Array of TypeRef) as String
+    var made = "";
+    for kind in types do
+        made += " " + kind.describe();
+    end
+    return made;
+end
+
+function writtenPatterns(patterns as Array of Pattern) as String
+    var made = "";
+    for pattern in patterns do
+        made += " " + pattern.describe();
+    end
+    return made;
+end
+
+function writtenPairs(keys as Array of Expr, values as Array of Expr) as String
+    var made = "";
+    for i in 0..<keys.length do
+        made += " (${keys[i].describe()} ${values[i].describe()})";
+    end
+    return made;
+end
+
+function writtenMatch(subject as Expr, arms as Array of Arm, otherwise as Array of Expr) as String
+    var made = "(match " + subject.describe();
+    for arm in arms do
+        made += " " + arm.describe();
+    end
+    for value in otherwise do
+        made += " (else ${value.describe()})";
+    end
+    return made + ")";
+end
+
+function writtenLambda(params as Array of LambdaParam, returns as Array of TypeRef, arrow as Expr) as String
+    var made = "(lambda (";
+    for i in 0..<params.length do
+        if i > 0 then
+            made += " ";
+        end
+        made += params[i].describe();
+    end
+    made += ")";
+    for kind in returns do
+        made += " " + kind.describe();
+    end
+    return made + " ${arrow.describe()})";
+end
+
+function writtenSpan(from as Expr, to as Expr, step as Array of Expr, inclusive as Bool) as String
+    var made = "(range ${from.describe()} ${to.describe()}";
+    for by in step do
+        made += " (step ${by.describe()})";
+    end
+    return made + " ${inclusive})";
+end
