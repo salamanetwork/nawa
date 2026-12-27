@@ -177,6 +177,9 @@ extend Array of T
         end
     end
 
+    // Merge sort, without recursion: merge neighbouring runs of 1, then of 2, 4, 8...
+    // "from" is a copy to read while "self" is written. Taking from the left unless
+    // the right one is strictly "before" keeps equal items in their order
     // "before(a, b)" says whether "a" comes first. Equal items keep their order
     mutating function sortBy(before as function(T, T) as Bool) as Void
         var width = 1;

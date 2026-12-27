@@ -217,6 +217,8 @@ class Json
             end
         end
 
+        // The text is collected in pieces and joined once at the end: much faster than
+        // adding to one String again and again
         // "line" starts each line at this depth; empty when all is on one line
         function writeInto(parts as Array of String, line as String, step as String) as Void
             if self.kind == "text" then
@@ -263,6 +265,7 @@ class Json
             end
         end
 
+        // The characters JSON does not allow as they are inside a text are escaped
         static function quote(text as String, parts as Array of String) as Void
             parts.add("\"");
             for c in text do
@@ -354,6 +357,8 @@ class JsonReader
             return true;
         end
 
+        // The first character says what kind of value follows. Lists and objects call
+        // this again for what is inside them
         function value() as Json throws JsonError
             self.spaces();
             var next = self.peek();
@@ -546,6 +551,7 @@ class JsonReader
             if c != 'u' then
                 throw self.error("unknown escape sequence");
             end
+            // "\\u" gives 16 bits; a higher character comes as a pair of them that is joined here
             var code = self.hex();
             // Characters above 65535 are written as two halves
             if code >= 55296 and code <= 56319 and self.word("\\u") then
