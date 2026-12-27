@@ -13,6 +13,7 @@ pub const MODULES: [&str; 19] = [
     "Nawa.Event", "Nawa.Tasks",
 ];
 
+// One file that was read; "path" is what error messages show
 #[derive(Debug)]
 pub struct SourceFile {
     pub path: String,

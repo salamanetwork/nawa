@@ -6,6 +6,7 @@ use crate::ast::*;
 use crate::visit::{self, Visit};
 use std::collections::{HashMap, HashSet};
 
+// Cases such as "Shape.Circle" are left out: they follow their enum "Shape"
 /// The names a file declares
 pub fn declared(part: &Program) -> HashSet<String> {
     part.functions.iter().map(|f| &f.name)
@@ -17,11 +18,14 @@ pub fn declared(part: &Program) -> HashSet<String> {
         .collect()
 }
 
+// What is known about one imported file
 pub struct Module {
     pub names: HashSet<String>,
     pub apart: bool, // Every import of it has an "as"
 }
 
+// The visitor that renames. There are no namespace objects at run time: after
+// this pass a declaration kept apart is simply CALLED "shop.Order.total"
 struct Names<'a> {
     own: HashMap<String, String>, // What the file declares, if it is kept apart
     aliases: HashMap<&'a str, &'a str>, // alias -> module
@@ -32,6 +36,7 @@ struct Names<'a> {
 }
 
 impl Names<'_> {
+    // Records the error and goes on: a visitor cannot return early
     // "o.x" where "o" is an alias: what "x" is called
     fn member(&mut self, alias: &str, name: &str) -> String {
         let module = self.aliases[alias];
@@ -43,6 +48,7 @@ impl Names<'_> {
         if info.apart { format!("{module}.{name}") } else { name.to_string() }
     }
 
+    // First an alias at the front ("o.Item"), then a name of this same file
     // A name where a type or a class is written
     fn rename(&mut self, name: &mut String) {
         if let Some((head, rest)) = name.split_once('.') {
@@ -63,6 +69,8 @@ impl Names<'_> {
         }
     }
 
+    // Locals are collected first, because inside a function a variable named like a
+    // top-level declaration or like an alias wins
     fn function(&mut self, f: &mut Function) {
         self.locals = locals(f);
         visit::function(self, f);
@@ -89,6 +97,7 @@ impl Visit for Names<'_> {
             }
             Expr::New { class, .. } => self.rename(class),
             Expr::Generic(name, _) => self.rename(name),
+            // "o.total" was parsed as a field of "o"; with "o" an alias it is one name
             Expr::Field(object, name) => {
                 let Expr::Name(alias) = &**object else { return };
                 if self.aliases.contains_key(alias.as_str()) && !self.locals.contains(alias) {
@@ -101,6 +110,8 @@ impl Visit for Names<'_> {
     }
 }
 
+// It collects names anywhere in the function, not per block: simpler, and the
+// only effect is that such a name is never renamed
 // Every name a function declares anywhere in it
 fn locals(f: &Function) -> HashSet<String> {
     struct Find(HashSet<String>);
@@ -178,6 +189,7 @@ pub fn resolve(
     imports: &[(String, Option<String>)],
     modules: &HashMap<String, Module>,
 ) -> Result<(), (usize, String)> {
+    // The main file (module None) and shared modules rename nothing of their own
     let own = match module.and_then(|m| modules.get(m).map(|info| (m, info))) {
         Some((module, info)) if info.apart => info.names.iter()
             .map(|n| (n.clone(), format!("{module}.{n}")))
@@ -187,6 +199,7 @@ pub fn resolve(
     let aliases: HashMap<&str, &str> = imports.iter()
         .filter_map(|(m, a)| Some((a.as_deref()?, m.as_str())))
         .collect();
+    // The usual case: no "as" anywhere, so no walk at all
     if own.is_empty() && aliases.is_empty() {
         return Ok(());
     }
@@ -206,6 +219,7 @@ pub fn resolve(
             visit::field(&mut names, field);
         }
         for m in class.methods.iter_mut().chain(&mut class.static_methods) {
+            // The constructor is the method named like its class, so it is renamed with it
             if m.function.name == constructor {
                 m.function.name = class.name.clone();
             }
@@ -234,6 +248,7 @@ pub fn resolve(
         visit::ty(&mut names, &mut extension.target);
         extension.methods.iter_mut().for_each(|m| names.function(&mut m.function));
     }
+    // Parameters and locals of a macro are never renamed
     for m in &mut part.macros {
         names.locals = m.params.iter().cloned().collect();
         statements(&m.body, &mut names.locals);

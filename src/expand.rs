@@ -1,3 +1,12 @@
+// expand.rs: macros. A macro call is replaced by a copy of the macro's body with
+// the arguments put in place of the parameters. This happens on the tree, not on
+// the text (so it is not like the C preprocessor): an argument stays one whole
+// expression, and "double!(1 + 2)" cannot turn into "1 + 2 * 2".
+//
+// The copy is "hygienic": a variable declared inside the macro is renamed to
+// "name#3", which no program can write, so it cannot collide with the caller's
+// variables.
+
 // Macro expansion: works on the AST, before type checking.
 use crate::ast::*;
 use crate::visit::{self, Visit};
@@ -13,6 +22,7 @@ struct Expander {
     counter: usize,         // Makes the names of macro locals unique
 }
 
+// "a" is the lifetime of borrowed names: they live as long as the macro definition
 // What to change inside one copy of a macro body
 struct Rewrite<'a> {
     args: HashMap<&'a str, Expr>,
@@ -21,6 +31,7 @@ struct Rewrite<'a> {
     line: usize, // Errors point at the call
 }
 
+// "types" are the names a macro body may mention although it did not declare them
 pub fn expand(program: &mut Program) -> Expanded {
     let mut types: HashSet<String> = program.classes.iter().map(|c| c.name.clone()).collect();
     types.extend(program.enums.iter().map(|e| e.name.clone()));
@@ -29,6 +40,7 @@ pub fn expand(program: &mut Program) -> Expanded {
     for m in std::mem::take(&mut program.macros) {
         let line = m.line;
         let name = m.name.clone();
+        // insert gives back the old value, so "was there one already?" costs nothing
         if macros.insert(name.clone(), m).is_some() {
             return Err((line, format!("macro '{name}' is defined twice")));
         }
@@ -36,6 +48,10 @@ pub fn expand(program: &mut Program) -> Expanded {
 
     let mut expander = Expander { macros, types, active: Vec::new(), counter: 0 };
 
+    // A macro that is never called would never be looked at, and a mistake in it
+    // would hide until the day someone calls it. So each one is expanded once with
+    // "false" for every argument, and the result thrown away. The list is collected
+    // first: "call" changes the expander, so it cannot be borrowed while walking
     // Check every definition, even the unused ones
     let definitions: Vec<(String, usize, usize)> = expander.macros.values()
         .map(|m| (m.name.clone(), m.params.len(), m.line))
@@ -67,6 +83,8 @@ pub fn expand(program: &mut Program) -> Expanded {
             expander.block(&mut f.body)?;
         }
     }
+    // The loops above walk statements only. A macro call inside a lambda sits
+    // inside an expression, so a visitor finds every lambda and expands its body
     // Macro calls inside function values
     let mut inner = InLambdas { expander, error: None };
     visit::block(&mut inner, &mut program.statements);
@@ -104,6 +122,7 @@ impl Expander {
     fn block(&mut self, body: &mut [Stmt]) -> Expanded {
         for s in body {
             match &mut s.kind {
+                // The call statement becomes a Block holding the copy, in the same place
                 StmtKind::MacroCall { name, args } => {
                     let expanded = self.call(name, args, s.line)?;
                     s.kind = StmtKind::Block(expanded);
@@ -139,9 +158,11 @@ impl Expander {
         Ok(())
     }
 
+    // One expansion. It is recursive: the copy may call further macros
     fn call(&mut self, name: &str, args: &[Arg], line: usize) -> Result<Vec<Stmt>, Error> {
         let definition = self.macros.get(name).cloned()
             .ok_or_else(|| (line, format!("unknown macro '{name}' (echo! needs: import Nawa.IO;)")))?;
+        // "active" is the chain of macros being expanded; a repeat would never end
         if self.active.iter().any(|a| a == name) {
             return Err((line, format!("macro '{name}' calls itself")));
         }
@@ -152,10 +173,12 @@ impl Expander {
             ));
         }
 
+        // A fresh copy each time: the definition itself is never changed
         let mut body = definition.body.clone();
         // Hygiene: locals of the macro get names that user code cannot write
         let mut declared = Vec::new();
         locals(&body, &mut declared);
+        // Every expansion gets its own number, so two calls get different local names
         self.counter += 1;
         let mut renames = HashMap::new();
         for local in declared {
@@ -184,6 +207,7 @@ impl Expander {
     }
 }
 
+// Collected before rewriting, because a name may be used above its "var" (loops)
 // The names declared anywhere in a macro body
 fn locals(body: &[Stmt], found: &mut Vec<String>) {
     for s in body {
@@ -226,8 +250,11 @@ impl Rewrite<'_> {
         }
     }
 
+    // "loops" counts the loops opened inside the macro. "break" is allowed only for
+    // those: leaving a loop of the CALLER would be a jump the reader cannot see
     fn block(&self, body: &mut [Stmt], loops: usize) -> Expanded {
         for s in body {
+            // Every copied statement takes the line of the call, so errors point there
             s.line = self.line;
             match &mut s.kind {
                 StmtKind::Var { name, value, .. } => {
@@ -323,6 +350,9 @@ impl Rewrite<'_> {
 
     fn expr(&self, e: &mut Expr) -> Expanded {
         match e {
+            // A name in the body is one of three things: a parameter (becomes the argument),
+            // a local of the macro (renamed), or a type. Anything else would silently mean
+            // "whatever the caller happens to have", so it is refused
             Expr::Name(name) => {
                 if let Some(argument) = self.args.get(name.as_str()) {
                     *e = argument.clone(); // The caller's code is left as it is

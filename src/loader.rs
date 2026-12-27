@@ -1,3 +1,13 @@
+// loader.rs: turns the main file and everything it imports into one Program.
+//
+// The steps, in order (this is the whole "front end" before type checking):
+//   1. read a file, lex it, parse it          (parse)
+//   2. follow its imports, each file once     (combine)
+//   3. apply "as" names between the files     (namespaces.rs)
+//   4. add the parts of the standard library  (link)
+//   5. expand macros, apply type aliases, copy generics, remove shorthand forms
+// The result is one Program that the checker sees as if it were one big file.
+
 // A program may be split over several files. "import shop.Order;" loads
 // shop/Order.nw from the folder of the main file. Every file is loaded once,
 // and all declarations share one set of names.
@@ -11,6 +21,10 @@ use std::collections::HashMap;
 /// File numbers from here on belong to the standard library
 pub const LIBRARY: usize = 4_000;
 
+// include_str! puts the text of each library file inside the nawa program when
+// it is compiled, so installing Nawa is copying one file. The position in this
+// list is the module's number: its lines are counted from
+// (LIBRARY + number) * STRIDE, which is how an error knows its file
 // The standard library is inside the program, so there is one file to copy
 const STANDARD: [(&str, &str); 19] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
@@ -39,12 +53,17 @@ pub fn library_name(line: usize) -> Option<&'static str> {
     (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()
 }
 
+// A program written before a module existed may already use its names (a class
+// "Set", a function "now"). Those programs must keep working, so these modules
+// step aside instead of reporting "defined twice"
 // Modules added after 0.3: a program's own type of the same name wins
 const NEWER: [&str; 14] = [
     "Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Path",
     "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event", "Nawa.Tasks",
 ];
 
+// "read" is a parameter, not File::open, so that tests and the REPL can give
+// files that are not on disk
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
 /// `files` receives every file read, so that errors can show their code.
 pub fn load(
@@ -63,6 +82,9 @@ pub fn load(
     Ok(program)
 }
 
+// A small program needs no "function main": its loose statements are wrapped
+// in "function main(args as Array of String) as Void throws". Later passes then
+// know only one kind of program
 // Statements written outside any function are the body of "main"
 fn script(part: &mut Program) -> Result<(), String> {
     let Some(first) = part.statements.first() else {
@@ -92,6 +114,10 @@ fn script(part: &mut Program) -> Result<(), String> {
 
 type Imports = Vec<(String, Option<String>)>; // (module, the name after "as")
 
+// A work list: "parts" grows while it is walked. Reading a file may show more
+// imports; "modules" remembers what was read, so two files that import each other
+// do not loop. Names are resolved only after ALL files are read, because "as"
+// must know what the other file declares
 // Reads every file that "parts" import, then puts them all into "program"
 fn combine(
     program: &mut Program,
@@ -101,6 +127,7 @@ fn combine(
 ) -> Result<(), String> {
     let mut imports: Vec<Imports> = Vec::new();
     let mut modules: HashMap<String, Module> = HashMap::new();
+    // "parts[0]" is the main file; "next" is the file whose imports are read now
     let mut next = 0;
     while next < parts.len() {
         let mut wanted = Imports::new();
@@ -120,6 +147,8 @@ fn combine(
                 modules.insert(module.clone(), info);
                 parts.push((Some(module.clone()), part));
             }
+            // One plain import is enough to make the module's names shared by everyone.
+            // Only a module that every importer names with "as" keeps its names apart
             if alias.is_none() {
                 modules.get_mut(&module).unwrap().apart = false;
             }
@@ -136,6 +165,8 @@ fn combine(
     Ok(())
 }
 
+// The REPL parses each input as its own "file" (its own line numbers), then
+// joins them all again from the start for every new input
 /// The inputs of a REPL session, in order. Files that an input imports are
 /// numbered right after it, so earlier lines keep their numbers.
 pub fn load_session(
@@ -171,6 +202,8 @@ fn append(program: &mut Program, mut part: Program) {
     program.statements.append(&mut part.statements);
 }
 
+// "shop.Order" is shop/Order.nw beside the main file. An imported file declares
+// things only; loose statements would have no clear moment to run
 // Loads "a.b" from a/b.nw, which may hold declarations only
 fn import(
     module: &str,
@@ -182,6 +215,8 @@ fn import(
     // Listed before it is read, so that a mistake in it can be shown
     let number = files.len();
     files.push(file);
+    // Windows editors may start a file with a BOM (bytes that mark UTF-8); it is
+    // not part of the code
     let part = parse(files[number].source.trim_start_matches('\u{feff}'), number)?;
     if let Some(statement) = part.statements.first() {
         return Err(format!("line {}: statements must be inside a function", statement.line));
@@ -189,18 +224,24 @@ fn import(
     Ok(part)
 }
 
+// Returns (line, message), because at this point every mistake belongs to a
+// line that already carries its file number
 /// Adds the standard library the program asks for, then expands the macros
 pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
     let imports = std::mem::take(&mut program.imports);
     if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
         return Err((1, format!("unknown module '{other}'")));
     }
+    // Names the program declares itself; a newer module must not take one of them
     let own: Vec<String> = program.classes.iter().map(|c| c.name.clone())
         .chain(program.interfaces.iter().map(|i| i.name.clone()))
         .chain(program.enums.iter().map(|e| e.name.clone()))
         .collect();
     let functions: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
+        // Core (number 0) is always added. The listed modules are added even without
+        // "import" because built-in types or syntax need them (Decimal, "spawn"...);
+        // for the newer ones the retain calls below remove what the program redefines
         // Core is always there, and so is what the built-in Decimal can do
         if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Tasks"].contains(name) && !imports.iter().any(|i| i == name) {
             continue;
@@ -228,6 +269,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }
+    // The order matters: macros first, because their bodies may use type aliases
+    // and generics; desugar last, because the others may create the forms it removes
     crate::expand::expand(program)?;
     crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"))?;
     crate::generics::expand(program)?;
@@ -236,6 +279,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
 
 fn parse(source: &str, file: usize) -> Result<Program, String> {
     let tokens = Lexer::new(source)
+        // Line 5 of file 2 is the number 2,000,005. One number carries file and line
+        // through every later stage, with no extra field anywhere
         .at_line(file * STRIDE + 1)
         .tokenize()
         .map_err(|e| format!("{}:{}: {}", e.line, e.column, e.message))?;
