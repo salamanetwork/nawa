@@ -1577,6 +1577,9 @@ impl<'a> Checker<'a> {
                     AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
                         matches!(target, Ty::Int | Ty::Float)
                     }
+                    AssignOp::BitOr | AssignOp::BitXor | AssignOp::BitAnd | AssignOp::Shl
+                    | AssignOp::Shr => target == Ty::Int,
+                    AssignOp::Pow => matches!(target, Ty::Int | Ty::Float),
                 };
                 if !allowed {
                     return Err(format!("this operator does not work on {target}"));
@@ -1834,6 +1837,7 @@ impl<'a> Checker<'a> {
                 match (op, ty) {
                     (UnaryOp::Not, Ty::Bool) => Ty::Bool,
                     (UnaryOp::Neg, t @ (Ty::Int | Ty::Float)) => t,
+                    (UnaryOp::BitNot, Ty::Int) => Ty::Int,
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
             }
@@ -1967,6 +1971,8 @@ impl<'a> Checker<'a> {
                     }
                     Add => (matches!(left, Ty::Int | Ty::Float | Ty::Str), left.clone()),
                     Sub | Mul | Div | Rem => (matches!(left, Ty::Int | Ty::Float), left.clone()),
+                    BitOr | BitXor | BitAnd | Shl | Shr => (left == Ty::Int, Ty::Int),
+                    Pow => (matches!(left, Ty::Int | Ty::Float), left.clone()),
                 };
                 if !allowed {
                     return Err(format!("this operator does not work on {left}"));

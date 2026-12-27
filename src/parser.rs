@@ -482,6 +482,8 @@ impl Parser {
             self.peek(1),
             T::Dot | T::QuestionDot | T::LParen | T::LBracket | T::Assign | T::PlusAssign
                 | T::MinusAssign | T::StarAssign | T::SlashAssign | T::PercentAssign
+                | T::PipeAssign | T::CaretAssign | T::AmpAssign | T::ShlAssign | T::ShrAssign
+                | T::PowerAssign
         );
         if matches!(self.peek(0), T::Ident(_)) && self.line() == line && !starts_body {
             errors.push(self.name()?);
@@ -891,6 +893,12 @@ impl Parser {
             T::StarAssign => AssignOp::Mul,
             T::SlashAssign => AssignOp::Div,
             T::PercentAssign => AssignOp::Rem,
+            T::PipeAssign => AssignOp::BitOr,
+            T::CaretAssign => AssignOp::BitXor,
+            T::AmpAssign => AssignOp::BitAnd,
+            T::ShlAssign => AssignOp::Shl,
+            T::ShrAssign => AssignOp::Shr,
+            T::PowerAssign => AssignOp::Pow,
             _ => {
                 self.semicolon()?;
                 return Ok(StmtKind::Expr(target));
@@ -950,11 +958,49 @@ impl Parser {
 
     // "a ?? b ?? c" reads from the right: a ?? (b ?? c)
     fn coalesce(&mut self) -> Parsed<Expr> {
-        let left = self.sum()?;
+        let left = self.bit_or()?;
         if self.eat(T::Coalesce) {
             return Ok(Expr::Coalesce(Box::new(left), Box::new(self.coalesce()?)));
         }
         Ok(left)
+    }
+
+    // Bit operators bind tighter than comparisons: "x & 1 == 0" means "(x & 1) == 0"
+    fn bit_or(&mut self) -> Parsed<Expr> {
+        let mut left = self.bit_xor()?;
+        while self.eat(T::Pipe) {
+            left = binary(left, BinaryOp::BitOr, self.bit_xor()?);
+        }
+        Ok(left)
+    }
+
+    fn bit_xor(&mut self) -> Parsed<Expr> {
+        let mut left = self.bit_and()?;
+        while self.eat(T::Caret) {
+            left = binary(left, BinaryOp::BitXor, self.bit_and()?);
+        }
+        Ok(left)
+    }
+
+    fn bit_and(&mut self) -> Parsed<Expr> {
+        let mut left = self.shift()?;
+        while self.eat(T::Amp) {
+            left = binary(left, BinaryOp::BitAnd, self.shift()?);
+        }
+        Ok(left)
+    }
+
+    fn shift(&mut self) -> Parsed<Expr> {
+        let mut left = self.sum()?;
+        loop {
+            let op = match self.peek(0) {
+                T::Shl => BinaryOp::Shl,
+                T::Shr => BinaryOp::Shr,
+                _ => return Ok(left),
+            };
+            self.advance();
+            left = binary(left, op, self.sum()?);
+        }
     }
 
     fn sum(&mut self) -> Parsed<Expr> {
@@ -986,10 +1032,21 @@ impl Parser {
 
     fn unary(&mut self) -> Parsed<Expr> {
         if self.eat(T::Minus) {
-            Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.postfix()?)))
+            Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)))
+        } else if self.eat(T::Tilde) {
+            Ok(Expr::Unary(UnaryOp::BitNot, Box::new(self.unary()?)))
         } else {
-            self.postfix()
+            self.power()
         }
+    }
+
+    // "**" binds tighter than "-" before it and groups from the right
+    fn power(&mut self) -> Parsed<Expr> {
+        let base = self.postfix()?;
+        if self.eat(T::Power) {
+            return Ok(binary(base, BinaryOp::Pow, self.unary()?));
+        }
+        Ok(base)
     }
 
     fn postfix(&mut self) -> Parsed<Expr> {

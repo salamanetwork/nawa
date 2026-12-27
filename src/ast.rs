@@ -3,10 +3,11 @@ pub enum BinaryOp {
     Or, And,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Add, Sub, Mul, Div, Rem,
+    BitOr, BitXor, BitAnd, Shl, Shr, Pow,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum UnaryOp { Not, Neg }
+pub enum UnaryOp { Not, Neg, BitNot }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arg {
@@ -69,7 +70,7 @@ pub struct Type {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum AssignOp { Set, Add, Sub, Mul, Div, Rem }
+pub enum AssignOp { Set, Add, Sub, Mul, Div, Rem, BitOr, BitXor, BitAnd, Shl, Shr, Pow }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {

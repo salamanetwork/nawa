@@ -225,6 +225,10 @@ fn execute(
                 Value::Bool(v) => stack.push(Value::Bool(!v)),
                 _ => return Err("'not' needs a Bool".into()),
             },
+            Op::BitNot => match pop(&mut stack)? {
+                Value::Int(v) => stack.push(Value::Int(!v)),
+                _ => return Err("'~' needs an Int".into()),
+            },
             Op::Neg => match pop(&mut stack)? {
                 Value::Int(v) => stack.push(Value::Int(v.checked_neg().ok_or("integer overflow")?)),
                 Value::Float(v) => stack.push(Value::Float(-v)),
@@ -568,6 +572,17 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Div | Op::Rem, Int(_), Int(0)) => Err("division by zero".into()),
         (Op::Div, Int(a), Int(b)) => int(a.checked_div(b)),
         (Op::Rem, Int(a), Int(b)) => int(a.checked_rem(b)),
+        (Op::BitOr, Int(a), Int(b)) => Ok(Int(a | b)),
+        (Op::BitXor, Int(a), Int(b)) => Ok(Int(a ^ b)),
+        (Op::BitAnd, Int(a), Int(b)) => Ok(Int(a & b)),
+        (Op::Shl | Op::Shr, Int(_), Int(b)) if !(0..64).contains(&b) => {
+            Err(format!("cannot shift by {b}: use 0 to 63"))
+        }
+        (Op::Shl, Int(a), Int(b)) => Ok(Int(a << b)),
+        (Op::Shr, Int(a), Int(b)) => Ok(Int(a >> b)),
+        (Op::Pow, Int(_), Int(b)) if b < 0 => Err("an Int cannot take a negative power".into()),
+        (Op::Pow, Int(a), Int(b)) => int(power(a, b)),
+        (Op::Pow, Float(a), Float(b)) => Ok(Float(a.powf(b))),
         (Op::Add, Float(a), Float(b)) => Ok(Float(a + b)),
         (Op::Sub, Float(a), Float(b)) => Ok(Float(a - b)),
         (Op::Mul, Float(a), Float(b)) => Ok(Float(a * b)),
@@ -580,6 +595,21 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (op, Str(a), Str(b)) => compare(op, a, b),
         (op, a, b) => Err(format!("cannot apply {op:?} to '{a}' and '{b}'")),
     }
+}
+
+// By squaring; None on overflow
+fn power(mut base: i64, mut exponent: i64) -> Option<i64> {
+    let mut result: i64 = 1;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            result = result.checked_mul(base)?;
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            base = base.checked_mul(base)?;
+        }
+    }
+    Some(result)
 }
 
 fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
@@ -1754,5 +1784,19 @@ mod tests {
         let twice = "extend String function f() as Int return 1; end end \
             extend String function f() as Int return 2; end end ";
         assert!(output(twice).unwrap_err().contains("already added"));
+    }
+
+    #[test]
+    fn bit_operators_and_powers() {
+        assert_eq!(output("echo! 6 & 3; echo! 6 | 3; echo! 6 ^ 3; echo! ~0; echo! 1 << 4; echo! -16 >> 2;").unwrap(),
+                   "2\n7\n5\n-1\n16\n-4\n");
+        assert_eq!(output("echo! 2 ** 10; echo! 2 ** 3 ** 2; echo! -2 ** 2; echo! 0 ** 0; echo! 2.0 ** 0.5 > 1.4;").unwrap(),
+                   "1024\n512\n-4\n1\ntrue\n");
+        assert_eq!(output("echo! 5 & 1 == 1; echo! 1 | 2 << 2; var x = 1; x <<= 4; x |= 3; x &= 18; x ^= 1; x >>= 1; x **= 3; echo! x;").unwrap(),
+                   "true\n9\n729\n");
+        for bad in ["echo! 1 << 64;", "echo! 1 >> -1;", "echo! 2 ** -1;", "echo! 2 ** 63;",
+                    "echo! 1.0 & 2.0;", "echo! true | false;", "echo! 2 ** 2.0;", "echo! ~1.5;"] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
     }
 }

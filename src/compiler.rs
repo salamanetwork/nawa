@@ -847,6 +847,12 @@ impl<'a> Compiler<'a> {
                     AssignOp::Mul => Some(Op::Mul),
                     AssignOp::Div => Some(Op::Div),
                     AssignOp::Rem => Some(Op::Rem),
+                    AssignOp::BitOr => Some(Op::BitOr),
+                    AssignOp::BitXor => Some(Op::BitXor),
+                    AssignOp::BitAnd => Some(Op::BitAnd),
+                    AssignOp::Shl => Some(Op::Shl),
+                    AssignOp::Shr => Some(Op::Shr),
+                    AssignOp::Pow => Some(Op::Pow),
                 };
                 match target {
                     Expr::Name(name) => {
@@ -1163,6 +1169,7 @@ impl<'a> Compiler<'a> {
                 self.emit(match op {
                     UnaryOp::Not => Op::Not,
                     UnaryOp::Neg => Op::Neg,
+                    UnaryOp::BitNot => Op::BitNot,
                 });
             }
             // "and" / "or" skip the right side when the left decides
@@ -1195,6 +1202,12 @@ impl<'a> Compiler<'a> {
                     BinaryOp::Mul => Op::Mul,
                     BinaryOp::Div => Op::Div,
                     BinaryOp::Rem => Op::Rem,
+                    BinaryOp::BitOr => Op::BitOr,
+                    BinaryOp::BitXor => Op::BitXor,
+                    BinaryOp::BitAnd => Op::BitAnd,
+                    BinaryOp::Shl => Op::Shl,
+                    BinaryOp::Shr => Op::Shr,
+                    BinaryOp::Pow => Op::Pow,
                     BinaryOp::Eq => Op::Eq,
                     BinaryOp::NotEq => Op::NotEq,
                     BinaryOp::Less => Op::Less,

@@ -12,6 +12,8 @@ pub enum TokenKind {
     // Operators
     Plus, Minus, Star, Slash, Percent,
     Assign, PlusAssign, MinusAssign, StarAssign, SlashAssign, PercentAssign,
+    Amp, Pipe, Caret, Tilde, Shl, Shr, Power,
+    AmpAssign, PipeAssign, CaretAssign, ShlAssign, ShrAssign, PowerAssign,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Dot, DotDot, DotDotLess,
     FatArrow, // =>

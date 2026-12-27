@@ -35,6 +35,7 @@ pub enum Op {
     Store(usize),
     Pop,
     Add, Sub, Mul, Div, Rem, Neg, Not,
+    BitOr, BitXor, BitAnd, Shl, Shr, Pow, BitNot,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Jump(usize),
     JumpIfFalse(usize),
