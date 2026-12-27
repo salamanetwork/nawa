@@ -110,6 +110,27 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
             StmtKind::GroupAssign { values, .. } => values.iter_mut().for_each(|e| expr(v, e)),
             StmtKind::Expr(e) => expr(v, e),
             StmtKind::Block(body) => block(v, body),
+            StmtKind::Match { subject, arms, otherwise } => {
+                expr(v, subject);
+                for (arm, body) in arms {
+                    for pattern in &mut arm.patterns {
+                        match pattern {
+                            Pattern::Value(value) => expr(v, value),
+                            Pattern::Range(a, b) => {
+                                expr(v, a);
+                                expr(v, b);
+                            }
+                        }
+                    }
+                    if let Some(guard) = &mut arm.guard {
+                        expr(v, guard);
+                    }
+                    block(v, body);
+                }
+                if let Some(body) = otherwise {
+                    block(v, body);
+                }
+            }
             StmtKind::Defer(deferred) => block(v, std::slice::from_mut(&mut **deferred)),
             StmtKind::Break | StmtKind::Continue => {}
         }
@@ -163,7 +184,7 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
             }
             block(v, &mut lambda.body);
         }
-        Expr::Old(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
+        Expr::Old(a) | Expr::Try(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
         Expr::Is(a, t) => {
             expr(v, a);
             ty(v, t);

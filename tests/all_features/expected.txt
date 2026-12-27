@@ -195,3 +195,15 @@ cleaned caught broken
 hello pen
 12
 area 16
+== Enums
+3 Figure.Circle(radius: 1)
+round or empty
+6 Figure.Rect(width: 2, height: 3)
+wide 2
+0 Figure.Empty()
+round or empty
+3
+half is 4
+4
+failed: 7 is odd
+0

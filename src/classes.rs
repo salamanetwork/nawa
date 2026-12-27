@@ -72,6 +72,10 @@ fn add<'a>(
     if let Some(parent) = &def.parent {
         add(program, parent, classes, chain)?;
         let info = &classes[parent.as_str()];
+        // Only its own cases are children of an enum
+        if !info.def.cases.is_empty() && !info.def.cases.contains(&def.name) {
+            return fail(format!("'{parent}' is an enum: add a case to it instead"));
+        }
         if !info.def.open {
             return fail(format!("'{parent}' is not 'open', so it cannot be inherited"));
         }

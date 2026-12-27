@@ -1,0 +1,29 @@
+// Always loaded: what a call gave, or the error it threw, kept as a value
+enum Result of T
+    define Ok(value as T);
+    define Err(error as Error);
+
+    function isOk() as Bool
+        return match self
+            case Ok => true;
+            case Err => false;
+        end;
+    end
+
+    // The value, or the error thrown again
+    function get() as T throws
+        match self
+            case Ok(value) then
+                return value;
+            case Err(error) then
+                throw error;
+        end
+    end
+
+    function getOr(fallback as T) as T
+        return match self
+            case Ok(value) => value;
+            case Err => fallback;
+        end;
+    end
+end

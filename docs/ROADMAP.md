@@ -90,8 +90,8 @@
 |---|---|---|---|
 | 36 | قيود على الـ Generics | `of T is Comparable` | وكمان إنشاء `Box of T` جوه دالة عامة |
 | 37 | واجهات عامة | `interface Repo of T` | |
-| 38 | **أنواع بحالات وبيانات** | `variant Shape case Circle(r as Float); ...` | قيم ثابتة، و`match` لازم يغطي الكل |
-| 39 | تفكيك في `match` | `case Circle(r) => ...;` | |
+| 38 ✅ | **أنواع بحالات وبيانات** | `enum Shape define Circle(r as Float); ... end` | قيم ثابتة، و`match` لازم يغطي الكل، ومعاها `Result of T` و`try` |
+| 39 ✅ | تفكيك في `match` | `case Circle(r) => ...;` | |
 | 40 ✅ | `defer` | `defer file.close();` | يتنفذ عند الخروج، حتى بخطأ. عكس الترتيب |
 | 41 | عدد متغير من المعاملات | `function sum(n as Int...)` | آخر باراميتر بس |
 

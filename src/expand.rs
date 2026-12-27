@@ -119,6 +119,14 @@ impl Expander {
                 | StmtKind::ForEach { body, .. }
                 | StmtKind::Block(body) => self.block(body)?,
                 StmtKind::Defer(deferred) => self.block(std::slice::from_mut(&mut **deferred))?,
+                StmtKind::Match { arms, otherwise, .. } => {
+                    for (_, b) in arms {
+                        self.block(b)?;
+                    }
+                    if let Some(b) = otherwise {
+                        self.block(b)?;
+                    }
+                }
                 StmtKind::Try { body, catches } => {
                     self.block(body)?;
                     for c in catches {
@@ -187,6 +195,10 @@ fn locals(body: &[Stmt], found: &mut Vec<String>) {
                 locals(body, found);
             }
             StmtKind::While { body, .. } => locals(body, found),
+            StmtKind::Match { arms, otherwise, .. } => {
+                arms.iter().for_each(|(_, b)| locals(b, found));
+                otherwise.iter().for_each(|b| locals(b, found));
+            }
             StmtKind::Try { body, catches } => {
                 locals(body, found);
                 for c in catches {
@@ -277,6 +289,23 @@ impl Rewrite<'_> {
                 StmtKind::Defer(deferred) => {
                     self.block(std::slice::from_mut(&mut **deferred), loops)?;
                 }
+                StmtKind::Match { subject, arms, otherwise } => {
+                    self.expr(subject)?;
+                    for (arm, b) in arms {
+                        for pattern in &mut arm.patterns {
+                            if let Pattern::Value(value) = pattern {
+                                self.expr(value)?;
+                            }
+                        }
+                        if let Some(guard) = &mut arm.guard {
+                            self.expr(guard)?;
+                        }
+                        self.block(b, loops)?;
+                    }
+                    if let Some(b) = otherwise {
+                        self.block(b, loops)?;
+                    }
+                }
                 StmtKind::Break | StmtKind::Continue if loops > 0 => {}
                 StmtKind::Break
                 | StmtKind::Continue
@@ -316,7 +345,7 @@ impl Rewrite<'_> {
                     self.expr(&mut a.value)?;
                 }
             }
-            Expr::Old(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
+            Expr::Old(x) | Expr::Try(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
             Expr::Slice(a, b, c, _) => {
                 self.expr(a)?;
                 self.expr(b)?;

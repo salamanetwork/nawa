@@ -1791,6 +1791,59 @@ mod tests {
     }
 
     #[test]
+    fn enums_carry_data_and_match_takes_them_apart() {
+        let shape = "enum S define C(r as Int); define R(w as Int, h as Int); define E; \
+            function size() as Int return match self case C(r) => r; case R(w, h) => w * h; \
+            case E => 0; end; end end ";
+        let source = format!("{shape} var all = [S.C(2), S.R(3, 4), S.E]; \
+            for s in all do echo! s.size(); match s case R(w, _) when w > 1 then echo! w; \
+            case S.C then echo! s; else end end");
+        assert_eq!(output(&source).unwrap(), "2\nS.C(r: 2)\n12\n3\n0\n");
+        // A generic enum, and a statement "match" on other values
+        let source = "enum L of T define Nil; define Cons(head as T, tail as L of T); end \
+            function sum(l as L of Int) as Int match l case Nil then return 0; \
+            case Cons(h, t) then return h + sum(t); end end \
+            var n = sum(L.Cons(1, L.Cons(2, L.Nil))); \
+            match n case 1, 2 then echo! \"small\"; case 3..5 then echo! \"middle\"; else echo! n; end";
+        assert_eq!(output(source).unwrap(), "middle\n");
+    }
+
+    #[test]
+    fn a_result_keeps_what_a_call_gave_or_threw() {
+        let half = "function half(n as Int) as Int throws if n % 2 != 0 then \
+            throw new Error(\"odd\"); end return n / 2; end ";
+        let source = format!("{half} for n in [8, 7] do var r as Result of Int = try half(n); \
+            match r case Ok(v) then echo! v; case Err(e) then echo! e.message; end \
+            echo! r.getOr(0); echo! r.isOk(); end");
+        assert_eq!(output(&source).unwrap(), "4\n4\ntrue\nodd\n0\nfalse\n");
+        let source = format!("{half} var r as Result of Int = try half(3); \
+            try echo! r.get(); catch e as Error echo! e.message; end");
+        assert_eq!(output(&source).unwrap(), "odd\n");
+        // A program's own "Result" wins
+        let source = "class Result public var value as Int = 3; end end echo! new Result().value;";
+        assert_eq!(output(source).unwrap(), "3\n");
+    }
+
+    #[test]
+    fn what_enums_and_try_refuse() {
+        let refused = |body: &str, why: &str| {
+            let source = format!("enum C define A; define B(x as Int); end \
+                function t() as Int throws return 1; end {body}");
+            let error = output(&source).unwrap_err();
+            assert!(error.contains(why), "{body}: {error}");
+        };
+        refused("var c as C = C.A; match c case A then end", "misses C.B");
+        refused("var c as C = C.B(\"s\");", "expected Int, found String");
+        refused("var c as C = C.B;", "missing argument 'x'");
+        refused("var c as C = C.A; match c case A, B(x) then end", "stands alone");
+        refused("var c as C = C.A; match c case A then case A then else end", "written twice");
+        refused("var r = try t();", "write the type");
+        refused("var x as Int = try t();", "write that type");
+        refused("var r as Result of String = try t();", "expected String, found Int");
+        refused("echo! Result.Ok(1);", "which 'Result' is this");
+    }
+
+    #[test]
     fn what_interfaces_and_abstract_classes_refuse() {
         let refused = |source: &str, why: &str| {
             let error = output(source).unwrap_err();

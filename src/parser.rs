@@ -83,7 +83,7 @@ impl Parser {
             } else if *self.peek(0) == T::Keyword(K::Macro) {
                 program.macros.push(self.macro_definition()?);
             } else if *self.peek(0) == T::Keyword(K::Enum) {
-                program.enums.push(self.enumeration()?);
+                self.enumeration(&mut program)?;
             } else if *self.peek(0) == T::Keyword(K::Interface) {
                 program.interfaces.push(self.interface()?);
             } else if *self.peek(0) == T::Keyword(K::Record) {
@@ -225,11 +225,18 @@ impl Parser {
         Ok(Field { name, ty, default: Some(value), public, constant: true })
     }
 
-    fn enumeration(&mut self) -> Parsed<Enum> {
+    // "enum Name as Type" lists values; "enum Name" lists cases that carry data
+    fn enumeration(&mut self, program: &mut Program) -> Parsed<()> {
         let line = self.line();
         self.advance(); // enum
         let name = self.name()?;
-        self.expect(T::Keyword(K::As), "'as'")?;
+        let generics = self.generic_names()?;
+        if !self.keyword(K::As) {
+            return self.data_enumeration(program, name, generics, line);
+        }
+        if !generics.is_empty() {
+            return Err(self.error("only an enum whose cases carry data takes 'of'"));
+        }
         let base = self.type_name()?;
         let mut members = Vec::new();
         while !self.keyword(K::End) {
@@ -240,7 +247,65 @@ impl Parser {
             self.semicolon()?;
             members.push((member, value));
         }
-        Ok(Enum { name, base, members, line })
+        program.enums.push(Enum { name, base, members, line });
+        Ok(())
+    }
+
+    // It is an abstract class with a record for each case
+    fn data_enumeration(
+        &mut self,
+        program: &mut Program,
+        name: String,
+        generics: Vec<String>,
+        line: usize,
+    ) -> Parsed<()> {
+        let mut base = Class {
+            generics: generics.clone(), record: true, open: true, abstract_: true, parent: None,
+            cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
+            static_methods: Vec::new(), name: name.clone(), fields: Vec::new(), methods: Vec::new(),
+            line,
+        };
+        let mut cases = Vec::new();
+        while !self.keyword(K::End) {
+            if *self.peek(0) == T::Keyword(K::Function) {
+                let function = self.function()?;
+                base.methods.push(Method {
+                    function, public: true, open: false, overrides: false, abstract_: false,
+                });
+                continue;
+            }
+            let line = self.line();
+            self.expect(T::Keyword(K::Define), "'define', 'function' or 'end'")?;
+            let case = format!("{name}.{}", self.name()?);
+            let mut params = Vec::new();
+            if self.eat(T::LParen) {
+                loop {
+                    let name = self.name()?;
+                    self.expect(T::Keyword(K::As), "'as'")?;
+                    let ty = self.type_name()?;
+                    params.push(Param { name, ty, default: None });
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen, "')'")?;
+            }
+            self.semicolon()?;
+            if base.cases.contains(&case) {
+                return Err(self.error("this case is written twice"));
+            }
+            base.cases.push(case.clone());
+            let mut class = record_class(case, params, line);
+            class.generics = generics.clone();
+            class.parent = Some(name.clone());
+            cases.push(class);
+        }
+        if cases.is_empty() {
+            return Err(self.error("an enum needs at least one case"));
+        }
+        program.classes.push(base);
+        program.classes.append(&mut cases);
+        Ok(())
     }
 
     fn class(&mut self) -> Parsed<Class> {
@@ -347,7 +412,7 @@ impl Parser {
         Ok(Class {
             generics,
             record: false,
-            open, abstract_, parent, implements, invariants, statics, static_methods,
+            open, abstract_, parent, cases: Vec::new(), implements, invariants, statics, static_methods,
             name, fields, methods, line,
         })
     }
@@ -399,29 +464,7 @@ impl Parser {
                 implements.push(self.name()?);
             }
         }
-        let fields = params.iter()
-            .map(|p| Field {
-                constant: false, name: p.name.clone(), ty: p.ty.clone(),
-                default: None, public: true,
-            })
-            .collect();
-        let body = params.iter()
-            .map(|p| Stmt {
-                line,
-                kind: StmtKind::Assign {
-                    target: Expr::Field(Box::new(Expr::SelfRef), p.name.clone()),
-                    op: AssignOp::Set,
-                    value: Expr::Name(p.name.clone()),
-                },
-            })
-            .collect();
-        let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
-        let constructor = Function {
-            name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
-            generics: Vec::new(), throws: false, errors: Vec::new(),
-        };
-        let mut methods =
-            vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];
+        let Class { fields, mut methods, .. } = record_class(name.clone(), params, line);
         let mut invariants = Vec::new();
         if !self.eat(T::Semicolon) {
             loop {
@@ -440,7 +483,7 @@ impl Parser {
             }
         }
         Ok(Class {
-            generics, record: true, open: false, abstract_: false, parent: None, implements, invariants,
+            generics, record: true, open: false, abstract_: false, parent: None, cases: Vec::new(), implements, invariants,
             statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
@@ -618,6 +661,7 @@ impl Parser {
         while !matches!(
             self.peek(0),
             T::Eof | T::Keyword(K::End) | T::Keyword(K::Else) | T::Keyword(K::Catch)
+                | T::Keyword(K::Case)
         ) {
             body.push(self.statement()?);
         }
@@ -646,6 +690,7 @@ impl Parser {
             T::Keyword(K::While) => self.while_statement(),
             T::Keyword(K::For) => self.for_statement(),
             T::Keyword(K::Try) => self.try_statement(),
+            T::Keyword(K::Match) if self.match_has_blocks() => self.match_statement(),
             T::Keyword(K::Assert) => {
                 self.advance();
                 let value = self.expression()?;
@@ -1076,6 +1121,8 @@ impl Parser {
             Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)))
         } else if self.eat(T::Tilde) {
             Ok(Expr::Unary(UnaryOp::BitNot, Box::new(self.unary()?)))
+        } else if self.keyword(K::Try) {
+            Ok(Expr::Try(Box::new(self.unary()?)))
         } else {
             self.power()
         }
@@ -1171,24 +1218,59 @@ impl Parser {
     }
 
     // match x  case 1 => a;  case 2..5 => b;  else => c;  end
+    // What follows "case", up to "=>" or "then"
+    fn case_head(&mut self) -> Parsed<(Vec<Pattern>, Option<Expr>)> {
+        let mut patterns = Vec::new();
+        loop {
+            let first = self.expression()?;
+            patterns.push(if self.eat(T::DotDot) {
+                Pattern::Range(first, self.expression()?)
+            } else {
+                Pattern::Value(first)
+            });
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        let guard = if self.keyword(K::When) { Some(self.expression()?) } else { None };
+        Ok((patterns, guard))
+    }
+
+    // "case x then ..." makes "match" a statement; "case x => ..." a value
+    fn match_has_blocks(&mut self) -> bool {
+        let start = self.pos;
+        self.advance(); // match
+        let blocks = self.expression().is_ok()
+            && self.keyword(K::Case)
+            && self.case_head().is_ok()
+            && *self.peek(0) == T::Keyword(K::Then);
+        self.pos = start;
+        blocks
+    }
+
+    fn match_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance(); // match
+        let subject = self.expression()?;
+        let mut arms = Vec::new();
+        loop {
+            if !self.keyword(K::Case) {
+                break;
+            }
+            let (patterns, guard) = self.case_head()?;
+            self.expect(T::Keyword(K::Then), "'then'")?;
+            arms.push((Arm { patterns, guard, value: Expr::Null }, self.block()?));
+        }
+        let otherwise = if self.keyword(K::Else) { Some(self.block()?) } else { None };
+        self.end()?;
+        Ok(StmtKind::Match { subject, arms, otherwise })
+    }
+
     fn match_expression(&mut self) -> Parsed<Expr> {
         self.advance(); // match
         let subject = Box::new(self.expression()?);
         let mut arms = Vec::new();
         while self.keyword(K::Case) {
-            let mut patterns = Vec::new();
-            loop {
-                let first = self.expression()?;
-                patterns.push(if self.eat(T::DotDot) {
-                    Pattern::Range(first, self.expression()?)
-                } else {
-                    Pattern::Value(first)
-                });
-                if !self.eat(T::Comma) {
-                    break;
-                }
-            }
-            let guard = if self.keyword(K::When) { Some(self.expression()?) } else { None };
+            let (patterns, guard) = self.case_head()?;
             self.expect(T::FatArrow, "'=>'")?;
             arms.push(Arm { patterns, guard, value: self.expression()? });
             self.semicolon()?;
@@ -1331,5 +1413,37 @@ mod tests {
         assert!(parse("while x end").is_err()); // missing 'do'
         assert!(parse("f(a = 1, 2);").is_err());
         assert!(parse("1 = 2;").is_err());
+    }
+}
+
+// A class whose fields are its constructor's parameters, set only there
+fn record_class(name: String, params: Vec<Param>, line: usize) -> Class {
+    let fields = params.iter()
+        .map(|p| Field {
+            constant: false, name: p.name.clone(), ty: p.ty.clone(),
+            default: None, public: true,
+        })
+        .collect();
+    let body = params.iter()
+        .map(|p| Stmt {
+            line,
+            kind: StmtKind::Assign {
+                target: Expr::Field(Box::new(Expr::SelfRef), p.name.clone()),
+                op: AssignOp::Set,
+                value: Expr::Name(p.name.clone()),
+            },
+        })
+        .collect();
+    let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
+    let constructor = Function {
+        name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
+        generics: Vec::new(), throws: false, errors: Vec::new(),
+    };
+    let methods =
+        vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];
+Class {
+        generics: Vec::new(), record: true, open: false, abstract_: false, parent: None,
+        cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
+        static_methods: Vec::new(), name, fields, methods, line,
     }
 }

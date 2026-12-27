@@ -30,6 +30,7 @@ pub enum Expr {
     Super,
     ResultValue,
     Old(Box<Expr>),
+    Try(Box<Expr>), // "try f()": the Result of a call that may throw
     Array(Vec<Expr>),
     Match {
         subject: Box<Expr>,
@@ -93,6 +94,7 @@ pub enum StmtKind {
     Assign { target: Expr, op: AssignOp, value: Expr },
     GroupAssign { fields: Vec<String>, values: Vec<Expr> },
     Expr(Expr),
+    Match { subject: Expr, arms: Vec<(Arm, Vec<Stmt>)>, otherwise: Option<Vec<Stmt>> },
     Block(Vec<Stmt>), // What a macro call expands to
     Defer(Box<Stmt>), // Runs when the block it is in is left
 }
@@ -178,6 +180,7 @@ pub struct Class {
     pub open: bool,
     pub abstract_: bool, // Only its children are made
     pub parent: Option<String>,
+    pub cases: Vec<String>, // Of an "enum" with data: the classes "Enum.Case"
     pub implements: Vec<String>,
     pub invariants: Vec<Contract>,
     pub statics: Vec<Field>,          // Shared by the whole class

@@ -131,6 +131,16 @@ impl Instances {
                 }
             }
             copy.name = name.clone();
+            // An enum's cases are made with it, each a child of this one
+            let given = &name[template.len()..];
+            if let Some(parent) = &mut copy.parent {
+                if self.templates.get(parent).map_or(false, |p| !p.cases.is_empty()) {
+                    parent.push_str(given);
+                }
+            }
+            for case in &mut copy.cases {
+                *case = self.instance(case, types.clone());
+            }
             self.queue.push(copy);
         }
         name

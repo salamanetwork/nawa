@@ -1469,6 +1469,23 @@ impl<'a> Builder<'a> {
                 self.any(e)?;
             }
             StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Match { subject, arms, otherwise } => {
+                let subject = self.expression(subject)?;
+                let subject = self.sure(subject);
+                let ty = self.type_of(subject);
+                let done = self.f.block();
+                for (arm, body) in arms {
+                    let mark = self.scope.len();
+                    let next = self.arm_tests(subject, &ty, arm)?;
+                    self.block(body)?;
+                    self.scope.truncate(mark);
+                    self.leave(Terminator::Jump(done), next);
+                }
+                if let Some(body) = otherwise {
+                    self.block(body)?;
+                }
+                self.leave(Terminator::Jump(done), done);
+            }
             StmtKind::Throw(value) => {
                 let error = self.expression(value)?;
                 let error = self.sure(error);
@@ -1567,28 +1584,10 @@ impl<'a> Builder<'a> {
         let mut values: Vec<(BlockId, Reg)> = Vec::new();
         let mut nulls: Vec<BlockId> = Vec::new();
         for arm in arms {
-            let (matched, next) = (self.f.block(), self.f.block());
-            for pattern in &arm.patterns {
-                let tests = match pattern {
-                    ast::Pattern::Value(v) => vec![(v, CmpOp::Eq)],
-                    ast::Pattern::Range(a, b) => vec![(a, CmpOp::Ge), (b, CmpOp::Le)],
-                };
-                let other = self.f.block();
-                for (number, (bound, test)) in tests.iter().enumerate() {
-                    let bound = self.expression_as(bound, &ty)?;
-                    let fits = self.value(Type::Bool, Op::Compare(*test, subject, bound));
-                    let yes = if number + 1 == tests.len() { matched } else { self.f.block() };
-                    self.leave(Terminator::Branch(fits, yes, other), yes);
-                }
-                self.at = other;
-            }
-            self.leave(Terminator::Jump(next), matched);
-            if let Some(guard) = &arm.guard {
-                let holds = self.boolean(guard)?;
-                let taken = self.f.block();
-                self.leave(Terminator::Branch(holds, taken, next), taken);
-            }
+            let mark = self.scope.len();
+            let next = self.arm_tests(subject, &ty, arm)?;
             self.arm(&arm.value, wanted, &mut values, &mut nulls)?;
+            self.scope.truncate(mark);
             self.at = next;
         }
         match otherwise {
@@ -1629,6 +1628,65 @@ impl<'a> Builder<'a> {
         Some(self.load(result))
     }
 
+    // Goes on where the arm's pattern and "when" hold, its names declared;
+    // gives the block for when they do not
+    fn arm_tests(&mut self, subject: Reg, ty: &Type, arm: &ast::Arm) -> Lowered<BlockId> {
+        let (matched, next) = (self.f.block(), self.f.block());
+        let mut binds = None;
+        for pattern in &arm.patterns {
+            let other = self.f.block();
+            let case = match pattern {
+                ast::Pattern::Value(v) => self.mark(v)
+                    .and_then(|m| m.strip_prefix("case:"))
+                    .map(|name| (v, name)),
+                _ => None,
+            };
+            if let Some((value, name)) = case {
+                let class = self.context.classes.get(name)?.index;
+                let fits = self.value(Type::Bool, Op::Is(subject, Type::Obj(class)));
+                self.leave(Terminator::Branch(fits, matched, other), other);
+                binds = Some((value, name));
+                continue;
+            }
+            let tests = match pattern {
+                ast::Pattern::Value(v) => vec![(v, CmpOp::Eq)],
+                ast::Pattern::Range(a, b) => vec![(a, CmpOp::Ge), (b, CmpOp::Le)],
+            };
+            for (number, (bound, test)) in tests.iter().enumerate() {
+                let bound = self.expression_as(bound, ty)?;
+                let fits = self.value(Type::Bool, Op::Compare(*test, subject, bound));
+                let yes = if number + 1 == tests.len() { matched } else { self.f.block() };
+                self.leave(Terminator::Branch(fits, yes, other), yes);
+            }
+            self.at = other;
+        }
+        self.leave(Terminator::Jump(next), matched);
+        if let Some((ast::Expr::Call(_, args), name)) = binds {
+            let class = self.context.classes.get(name)?.index;
+            let object = self.value(Type::Obj(class), Op::Unwrap(subject));
+            let context = self.context;
+            for (place, arg) in args.iter().enumerate() {
+                let Expr::Name(bound) = &arg.value else {
+                    return None;
+                };
+                if bound == "_" {
+                    continue;
+                }
+                let (field, _) = context.classes[name].fields[place];
+                let ty = simple(context.program, &field.ty)?;
+                let found = self.value(ty.clone(), Op::GetField(object, place));
+                let local = self.declare(bound, ty);
+                self.effect(Op::Store(local, found));
+            }
+        }
+        if let Some(guard) = &arm.guard {
+            let holds = self.boolean(guard)?;
+            let taken = self.f.block();
+            self.leave(Terminator::Branch(holds, taken, next), taken);
+        }
+        Some(next)
+    }
+
     fn arm(
         &mut self,
         value: &Expr,
@@ -1664,7 +1722,87 @@ impl<'a> Builder<'a> {
         Some(Some(self.fit(e, value)))
     }
 
+    // "new": the object, after its constructor and invariants
+    fn make(&mut self, class: &str, args: &[ast::Arg]) -> Lowered<Reg> {
+        let context = self.context;
+        let info = context.classes.get(class)?;
+        let index = context.constructors[info.index];
+        let (params, _) = context.signatures[index].clone()?;
+        let object = self.value(Type::Obj(info.index), Op::New(info.index));
+        let mut values = vec![object];
+        match info.constructor() {
+            Some(m) => values.extend(self.arguments(&m.function, &params[1..], args)?),
+            None if args.is_empty() => {}
+            None => return None,
+        }
+        self.construct(class, values)
+    }
+
+    // Runs the constructor on the object that comes first in "values"
+    fn construct(&mut self, class: &str, values: Vec<Reg>) -> Lowered<Reg> {
+        let context = self.context;
+        let info = context.classes.get(class)?;
+        let index = context.constructors[info.index];
+        let own = Type::Obj(info.index);
+        let throws = info.constructor().map_or(false, |m| m.function.throws);
+        let made = self.call_on(own, Callee::Function(index), values, throws)?;
+        if let Some(check) = context.invariants[info.index] {
+            self.effect(Op::Call(Callee::Function(check), vec![made]));
+        }
+        Some(made)
+    }
+
+    // "try f()": Result.Ok of what f gives, or Result.Err of what it throws
+    fn attempt(&mut self, name: &str, inner: &Expr) -> Lowered<Reg> {
+        let context = self.context;
+        let base = context.classes.get(name)?;
+        let own = Type::Obj(base.index);
+        let (ok, err) = (base.def.cases[0].as_str(), base.def.cases[1].as_str());
+        let (field, _) = context.classes.get(ok)?.fields[0];
+        let ty = simple(context.program, &field.ty)?;
+        let local = self.declare("for try", own.clone());
+        let (handler, done) = (self.f.block(), self.f.block());
+        let outer = self.handler.replace(handler);
+        let value = self.expression_as(inner, &ty)?;
+        self.handler = outer;
+        self.case_of_value(ok, value, local, &own)?;
+        self.leave(Terminator::Jump(done), handler);
+        let ty = self.error_type()?;
+        let error = self.value(ty, Op::Caught);
+        self.case_of_value(err, error, local, &own)?;
+        self.leave(Terminator::Jump(done), done);
+        let made = self.load(local);
+        self.scope.pop();
+        Some(made)
+    }
+
+    // Stores in "local" the case "class" holding "value"
+    fn case_of_value(&mut self, class: &str, value: Reg, local: usize, own: &Type) -> Lowered<()> {
+        let info = self.context.classes.get(class)?;
+        let object = self.value(Type::Obj(info.index), Op::New(info.index));
+        let made = self.construct(class, vec![object, value])?;
+        let made = self.coerce(made, own)?;
+        self.effect(Op::Store(local, made));
+        Some(())
+    }
+
     fn value_of(&mut self, e: &Expr) -> Lowered<Option<Reg>> {
+        if let Expr::Try(inner) = e {
+            let name = self.mark(e)?.strip_prefix("try:")?;
+            return Some(Some(self.attempt(name, inner)?));
+        }
+        // "Shape.Circle(r)": a new object of the case, seen as the enum
+        if let Some(case) = self.mark(e).and_then(|m| m.strip_prefix("case:")) {
+            let args: &[ast::Arg] = match e {
+                Expr::Call(_, args) => args,
+                _ => &[],
+            };
+            let made = self.make(case, args)?;
+            let info = self.context.classes.get(case)?;
+            let base = info.def.parent.as_deref()?;
+            let base = self.context.classes.get(base)?.index;
+            return Some(Some(self.coerce(made, &Type::Obj(base))?));
+        }
         Some(Some(match e {
             Expr::Int(v) => self.constant(Const::Int(*v)),
             Expr::Float(v) => self.constant(Const::Float(*v)),
@@ -1992,26 +2130,7 @@ impl<'a> Builder<'a> {
                 self.load(own)
             }
             Expr::It => self.load(self.it?),
-            Expr::New { class, args, .. } => {
-                let context = self.context;
-                let info = context.classes.get(class.as_str())?;
-                let index = context.constructors[info.index];
-                let (params, _) = context.signatures[index].clone()?;
-                let own = Type::Obj(info.index);
-                let object = self.value(own.clone(), Op::New(info.index));
-                let mut values = vec![object];
-                match info.constructor() {
-                    Some(m) => values.extend(self.arguments(&m.function, &params[1..], args)?),
-                    None if args.is_empty() => {}
-                    None => return None,
-                }
-                let throws = info.constructor().map_or(false, |m| m.function.throws);
-                let made = self.call_on(own, Callee::Function(index), values, throws)?;
-                if let Some(check) = context.invariants[info.index] {
-                    self.effect(Op::Call(Callee::Function(check), vec![made]));
-                }
-                made
-            }
+            Expr::New { class, args, .. } => self.make(class, args)?,
             Expr::Field(_, name) if self.type_member(e).is_some() => {
                 let (kind, owner) = self.type_member(e)?;
                 if kind == "static" {

@@ -130,6 +130,10 @@ fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
                 assigned(body, found);
             }
             StmtKind::Defer(deferred) => assigned(std::slice::from_ref(&**deferred), found),
+            StmtKind::Match { arms, otherwise, .. } => {
+                arms.iter().for_each(|(_, b)| assigned(b, found));
+                otherwise.iter().for_each(|b| assigned(b, found));
+            }
             StmtKind::Try { body, catches } => {
                 assigned(body, found);
                 catches.iter().for_each(|c| assigned(&c.body, found));
@@ -149,6 +153,11 @@ fn always_leaves(body: &[Stmt]) -> bool {
         StmtKind::If { branches, otherwise } => {
             branches.iter().all(|(_, b)| always_leaves(b)) && always_leaves(otherwise)
         }
+        // The cases cover everything, or there is an "else"
+        StmtKind::Match { arms, otherwise, .. } => {
+            arms.iter().all(|(_, b)| always_leaves(b))
+                && otherwise.as_ref().map_or(true, |b| always_leaves(b))
+        }
         _ => false,
     })
 }
@@ -162,6 +171,10 @@ fn always_returns(body: &[Stmt]) -> bool {
         }
         StmtKind::If { branches, otherwise } => {
             branches.iter().all(|(_, b)| always_returns(b)) && always_returns(otherwise)
+        }
+        StmtKind::Match { arms, otherwise, .. } => {
+            arms.iter().all(|(_, b)| always_returns(b))
+                && otherwise.as_ref().map_or(true, |b| always_returns(b))
         }
         _ => false,
     })
@@ -844,6 +857,14 @@ impl<'a> Checker<'a> {
 
     // Like "fits", but a literal takes its element type from what is expected
     fn check_value(&self, expected: &Ty, e: &Expr, what: &str) -> Checked {
+        if let Expr::Try(inner) = e {
+            let made = self.try_value(expected, e, inner)?;
+            return self.fits(expected, &made, what);
+        }
+        if let Some((base, case)) = self.case_of(e, Some(expected))? {
+            let made = self.make_case(e, base, case)?;
+            return self.fits(expected, &made, what);
+        }
         let plain = match expected {
             Ty::Optional(inner) => &**inner,
             other => other,
@@ -1248,26 +1269,46 @@ impl<'a> Checker<'a> {
         Ok(ty)
     }
 
-    fn match_type(
+    // Checks the cases against the type matched on; gives the names each binds
+    fn match_patterns(
         &self,
         subject: &Expr,
-        arms: &[Arm],
-        otherwise: Option<&Expr>,
-    ) -> Result<Ty, String> {
+        arms: &[&Arm],
+        has_else: bool,
+    ) -> Result<Vec<Vec<(String, Ty)>>, String> {
         let subject = self.type_of(subject)?;
         if let Ty::Optional(_) = subject {
             return Err(format!("'match' does not work on {subject}; {NULL_HINT}"));
         }
-        if !matches!(subject, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
+        let data = self.data_enum(&subject);
+        if data.is_none()
+            && !matches!(subject, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_))
+        {
             return Err(format!("'match' does not work on {subject}"));
         }
         let mut seen: Vec<&Expr> = Vec::new();
+        let mut taken: Vec<&str> = Vec::new(); // Cases of a data enum
+        let mut bound = Vec::new(); // What each arm's pattern names
         for arm in arms {
-            if let Some(guard) = &arm.guard {
-                let found = self.type_of(guard)?;
-                same(&Ty::Bool, &found, "when")?;
-            }
+            let mut names = Vec::new();
             for pattern in &arm.patterns {
+                if let Some(info) = data {
+                    let Pattern::Value(value) = pattern else {
+                        return Err("a range case needs an Int".into());
+                    };
+                    let (case, binds) = self.case_pattern(info, value)?;
+                    if !binds.is_empty() && arm.patterns.len() > 1 {
+                        return Err("a case that names values stands alone".into());
+                    }
+                    names = binds;
+                    if taken.contains(&case) {
+                        return Err("this case is written twice".into());
+                    }
+                    if arm.guard.is_none() {
+                        taken.push(case);
+                    }
+                    continue;
+                }
                 match pattern {
                     Pattern::Value(value) => {
                         self.check_pattern(&subject, value)?;
@@ -1288,12 +1329,22 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            bound.push(names);
         }
 
         // Without "else", every possible value must have a case
-        if otherwise.is_none() {
+        if !has_else {
             let has = |wanted: &Expr| seen.iter().any(|v| **v == *wanted);
             match &subject {
+                _ if data.is_some() => {
+                    let info = data.ok_or("no enum")?;
+                    if let Some(case) = info.def.cases.iter().find(|c| !taken.contains(&c.as_str())) {
+                        return Err(format!(
+                            "'match' misses {} (add the case, or 'else')",
+                            short_case(case)
+                        ));
+                    }
+                }
                 Ty::Bool => {
                     if !has(&Expr::Bool(true)) || !has(&Expr::Bool(false)) {
                         return Err("'match' must cover true and false, or add 'else'".into());
@@ -1312,17 +1363,39 @@ impl<'a> Checker<'a> {
                 _ => return Err(format!("'match' on {subject} needs 'else'")),
             }
         }
+        Ok(bound)
+    }
+
+    fn match_type(
+        &self,
+        subject: &Expr,
+        arms: &[Arm],
+        otherwise: Option<&Expr>,
+    ) -> Result<Ty, String> {
+        let written: Vec<&Arm> = arms.iter().collect();
+        let bound = self.match_patterns(subject, &written, otherwise.is_some())?;
+        // Each arm sees the names of its own pattern
+        let inside: Vec<Option<Checker>> = bound.iter()
+            .map(|names| (!names.is_empty()).then(|| self.with_bindings(names)))
+            .collect();
+        for (arm, inner) in arms.iter().zip(&inside) {
+            if let Some(guard) = &arm.guard {
+                let found = inner.as_ref().unwrap_or(self).type_of(guard)?;
+                same(&Ty::Bool, &found, "when")?;
+            }
+        }
 
         // The first case that is not "null" gives the type; any null makes it "T?"
         let values: Vec<&Expr> = arms.iter().map(|arm| &arm.value).chain(otherwise).collect();
         let mut base = None;
         let mut nullable = false;
-        for value in &values {
+        let checker = |at: usize| inside.get(at).and_then(Option::as_ref).unwrap_or(self);
+        for (at, value) in values.iter().enumerate() {
             if **value == Expr::Null {
                 nullable = true;
                 continue;
             }
-            let found = match self.type_of(value)? {
+            let found = match checker(at).type_of(value)? {
                 Ty::Optional(inner) => {
                     nullable = true;
                     *inner
@@ -1336,10 +1409,177 @@ impl<'a> Checker<'a> {
             return Err("a 'case' must give a value".into());
         }
         let result = if nullable { Ty::Optional(Box::new(base)) } else { base };
-        for value in values {
-            self.check_value(&result, value, "case")?;
+        for (at, value) in values.into_iter().enumerate() {
+            checker(at).check_value(&result, value, "case")?;
         }
         Ok(result)
+    }
+
+    // "try f()" where a "Result of T" goes: f may throw, and gives a T
+    fn try_value(&self, expected: &Ty, e: &Expr, inner: &Expr) -> Result<Ty, String> {
+        let wanted = match expected {
+            Ty::Optional(inner) => self.data_enum(inner),
+            other => self.data_enum(other),
+        };
+        let Some(base) = wanted.filter(|i| i.def.name.starts_with("Result of ")) else {
+            return Err("'try' gives a Result of ...: write that type".into());
+        };
+        let ok = &self.globals.classes[base.def.cases[0].as_str()];
+        let value = decay(self.resolve(&ok.fields[0].0.ty)?);
+        let mut c = self.with_bindings(&[]);
+        c.allowed.push("Error".into());
+        c.check_value(&value, inner, "try")?;
+        self.used.borrow_mut().extend(c.used.take());
+        self.mark(e, &format!("try:{}", base.def.name));
+        Ok(Ty::Object(base.def.name.clone()))
+    }
+
+    // A checker for one arm, which also sees what its pattern names
+    fn with_bindings(&self, names: &[(String, Ty)]) -> Checker<'a> {
+        let mut c = Checker::new(self.globals, self.class);
+        c.variables = self.variables.iter()
+            .map(|v| Variable {
+                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(),
+            })
+            .collect();
+        for (name, ty) in names {
+            c.variables.push(Variable {
+                name: name.clone(), ty: ty.clone(), narrowed: RefCell::default(),
+            });
+        }
+        c.scope_start = c.variables.len();
+        c.receivers = RefCell::new(self.receivers.borrow().clone());
+        c.returns = self.returns.clone();
+        c.result = self.result.clone();
+        c.in_ensures = self.in_ensures;
+        c.static_of = self.static_of;
+        c.restricted = self.restricted;
+        c.this = self.this.clone();
+        c.mutating = self.mutating;
+        c.generics = self.generics.clone();
+        c.constructing = self.constructing;
+        c.captured = self.captured;
+        c.used = RefCell::new(Vec::new());
+        c.in_lambda = self.in_lambda;
+        c.allowed = self.allowed.clone();
+        c.line = self.line;
+        c
+    }
+
+    // The enum with data that a value of this type is of
+    fn data_enum(&self, ty: &Ty) -> Option<&'a Info<'a>> {
+        let Ty::Object(name) = ty else {
+            return None;
+        };
+        self.globals.classes.get(name.as_str()).filter(|i| !i.def.cases.is_empty())
+    }
+
+    // "Ok(value)", "Result.Ok(value)" or "Shape.Empty" against the enum matched
+    // on: the case's class, and what each name in it stands for
+    fn case_pattern(
+        &self,
+        info: &'a Info<'a>,
+        value: &Expr,
+    ) -> Result<(&'a str, Vec<(String, Ty)>), String> {
+        let (head, args) = match value {
+            Expr::Call(callee, args) => (&**callee, Some(args)),
+            other => (other, None),
+        };
+        let name = match head {
+            Expr::Name(name) => name,
+            Expr::Field(owner, name) if matches!(
+                &**owner,
+                Expr::Name(o) if *o == info.def.name || info.def.name.starts_with(&format!("{o} of "))
+            ) => name,
+            _ => return Err(format!("write a case of '{}'", info.def.name)),
+        };
+        let case = info.def.cases.iter()
+            .find(|c| short_case(c).rsplit('.').next() == Some(name.as_str()))
+            .ok_or_else(|| format!("'{}' has no case '{name}'", info.def.name))?;
+        let class = &self.globals.classes[case.as_str()];
+        self.mark(value, &format!("case:{case}"));
+        let mut names = Vec::new();
+        if let Some(args) = args {
+            if args.len() != class.fields.len() {
+                return Err(format!("'{name}' has {} value(s)", class.fields.len()));
+            }
+            for (arg, (field, _)) in args.iter().zip(&class.fields) {
+                let (None, Expr::Name(bound)) = (&arg.name, &arg.value) else {
+                    return Err("write a name for each value of the case, or '_'".into());
+                };
+                if names.iter().any(|(n, _)| n == bound) {
+                    return Err(format!("'{bound}' is written twice"));
+                }
+                if bound != "_" {
+                    names.push((bound.clone(), decay(self.resolve(&field.ty)?)));
+                }
+            }
+        }
+        Ok((case.as_str(), names))
+    }
+
+    // The case class that "Enum.Case" or "Enum.Case(...)" makes, if it is one.
+    // For a generic enum, "expected" says which "Enum of T" it is
+    fn case_of(
+        &self,
+        e: &Expr,
+        expected: Option<&Ty>,
+    ) -> Result<Option<(&'a Info<'a>, &'a Info<'a>)>, String> {
+        let head = match e {
+            Expr::Call(callee, _) => &**callee,
+            other => other,
+        };
+        let Expr::Field(owner, name) = head else {
+            return Ok(None);
+        };
+        let Expr::Name(owner) = &**owner else {
+            return Ok(None);
+        };
+        if self.position(owner).is_some() {
+            return Ok(None);
+        }
+        let generic = format!("{owner} of ");
+        let wanted = expected.and_then(|t| match t {
+            Ty::Optional(inner) => self.data_enum(inner),
+            other => self.data_enum(other),
+        });
+        let base = match wanted.filter(|i| i.def.name == *owner || i.def.name.starts_with(&generic)) {
+            Some(base) => base,
+            None => match self.data_enum(&Ty::Object(owner.clone())) {
+                Some(base) => base,
+                None if owner == "Result" && !self.globals.classes.contains_key("Result")
+                    || self.globals.classes.values()
+                        .any(|i| !i.def.cases.is_empty() && i.def.name.starts_with(&generic)) =>
+                {
+                    return Err(format!(
+                        "which '{owner}' is this? Write the type: var x as {owner} of ... = {owner}.{name}(...);"
+                    ));
+                }
+                None => return Ok(None),
+            },
+        };
+        let Some(case) = base.def.cases.iter()
+            .find(|c| short_case(c).rsplit('.').next() == Some(name.as_str()))
+        else {
+            // A static method or constant of the enum
+            return Ok(None);
+        };
+        Ok(Some((base, &self.globals.classes[case.as_str()])))
+    }
+
+    // Checks what a case is given; the value is of the enum's type
+    fn make_case(&self, e: &Expr, base: &'a Info<'a>, case: &'a Info<'a>) -> Result<Ty, String> {
+        let none = Vec::new();
+        let args = match e {
+            Expr::Call(_, args) => args,
+            _ => &none,
+        };
+        match case.constructor() {
+            Some(m) => self.arguments(&m.function, args)?,
+            None => return Err("internal error: a case without a constructor".into()),
+        }
+        self.mark(e, &format!("case:{}", case.def.name));
+        Ok(Ty::Object(base.def.name.clone()))
     }
 
     // A case is a literal, an enum value or a constant
@@ -1538,7 +1778,10 @@ impl<'a> Checker<'a> {
         // A subclass may override methods, and its fields are not ready yet
         self.restricted = constructor && self.class.map_or(false, |c| c.def.open);
         let mut skip = 0;
-        if constructor && self.class.map_or(false, |c| c.def.parent.is_some()) {
+        // A case of an enum has nothing to give its enum
+        if constructor && self.class.map_or(false, |c| c.def.parent.as_ref()
+            .map_or(false, |p| self.globals.classes[p.as_str()].def.cases.is_empty()))
+        {
             self.super_call(&f.body)?;
             skip = 1;
         }
@@ -1578,6 +1821,41 @@ impl<'a> Checker<'a> {
         self.widen(mark);
         self.variables.truncate(self.scope_start);
         self.scope_start = outer;
+        Ok(())
+    }
+
+    fn match_statement(
+        &mut self,
+        subject: &Expr,
+        arms: &[(Arm, Vec<Stmt>)],
+        otherwise: Option<&[Stmt]>,
+    ) -> Checked {
+        let written: Vec<&Arm> = arms.iter().map(|(arm, _)| arm).collect();
+        let bound = self.match_patterns(subject, &written, otherwise.is_some())?;
+        for ((arm, body), names) in arms.iter().zip(bound) {
+            let (outer, mark) = (self.scope_start, self.variables.len());
+            self.scope_start = mark;
+            for (name, ty) in names {
+                self.declare(&name, ty)?;
+            }
+            if let Some(guard) = &arm.guard {
+                let found = self.type_of(guard)?;
+                same(&Ty::Bool, &found, "when")?;
+            }
+            self.block(body)?;
+            self.variables.truncate(mark);
+            self.scope_start = outer;
+        }
+        if let Some(body) = otherwise {
+            self.block(body)?;
+        }
+        // One of them ran, and none is known to have
+        for (_, body) in arms {
+            self.forget_assigned(body);
+        }
+        if let Some(body) = otherwise {
+            self.forget_assigned(body);
+        }
         Ok(())
     }
 
@@ -1861,6 +2139,9 @@ impl<'a> Checker<'a> {
             }
             StmtKind::MacroCall { .. } => return Err("internal error: macro not expanded".into()),
             StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Match { subject, arms, otherwise } => {
+                self.match_statement(subject, arms, otherwise.as_deref())?;
+            }
             StmtKind::Defer(deferred) => self.deferred(deferred, &[])?,
             StmtKind::Expr(e) => {
                 self.type_of(e)?;
@@ -1887,6 +2168,11 @@ impl<'a> Checker<'a> {
 
     // The same, but a sized variable, field or element keeps its own type
     fn declared_type_of(&self, e: &Expr) -> Result<Ty, String> {
+        if matches!(e, Expr::Call(..) | Expr::Field(..)) {
+            if let Some((base, case)) = self.case_of(e, None)? {
+                return self.make_case(e, base, case);
+            }
+        }
         Ok(match e {
             Expr::Int(_) => Ty::Int,
             Expr::Float(_) => Ty::Float,
@@ -2005,6 +2291,9 @@ impl<'a> Checker<'a> {
             }
             Expr::ResultValue => self.result.clone()
                 .ok_or("'result' is only for 'ensures' of a non-Void function")?,
+            Expr::Try(_) => {
+                return Err("write the type of what 'try' gives: var r as Result of ... = try ...;".into());
+            }
             Expr::Old(inner) => {
                 if !self.in_ensures {
                     return Err("'old' is only allowed in 'ensures'".into());
@@ -2466,4 +2755,9 @@ fn check_enum(e: &Enum) -> Checked {
         }
     }
     Ok(())
+}
+
+// "Result.Ok of Int" is the case "Result.Ok"
+fn short_case(class: &str) -> &str {
+    class.split(" of ").next().unwrap_or(class)
 }

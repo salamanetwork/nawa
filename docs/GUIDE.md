@@ -459,6 +459,55 @@ out
 true
 ```
 
+### enum بحالات ليها بيانات
+
+`enum` من غير `as` حالاته ممكن تشيل بيانات. كل حالة قيمة ثابتة زي الـ `record`،
+وبتتعمل بـ `Shape.Circle(2.0)`.
+
+```nawa
+import Nawa.IO;
+
+enum Shape
+    define Circle(radius as Float);
+    define Rect(width as Float, height as Float);
+    define Empty;
+
+    function area() as Float
+        return match self
+            case Circle(r) => 3.0 * r * r;
+            case Rect(w, h) => w * h;
+            case Empty => 0.0;
+        end;
+    end
+end
+
+function main() as Void
+    for shape in [Shape.Circle(1.0), Shape.Rect(2.0, 3.0), Shape.Empty] do
+        match shape
+            case Rect(w, _) when w > 1.0 then
+                echo! "wide: ${shape.area()}";
+            case Circle(radius) then
+                echo! "circle ${radius}";
+            else
+                echo! shape;
+        end
+    end
+end
+```
+
+```text
+circle 1.0
+wide: 6.0
+Shape.Empty()
+```
+
+- `match` كمان جملة: كل حالة `case ... then` وبعدها أي عدد من الجمل، وتنتهي بـ `end`.
+- `case Circle(r)` بتفك البيانات في أسماء بالترتيب، و`_` بتتجاهل الخانة.
+- الحالة اللي بتسمي بيانات لازم تكون لوحدها، من غير `,`.
+- لازم تغطي كل الحالات، أو تكتب `else`. الأفضل تكتب الحالات كلها: لما تضيف حالة جديدة
+  المترجم يقولك كل الأماكن اللي ناقصاها.
+- ممكن يكون عام: `enum Tree of T`. ولما مفيش قيمة تحدد `T` (زي `Tree.Leaf`) لازم النوع يتكتب.
+
 ## 10. record
 
 نوع بيانات حقوله بتتحدد مرة واحدة، وبيتقارن ويتطبع بالقيمة.
@@ -731,6 +780,47 @@ disk is full
 - الجملة استدعاء أو إسناد، وبتتحسب وقت ما تتنفذ مش وقت ما تتكتب.
 - قيمة `return` بتتحسب قبل الجمل المؤجلة.
 - ما ينفعش يخرج منها خطأ، وأخطاء التشغيل مش بتشغّلها.
+
+### Result
+
+`throws` كويسة لما الخطأ لازم يطلع لفوق. ولما عايز تحتفظ بالنتيجة كقيمة (تخزنها أو
+تبعتها أو تقرر بعدين) فيه `Result of T`، وهو `enum` جاهز من غير `import`:
+`Ok(value)` أو `Err(error)`. و`try` قدام استدعاء بيرمي أخطاء بتحوله لـ `Result`.
+
+```nawa
+import Nawa.IO;
+
+function half(n as Int) as Int throws
+    if n % 2 != 0 then
+        throw new Error("${n} is odd");
+    end
+    return n / 2;
+end
+
+function main() as Void
+    for n in [8, 7] do
+        var result_ as Result of Int = try half(n);
+        match result_
+            case Ok(value) then
+                echo! value;
+            case Err(error) then
+                echo! error.message;
+        end
+        echo! result_.getOr(0);
+    end
+end
+```
+
+```text
+4
+4
+7 is odd
+0
+```
+
+- `isOk()` و`getOr(بديل)`، و`get()` بترجّع القيمة أو ترمي الخطأ تاني.
+- `try` محتاجة نوع مكتوب (`Result of Int`) في المتغير أو المعامل أو `return`.
+- لو برنامجك فيه حاجة اسمها `Result` هي اللي بتتاخد.
 
 ## 16. extend
 

@@ -1,0 +1,62 @@
+// Enums whose cases carry data, "match" as a statement, and Result
+import Nawa.IO;
+
+enum Figure
+    define Circle(radius as Int);
+    define Rect(width as Int, height as Int);
+    define Empty;
+
+    function measure() as Int
+        return match self
+            case Circle(r) => 3 * r * r;
+            case Rect(w, h) => w * h;
+            case Empty => 0;
+        end;
+    end
+end
+
+enum Chain of T
+    define Nil;
+    define Link(head as T, tail as Chain of T);
+end
+
+function chainSum(chain as Chain of Int) as Int
+    match chain
+        case Nil then
+            return 0;
+        case Link(head, tail) then
+            return head + chainSum(tail);
+    end
+end
+
+function halve(n as Int) as Int throws
+    if n % 2 != 0 then
+        throw new Error("${n} is odd");
+    end
+    return n / 2;
+end
+
+function enumsSection() as Void
+    for figure in [Figure.Circle(1), Figure.Rect(2, 3), Figure.Empty] do
+        echo! "${figure.measure()} ${figure}";
+        match figure
+            case Figure.Rect(w, _) when w > 1 then
+                echo! "wide ${w}";
+            case Figure.Circle, Figure.Empty then
+                echo! "round or empty";
+            else
+                echo! "other";
+        end
+    end
+    echo! chainSum(Chain.Link(1, Chain.Link(2, Chain.Nil)));
+    for n in [8, 7] do
+        var half as Result of Int = try halve(n);
+        match half
+            case Ok(value) then
+                echo! "half is ${value}";
+            case Err(error) then
+                echo! "failed: ${error.message}";
+        end
+        echo! half.getOr(0);
+    end
+end

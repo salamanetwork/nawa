@@ -10,7 +10,7 @@ pub use crate::sources::{SourceFile, STRIDE};
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 9] = [
+const STANDARD: [(&str, &str); 10] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -20,6 +20,7 @@ const STANDARD: [(&str, &str); 9] = [
     ("Nawa.Set", include_str!("../lib/Nawa/Set.nw")),
     ("Nawa.Types", include_str!("../lib/Nawa/Types.nw")),
     ("Nawa.Memory", include_str!("../lib/Nawa/Memory.nw")),
+    ("Nawa.Result", include_str!("../lib/Nawa/Result.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -28,7 +29,7 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 4] = ["Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory"];
+const NEWER: [&str; 5] = ["Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"];
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
 /// `files` receives every file read, so that errors can show their code.
@@ -134,13 +135,14 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         .collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
         // Core is always there, and so is what the built-in Decimal can do
-        if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory"].contains(name) && !imports.iter().any(|i| i == name) {
+        if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"].contains(name) && !imports.iter().any(|i| i == name) {
             continue;
         }
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
         // A newer module never takes a name the program already uses
         if NEWER.contains(name) {
-            part.classes.retain(|c| !own.contains(&c.name));
+            // "Result.Ok" goes with "Result"
+            part.classes.retain(|c| !own.iter().any(|o| c.name.split('.').next() == Some(o)));
             part.extensions.retain(|e| {
                 !own.contains(&e.target.of.as_ref().map_or(&e.target, |t| t).name)
             });
