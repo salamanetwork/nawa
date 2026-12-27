@@ -63,6 +63,7 @@ pub struct Lambda {
     pub arrow: Option<Expr>,   // "=> expression"
     pub body: Vec<Stmt>,       // Or statements and "end"
     pub line: usize,
+    pub name: Option<String>,  // Of a local function that calls itself
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1038,8 +1038,35 @@ impl Parser {
         Ok(Stmt { line, kind })
     }
 
+    // A function inside a function is a variable that holds it
+    fn local_function(&mut self) -> Parsed<StmtKind> {
+        let line = self.line();
+        let start = self.pos;
+        let mut f = self.signature()?;
+        self.contracts(&mut f)?;
+        if !f.generics.is_empty() || !f.contracts.is_empty() || f.throws
+            || f.params.iter().any(|p| p.default.is_some() || p.rest)
+        {
+            return Err(self.error(
+                "a local function takes no 'of', 'requires', 'throws', default or 'params'",
+            ));
+        }
+        let body = self.block()?;
+        self.end()?;
+        // Does the name come up again after "function name"?
+        let calls_itself = self.tokens[start + 2..self.pos].iter()
+            .any(|t| matches!(&t.kind, T::Ident(word) if *word == f.name));
+        let name = f.name.clone();
+        let lambda = Lambda {
+            params: f.params, returns: Some(f.returns), arrow: None, body, line,
+            name: calls_itself.then(|| name.clone()),
+        };
+        Ok(StmtKind::Var { name, ty: None, value: Some(Expr::Lambda(Box::new(lambda))) })
+    }
+
     fn statement_kind(&mut self) -> Parsed<StmtKind> {
         match self.peek(0).clone() {
+            T::Keyword(K::Function) if matches!(self.peek(1), T::Ident(_)) => self.local_function(),
             T::Keyword(K::Var) => self.var_statement(),
             T::Keyword(K::Const) => self.const_statement(),
             T::Keyword(K::If) => self.if_statement(),
@@ -1156,7 +1183,7 @@ impl Parser {
             self.end()?;
             (None, body)
         };
-        Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line })))
+        Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line, name: None })))
     }
 
     // "Item", or "o.Item" from "import shop.Order as o;"

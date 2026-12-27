@@ -94,6 +94,12 @@ fn gather(program: &mut Program) -> Result<(), Failed> {
 pub fn desugar(program: &mut Program) -> Result<(), Failed> {
     crate::serial::write(program)?;
     gather(program)?;
+    program.functions.iter_mut().chain(&mut program.tests).for_each(crate::boxing::function);
+    let members = program.classes.iter_mut()
+        .flat_map(|c| c.methods.iter_mut().chain(&mut c.static_methods))
+        .map(|m| &mut m.function)
+        .chain(program.extensions.iter_mut().flat_map(|x| &mut x.methods).map(|m| &mut m.function));
+    members.for_each(crate::boxing::function);
     let mut done: HashMap<String, (Vec<String>, Vec<Wanted>)> = HashMap::new();
     for i in 0..program.interfaces.len() {
         let name = program.interfaces[i].name.clone();

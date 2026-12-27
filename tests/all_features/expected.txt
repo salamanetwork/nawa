@@ -317,3 +317,8 @@ failed: 3 is odd
 5
 [a one, b one, b two]
 1
+== Locals
+12
+120
+5 [5, 4, 3, 2]
+ab

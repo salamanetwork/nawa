@@ -1140,6 +1140,13 @@ impl<'a> Checker<'a> {
         c.captured = c.variables.len();
         c.scope_start = c.captured;
         let mut params = Vec::new();
+        // A local function sees itself, without capturing it
+        if let Some(name) = &lambda.name {
+            let params = lambda.params.iter().map(|p| c.resolve(&p.ty)).collect::<Result<Vec<_>, _>>()?;
+            let returns = lambda.returns.as_ref().map(|t| c.resolve(t)).transpose()?;
+            let own = Ty::Function(params, Box::new(returns.unwrap_or(Ty::Void)));
+            c.declare(name, own)?;
+        }
         let mut found = Vec::new(); // The types that were not written
         for (number, p) in lambda.params.iter().enumerate() {
             let ty = if p.ty.name.is_empty() {

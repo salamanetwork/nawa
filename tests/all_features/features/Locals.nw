@@ -1,0 +1,36 @@
+// Functions inside functions, and function values that change what is around
+import Nawa.IO;
+
+function counterFrom(start as Int) as function() as Int
+    return function() as Int
+        start += 1;
+        return start;
+    end;
+end
+
+function localsSection()
+    var next = counterFrom(10);
+    next();
+    echo! next();
+
+    var steps = 0;
+    var seen as Array of Int = [];
+    function factorial(x as Int) as Int
+        steps += 1;
+        if x <= 1 then
+            return 1;
+        end
+        seen.add(x);
+        return x * factorial(x - 1);
+    end
+    echo! factorial(5);
+    echo! "${steps} ${seen}";
+
+    var text = "";
+    function note(word as String)
+        text += word;
+    end
+    note("a");
+    note("b");
+    echo! text;
+end

@@ -5,6 +5,7 @@ pub trait Visit {
     fn line(&mut self, _line: usize) {}
     fn ty(&mut self, _ty: &mut Type) {}
     fn expr(&mut self, _e: &mut Expr) {}
+    fn stmt(&mut self, _s: &mut Stmt) {} // After what is inside it
 }
 
 pub fn ty(v: &mut dyn Visit, t: &mut Type) {
@@ -134,6 +135,7 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
             StmtKind::Defer(deferred) => block(v, std::slice::from_mut(&mut **deferred)),
             StmtKind::Break | StmtKind::Continue => {}
         }
+        v.stmt(s);
     }
 }
 

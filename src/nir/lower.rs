@@ -839,6 +839,19 @@ impl<'a> Builder<'a> {
             let local = b.declare(name, ty.clone());
             b.effect(Op::Store(local, Reg(number)));
         }
+        // A local function calls itself through a value made from the same
+        // captures; its number is taken before its body is lowered
+        let mut taken = None;
+        if let Some(name) = &lambda.name {
+            let number = context.extras.borrow().len();
+            let empty = Extra { name: String::new(), key: String::new(), lambda: true };
+            context.extras.borrow_mut().push((empty, Function::new("", &[], Type::Void)));
+            let kind = Type::Fn(params[captured.len()..].to_vec(), Box::new(start_of_self(&declared)));
+            let own = b.value(kind.clone(), Op::Closure(context.base + number, (0..captured.len()).map(Reg).collect()));
+            let local = b.declare(name, kind);
+            b.effect(Op::Store(local, own));
+            taken = Some(number);
+        }
         if let Some(value) = &lambda.arrow {
             let result = match &declared {
                 Some(Type::Void) => {
@@ -862,9 +875,13 @@ impl<'a> Builder<'a> {
         prune(&mut b.f);
         b.f.library = lambda.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
         let returns = b.f.returns.clone();
-        let index = context.base + context.extras.borrow().len();
         let key = format!("{shown} in {}", self.f.name);
-        context.extras.borrow_mut().push((Extra { name: shown, key, lambda: true }, b.f));
+        let made = (Extra { name: shown, key, lambda: true }, b.f);
+        let index = context.base + taken.unwrap_or_else(|| context.extras.borrow().len());
+        match taken {
+            Some(number) => context.extras.borrow_mut()[number] = made,
+            None => context.extras.borrow_mut().push(made),
+        }
         let ty = Type::Fn(params[captured.len()..].to_vec(), Box::new(returns));
         Some(self.value(ty, Op::Closure(index, captured)))
     }
@@ -2640,6 +2657,10 @@ impl<'a> Builder<'a> {
         }
         (0..params.len()).map(|place| given.get(&place).copied()).collect()
     }
+}
+
+fn start_of_self(declared: &Option<Type>) -> Type {
+    declared.clone().unwrap_or(Type::Void)
 }
 
 // Drops the blocks nothing reaches, such as what follows a "return"

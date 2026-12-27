@@ -890,7 +890,8 @@ number 5
 ## 14. الدوال كقيم
 
 `function(x as Int) => x * 2` دالة من غير اسم، ونوعها `function(Int) as Int`.
-بتاخد **نسخة** من المتغيرات اللي حواليها، وما تقدرش تغيّرها.
+لو بتقرا متغير من اللي حواليها بتاخد **نسخة** منه وقت ما تتعمل. ولو بتغيّره، المتغير بيبقى
+مشترك بينها وبين الدالة اللي هي جواها (متغيرات `var` والباراميترات، مش متغير الـ `for`).
 
 ```nawa
 import Nawa.IO;
@@ -913,6 +914,33 @@ end
 ```text
 60
 ```
+
+### دالة جوه دالة
+
+```nawa
+import Nawa.IO;
+
+function sum(numbers as Array of Int) as Int
+    var total = 0;
+    function take(i as Int)
+        if i < numbers.length then
+            total += numbers[i];
+            take(i + 1);
+        end
+    end
+    take(0);
+    return total;
+end
+
+echo! sum([1, 2, 3]);
+```
+
+```text
+6
+```
+
+الدالة المحلية ليها متغيرات اللي حواليها، وتقدر تنادي نفسها، بس من غير `of` و `throws`
+و `requires` وقيم افتراضية.
 
 ### تمرير القيم: `|>` و compose
 
