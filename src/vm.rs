@@ -1875,4 +1875,10 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn multi_line_strings_are_interpolated() {
+        let source = "var n = 2;\nvar s = \"\"\"\n  n is ${n}\n  done\n  \"\"\";\necho! s;";
+        assert_eq!(output(source).unwrap(), "n is 2\ndone\n");
+    }
 }

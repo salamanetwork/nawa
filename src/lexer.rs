@@ -34,6 +34,9 @@ impl Lexer {
                 None => TokenKind::Eof,
                 Some(c) if c.is_alphabetic() || c == '_' => self.word(),
                 Some(c) if c.is_ascii_digit() => self.number()?,
+                Some('"') if self.peek(1) == Some('"') && self.peek(2) == Some('"') => {
+                    self.text_block()?
+                }
                 Some('"') => self.string()?,
                 Some('\'') => self.character()?,
                 Some(_) => self.symbol()?,
@@ -199,6 +202,94 @@ impl Lexer {
         }
     }
 
+    // """ on a line of its own ... """: the spaces before the closing quotes
+    // are taken off every line. "\r\n" counts as "\n".
+    fn text_block(&mut self) -> Result<TokenKind, LexError> {
+        let start = self.error("unterminated multi-line string");
+        for _ in 0..3 {
+            self.advance();
+        }
+        while matches!(self.peek(0), Some(' ' | '\t' | '\r')) {
+            self.advance();
+        }
+        if self.advance() != Some('\n') {
+            return Err(self.error("the text starts on the line after \"\"\""));
+        }
+        // Where the closing quotes are, and the space before them
+        let mut lines: Vec<(String, usize)> = Vec::new(); // Text and line number
+        let indent = loop {
+            let mut indent = String::new();
+            while let Some(c @ (' ' | '\t')) = self.peek(0) {
+                indent.push(c);
+                self.advance();
+            }
+            if (0..3).all(|i| self.peek(i) == Some('"')) {
+                for _ in 0..3 {
+                    self.advance();
+                }
+                break indent;
+            }
+            let number = self.line;
+            let mut text = indent;
+            loop {
+                match self.peek(0) {
+                    None => return Err(start),
+                    Some('\n') => {
+                        self.advance();
+                        break;
+                    }
+                    Some('\r') if self.peek(1) == Some('\n') => {
+                        self.advance();
+                    }
+                    // Escapes are read after the indentation is removed
+                    Some('\\') => {
+                        self.advance();
+                        text.push('\\');
+                        match self.advance() {
+                            Some('\n') | None => return Err(self.error("unknown escape sequence")),
+                            Some(c) => text.push(c),
+                        }
+                    }
+                    Some(c) => {
+                        text.push(c);
+                        self.advance();
+                    }
+                }
+            }
+            lines.push((text, number));
+        };
+        let mut result = String::new();
+        for (i, (line, number)) in lines.iter().enumerate() {
+            if i > 0 {
+                result.push('\n');
+            }
+            let rest = match line.strip_prefix(&indent) {
+                Some(rest) => rest,
+                None if line.trim().is_empty() => "",
+                None => {
+                    let message = "this line has less space before it than the closing \"\"\"";
+                    return Err(LexError { message: message.into(), line: *number, column: 1 });
+                }
+            };
+            let mut chars = rest.chars();
+            while let Some(c) = chars.next() {
+                result.push(match c {
+                    '\\' => match chars.next() {
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        Some(c @ ('"' | '\'' | '\\')) => c,
+                        _ => {
+                            let message = "unknown escape sequence".into();
+                            return Err(LexError { message, line: *number, column: 1 });
+                        }
+                    },
+                    c => c,
+                });
+            }
+        }
+        Ok(TokenKind::Str(result))
+    }
+
     fn character(&mut self) -> Result<TokenKind, LexError> {
         self.advance(); // opening quote
         let c = match self.advance() {
@@ -294,6 +385,17 @@ mod tests {
     fn macro_name_and_not_equal() {
         assert_eq!(kinds("echo!")[0], MacroName("echo!".into()));
         assert_eq!(kinds("a!=b")[1], NotEq);
+    }
+
+    #[test]
+    fn multi_line_strings() {
+        let block = "\"\"\"\r\n    one\r\n      two \\t\"\r\n\r\n    \"\"\";";
+        assert_eq!(kinds(block), vec![Str("one\n  two \t\"\n".into()), Semicolon, Eof]);
+        assert_eq!(kinds("\"\"\"\n\"\"\""), vec![Str("".into()), Eof]);
+        assert_eq!(kinds("\"\" \"a\""), vec![Str("".into()), Str("a".into()), Eof]);
+        for bad in ["\"\"\"x\"\"\"", "\"\"\"\nabc", "\"\"\"\n a\n    \"\"\"", "\"\"\"\n\\q\n\"\"\""] {
+            assert!(Lexer::new(bad).tokenize().is_err(), "{bad}");
+        }
     }
 
     #[test]
