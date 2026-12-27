@@ -106,6 +106,7 @@ pub enum Op {
     Call(Callee, Vec<Reg>),     // An error it throws leaves this function
     Native(String, Vec<Reg>),   // A method of the runtime library
     Check(Check, Reg),
+    CheckEqual(Reg, Reg),       // "assert a == b": a failure shows both
     Caught,                     // The error, first in a catching block
 }
 

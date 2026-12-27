@@ -402,7 +402,7 @@ fn invariant_unit<'a>(
 }
 
 // Finds every old(...) so its value can be saved on entry
-fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
+pub fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
         Expr::Unary(_, a) | Expr::Field(a, _) | Expr::Is(a, _) => collect_old(a, found),

@@ -112,6 +112,7 @@ fn operation(m: &Module, f: &Function, result: Option<Reg>, op: &Op) -> String {
         Op::Call(target, args) => format!("call {}({})", callee(m, target), regs(args)),
         Op::Native(name, args) => format!("native {name}({})", regs(args)),
         Op::Check(kind, r) => one(&format!("{kind:?}").to_lowercase(), r),
+        Op::CheckEqual(a, b) => format!("asserteq %{}, %{}", a.0, b.0),
         Op::Caught => "caught".into(),
     }
 }

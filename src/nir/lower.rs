@@ -92,6 +92,10 @@ struct Builder<'a> {
     scope: Vec<(String, usize)>,   // Names seen here, and their locals
     loops: Vec<Loop>,
     line: usize,
+    // With "ensures": every "return" goes through the checks here
+    exit: Option<(BlockId, Option<usize>)>, // Block and the local of the result
+    result: Option<usize>,                  // What "result" reads in "ensures"
+    olds: Vec<(Expr, usize)>,               // old(...) values saved on entry
 }
 
 impl<'a> Builder<'a> {
@@ -101,8 +105,8 @@ impl<'a> Builder<'a> {
         params: &[Type],
         returns: &Type,
     ) -> Lowered<Function> {
-        // Contracts and errors come in later steps
-        if !f.contracts.is_empty() || f.throws {
+        // Errors come in a later step
+        if f.throws {
             return None;
         }
         let mut b = Builder {
@@ -112,18 +116,59 @@ impl<'a> Builder<'a> {
             scope: Vec::new(),
             loops: Vec::new(),
             line: f.line,
+            exit: None,
+            result: None,
+            olds: Vec::new(),
         };
         for (number, (p, ty)) in f.params.iter().zip(params).enumerate() {
             let local = b.declare(&p.name, ty.clone());
             b.effect(Op::Store(local, Reg(number)));
         }
+        for c in f.contracts.iter().filter(|c| c.requires) {
+            b.line = c.line;
+            let holds = b.boolean(&c.condition)?;
+            b.effect(Op::Check(Check::Require, holds));
+        }
+        let ensures: Vec<&ast::Contract> = f.contracts.iter().filter(|c| !c.requires).collect();
+        if !ensures.is_empty() {
+            for c in &ensures {
+                b.line = c.line;
+                let mut found = Vec::new();
+                crate::compiler::collect_old(&c.condition, &mut found);
+                for inner in found {
+                    let value = b.expression(inner)?;
+                    let local = b.f.local("old", b.type_of(value));
+                    b.effect(Op::Store(local, value));
+                    b.olds.push((inner.clone(), local));
+                }
+            }
+            let result = (*returns != Type::Void).then(|| b.f.local("result", returns.clone()));
+            b.exit = Some((b.f.block(), result));
+        }
         b.block(&f.body)?;
-        let end = if *returns == Type::Void {
-            Terminator::Return(None)
+        if *returns != Type::Void {
+            b.end(Terminator::MissingReturn);
+        } else if let Some((exit, _)) = b.exit {
+            b.end(Terminator::Jump(exit));
         } else {
-            Terminator::MissingReturn
-        };
-        b.end(end);
+            b.end(Terminator::Return(None));
+        }
+        if let Some((exit, result)) = b.exit {
+            b.at = exit;
+            b.scope.clear();
+            for (number, p) in f.params.iter().enumerate() {
+                // The parameters are what "ensures" sees, not later locals
+                b.scope.push((p.name.clone(), number));
+            }
+            b.result = result;
+            for c in &ensures {
+                b.line = c.line;
+                let holds = b.boolean(&c.condition)?;
+                b.effect(Op::Check(Check::Ensure, holds));
+            }
+            let value = result.map(|local| b.load(local));
+            b.end(Terminator::Return(value));
+        }
         prune(&mut b.f);
         Some(b.f)
     }
@@ -312,12 +357,30 @@ impl<'a> Builder<'a> {
                     None => None,
                 };
                 let dead = self.f.block();
-                self.leave(Terminator::Return(result), dead);
+                match self.exit {
+                    Some((exit, local)) => {
+                        if let (Some(local), Some(value)) = (local, result) {
+                            self.effect(Op::Store(local, value));
+                        }
+                        self.leave(Terminator::Jump(exit), dead);
+                    }
+                    None => self.leave(Terminator::Return(result), dead),
+                }
             }
             StmtKind::Expr(e) => {
                 self.any(e)?;
             }
             StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Assert(Expr::Binary(left, BinaryOp::Eq, right)) => {
+                let a = self.expression(left)?;
+                let b = self.expression(right)?;
+                let b = self.coerce(b, &self.type_of(a))?;
+                self.effect(Op::CheckEqual(a, b));
+            }
+            StmtKind::Assert(value) => {
+                let holds = self.boolean(value)?;
+                self.effect(Op::Check(Check::Assert, holds));
+            }
             _ => return None,
         }
         Some(())
@@ -487,6 +550,11 @@ impl<'a> Builder<'a> {
                 }
             }
             Expr::Call(callee, args) => return self.call(callee, args),
+            Expr::ResultValue => self.load(self.result?),
+            Expr::Old(inner) => {
+                let local = self.olds.iter().find(|(e, _)| e == &**inner)?.1;
+                self.load(local)
+            }
             _ => return None,
         }))
     }

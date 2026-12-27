@@ -14,6 +14,8 @@ fn operands(op: &Op) -> Result<Vec<Reg>, String> {
             vec![*r]
         }
         Op::Binary(_, a, b) | Op::Compare(_, a, b) => vec![*a, *b],
+        Op::Check(_, r) => vec![*r],
+        Op::CheckEqual(a, b) => vec![*a, *b],
         Op::Concat(list) | Op::Call(Callee::Function(_), list) | Op::Native(_, list) => list.clone(),
         other => return Err(format!("internal error: no code yet for {other:?}")),
     })
@@ -224,6 +226,20 @@ impl Writer<'_> {
                     .and_then(|(class, name)| Builtin::find(class, name))
                     .ok_or_else(|| format!("internal error: no native {name}"))?;
                 self.emit(Code::Builtin(builtin), line);
+            }
+            Op::Check(kind, _) => {
+                let code = match kind {
+                    Check::Require => Code::Require,
+                    Check::Ensure => Code::Ensure,
+                    Check::Invariant => Code::Invariant,
+                    Check::Assert => Code::Assert,
+                };
+                self.emit(code, line);
+                gives = false;
+            }
+            Op::CheckEqual(..) => {
+                self.emit(Code::AssertEq, line);
+                gives = false;
             }
             other => return Err(format!("internal error: no code yet for {other:?}")),
         }

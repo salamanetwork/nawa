@@ -213,3 +213,35 @@ fn errors_are_the_same_through_nir() {
         assert!(run_both(body).is_err(), "{body}");
     }
 }
+
+#[test]
+fn contracts_and_asserts_go_through_nir() {
+    let shared = "
+        function grow(n as Int, by as Int) as Int
+            requires by > 0
+            ensures result == old(n) + by
+            ensures old(n + 1) <= n
+            n += by;
+            return n;
+        end
+        function broken(n as Int) as Int
+            ensures result > n
+            if n > 0 then return n; end
+            return n + 1;
+        end
+        function nothing(n as Int) as Void
+            ensures n > 0
+            if n == 5 then return; end
+        end";
+    let good = format!("{shared} function main() as Void echo! grow(1, 2); nothing(5); \
+                        echo! broken(0); assert 1 + 1 == 2; assert true; end");
+    assert_eq!(run_both(&good).unwrap(), "3\n1\n");
+    for body in ["grow(1, 0);", "broken(1);", "nothing(0);", "assert 1 == 2;", "assert 1 > 2;"] {
+        let source = format!("{shared} function main() as Void {body} end");
+        assert!(run_both(&source).is_err(), "{body}");
+    }
+    let text = crate::compiler::nir_text(&parsed(&good)).unwrap();
+    for name in ["grow", "broken", "nothing", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+}

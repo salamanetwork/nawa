@@ -439,6 +439,11 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             t.want(*r, &Type::Bool)?;
             None
         }
+        Op::CheckEqual(a, b) => {
+            let ty = t.of(*a)?.clone();
+            t.want(*b, &ty)?;
+            None
+        }
         Op::Caught => match result {
             Some(Type::Obj(_)) => result.cloned(),
             _ => return Err("an error is an object".into()),
