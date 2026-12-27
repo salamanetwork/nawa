@@ -118,7 +118,6 @@ impl Parser {
     }
 
     /// Parses a list of statements (declarations come in the next step).
-    #[cfg(test)]
     pub fn parse_statements(mut self) -> Parsed<Vec<Stmt>> {
         let body = self.block()?;
         if *self.peek(0) != T::Eof {

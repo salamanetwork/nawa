@@ -1,7 +1,8 @@
 // Parser.nw: the parser of Nawa, written in Nawa. It reads the tokens made by
 // Lexer.nw and builds the tree of Ast.nw. It does what src/parser.rs does.
 //
-// STAGE 1: expressions and types. Statements and declarations come next.
+// STAGES 1 and 2: expressions, types and statements. Declarations (functions,
+// classes, enums...) come next.
 //
 // THE METHOD: "recursive descent". There is one function for each level of
 // the grammar, and each function calls the one below it. For operators, the
@@ -50,7 +51,10 @@ class Parser
     private
         var tokens as Array of Token = [];  // Always ends with Eof
         var pos as Int = 0;                 // The next token to read
-        var depth as Int = 0;               // How deep we are inside the expression
+        var depth as Int = 0;               // How deep we are inside the code
+        // Line of an "else" whose "if" is on a later line, or 0. It looks like
+        // "else if" but is not, so a missing "end" gets a note about it
+        var splitElseIf as Int = 0;
     end
 
     public
@@ -68,6 +72,644 @@ class Parser
                 throw self.fail("unexpected text after expression");
             end
             return found;
+        end
+
+        // A list of statements with nothing after it
+        function statements() as Array of Stmt throws ParseError, LexError
+            var body = self.block();
+            if not self.at(TokenKind.Eof) then
+                throw self.fail("unexpected 'end' or 'else'");
+            end
+            return body;
+        end
+
+        // ---------------------------------------------------- statements
+        // Statements up to a word that closes a block; the word is left there
+        // for whoever called, who knows which one it expects
+        function block() as Array of Stmt throws ParseError, LexError
+            var body as Array of Stmt = [];
+            while not (self.at(TokenKind.Eof) or self.isWord("end") or self.isWord("else")
+                    or self.isWord("catch") or self.isWord("case")) do
+                body.add(self.statement());
+            end
+            return body;
+        end
+
+        function statement() as Stmt throws ParseError, LexError
+            var line = self.tokens[self.pos].line;
+            var before = self.depth;
+            self.deeper();
+            var kind = self.statementKind();
+            self.depth = before;
+            return new Stmt(line, kind);
+        end
+
+        // The first word says which statement this is. When no word does, it
+        // is an assignment or a call
+        function statementKind() as StmtKind throws ParseError, LexError
+            match self.peek()
+                case Keyword(word) then
+                    if word == "var" then
+                        return self.varStatement();
+                    end
+                    if word == "const" then
+                        return self.constStatement();
+                    end
+                    if word == "if" then
+                        return self.ifStatement();
+                    end
+                    if word == "while" then
+                        return self.whileStatement();
+                    end
+                    if word == "for" then
+                        return self.forStatement();
+                    end
+                    if word == "try" then
+                        return self.tryStatement();
+                    end
+                    if word == "match" and self.matchHasBlocks() then
+                        return self.matchStatement();
+                    end
+                    if word == "function" and self.namedNext() then
+                        return self.localFunction();
+                    end
+                    if word == "assert" or word == "throw" then
+                        self.advance();
+                        var value = self.expression();
+                        self.semicolon();
+                        if word == "assert" then
+                            return StmtKind.AssertThat(value);
+                        end
+                        return StmtKind.ThrowError(value);
+                    end
+                    if word == "return" then
+                        self.advance();
+                        var value as Array of Expr = [];
+                        if not self.isSymbol("Semicolon") then
+                            value.add(self.expression());
+                        end
+                        self.semicolon();
+                        return StmtKind.ReturnWith(value);
+                    end
+                    if word == "break" or word == "continue" then
+                        self.advance();
+                        self.semicolon();
+                        if word == "break" then
+                            return StmtKind.BreakLoop;
+                        end
+                        return StmtKind.ContinueLoop;
+                    end
+                    // self.(a, b) = (x, y);
+                    if word == "self" and self.peek(1) == TokenKind.Symbol("Dot")
+                            and self.peek(2) == TokenKind.Symbol("LParen") then
+                        return self.groupAssign();
+                    end
+                case MacroName(name) then
+                    self.advance();
+                    return StmtKind.MacroCall(name, self.arguments("Semicolon"));
+                case Ident(name) then
+                    // "defer" is a name everywhere else: what follows decides
+                    if name == "defer" and self.startsDeferred() then
+                        return self.deferStatement();
+                    end
+                else
+            end
+            return self.assignOrExpression();
+        end
+
+        function namedNext() as Bool
+            match self.peek(1)
+                case Ident(name) then
+                    return true;
+                else
+                    return false;
+            end
+        end
+
+        function startsDeferred() as Bool
+            match self.peek(1)
+                case Ident(name) then
+                    return true;
+                case MacroName(name) then
+                    return true;
+                else
+                    var next = self.peek(1);
+                    return next == TokenKind.Keyword("self") or next == TokenKind.Keyword("super");
+            end
+        end
+
+        function deferStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // defer
+            var later = self.statement();
+            match later.kind
+                case Assign(target, op, value) then
+                    return StmtKind.Deferred(later);
+                case Evaluate(value) then
+                    return StmtKind.Deferred(later);
+                case MacroCall(name, args) then
+                    return StmtKind.Deferred(later);
+                case GroupAssign(fields, values) then
+                    return StmtKind.Deferred(later);
+                else
+                    throw self.fail("'defer' takes a call or an assignment");
+            end
+        end
+
+        // var x as Int = 1;      var (a, b) = t;
+        function varStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // var
+            if self.eat("LParen") then
+                return self.unpack();
+            end
+            var name = self.name();
+            var kind = self.optionalType();
+            var value as Array of Expr = [];
+            if self.eat("Assign") then
+                // "var p as Point = new(1, 2);": the class is written once
+                if kind.length == 1 and self.isWord("new")
+                        and self.peek(1) == TokenKind.Symbol("LParen") then
+                    self.advance();
+                    self.advance();
+                    var args = self.arguments("RParen");
+                    var types = kind[0].inner.copy();
+                    for item in kind[0].items do
+                        types.add(item);
+                    end
+                    value.add(Expr.NewObject(kind[0].name, args, types));
+                else
+                    value.add(self.expression());
+                end
+            end
+            self.semicolon();
+            return StmtKind.VarDecl(name, kind, value);
+        end
+
+        // "as Type", if it is there
+        function optionalType() as Array of TypeRef throws ParseError, LexError
+            var found as Array of TypeRef = [];
+            if self.word("as") then
+                found.add(self.typeName());
+            end
+            return found;
+        end
+
+        // Names with "," between them
+        function names() as Array of String throws ParseError
+            var found = [self.name()];
+            while self.eat("Comma") do
+                found.add(self.name());
+            end
+            return found;
+        end
+
+        // Values with "," between them
+        function values() as Array of Expr throws ParseError, LexError
+            var found = [self.expression()];
+            while self.eat("Comma") do
+                found.add(self.expression());
+            end
+            return found;
+        end
+
+        function unpack() as StmtKind throws ParseError, LexError
+            var found = self.names();
+            self.expect("RParen", "')'");
+            self.expect("Assign", "'='");
+            var value = self.expression();
+            self.semicolon();
+            return StmtKind.Unpack(found, value);
+        end
+
+        function constStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // const
+            var name = self.name();
+            var kind = self.optionalType();
+            self.expect("Assign", "'='");
+            var value = self.expression();
+            self.semicolon();
+            return StmtKind.ConstDecl(name, kind, value);
+        end
+
+        // if a then ... else if b then ... else ... end      (one "end" for all)
+        function ifStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // if
+            var branches as Array of Branch = [];
+            var otherwise as Array of Stmt = [];
+            while true do
+                var condition = self.expression();
+                if not self.word("then") then
+                    throw self.fail("expected 'then'");
+                end
+                branches.add(new Branch(condition, self.block()));
+                if not self.word("else") then
+                    break;
+                end
+                var elseLine = self.tokens[self.pos - 1].line;
+                if self.isWord("if") and self.tokens[self.pos].line != elseLine then
+                    self.splitElseIf = elseLine;
+                end
+                if not self.word("if") then
+                    otherwise = self.block();
+                    break;
+                end
+            end
+            self.end_();
+            return StmtKind.IfChain(branches, otherwise);
+        end
+
+        function whileStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // while
+            var condition = self.expression();
+            return StmtKind.WhileLoop(condition, self.doBlock());
+        end
+
+        // "do statements end"
+        function doBlock() as Array of Stmt throws ParseError, LexError
+            if not self.word("do") then
+                throw self.fail("expected 'do'");
+            end
+            var body = self.block();
+            self.end_();
+            return body;
+        end
+
+        // for x in list do      for i in 1..10 step 2 do      for k, v in map do
+        function forStatement() as StmtKind throws ParseError, LexError
+            var line = self.tokens[self.pos].line;
+            self.advance(); // for
+            var name = self.name();
+            var second = "";
+            if self.eat("Comma") then
+                second = self.name();
+            end
+            if not self.word("in") then
+                throw self.fail("expected 'in'");
+            end
+            var from = self.expression();
+            if second != "" then
+                return self.forPairs(name, second, from);
+            end
+            // Without ".." it is a loop over the elements of an array
+            if self.isWord("do") then
+                return StmtKind.ForEachIn(name, from, self.doBlock());
+            end
+            var inclusive = self.isSymbol("DotDot");
+            if not (self.eat("DotDot") or self.eat("DotDotLess")) then
+                throw self.fail("expected '..', '..<' or 'do'");
+            end
+            var to = self.expression();
+            var step = self.step();
+            return StmtKind.ForRange(name, from, to, step, inclusive, self.doBlock());
+        end
+
+        // "step n" after a range; "step" is a word only here
+        function step() as Array of Expr throws ParseError, LexError
+            var found as Array of Expr = [];
+            if self.peek() == TokenKind.Ident("step") then
+                self.advance();
+                found.add(self.expression());
+            end
+            return found;
+        end
+
+        // "for key, value in map" is rewritten with statements the language
+        // already has: keep the map, its keys and its values in variables, then
+        // count through them. The names start with "#", which no program can
+        // write, so they cannot clash with anything
+        function forPairs(key as String, value as String, map as Expr) as StmtKind throws ParseError, LexError
+            var line = self.tokens[self.pos].line;
+            var body = self.doBlock();
+            var mark = "${line}_${self.pos}";
+            var held = "#map" + mark;
+            var keys = "#keys" + mark;
+            var values = "#values" + mark;
+            var place = "#at" + mark;
+            var none as Array of Arg = [];
+            var turn = [
+                variable(line, key, Expr.Index(Expr.Name(keys), Expr.Name(place))),
+                variable(line, value, Expr.Index(Expr.Name(values), Expr.Name(place)))
+            ];
+            for one in body do
+                turn.add(one);
+            end
+            var count = Expr.Member(Expr.Name(keys), "length");
+            var noStep as Array of Expr = [];
+            var turns = StmtKind.ForRange(place, Expr.IntValue(0), count, noStep, false, turn);
+            var all = [
+                variable(line, held, map),
+                variable(line, keys, methodCall(Expr.Name(held), "keys", none)),
+                variable(line, values, methodCall(Expr.Name(held), "values", none)),
+                new Stmt(line, turns)
+            ];
+            var nothing as Array of Stmt = [];
+            return StmtKind.IfChain([new Branch(Expr.BoolValue(true), all)], nothing);
+        end
+
+        // try ... catch e as Error ... end
+        function tryStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // try
+            var body = self.block();
+            var catches as Array of Catch = [];
+            while true do
+                var line = self.tokens[self.pos].line;
+                if not self.word("catch") then
+                    break;
+                end
+                var name = self.name();
+                if not self.word("as") then
+                    throw self.fail("expected 'as'");
+                end
+                var kind = self.typeName();
+                catches.add(new Catch(name, kind, self.block(), line));
+            end
+            if catches.length == 0 then
+                throw self.fail("'try' needs a 'catch'");
+            end
+            self.end_();
+            return StmtKind.TryCatch(body, catches);
+        end
+
+        // "match" is a statement when its first case says "then", and a value
+        // when it says "=>". To know which, read ahead and then come back
+        function matchHasBlocks() as Bool
+            var start = self.pos;
+            var before = self.depth;
+            var found = false;
+            try
+                self.advance(); // match
+                self.expression();
+                if self.word("case") then
+                    self.patterns();
+                    if self.word("when") then
+                        self.expression();
+                    end
+                    found = self.isWord("then");
+                end
+            catch e as ParseError
+                found = false;
+            catch e as LexError
+                found = false;
+            end
+            self.pos = start;
+            self.depth = before;
+            return found;
+        end
+
+        function matchStatement() as StmtKind throws ParseError, LexError
+            self.advance(); // match
+            var subject = self.expression();
+            var cases as Array of CaseBlock = [];
+            while self.word("case") do
+                var patterns = self.patterns();
+                var guard = self.guard();
+                if not self.word("then") then
+                    throw self.fail("expected 'then'");
+                end
+                cases.add(new CaseBlock(patterns, guard, self.block()));
+            end
+            var otherwise as Array of Array of Stmt = [];
+            if self.word("else") then
+                otherwise.add(self.block());
+            end
+            self.end_();
+            return StmtKind.MatchBlocks(subject, cases, otherwise);
+        end
+
+        // "when condition", if it is there
+        function guard() as Array of Expr throws ParseError, LexError
+            var found as Array of Expr = [];
+            if self.word("when") then
+                found.add(self.expression());
+            end
+            return found;
+        end
+
+        function groupAssign() as StmtKind throws ParseError, LexError
+            self.advance(); // self
+            self.advance(); // .
+            self.advance(); // (
+            var fields = self.names();
+            self.expect("RParen", "')'");
+            self.expect("Assign", "'='");
+            self.expect("LParen", "'('");
+            var given = self.values();
+            self.expect("RParen", "')'");
+            if fields.length != given.length then
+                throw self.fail("group assignment: the two sides differ in count");
+            end
+            self.semicolon();
+            return StmtKind.GroupAssign(fields, given);
+        end
+
+        // Reads an expression first, then looks for "=", "+=" ... after it
+        function assignOrExpression() as StmtKind throws ParseError, LexError
+            var target = self.expression();
+            var op = self.assignment();
+            if op == null then
+                self.semicolon();
+                return StmtKind.Evaluate(target);
+            end
+            match target
+                // "a?.x = v": only when "a" is there, so it becomes an "if"
+                case Safe(object, body) then
+                    match object
+                        case Name(variableName) then
+                            match body
+                                case Member(owner, name) then
+                                    if owner == Expr.It then
+                                        return self.safeAssign(object, name, op);
+                                    end
+                                else
+                            end
+                        else
+                    end
+                    throw self.fail("'?.' on the left needs a variable: variable?.field = value");
+                case Name(name) then
+                    return self.assigned(target, op);
+                case Member(owner, name) then
+                    return self.assigned(target, op);
+                case Index(whole, at) then
+                    return self.assigned(target, op);
+                else
+                    throw self.fail("cannot assign to this expression");
+            end
+        end
+
+        // Which assignment is next, if any: the name AssignOp has in ast.rs
+        function assignment() as String?
+            var symbols = ["Assign", "PlusAssign", "MinusAssign", "StarAssign", "SlashAssign",
+                "PercentAssign", "PipeAssign", "CaretAssign", "AmpAssign", "ShlAssign",
+                "ShrAssign", "PowerAssign"];
+            var found = ["Set", "Add", "Sub", "Mul", "Div", "Rem", "BitOr", "BitXor", "BitAnd",
+                "Shl", "Shr", "Pow"];
+            for i in 0..<symbols.length do
+                if self.isSymbol(symbols[i]) then
+                    return found[i];
+                end
+            end
+            return null;
+        end
+
+        // The "=" is next: read it and the value
+        function assigned(target as Expr, op as String) as StmtKind throws ParseError, LexError
+            self.advance();
+            var value = self.expression();
+            self.semicolon();
+            return StmtKind.Assign(target, op, value);
+        end
+
+        function safeAssign(object as Expr, name as String, op as String) as StmtKind throws ParseError, LexError
+            var line = self.tokens[self.pos].line;
+            var kind = self.assigned(Expr.Member(object, name), op);
+            var there = Expr.Binary(object, "NotEq", Expr.NullValue);
+            var nothing as Array of Stmt = [];
+            return StmtKind.IfChain([new Branch(there, [new Stmt(line, kind)])], nothing);
+        end
+
+        // A function inside a function is a variable that holds it
+        function localFunction() as StmtKind throws ParseError, LexError
+            var start = self.pos;
+            self.advance(); // function
+            var name = self.name();
+            var plainOne = true;    // Nothing that a local function may not have
+            if self.word("of") then
+                plainOne = false;
+                self.genericNames();
+            end
+            self.expect("LParen", "'('");
+            var params as Array of LambdaParam = [];
+            var untyped = false;
+            var defaults = false;
+            var rest = false;
+            if not self.eat("RParen") then
+                while true do
+                    // "params x as Array of Int", for the last parameter
+                    var here = self.peek() == TokenKind.Ident("params") and self.namedNext();
+                    if here then
+                        self.advance();
+                    end
+                    if rest then
+                        throw self.fail("'params' is the last parameter");
+                    end
+                    var parameter = self.name();
+                    var kind = self.optionalType();
+                    var given = false;
+                    if self.eat("Assign") then
+                        self.expression();
+                        given = true;
+                    end
+                    if kind.length == 0 and (given or here) then
+                        throw self.fail("a parameter with no type takes no default and is not 'params'");
+                    end
+                    if not given and defaults then
+                        throw self.fail("parameters with defaults must come last");
+                    end
+                    if here and (kind[0].name != "Array" or given) then
+                        throw self.fail("'params' is for an 'Array of ...', with no default");
+                    end
+                    untyped = untyped or kind.length == 0;
+                    defaults = defaults or given;
+                    rest = here;
+                    params.add(new LambdaParam(parameter, kind));
+                    if not self.eat("Comma") then
+                        break;
+                    end
+                end
+                self.expect("RParen", "')'");
+            end
+            var returns = self.optionalType();
+            if returns.length == 0 then
+                // With parameters of no type, what it returns is found too
+                returns.add(namedType(if_(untyped, "", "Void")));
+            end
+            var throws_ = self.throwsClause();
+            var contracts = false;
+            while self.word("requires") or self.word("ensures") do
+                contracts = true;
+                self.expression();
+            end
+            if not plainOne or contracts or throws_ or defaults or rest then
+                throw self.fail("a local function takes no 'of', 'requires', 'throws', default or 'params'");
+            end
+            var body = self.block();
+            self.end_();
+            // Does the name come up again after "function name"?
+            var own = "";
+            for i in start + 2..<self.pos do
+                if self.tokens[i].kind == TokenKind.Ident(name) then
+                    own = name;
+                end
+            end
+            var arrow as Array of Expr = [];
+            var lambda = Expr.Lambda(params, returns, arrow, body, own);
+            var noType as Array of TypeRef = [];
+            return StmtKind.VarDecl(name, noType, [lambda]);
+        end
+
+        // "of T, U as Comparable": read only to get past them, for now
+        function genericNames() throws ParseError, LexError
+            if self.eat("LParen") then
+                self.boundedName();
+                while self.eat("Comma") do
+                    self.boundedName();
+                end
+                self.expect("RParen", "')'");
+            else
+                self.boundedName();
+            end
+        end
+
+        function boundedName() throws ParseError, LexError
+            self.name();
+            if self.word("as") then
+                self.typeName();
+            end
+        end
+
+        // "throws" or "throws A, B". The names must be on the line of "throws",
+        // because the body may start with a name too
+        function throwsClause() as Bool throws ParseError
+            var line = self.tokens[self.pos].line;
+            if not self.word("throws") then
+                return false;
+            end
+            var after = ["Dot", "QuestionDot", "LParen", "LBracket", "Assign", "PlusAssign",
+                "MinusAssign", "StarAssign", "SlashAssign", "PercentAssign", "PipeAssign",
+                "CaretAssign", "AmpAssign", "ShlAssign", "ShrAssign", "PowerAssign"];
+            var startsBody = false;     // "throws total += 1;"
+            for symbol in after do
+                if self.peek(1) == TokenKind.Symbol(symbol) then
+                    startsBody = true;
+                end
+            end
+            var named = false;
+            match self.peek()
+                case Ident(word) then
+                    named = true;
+                else
+            end
+            if named and self.tokens[self.pos].line == line and not startsBody then
+                self.qualified();
+                while self.eat("Comma") do
+                    self.qualified();
+                end
+            end
+            return true;
+        end
+
+        // "Item", or "o.Item" from "import shop.Order as o;"
+        function qualified() as String throws ParseError
+            var name = self.name();
+            while self.eat("Dot") do
+                name += "." + self.name();
+            end
+            return name;
+        end
+
+        function end_() throws ParseError
+            if not self.word("end") then
+                throw self.fail("expected 'end'");
+            end
         end
 
         // ---------------------------------------------------- the levels
@@ -100,7 +742,7 @@ class Parser
                     return Expr.Call(target, [value]);
                 case Member(owner, name) then
                     return Expr.Call(target, [value]);
-                case Lambda(params, returns, arrow) then
+                case Lambda(params, returns, arrow, body, own) then
                     return Expr.Call(target, [value]);
                 else
                     throw self.fail("after '|>' comes a function: x |> name, or x |> name(more)");
@@ -472,10 +1114,7 @@ class Parser
         // new Point(1, 2)    new shop.Item of Int()
         function newObject() as Expr throws ParseError, LexError
             self.advance(); // new
-            var owner = self.name();
-            while self.eat("Dot") do
-                owner += "." + self.name();
-            end
+            var owner = self.qualified();
             var types = self.typeArguments();
             self.expect("LParen", "'('");
             return Expr.NewObject(owner, self.arguments("RParen"), types);
@@ -637,10 +1276,7 @@ class Parser
             var otherwise as Array of Expr = [];
             while self.word("case") do
                 var patterns = self.patterns();
-                var guard as Array of Expr = [];
-                if self.word("when") then
-                    guard.add(self.expression());
-                end
+                var guard = self.guard();
                 self.expect("FatArrow", "'=>'");
                 arms.add(new Arm(patterns, guard, self.expression()));
                 self.semicolon();
@@ -653,9 +1289,7 @@ class Parser
                 otherwise.add(self.expression());
                 self.semicolon();
             end
-            if not self.word("end") then
-                throw self.fail("expected 'end'");
-            end
+            self.end_();
             return Expr.MatchOf(subject, arms, otherwise);
         end
 
@@ -813,7 +1447,7 @@ class Parser
         end
 
         // ---------------------------------------------------- lambdas
-        // function(x as Int) => x * 2.  (With a body of statements: stage 2)
+        // function(x as Int) => x * 2      function(x as Int) ... end
         function lambda() as Expr throws ParseError, LexError
             self.advance(); // function
             self.expect("LParen", "'('");
@@ -832,14 +1466,20 @@ class Parser
                 end
                 self.expect("RParen", "')'");
             end
-            var returns as Array of TypeRef = [];
-            if self.word("as") then
-                returns.add(self.typeName());
+            var returns = self.optionalType();
+            var arrow as Array of Expr = [];
+            var body as Array of Stmt = [];
+            if self.eat("FatArrow") then
+                arrow.add(self.expression());
+            else
+                body = self.block();
+                self.end_();
+                // A body with no "as" gives nothing back
+                if returns.length == 0 then
+                    returns.add(namedType("Void"));
+                end
             end
-            if not self.eat("FatArrow") then
-                throw self.fail("a lambda with statements is not read yet");
-            end
-            return Expr.Lambda(params, returns, self.expression());
+            return Expr.Lambda(params, returns, arrow, body, "");
         end
 
         // ---------------------------------------------------- types
@@ -855,10 +1495,7 @@ class Parser
             if self.isWord("function") then
                 return self.functionType();
             end
-            var name = self.name();
-            while self.eat("Dot") do
-                name += "." + self.name();
-            end
+            var name = self.qualified();
             // "Array? of Int" may be null itself; "Array of Int?" holds nulls
             var nullable = self.eat("Question");
             var after as Array of TypeRef = [];   // ("of" is a reserved word)
@@ -977,7 +1614,7 @@ class Parser
             end
         end
 
-        // Every "case" and the "else" of a match end with ";"
+        // A statement ends with ";", and so does each case of a match value
         function semicolon() throws ParseError
             self.expect("Semicolon", "';'");
         end
@@ -1007,6 +1644,12 @@ class Parser
 
         // An error at the next token
         function fail(message as String) as ParseError
+            if self.splitElseIf > 0 and message.contains("'end'") then
+                // Imported files have their lines counted from a multiple of
+                // 2^20 (loader.rs); only the line inside the file is shown
+                var line = self.splitElseIf % 1048576;
+                message += " (note: 'else' and 'if' on line ${line} make one 'else if', closed by a single 'end')";
+            end
             var token = self.tokens[self.pos];
             return new ParseError(message, token.line, token.column);
         end
@@ -1014,6 +1657,25 @@ class Parser
 end
 
 // ---------------------------------------------------------------- helpers
+
+// A type that is only a name
+function namedType(name as String) as TypeRef
+    var none as Array of TypeRef = [];
+    return new TypeRef(name, false, none, none);
+end
+
+// "var name = value;" made by the parser itself
+function variable(line as Int, name as String, value as Expr) as Stmt
+    var noType as Array of TypeRef = [];
+    return new Stmt(line, StmtKind.VarDecl(name, noType, [value]));
+end
+
+function if_(condition as Bool, yes as String, no as String) as String
+    if condition then
+        return yes;
+    end
+    return no;
+end
 
 // Can it be read twice with no effect?  a, self, a.b.c
 function plain(e as Expr) as Bool

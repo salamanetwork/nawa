@@ -91,8 +91,9 @@ pub fn expr(e: &Expr) -> String {
         Expr::Safe(a, body) => format!("(safe {} {})", expr(a), expr(body)),
         Expr::Lambda(l) => {
             let returns = l.returns.as_ref().map_or(String::new(), |t| format!(" {}", kind(t)));
-            let body = l.arrow.as_ref().map_or("(block)".into(), expr);
-            format!("(lambda ({}){returns} {body})", l.params.iter().map(param).collect::<Vec<_>>().join(" "))
+            let body = l.arrow.as_ref().map_or_else(|| block(&l.body), expr);
+            let own = l.name.as_ref().map_or(String::new(), |n| format!(" as {n}"));
+            format!("(lambda ({}){returns} {body}{own})", l.params.iter().map(param).collect::<Vec<_>>().join(" "))
         }
         // The task holds "function() => call"; the call is what matters
         Expr::Spawn(work) => match &**work {
@@ -111,4 +112,72 @@ pub fn expr(e: &Expr) -> String {
             format!("(range {} {}{step} {inclusive})", expr(from), expr(to))
         }
     }
+}
+
+// ---------------------------------------------------------------- statements
+// A block is "[statement statement]", and each statement starts with its line.
+// "_" stands for a part that was left out
+
+pub fn block(body: &[Stmt]) -> String {
+    format!("[{}]", body.iter().map(stmt).collect::<Vec<_>>().join(" "))
+}
+
+fn stmt(s: &Stmt) -> String {
+    let maybe_type = |t: &Option<Type>| t.as_ref().map_or("_".into(), kind);
+    let maybe = |e: &Option<Expr>| e.as_ref().map_or("_".into(), expr);
+    let made = match &s.kind {
+        StmtKind::Var { name, ty, value } => {
+            format!("var {name} {} {}", maybe_type(ty), maybe(value))
+        }
+        StmtKind::Const { name, ty, value } => {
+            format!("const {name} {} {}", maybe_type(ty), expr(value))
+        }
+        StmtKind::If { branches, otherwise } => {
+            let chain: String = branches.iter()
+                .map(|(c, b)| format!(" {} {}", expr(c), block(b)))
+                .collect();
+            format!("if{chain} else {}", block(otherwise))
+        }
+        StmtKind::While { condition, body } => format!("while {} {}", expr(condition), block(body)),
+        StmtKind::For { name, from, to, step, inclusive, body } => format!(
+            "for {name} {} {} {} {inclusive} {}",
+            expr(from), expr(to), maybe(step), block(body)
+        ),
+        StmtKind::ForEach { name, items, body } => {
+            format!("each {name} {} {}", expr(items), block(body))
+        }
+        StmtKind::Throw(v) => format!("throw {}", expr(v)),
+        StmtKind::Assert(v) => format!("assert {}", expr(v)),
+        StmtKind::Try { body, catches } => {
+            let caught: String = catches.iter()
+                .map(|c| format!(" ({} catch {} {} {})", c.line, c.name, kind(&c.ty), block(&c.body)))
+                .collect();
+            format!("try {}{caught}", block(body))
+        }
+        StmtKind::Unpack { names, value } => format!("unpack {} {}", names.join(","), expr(value)),
+        StmtKind::Return(v) => format!("return {}", maybe(v)),
+        StmtKind::Break => "break".into(),
+        StmtKind::Continue => "continue".into(),
+        StmtKind::MacroCall { name, args } => format!("macro {name}{}", all(args, arg)),
+        StmtKind::Assign { target, op, value } => {
+            format!("assign {} {op:?} {}", expr(target), expr(value))
+        }
+        StmtKind::GroupAssign { fields, values } => {
+            format!("group {}{}", fields.join(","), all(values, expr))
+        }
+        StmtKind::Expr(v) => format!("do {}", expr(v)),
+        StmtKind::Match { subject, arms, otherwise } => {
+            let cases: String = arms.iter()
+                .map(|(a, b)| {
+                    let guard = a.guard.as_ref().map_or(String::new(), |g| format!(" (when {})", expr(g)));
+                    format!(" (case{}{guard} {})", all(&a.patterns, pattern), block(b))
+                })
+                .collect();
+            let rest = otherwise.as_ref().map_or("_".into(), |b| block(b));
+            format!("match {}{cases} {rest}", expr(subject))
+        }
+        StmtKind::Block(body) => format!("block {}", block(body)),
+        StmtKind::Defer(later) => format!("defer {}", stmt(later)),
+    };
+    format!("({} {made})", s.line)
 }

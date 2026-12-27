@@ -1,0 +1,138 @@
+var x = 1;
+var y as Int;
+var z as String? = null;
+var p as Point = new(1, 2);
+var c as Channel of Int = new(room = 2);
+var m as Map of (String, Int) = new();
+---
+var (a, b) = pair;
+const N as Int = 10;
+const M = N * 2;
+---
+x = 1; x += 2; x -= 3; x *= 4; x /= 5; x %= 6; x |= 7; x ^= 8; x &= 9; x <<= 1; x >>= 1; x **= 2;
+self.total += n;
+list[0] = v;
+a?.x = 5;
+a?.n += 1;
+---
+print(x);
+o.run(1, 2);
+self.(a, b) = (1, 2);
+---
+if a then b(); end
+if a then b(); else c(); end
+if a then
+    b();
+else if c then
+    d();
+else
+    e();
+end
+---
+while i < 10 do i += 1; if i == 3 then continue; end break; end
+---
+for x in list do use(x); end
+for i in 1..10 do end
+for i in 0..<n step 2 do end
+for k, v in map do use(k, v); end
+---
+assert x > 0;
+throw new Error("bad");
+return;
+return x + 1;
+---
+try
+    risky();
+catch e as NetworkError
+    log(e);
+catch e as Error
+    throw e;
+end
+---
+match x
+    case 1, 2 then a();
+    case 3..5 when ready then b(); c();
+    case > 10 then
+    else d();
+end
+---
+match x case 1 => 2; end;
+var y = match x case 1 => 2; else => 3; end;
+---
+match shape
+    case Circle(r) then use(r);
+end
+---
+defer file.close();
+defer self.done = true;
+defer log!("x");
+defer = 3;
+defer(1);
+---
+log!("a", x);
+ping!;
+---
+var f = function(x as Int) as Int
+    return x * 2;
+end;
+list.forEach(function(x) print(x); end);
+---
+function add(a as Int, b as Int) as Int
+    return a + b;
+end
+function fact(n as Int) as Int
+    if n < 2 then return 1; end
+    return n * fact(n - 1);
+end
+function loose(a, b) return a; end
+---
+function bad(a = 1) end
+---
+function bad of T(a as T) end
+---
+function bad() throws Boom
+    x();
+end
+---
+function bad() requires true end
+---
+if a then b();
+---
+if a then
+else
+    if b then
+end
+---
+x = 1
+---
+x + 1 = 2;
+---
+a?.b.c = 1;
+---
+f() += 1;
+---
+for i in 1 step 2 do end
+---
+for i in list end
+---
+try x(); end
+---
+defer var x = 1;
+---
+var if = 1;
+---
+self.(a, b) = (1);
+---
+end
+---
+else
+---
+while x end
+---
+var x as = 1;
+---
+match x case 1 then a();
+---
+break
+---
+return 1

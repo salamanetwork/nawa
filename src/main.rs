@@ -158,6 +158,20 @@ fn expressions(path: &str) {
     }
 }
 
+// "nawa statements file": the file holds pieces of code separated by lines of
+// "---"; the tree of each piece is written on one line
+fn statements(path: &str) {
+    for piece in read_source(path).replace('\r', "").split("\n---\n") {
+        let found = lexer::Lexer::new(piece).tokenize()
+            .map_err(|e| format!("error {}:{} {}", e.line, e.column, e.message))
+            .and_then(|tokens| {
+                parser::Parser::new(tokens).parse_statements()
+                    .map_err(|e| format!("error {}:{} {}", e.line, e.column, e.message))
+            });
+        println!("{}", found.map_or_else(|e| e, |body| dump::block(&body)));
+    }
+}
+
 fn read_source(path: &str) -> String {
     let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
@@ -203,6 +217,9 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "expressions") && args.len() == 2 {
         return expressions(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "statements") && args.len() == 2 {
+        return statements(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

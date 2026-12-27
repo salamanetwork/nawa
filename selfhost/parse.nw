@@ -1,7 +1,8 @@
-// Reads a file in which each line is one expression, and writes the tree of
-// each one, as "nawa expressions" does:
+// Writes the trees the parser builds, as "nawa expressions" and
+// "nawa statements" do:
 //
-//   nawa selfhost/parse.nw my_expressions.txt
+//   nawa selfhost/parse.nw my_expressions.txt        one expression a line
+//   nawa selfhost/parse.nw statements my_code.txt    pieces separated by "---"
 import Nawa.IO;
 import Nawa.File;
 import Nawa.Env;
@@ -11,14 +12,20 @@ import Parser;
 import Ast;
 
 function main(args as Array of String) as Void
-    if args.length != 1 then
-        Console.error("usage: nawa selfhost/parse.nw <file>");
+    var code = args.length == 2 and args[0] == "statements";
+    if args.length != 1 and not code then
+        Console.error("usage: nawa selfhost/parse.nw [statements] <file>");
         Env.exit(2);
     end
-    var source = File.read(args[0]);
+    var path = args[args.length - 1];
+    var source = File.read(path);
     if source == null then
-        Console.error("cannot read ${args[0]}");
+        Console.error("cannot read ${path}");
         Env.exit(1);
+    else if code then
+        for piece in source.replace("\r", "").split("\n---\n") do
+            echo! statements(piece);
+        end
     else
         for written in source.split("\n") do
             // A file from Windows ends its lines with "\r\n": drop the "\r",
@@ -40,5 +47,17 @@ function tree(line as String) as String
         return "error ${e.column} ${e.message}";
     catch e as LexError
         return "error ${e.column} ${e.message}";
+    end
+end
+
+// The tree of a piece of code, or "error <line>:<column> <message>"
+function statements(piece as String) as String
+    try
+        var tokens = new Lexer(piece).tokenize();
+        return writtenBlock(new Parser(tokens).statements());
+    catch e as ParseError
+        return "error ${e.line}:${e.column} ${e.message}";
+    catch e as LexError
+        return "error ${e.line}:${e.column} ${e.message}";
     end
 end

@@ -114,7 +114,10 @@ enum Expr
     define Binary(left as Expr, op as String, right as Expr);
     define OrElse(left as Expr, right as Expr);         // a ?? b
     define Safe(value as Expr, body as Expr);           // a?.b
-    define Lambda(params as Array of LambdaParam, returns as Array of TypeRef, arrow as Expr);
+    // A lambda has "=> value" (arrow) or statements (body): one of the two is
+    // empty. "own" is the name of a local function that calls itself, or ""
+    define Lambda(params as Array of LambdaParam, returns as Array of TypeRef,
+                  arrow as Array of Expr, body as Array of Stmt, own as String);
     define Spawn(call as Expr);                         // spawn f(x)
     define IsType(value as Expr, kind as TypeRef);      // x is Int
     define Member(owner as Expr, name as String);       // a.b
@@ -151,7 +154,7 @@ enum Expr
             case Binary(left, op, right) => "(${op} ${left.describe()} ${right.describe()})";
             case OrElse(left, right) => "(?? ${left.describe()} ${right.describe()})";
             case Safe(value, body) => "(safe ${value.describe()} ${body.describe()})";
-            case Lambda(params, returns, arrow) => writtenLambda(params, returns, arrow);
+            case Lambda(params, returns, arrow, body, own) => writtenLambda(params, returns, arrow, body, own);
             case Spawn(call) => "(spawn ${call.describe()})";
             case IsType(value, kind) => "(is ${value.describe()} ${kind.describe()})";
             case Member(owner, name) => "(field ${owner.describe()} ${name})";
@@ -218,7 +221,8 @@ function writtenMatch(subject as Expr, arms as Array of Arm, otherwise as Array 
     return made + ")";
 end
 
-function writtenLambda(params as Array of LambdaParam, returns as Array of TypeRef, arrow as Expr) as String
+function writtenLambda(params as Array of LambdaParam, returns as Array of TypeRef,
+                       arrow as Array of Expr, body as Array of Stmt, own as String) as String
     var made = "(lambda (";
     for i in 0..<params.length do
         if i > 0 then
@@ -230,7 +234,16 @@ function writtenLambda(params as Array of LambdaParam, returns as Array of TypeR
     for kind in returns do
         made += " " + kind.describe();
     end
-    return made + " ${arrow.describe()})";
+    if arrow.length == 0 then
+        made += " " + writtenBlock(body);
+    end
+    for value in arrow do
+        made += " " + value.describe();
+    end
+    if own != "" then
+        made += " as " + own;
+    end
+    return made + ")";
 end
 
 function writtenSpan(from as Expr, to as Expr, step as Array of Expr, inclusive as Bool) as String
@@ -239,4 +252,163 @@ function writtenSpan(from as Expr, to as Expr, step as Array of Expr, inclusive 
         made += " (step ${by.describe()})";
     end
     return made + " ${inclusive})";
+end
+
+// ================================================================ statements
+// An expression gives a value; a statement does something. A statement keeps
+// its line, so that a later error can say where it happened.
+
+record Stmt(line as Int, kind as StmtKind)
+    function describe() as String
+        return "(${self.line} ${self.kind.describe()})";
+    end
+end
+
+// "catch name as Type" and what it runs
+record Catch(name as String, kind as TypeRef, body as Array of Stmt, line as Int)
+    function describe() as String
+        return "(${self.line} catch ${self.name} ${self.kind.describe()} ${writtenBlock(self.body)})";
+    end
+end
+
+// One "condition then statements" of an if / else if chain
+record Branch(condition as Expr, body as Array of Stmt)
+    function describe() as String
+        return " ${self.condition.describe()} ${writtenBlock(self.body)}";
+    end
+end
+
+// "case patterns when guard then statements" of a match statement
+record CaseBlock(patterns as Array of Pattern, guard as Array of Expr, body as Array of Stmt)
+    function describe() as String
+        var made = " (case" + writtenPatterns(self.patterns);
+        for condition in self.guard do
+            made += " (when ${condition.describe()})";
+        end
+        return made + " ${writtenBlock(self.body)})";
+    end
+end
+
+// As in Expr, a part that may be left out is an Array with no items or one
+enum StmtKind
+    define VarDecl(name as String, kind as Array of TypeRef, value as Array of Expr);
+    define ConstDecl(name as String, kind as Array of TypeRef, value as Expr);
+    define IfChain(branches as Array of Branch, otherwise as Array of Stmt);
+    define WhileLoop(condition as Expr, body as Array of Stmt);
+    define ForRange(name as String, from as Expr, to as Expr, step as Array of Expr,
+                    inclusive as Bool, body as Array of Stmt);
+    define ForEachIn(name as String, items as Expr, body as Array of Stmt);
+    define ThrowError(value as Expr);
+    define AssertThat(value as Expr);
+    define TryCatch(body as Array of Stmt, catches as Array of Catch);
+    define Unpack(names as Array of String, value as Expr);     // var (a, b) = t;
+    define ReturnWith(value as Array of Expr);
+    define BreakLoop;
+    define ContinueLoop;
+    define MacroCall(name as String, args as Array of Arg);
+    define Assign(target as Expr, op as String, value as Expr); // x = v, x += v
+    define GroupAssign(fields as Array of String, values as Array of Expr);
+    define Evaluate(value as Expr);                             // A call, mostly
+    // "otherwise" is a list of no blocks or one block
+    define MatchBlocks(subject as Expr, cases as Array of CaseBlock,
+                       otherwise as Array of Array of Stmt);
+    define Deferred(later as Stmt);                             // defer f();
+
+    function describe() as String
+        return match self
+            case VarDecl(name, kind, value) =>
+                "var ${name} ${maybeType(kind)} ${maybeValue(value)}";
+            case ConstDecl(name, kind, value) =>
+                "const ${name} ${maybeType(kind)} ${value.describe()}";
+            case IfChain(branches, otherwise) => writtenIf(branches, otherwise);
+            case WhileLoop(condition, body) =>
+                "while ${condition.describe()} ${writtenBlock(body)}";
+            case ForRange(name, from, to, step, inclusive, body) =>
+                "for ${name} ${from.describe()} ${to.describe()} ${maybeValue(step)} ${inclusive} ${writtenBlock(body)}";
+            case ForEachIn(name, items, body) =>
+                "each ${name} ${items.describe()} ${writtenBlock(body)}";
+            case ThrowError(value) => "throw ${value.describe()}";
+            case AssertThat(value) => "assert ${value.describe()}";
+            case TryCatch(body, catches) => writtenTry(body, catches);
+            case Unpack(names, value) => "unpack ${writtenNames(names)} ${value.describe()}";
+            case ReturnWith(value) => "return ${maybeValue(value)}";
+            case BreakLoop => "break";
+            case ContinueLoop => "continue";
+            case MacroCall(name, args) => "macro ${name}" + writtenArgs(args);
+            case Assign(target, op, value) =>
+                "assign ${target.describe()} ${op} ${value.describe()}";
+            case GroupAssign(fields, values) => "group ${writtenNames(fields)}" + written(values);
+            case Evaluate(value) => "do ${value.describe()}";
+            case MatchBlocks(subject, cases, otherwise) => writtenCases(subject, cases, otherwise);
+            case Deferred(later) => "defer ${later.describe()}";
+        end;
+    end
+end
+
+// "[statement statement]"
+function writtenBlock(body as Array of Stmt) as String
+    var made = new StringBuilder();
+    made.add("[");
+    for i in 0..<body.length do
+        if i > 0 then
+            made.add(" ");
+        end
+        made.add(body[i].describe());
+    end
+    made.add("]");
+    return made.toString();
+end
+
+function maybeType(kind as Array of TypeRef) as String
+    if kind.length == 0 then
+        return "_";
+    end
+    return kind[0].describe();
+end
+
+function maybeValue(value as Array of Expr) as String
+    if value.length == 0 then
+        return "_";
+    end
+    return value[0].describe();
+end
+
+// "a,b,c"
+function writtenNames(names as Array of String) as String
+    var made = "";
+    for i in 0..<names.length do
+        if i > 0 then
+            made += ",";
+        end
+        made += names[i];
+    end
+    return made;
+end
+
+function writtenIf(branches as Array of Branch, otherwise as Array of Stmt) as String
+    var made = "if";
+    for branch in branches do
+        made += branch.describe();
+    end
+    return made + " else " + writtenBlock(otherwise);
+end
+
+function writtenTry(body as Array of Stmt, catches as Array of Catch) as String
+    var made = "try " + writtenBlock(body);
+    for one in catches do
+        made += " " + one.describe();
+    end
+    return made;
+end
+
+function writtenCases(subject as Expr, cases as Array of CaseBlock,
+                      otherwise as Array of Array of Stmt) as String
+    var made = "match " + subject.describe();
+    for one in cases do
+        made += one.describe();
+    end
+    if otherwise.length == 0 then
+        return made + " _";
+    end
+    return made + " " + writtenBlock(otherwise[0]);
 end
