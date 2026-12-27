@@ -459,6 +459,10 @@ impl<'a> Compiler<'a> {
             }
         }
 
+        // An error that leaves a public method must not leave a broken object:
+        // the invariants are checked on that way out too
+        let guard = public.then(|| self.emit(Op::Try(0)));
+
         // A constructor: first the parent, then this class's field defaults
         let mut skip = 0;
         if let Some(info) = class.filter(|_| constructor) {
@@ -501,6 +505,9 @@ impl<'a> Compiler<'a> {
         for jump in std::mem::take(&mut self.returns) {
             self.patch(jump, self.here());
         }
+        if guard.is_some() {
+            self.emit(Op::EndTry);
+        }
         self.olds = olds;
         self.result_slot = if void { None } else { Some(self.return_slot) };
         for c in contracts.iter().filter(|c| !c.requires) {
@@ -520,6 +527,12 @@ impl<'a> Compiler<'a> {
             self.emit(Op::Load(self.return_slot));
         }
         self.emit(Op::Return);
+        if let Some(guard) = guard {
+            self.patch(guard, self.here());
+            self.emit(Op::CheckInvariant);
+            self.emit(Op::Pop);
+            self.emit(Op::Rethrow);
+        }
         Ok(())
     }
 

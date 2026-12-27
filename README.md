@@ -50,7 +50,8 @@ cargo run -- examples/classes.nw
 
 ## Features
 
-- Contracts: `requires`, `ensures`, `invariant`, `result`, `old()`
+- Contracts: `requires`, `ensures`, `invariant`, `result`, `old()`; the invariants are
+  also checked when an error leaves a public method
 - Static type checking before execution
 - Classes, single inheritance (`open` / `override`), interfaces, `static`, `const`
 - `enum`, arrays, default and named arguments

@@ -132,17 +132,24 @@ fn execute_traced(
 ) -> Result<(), String> {
     let mut line = 0;
     heap.shapes = program.shapes.clone();
-    execute(program, frames, heap, statics, args, input, out, &mut line).map_err(|message| {
+    // Where an uncaught error was thrown: unwinding removes those frames
+    let mut thrown: Vec<(usize, usize)> = Vec::new();
+    execute(program, frames, heap, statics, args, input, out, &mut line, &mut thrown).map_err(|message| {
         let mut report = format!("line {line}: {message}");
-        for frame in frames.iter().rev() {
-            let function = &program.functions[frame.function];
-            let at = frame.ip.checked_sub(1).and_then(|i| function.chunk.lines.get(i));
+        let calls = if thrown.is_empty() { positions(frames) } else { thrown };
+        for &(index, ip) in calls.iter().rev() {
+            let function = &program.functions[index];
+            let at = ip.checked_sub(1).and_then(|i| function.chunk.lines.get(i));
             if let (Some(at), false) = (at, function.name == "script") {
                 report.push_str(&format!("\n\u{1}{}\u{1}{at}", function.name));
             }
         }
         report
     })
+}
+
+fn positions(frames: &[Frame]) -> Vec<(usize, usize)> {
+    frames.iter().map(|f| (f.function, f.ip)).collect()
 }
 
 fn execute(
@@ -154,7 +161,9 @@ fn execute(
     input: &mut dyn BufRead,
     out: &mut impl Write,
     line: &mut usize,
+    thrown: &mut Vec<(usize, usize)>,
 ) -> Result<(), String> {
+    let mut origin = Vec::new(); // The calls at the last "throw"
     let mut stack: Vec<Value> = Vec::new();
     // Open "try" blocks: frames, stack size and where to continue
     let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
@@ -396,6 +405,7 @@ fn execute(
             Op::Throw | Op::Rethrow => {
                 if op == Op::Throw {
                     thrown_at = *line;
+                    origin = positions(frames);
                 }
                 let error = pop(&mut stack)?;
                 let Some((depth, height, target)) = handlers.pop() else {
@@ -403,6 +413,7 @@ fn execute(
                         return Err("internal error: not an Error".into());
                     };
                     *line = thrown_at;
+                    *thrown = std::mem::take(&mut origin);
                     let name = heap.shapes[heap.class_of(handle)?].name.clone();
                     return Err(format!("uncaught {name}: {}", heap.fields(handle)?[0]));
                 };
@@ -1573,5 +1584,39 @@ mod tests {
             .collect();
         assert!(results[0].is_ok() && results[1].is_ok());
         assert!(results[2].clone().unwrap_err().contains("left is 2, right is 3"));
+    }
+
+    const SAFE: &str = "class Box invariant self.size >= 0 \
+        private var size as Int = 0; end \
+        public \
+          function add(n as Int) as Void throws \
+            self.size += n; \
+            if n < -10 then self.size = 0; end \
+            if n < 0 then throw new Error(\"no\"); end \
+          end \
+          function count() as Int return self.size; end \
+          function safe() as Int self.size = -1; \
+            try self.add(-1); catch e as Error self.size = 5; end return self.size; end \
+        end end ";
+
+    #[test]
+    fn invariants_are_checked_when_an_error_leaves_a_method() {
+        let try_add = |n: i32| format!("{SAFE} var b = new Box(); \
+            try b.add({n}); catch e as Error echo! e.message; end echo! b.count();");
+        // The object is fine again before the throw: the error is caught as usual
+        assert_eq!(output(&try_add(-20)).unwrap(), "no\n0\n");
+        let error = output(&try_add(-1)).unwrap_err();
+        assert!(error.contains("invariant") && !error.contains("uncaught"), "{error}");
+        // Inside the object nothing is checked, so it can repair itself
+        assert_eq!(output(&format!("{SAFE} echo! new Box().safe();")).unwrap(), "5\n");
+    }
+
+    #[test]
+    fn an_uncaught_error_keeps_its_whole_stack_trace() {
+        let source = "function deep() as Void throws throw new Error(\"x\"); end \
+            class A public function go() as Void throws deep(); end end end \
+            new A().go();";
+        let error = output(source).unwrap_err();
+        assert!(error.contains("deep") && error.contains("go"), "{error}");
     }
 }
