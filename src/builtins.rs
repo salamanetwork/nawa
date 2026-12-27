@@ -94,7 +94,8 @@ impl Builtin {
             }
             Has => {
                 let wanted = pop(stack)?;
-                Value::Bool(heap.fields(pop_array(stack)?)?.contains(&wanted))
+                let items = heap.fields(pop_array(stack)?)?.clone();
+                Value::Bool(items.iter().any(|item| heap.equals(item, &wanted)))
             }
             RemoveAt => {
                 let index = match pop(stack)? {
@@ -154,7 +155,7 @@ impl Builtin {
                 Value::Bool(std::fs::write(&*path, text.as_bytes()).is_ok())
             }
             WriteLine => {
-                let value = pop(stack)?;
+                let value = heap.show(&pop(stack)?);
                 writeln!(out, "{value}").map_err(|e| e.to_string())?;
                 Value::Nothing
             }

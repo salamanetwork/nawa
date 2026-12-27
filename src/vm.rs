@@ -46,6 +46,7 @@ fn execute(
 ) -> Result<(), String> {
     let mut stack: Vec<Value> = Vec::new();
     let mut heap = Heap::new();
+    heap.shapes = program.shapes.clone();
     let mut statics: Vec<Value> = Vec::new();
     let mut frames = vec![Frame { function: program.entry, ip: 0, slots: Vec::new() }];
 
@@ -129,7 +130,7 @@ fn execute(
                 stack.push(value);
             }
             Op::ToString => {
-                let text = pop(&mut stack)?.to_string();
+                let text = heap.show(&pop(&mut stack)?);
                 stack.push(Value::Str(text.into()));
             }
             Op::Builtin(builtin) => {
@@ -158,7 +159,7 @@ fn execute(
             }
             Op::Concat(count) => {
                 let start = stack.len() - count;
-                let text: String = stack.drain(start..).map(|v| v.to_string()).collect();
+                let text: String = stack.drain(start..).map(|v| heap.show(&v)).collect();
                 stack.push(Value::Str(text.into()));
             }
             Op::Call(index) => {
@@ -311,6 +312,11 @@ fn execute(
             Op::MissingReturn => {
                 return Err(format!("'{}' ended without 'return'", function.name));
             }
+            Op::Eq | Op::NotEq => {
+                let right = pop(&mut stack)?;
+                let left = pop(&mut stack)?;
+                stack.push(Value::Bool(heap.equals(&left, &right) == (op == Op::Eq)));
+            }
             _ => {
                 let right = pop(&mut stack)?;
                 let left = pop(&mut stack)?;
@@ -336,9 +342,6 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Bool, Char, Float, Int, Str};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
-        // Values of different types are simply not equal (this happens with "Any")
-        (Op::Eq, a, b) => Ok(Bool(a == b)),
-        (Op::NotEq, a, b) => Ok(Bool(a != b)),
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
         (Op::Sub, Int(a), Int(b)) => int(a.checked_sub(b)),
         (Op::Mul, Int(a), Int(b)) => int(a.checked_mul(b)),
@@ -1172,5 +1175,31 @@ mod tests {
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn records_compare_and_print_by_value() {
+        let source = "record Point(x as Int, y as Int = 0); \
+            record Line(a as Point, b as Point) invariant self.a != self.b \
+              function width() as Int return self.b.x - self.a.x; end end \
+            var p = new Point(1); var q = new Point(1, 0); \
+            echo! p == q; echo! p != new Point(2); echo! p; echo! \"at ${q.x}\"; \
+            var l = new Line(p, new Point(4)); echo! l.width(); echo! l; \
+            var all = [p]; echo! all.contains(q);";
+        assert_eq!(output(source).unwrap(), "true\ntrue\nPoint(x: 1, y: 0)\nat 1\n3\n\
+            Line(a: Point(x: 1, y: 0), b: Point(x: 4, y: 0))\ntrue\n");
+    }
+
+    #[test]
+    fn records_cannot_change() {
+        for bad in [
+            "record P(x as Int); var p = new P(1); p.x = 2;",
+            "record P(x as Int) function f() as Void self.x = 2; end end",
+            "record P(x as Int); class C inherits P end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+        let broken = "record P(x as Int) invariant self.x > 0 end var p = new P(0);";
+        assert!(output(broken).unwrap_err().contains("invariant"));
     }
 }

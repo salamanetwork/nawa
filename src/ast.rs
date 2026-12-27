@@ -141,6 +141,7 @@ pub struct Method {
 
 #[derive(Debug)]
 pub struct Class {
+    pub record: bool, // Fields set once; compared and printed by value
     pub open: bool,
     pub parent: Option<String>,
     pub implements: Vec<String>,

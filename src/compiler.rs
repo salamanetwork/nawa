@@ -256,7 +256,16 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let class_sets = globals.sets.borrow().iter()
         .map(|name| program.classes.iter().map(|c| globals.is_a(&c.name, name)).collect())
         .collect();
-    Ok(Bytecode { functions, field_counts, vtables, named, invariants, entry, class_sets })
+    let shapes = program.classes.iter()
+        .map(|c| crate::heap::Shape {
+            name: c.name.clone(),
+            fields: globals.classes[c.name.as_str()].fields.iter()
+                .map(|(f, _)| f.name.clone())
+                .collect(),
+            record: c.record,
+        })
+        .collect();
+    Ok(Bytecode { shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
 }
 
 fn unit<'a>(

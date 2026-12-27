@@ -205,6 +205,7 @@ struct Checker<'a> {
     this: Option<Ty>,  // The type of "self" inside "extend"
     mutating: bool,    // In a "mutating" method of "extend"
     generic: bool,     // "T" is a type here
+    constructing: bool, // Where a record's fields get their value
     line: usize,
 }
 
@@ -447,6 +448,7 @@ impl<'a> Checker<'a> {
             this: None,
             mutating: false,
             generic: false,
+            constructing: false,
             static_of: None,
             line: 1,
         }
@@ -638,6 +640,24 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_record(&self, object: &Expr) -> Checked {
+        if let (false, Expr::SelfRef, Some(class)) = (self.constructing, object, self.class) {
+            if class.def.record {
+                return Err("a record cannot be changed; make a new one".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn printable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Object(name) => {
+                self.globals.classes.get(name.as_str()).map_or(false, |c| c.def.record)
+            }
+            _ => true,
+        }
+    }
+
     // Records that "value.name" is a built-in of this kind of value
     fn mark(&self, node: &Expr, owner: &str) {
         self.globals.owners.borrow_mut().insert(node as *const Expr, owner.into());
@@ -657,7 +677,8 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List | Ty::Tuple(_) => {
+                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                        || !self.printable(&found) => {
                         return Err("this value cannot be printed".into());
                     }
                     _ => {}
@@ -1026,6 +1047,7 @@ impl<'a> Checker<'a> {
 
     fn function(&mut self, f: &Function, constructor: bool) -> Checked {
         self.line = f.line;
+        self.constructing = constructor;
         let returns = if constructor {
             if f.returns.name != "Self" || f.returns.nullable {
                 return Err("a constructor is declared 'as Self'".into());
@@ -1153,7 +1175,10 @@ impl<'a> Checker<'a> {
                     return Err("a constant cannot be changed".into());
                 }
                 match target {
-                    Expr::Field(object, _) => self.check_owner(object)?,
+                    Expr::Field(object, _) => {
+                        self.check_owner(object)?;
+                        self.check_record(object)?;
+                    }
                     Expr::Index(array, _) => self.check_mutable(array)?,
                     _ => {}
                 }
@@ -1271,6 +1296,7 @@ impl<'a> Checker<'a> {
             StmtKind::Break | StmtKind::Continue => {}
             StmtKind::GroupAssign { fields, values } => {
                 let class = self.class.ok_or("group assignment is only for methods")?;
+                self.check_record(&Expr::SelfRef)?;
                 for (name, value) in fields.iter().zip(values) {
                     let (_, field, owner) = class.field(name)
                         .ok_or_else(|| format!("no field '{name}' in '{}'", class.def.name))?;
@@ -1297,7 +1323,8 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List | Ty::Tuple(_) => {
+                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                        || !self.printable(&found) => {
                             return Err("this value cannot be used in a string".into());
                         }
                         _ => {}

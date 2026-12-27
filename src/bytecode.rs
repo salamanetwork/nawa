@@ -95,6 +95,7 @@ pub struct Bytecode {
     pub named: Vec<HashMap<usize, usize>>, // Per class: name index -> function
     pub invariants: Vec<Option<usize>>,    // Per class: the checking function
     pub entry: usize,
+    pub shapes: Vec<crate::heap::Shape>, // One per class
     pub class_sets: Vec<Vec<bool>>, // Which classes count as one type
 }
 

@@ -79,6 +79,8 @@ impl Parser {
                 program.enums.push(self.enumeration()?);
             } else if *self.peek(0) == T::Keyword(K::Interface) {
                 program.interfaces.push(self.interface()?);
+            } else if *self.peek(0) == T::Keyword(K::Record) {
+                program.classes.push(self.record()?);
             } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open)) {
                 program.classes.push(self.class()?);
             } else if self.word("extend") && matches!(self.peek(1), T::Ident(_)) {
@@ -314,8 +316,83 @@ impl Parser {
         }
         self.end()?;
         Ok(Class {
+            record: false,
             open, parent, implements, invariants, statics, static_methods,
             name, fields, methods, line,
+        })
+    }
+
+    // "record Point(x as Int, y as Int);", or with invariants and methods
+    // before an "end". It is a class whose fields are set only when it is made.
+    fn record(&mut self) -> Parsed<Class> {
+        let line = self.line();
+        self.advance(); // record
+        let name = self.name()?;
+        self.expect(T::LParen, "'('")?;
+        let mut params = Vec::new();
+        loop {
+            let name = self.name()?;
+            self.expect(T::Keyword(K::As), "'as'")?;
+            let ty = self.type_name()?;
+            let default = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+            if default.is_none() && params.iter().any(|p: &Param| p.default.is_some()) {
+                return Err(self.error("parameters with defaults must come last"));
+            }
+            params.push(Param { name, ty, default });
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen, "')'")?;
+        let mut implements = Vec::new();
+        if self.keyword(K::Implements) {
+            implements.push(self.name()?);
+            while self.eat(T::Comma) {
+                implements.push(self.name()?);
+            }
+        }
+        let fields = params.iter()
+            .map(|p| Field {
+                constant: false, name: p.name.clone(), ty: p.ty.clone(),
+                default: None, public: true,
+            })
+            .collect();
+        let body = params.iter()
+            .map(|p| Stmt {
+                line,
+                kind: StmtKind::Assign {
+                    target: Expr::Field(Box::new(Expr::SelfRef), p.name.clone()),
+                    op: AssignOp::Set,
+                    value: Expr::Name(p.name.clone()),
+                },
+            })
+            .collect();
+        let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
+        let constructor = Function {
+            name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
+        };
+        let mut methods =
+            vec![Method { function: constructor, public: true, open: false, overrides: false }];
+        let mut invariants = Vec::new();
+        if !self.eat(T::Semicolon) {
+            loop {
+                let line = self.line();
+                if !self.keyword(K::Invariant) {
+                    break;
+                }
+                invariants.push(Contract { requires: false, condition: self.expression()?, line });
+            }
+            while !self.keyword(K::End) {
+                if *self.peek(0) != T::Keyword(K::Function) {
+                    return Err(self.error("expected 'function' or 'end'"));
+                }
+                let function = self.function()?;
+                methods.push(Method { function, public: true, open: false, overrides: false });
+            }
+        }
+        Ok(Class {
+            record: true, open: false, parent: None, implements, invariants,
+            statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
 
