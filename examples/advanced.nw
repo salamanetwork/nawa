@@ -1,0 +1,90 @@
+import Nawa.IO;
+
+// A record is set once, and is compared and printed by value
+record Account(id as Int, owner as String, balance as Int)
+    invariant self.balance >= 0
+end
+
+class NotEnough inherits Error
+    public
+        function NotEnough(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+// Generics: one Store for any type
+class Store of T
+    private
+        var items as Map of (Int, T) = [:];
+    end
+    public
+        function put(id as Int, item as T) as Void
+            self.items[id] = item;
+        end
+        function find(id as Int) as T?
+            return self.items[id];
+        end
+        function all() as Array of T
+            return self.items.values();
+        end
+    end
+end
+
+function count of T(items as Array of T, wanted as function(T) as Bool) as Int
+    var total = 0;
+    for item in items do
+        if wanted(item) then
+            total += 1;
+        end
+    end
+    return total;
+end
+
+function withdraw(account as Account, amount as Int) as Account throws
+    if amount > account.balance then
+        throw new NotEnough("${account.owner} has only ${account.balance}");
+    end
+    return new Account(account.id, account.owner, account.balance - amount);
+end
+
+function level(balance as Int) as String
+    return match balance
+        case 0 => "empty";
+        case 1..99 => "low";
+        case 100, 500, 1000 => "round";
+        else => "fine";
+    end;
+end
+
+function main(args as Array of String) as Void
+    var store = new Store of Account();
+    store.put(1, new Account(1, "Ahmed", 500));
+    store.put(2, new Account(2, "Salama", 40));
+
+    var limit = 100;
+    echo! count(store.all(), function(a as Account) => a.balance > limit);
+
+    for account in store.all() do
+        try
+            var after = withdraw(account, 100);
+            echo! "${after}: ${level(after.balance)}";
+        catch e as NotEnough
+            echo! "refused: ${e.message}";
+        catch e as Error
+            // "throws" does not say which errors, so the base one is caught too
+            echo! e.message;
+        end
+    end
+end
+
+test "withdraw keeps the old account"
+    var a = new Account(1, "x", 10);
+    var b = withdraw(a, 4);
+    assert b.balance == 6;
+    assert a.balance == 10;
+end
+
+test "records are compared by value"
+    assert new Account(1, "x", 10) == new Account(1, "x", 10);
+end
