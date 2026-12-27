@@ -35,3 +35,10 @@ end
 extend Array of String
     mutating native function sort() as Void;
 end
+
+// A List holds values of any types, and lists inside lists
+extend List
+    mutating native function add(item as Any?) as Void;
+    native function contains(item as Any?) as Bool;
+    mutating native function removeAt(index as Int) as Any?;
+end

@@ -22,6 +22,7 @@ enum Ty {
     Number,            // Library only: Int or Float
     Param,             // "T" inside "extend Array of T"
     Any,               // Some value; "is" tells which type it has
+    List,              // Holds "Any?" values
 }
 
 impl fmt::Display for Ty {
@@ -160,6 +161,11 @@ struct Added<'a> {
     method: &'a ExtensionMethod,
 }
 
+// What a List holds
+fn any_or_null() -> Ty {
+    Ty::Optional(Box::new(Ty::Any))
+}
+
 // The type that "T" stands for in this call
 fn substitute(ty: &Ty, element: &Ty) -> Ty {
     match ty {
@@ -217,7 +223,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -373,7 +379,7 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
         let mut c = Checker::new(globals, None);
         c.generic = true;
         let target = c.resolve(&extension.target).map_err(|m| fail(extension.line, m))?;
-        if !matches!(target, Ty::Str | Ty::Array(_)) {
+        if !matches!(target, Ty::Str | Ty::List | Ty::Array(_)) {
             return Err(fail(extension.line, format!("cannot extend {target}")));
         }
         for method in &extension.methods {
@@ -385,7 +391,11 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
                 return Err(fail(f.line, "a String never changes".into()));
             }
             if f.native {
-                let kind = if target == Ty::Str { "String" } else { "Array" };
+                let kind = match target {
+                    Ty::Str => "String",
+                    Ty::List => "List",
+                    _ => "Array",
+                };
                 check_native(kind, f).map_err(|m| fail(f.line, m))?;
             }
             // One name may not mean two things for the same value
@@ -455,6 +465,7 @@ impl<'a> Checker<'a> {
             ("String", None) => Ok(Ty::Str),
             ("Void", None) => Ok(Ty::Void),
             ("Any", None) => Ok(Ty::Any),
+            ("List", None) => Ok(Ty::List),
             ("T", None) if self.generic && !self.is_type_name("T") => Ok(Ty::Param),
             ("Printable", None) => Ok(Ty::Printable),
             ("Number", None) => Ok(Ty::Number),
@@ -569,6 +580,14 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
+        // "[...]" builds a List when a List or "Any" is expected
+        if let (Ty::List | Ty::Any, Expr::Array(items)) = (plain, e) {
+            for item in items {
+                self.check_value(&any_or_null(), item, what)?;
+            }
+            self.mark(e, "list");
+            return Ok(());
+        }
         let found = self.type_of(e)?;
         self.fits(expected, &found, what)
     }
@@ -611,7 +630,7 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
+                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List => {
                         return Err("this value cannot be printed".into());
                     }
                     _ => {}
@@ -637,7 +656,7 @@ impl<'a> Checker<'a> {
         match callee {
             Expr::Field(object, _) => {
                 self.type_name(object).is_none()
-                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_)))
+                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_) | Ty::List))
             }
             _ => false,
         }
@@ -1175,6 +1194,7 @@ impl<'a> Checker<'a> {
                 // The array is read once, before the first round
                 let element = match self.type_of(items)? {
                     Ty::Array(element) => *element,
+                    Ty::List => any_or_null(),
                     other @ Ty::Optional(_) => {
                         return Err(format!("cannot loop over {other}; {NULL_HINT}"));
                     }
@@ -1233,7 +1253,7 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
+                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List => {
                             return Err("this value cannot be used in a string".into());
                         }
                         _ => {}
@@ -1276,6 +1296,7 @@ impl<'a> Checker<'a> {
                 same(&Ty::Int, &found, "index")?;
                 match self.type_of(array)? {
                     Ty::Array(element) => *element,
+                    Ty::List => any_or_null(),
                     other @ Ty::Optional(_) => {
                         return Err(format!("{other} cannot be indexed; {NULL_HINT}"));
                     }
@@ -1329,7 +1350,7 @@ impl<'a> Checker<'a> {
                 }
                 let target = self.resolve(ty)?;
                 if !matches!(target, Ty::Int | Ty::Float | Ty::Bool | Ty::Char | Ty::Str
-                    | Ty::Object(_))
+                    | Ty::List | Ty::Object(_))
                 {
                     return Err(format!("'is' cannot test for {target}"));
                 }
@@ -1386,7 +1407,8 @@ impl<'a> Checker<'a> {
                     let (a, b) = (plain(&left), plain(&right));
                     let ok = a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
-                        || !matches!(a, Ty::Void | Ty::Array(_))
+                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List)
+                            && !matches!(b, Ty::Array(_) | Ty::List)
                             && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
                     if !ok {
                         return Err(format!("cannot compare {left} with {right}"));
@@ -1441,7 +1463,7 @@ impl<'a> Checker<'a> {
                     }
                     self.mark(e, "length");
                     return Ok(Ty::Int);
-                } else if matches!(self.type_of(object)?, Ty::Array(_)) {
+                } else if matches!(self.type_of(object)?, Ty::Array(_) | Ty::List) {
                     if name != "length" {
                         return Err(format!("an array has no '{name}'"));
                     }

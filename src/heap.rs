@@ -3,6 +3,7 @@ use crate::bytecode::Value;
 
 // Arrays live in the same heap as objects, so the GC handles both
 pub const ARRAY: usize = usize::MAX;
+pub const LIST: usize = usize::MAX - 1;
 
 pub struct Heap {
     objects: Vec<Option<(usize, Vec<Value>)>>, // Class index and fields

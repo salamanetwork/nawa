@@ -131,7 +131,11 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     }
     let mut added = Vec::new();
     for extension in &program.extensions {
-        let kind = if extension.target.name == "String" { "String" } else { "Array" };
+        let kind = match extension.target.name.as_str() {
+            "String" => "String",
+            "List" => "List",
+            _ => "Array",
+        };
         for m in &extension.methods {
             added.push((next, kind, &m.function));
             next += 1;
@@ -495,6 +499,7 @@ impl<'a> Compiler<'a> {
             "Bool" => TypeTest::Bool,
             "Char" => TypeTest::Char,
             "String" => TypeTest::Str,
+            "List" => TypeTest::List,
             _ => TypeTest::Classes(globals.set_of(name)),
         })
     }
@@ -1036,7 +1041,9 @@ impl<'a> Compiler<'a> {
                 for item in items {
                     self.expression(item)?;
                 }
-                self.emit(Op::NewArray(items.len()));
+                // The checker marks the literals that build a List
+                let list = self.globals.owners.contains_key(&(expression as *const Expr));
+                self.emit(if list { Op::NewList(items.len()) } else { Op::NewArray(items.len()) });
             }
             Expr::Index(array, index) => {
                 self.expression(array)?;

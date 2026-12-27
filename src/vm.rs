@@ -1,6 +1,6 @@
 use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
-use crate::heap::{Heap, ARRAY};
+use crate::heap::{Heap, ARRAY, LIST};
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -147,6 +147,7 @@ fn execute(
                     (TypeTest::Bool, Value::Bool(_)) => true,
                     (TypeTest::Char, Value::Char(_)) => true,
                     (TypeTest::Str, Value::Str(_)) => true,
+                    (TypeTest::List, Value::Object(handle)) => heap.class_of(handle)? == LIST,
                     (TypeTest::Classes(set), Value::Object(handle)) => {
                         let class = heap.class_of(handle)?; // Arrays have no class
                         program.class_sets[set].get(class).copied().unwrap_or(false)
@@ -242,6 +243,15 @@ fn execute(
                 if pop(&mut stack)? != Value::Bool(true) {
                     return Err(format!("'invariant' failed in '{}'", function.name));
                 }
+            }
+            Op::NewList(count) => {
+                if heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                let handle = heap.allocate(LIST, 0);
+                *heap.fields(handle)? = stack.split_off(stack.len() - count);
+                stack.push(Value::Object(handle));
             }
             Op::NewArray(count) => {
                 if heap.is_full() {
@@ -1096,6 +1106,40 @@ mod tests {
             "var v as Any = 1; if v is Int then v = \"x\"; echo! v + 1; end",
             "var v as Any = 1; if v is Int or true then echo! v + 1; end",
             "var v as Any = 1; if v is Int then end echo! v + 1;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn lists_hold_mixed_values() {
+        let source = "function depth(x as Any?) as Int if x is List then var d = 0; \
+              for item in x do var n = depth(item); if n > d then d = n; end end return d + 1; end \
+              return 0; end \
+            var items as List = [1, \"two\", true, null, [3, [4.5, []]]]; \
+            echo! items.length; echo! depth(items); items.add('c'); items[0] = 10; \
+            var x = items[0]; if x is Int then echo! x + 1; end \
+            for item in items do if not (item is List) then echo! item; end end \
+            echo! items.contains(\"two\"); echo! items.removeAt(1); \
+            var inner = items[3]; if inner is List then echo! inner.length; end \
+            var a = [1]; var any as Any = a; echo! any is List; \
+            for i in 0..300 do var t as List = [[i], \"s\"]; if t.length != 2 then echo! \"bad\"; end end";
+        assert_eq!(output(source).unwrap(),
+            "5\n4\n11\n10\ntwo\ntrue\nnull\nc\ntrue\ntwo\n2\nfalse\n");
+    }
+
+    #[test]
+    fn list_errors() {
+        for bad in [
+            "var l as List = [1]; echo! l[0] + 1;",
+            "var l as List = [1]; var n as Int = l[0];",
+            "var l as List = [1]; l[0] += 1;",
+            "var l as List = [[1]]; echo! l[0].length;",
+            "var a = [1]; var l as List = a;",
+            "var l as List = [1]; var a as Array of Int = l;",
+            "var l as List = [1]; l.sort();",
+            "var l as List = [1]; echo! l[5];",
+            "class C public var l as List = []; end end var c = new C(); c.l.add(1);",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }

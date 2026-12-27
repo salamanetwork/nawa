@@ -58,6 +58,7 @@ pub enum Op {
     StoreStatic(usize),
     Dup2,            // Copies the top two values
     NewArray(usize), // Takes this many values from the stack
+    NewList(usize),
     Args,            // The command-line arguments as an array
     GetIndex,
     SetIndex,
@@ -104,5 +105,6 @@ pub enum TypeTest {
     Bool,
     Char,
     Str,
+    List,
     Classes(usize), // Index into "class_sets"
 }
