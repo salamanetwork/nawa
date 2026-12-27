@@ -1024,6 +1024,10 @@ impl Parser {
                 self.advance();
                 Ok(text)
             }
+            word @ T::Keyword(_) => {
+                let word = word.describe().replace("Keyword ", "");
+                Err(self.error(&format!("'{word}' is a reserved word: choose another name")))
+            }
             _ => Err(self.error("expected a name")),
         }
     }
@@ -1213,6 +1217,20 @@ impl Parser {
             (None, body)
         };
         Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line, name: None })))
+    }
+
+    // "spawn f(x)" or "spawn object.method(x)": the call, to run as a task
+    fn spawn(&mut self) -> Parsed<Expr> {
+        let line = self.line();
+        self.advance(); // spawn
+        let call = self.expression()?;
+        if !matches!(call, Expr::Call(..)) {
+            return Err(self.error("'spawn' starts a call: spawn work(x)"));
+        }
+        let lambda = Lambda {
+            params: Vec::new(), returns: None, arrow: Some(call), body: Vec::new(), line, name: None,
+        };
+        Ok(Expr::Spawn(Box::new(Expr::Lambda(Box::new(lambda)))))
     }
 
     // "Item", or "o.Item" from "import shop.Order as o;"
@@ -2060,6 +2078,10 @@ impl Parser {
             T::Ident(v) if *self.peek(1) == T::Keyword(K::Of) => {
                 self.advance();
                 return Ok(Expr::Generic(v, self.type_arguments()?));
+            }
+            // "spawn" is a word only before a call
+            T::Ident(v) if v == "spawn" && matches!(self.peek(1), T::Ident(_) | T::Keyword(K::SelfKw)) => {
+                return self.spawn();
             }
             T::Ident(v) => Expr::Name(v),
             T::Keyword(K::True) => Expr::Bool(true),

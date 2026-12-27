@@ -849,7 +849,11 @@ impl<'a> Builder<'a> {
             Some(t) => Some(self.written(t)?),
             None => None,
         };
-        let shown = format!("function value at line {}", lambda.line % crate::loader::STRIDE);
+        // The library's own are left out of the calls an error shows
+        let shown = match lambda.line / crate::loader::STRIDE >= crate::loader::LIBRARY {
+            true => String::new(),
+            false => format!("function value at line {}", lambda.line % crate::loader::STRIDE),
+        };
         let start = declared.clone().unwrap_or(Type::Void);
         let mut b = Builder::new(context, Function::new(&shown, &params, start), lambda.line);
         b.class = self.class;
@@ -878,10 +882,11 @@ impl<'a> Builder<'a> {
                     None
                 }
                 Some(wanted) => Some(b.expression_as(value, wanted)?),
-                None => Some(b.expression(value)?),
+                // A call that gives nothing back makes a function that gives nothing
+                None => b.any(value)?,
             };
-            if let (None, Some(r)) = (&declared, result) {
-                b.f.returns = b.type_of(r);
+            if declared.is_none() {
+                b.f.returns = result.map_or(Type::Void, |r| b.type_of(r));
             }
             b.end(Terminator::Return(result));
         } else {

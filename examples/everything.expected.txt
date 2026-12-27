@@ -280,4 +280,17 @@ a line without echo!
 == 22. Memory
 true
 
+== 23. Tasks and channels
+started
+60
+true
+  hello from a task
+square 1
+square 4
+square 9
+square 16
+first
+second
+none
+
 done

@@ -37,6 +37,13 @@ declare ptr @nawa_rt_env_get(ptr)
 declare void @nawa_rt_env_exit(i64, i64)
 declare i64 @nawa_rt_time_now()
 declare void @nawa_rt_time_sleep(i64, i64)
+declare void @nawa_rt_tasks(ptr, ptr, ptr, i64)
+declare void @nawa_rt_tasks_finish()
+declare void @nawa_rt_task_start(ptr, i64)
+declare i64 @nawa_rt_task_number()
+declare void @nawa_rt_task_park(i64, i64)
+declare void @nawa_rt_task_wake(i64)
+declare void @nawa_rt_task_pause(i64)
 declare zeroext i8 @nawa_rt_dir_create(ptr)
 declare zeroext i8 @nawa_rt_dir_delete(ptr)
 declare zeroext i8 @nawa_rt_dir_exists(ptr)
@@ -318,6 +325,11 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n",
     );
     out.push_str("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
+    let _ = writeln!(
+        out,
+        "  call void @nawa_rt_tasks(ptr @nawa_selves, ptr @nawa_error, ptr @nawa_roots, \
+         i64 ptrtoint (ptr {oldest} to i64))",
+    );
     found.classes.sort_unstable();
     found.classes.dedup();
     for number in &found.classes {
@@ -359,7 +371,7 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         "  call void @nawa_f{entry}()\n  %error = load ptr, ptr @nawa_error\n  \
          %failed = icmp ne ptr %error, null\n  br i1 %failed, label %thrown, label %done\n\
          thrown:\n  call void @nawa_rt_uncaught(ptr %error)\n  unreachable\n\
-         done:\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
+         done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
         texts.defined,
     );
     Ok(out)
@@ -2072,6 +2084,27 @@ fn function(
                     let function = if name == "Env.get" { "env_get" } else { "dir_list" };
                     let given = w.value(args[0]);
                     w.line(&format!("{r} = call ptr @nawa_rt_{function}(ptr {given})"));
+                }
+                (Op::Native(name, args), _) if name.starts_with("Scheduler.") => {
+                    let given: Vec<String> = args.iter().map(|a| w.value(*a)).collect();
+                    match (name.as_str(), given.as_slice()) {
+                        ("Scheduler.start", [work]) => {
+                            w.line(&format!("call void @nawa_rt_task_start(ptr {work}, i64 {at})"));
+                        }
+                        ("Scheduler.newNumber", []) => {
+                            w.line(&format!("{r} = call i64 @nawa_rt_task_number()"));
+                        }
+                        ("Scheduler.park", [number]) => {
+                            w.line(&format!("call void @nawa_rt_task_park(i64 {number}, i64 {at})"));
+                        }
+                        ("Scheduler.wake", [number]) => {
+                            w.line(&format!("call void @nawa_rt_task_wake(i64 {number})"));
+                        }
+                        ("Scheduler.pause", []) => {
+                            w.line(&format!("call void @nawa_rt_task_pause(i64 {at})"));
+                        }
+                        _ => return Err(unsupported(at, name)),
+                    }
                 }
                 (Op::Native(name, args), _)
                     if matches!(name.as_str(), "Env.exit" | "Time.sleep") =>

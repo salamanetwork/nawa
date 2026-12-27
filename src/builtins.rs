@@ -66,6 +66,12 @@ pub enum Builtin {
     EnvExit,
     TimeNow,
     TimeSleep,
+    // Green threads: the VM and the runtime run these themselves
+    TaskStart,
+    TaskNumber,
+    TaskPark,
+    TaskWake,
+    TaskPause,
 }
 
 impl Builtin {
@@ -120,6 +126,11 @@ impl Builtin {
             ("Env", "exit") => EnvExit,
             ("Time", "now") => TimeNow,
             ("Time", "sleep") => TimeSleep,
+            ("Scheduler", "start") => TaskStart,
+            ("Scheduler", "newNumber") => TaskNumber,
+            ("Scheduler", "park") => TaskPark,
+            ("Scheduler", "wake") => TaskWake,
+            ("Scheduler", "pause") => TaskPause,
             ("File", "read") => Read,
             ("File", "write") => Write,
             ("File", "append") => Append,
@@ -181,6 +192,9 @@ impl Builtin {
                 std::process::exit(i32::try_from(code).map_err(|_| "not an exit code")?);
             }
             TimeNow => Value::Int(crate::system::now()),
+            TaskStart | TaskNumber | TaskPark | TaskWake | TaskPause => {
+                return Err("internal error: not run here".into());
+            }
             TimeSleep => {
                 let Some(Value::Int(time)) = stack.pop() else {
                     return Err("internal error: not a time".into());

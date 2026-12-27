@@ -1466,6 +1466,83 @@ function memory()
 end
 
 
+// ---------------------------------------------------------------- 23. Tasks and channels
+// "spawn" starts a call as a task of its own (a green thread). One task runs at
+// a time; another gets its turn when this one waits, sleeps, or ends. So the
+// order is the same on every run, and no locks are needed. The program ends
+// when every task has ended.
+function doubledLater(x as Int, ms as Int) as Int
+    Time.sleep(ms);                         // the other tasks run meanwhile
+    return x * 2;
+end
+
+function produce(out as Channel of Int, count as Int)
+    for i in [1..count] do
+        out.send(i);                        // waits until it is taken
+    end
+    out.close();                            // no more will come
+end
+
+function squares(input as Channel of Int, output as Channel of Int)
+    for n in input do                       // until closed and empty
+        output.send(n * n);
+    end
+    output.close();
+end
+
+function greetLater(name as String)
+    echo! "  hello from ${name}";
+end
+
+function tasks()
+    title("23. Tasks and channels");
+
+    // A task gives a "Task of T"; "wait" gives what the call returned
+    var slow = spawn doubledLater(10, 20);
+    var fast = spawn doubledLater(20, 1);
+    echo! "started";                        // before either of them ran
+    echo! slow.wait() + fast.wait();        // 60
+    echo! slow.done();                      // true: has it ended?
+
+    // A call that gives nothing back can be spawned too
+    var greeting = spawn greetLater("a task");
+    greeting.wait();
+
+    // A pipeline: each stage is a task, joined by channels
+    var numbers = new Channel of Int();
+    var results = new Channel of Int();
+    spawn produce(numbers, 4);
+    spawn squares(numbers, results);
+    for n in results do
+        echo! "square ${n}";
+    end
+
+    // A channel with room: "send" waits only when it is full
+    var box = new Channel of String(2);
+    box.send("first");
+    box.send("second");
+    box.close();
+    echo! box.receive() ?? "none";
+    echo! box.receive() ?? "none";
+    echo! box.receive() ?? "none";          // closed and empty: null
+
+    Scheduler.pause();                      // lets any other task run first
+
+    // Errors: a task cannot "throw" to whoever waits for it, so catch inside
+    // it and give back a value (or a Result). A run error ends the program.
+
+    // ERROR: "spawn" starts a call
+    /*
+    var wrong = spawn numbers;
+    */
+    // ERROR (run): every task is waiting for another (a deadlock)
+    /*
+    var nobody = new Channel of Int();
+    nobody.send(1);
+    */
+end
+
+
 // ---------------------------------------------------------------- test blocks
 // They run only with:  nawa test everything.nw
 test "functions"
@@ -1513,6 +1590,7 @@ function main(args as Array of String) as Void
     json();
     library(args);
     memory();
+    tasks();
     echo! "";
     echo! "done";
 end

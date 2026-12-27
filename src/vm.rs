@@ -3,6 +3,8 @@ use crate::numbers::{self, power, truncate, Unsigned};
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
 use crate::decimal::Decimal;
 use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP, TUPLE};
+use crate::builtins::Builtin;
+use crate::tasks::{Tasks, Why};
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -142,7 +144,7 @@ fn execute_traced(
         for &(index, ip) in calls.iter().rev() {
             let function = &program.functions[index];
             let at = ip.checked_sub(1).and_then(|i| function.chunk.lines.get(i));
-            if let (Some(at), false) = (at, function.name == "script") {
+            if let (Some(at), false) = (at, function.name == "script" || function.name.is_empty()) {
                 report.push_str(&format!("\n\u{1}{}\u{1}{at}", function.name));
             }
         }
@@ -152,6 +154,36 @@ fn execute_traced(
 
 fn positions(frames: &[Frame]) -> Vec<(usize, usize)> {
     frames.iter().map(|f| (f.function, f.ip)).collect()
+}
+
+// A task that is not running: what the loop below keeps of the running one
+struct Fiber {
+    main: bool, // The script itself
+    frames: Vec<Frame>,
+    stack: Vec<Value>,
+    handlers: Vec<(usize, usize, usize)>,
+    origin: Vec<(usize, usize)>,
+    thrown_at: usize,
+    held: Vec<(usize, Vec<(usize, usize)>)>,
+}
+
+// What the waiting tasks still use
+fn roots(tasks: &Tasks<Fiber>) -> impl Iterator<Item = &Value> {
+    tasks.waiting().flat_map(|fiber| {
+        fiber.stack.iter().chain(fiber.frames.iter().flat_map(|f| f.slots.iter()))
+    })
+}
+
+// The innermost line of the program's own that a task is at
+fn user_line(program: &Bytecode, frames: &[Frame]) -> Option<usize> {
+    frames.iter().rev().find_map(|frame| {
+        let chunk = &program.functions[frame.function].chunk;
+        if frame.ip >= chunk.code.len() {
+            return None; // The script, ended
+        }
+        let line = *chunk.lines.get(frame.ip.checked_sub(1)?)?;
+        (line / crate::loader::STRIDE < crate::loader::LIBRARY).then_some(line)
+    })
 }
 
 fn execute(
@@ -165,6 +197,9 @@ fn execute(
     line: &mut usize,
     thrown: &mut Vec<(usize, usize)>,
 ) -> Result<(), String> {
+    let mut tasks = Tasks::default();
+    let mut main = true;
+    let result = (|| -> Result<(), String> {
     let mut origin = Vec::new(); // The calls at the last "throw"
     let mut stack: Vec<Value> = Vec::new();
     // Open "try" blocks: frames, stack size and where to continue
@@ -172,17 +207,56 @@ fn execute(
     let mut thrown_at = 0;
     let mut held = Vec::new(); // Traces kept while deferred code runs
 
-    while let Some(frame) = frames.last_mut() {
+    // Puts the running task away and takes the next. Nothing is left when
+    // this gives "false"
+    macro_rules! switch {
+        ($current:expr, $why:expr) => {{
+            let current: bool = $current;
+            let current = current.then(|| Fiber {
+                main,
+                frames: std::mem::take(frames),
+                stack: std::mem::take(&mut stack),
+                handlers: std::mem::take(&mut handlers),
+                origin: std::mem::take(&mut origin),
+                thrown_at,
+                held: std::mem::take(&mut held),
+            });
+            match tasks.switch(current, $why)? {
+                Some(next) => {
+                    let into_frames;
+                    Fiber { main, frames: into_frames, stack, handlers, origin, thrown_at, held } = next;
+                    *frames = into_frames;
+                    true
+                }
+                None => false,
+            }
+        }};
+    }
+
+    loop {
+        // Only the script ends without "Return"
+        let ended = frames.last().map_or(true, |f| {
+            f.ip >= program.functions[f.function].chunk.code.len()
+        });
+        if ended {
+            let on = match main {
+                true if !tasks.others() => break,
+                true => switch!(true, Why::WaitAll),
+                false => switch!(false, Why::Done),
+            };
+            if !on {
+                break;
+            }
+            continue;
+        }
+        let Some(frame) = frames.last_mut() else { break };
         let function = &program.functions[frame.function];
         let chunk = &function.chunk;
-        if frame.ip >= chunk.code.len() {
-            break; // Only the script ends without "Return"
-        }
         let op = chunk.code[frame.ip];
         *line = chunk.lines[frame.ip];
         if crate::meter::over() {
             let locals = frames.iter().flat_map(|f| f.slots.iter());
-            heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+            heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
             if let Some(message) = crate::meter::still_over() {
                 return Err(message);
             }
@@ -265,10 +339,62 @@ fn execute(
                 stack.push(Value::Str(text.into()));
             }
             Op::Builtin(builtin) => {
+                // The scheduler's own, and a sleep that others can use
+                let why = match builtin {
+                    Builtin::TaskStart => {
+                        let fields = heap.fields(pop_handle(&mut stack)?)?;
+                        let Some(&Value::Int(index)) = fields.first() else {
+                            return Err("internal error: not a function".into());
+                        };
+                        let slots = fields[1..].to_vec();
+                        tasks.start(Fiber {
+                            main: false,
+                            frames: vec![Frame { function: index as usize, ip: 0, slots }],
+                            stack: Vec::new(),
+                            handlers: Vec::new(),
+                            origin: Vec::new(),
+                            thrown_at: 0,
+                            held: Vec::new(),
+                        });
+                        stack.push(Value::Nothing);
+                        continue;
+                    }
+                    Builtin::TaskNumber => {
+                        stack.push(Value::Int(tasks.number()));
+                        continue;
+                    }
+                    Builtin::TaskPark | Builtin::TaskWake => {
+                        let Value::Int(number) = pop(&mut stack)? else {
+                            return Err("internal error: not a task's number".into());
+                        };
+                        if builtin == Builtin::TaskWake {
+                            tasks.wake(number);
+                            stack.push(Value::Nothing);
+                            continue;
+                        }
+                        Some(Why::Park(number))
+                    }
+                    Builtin::TaskPause => Some(Why::Pause),
+                    Builtin::TimeSleep if tasks.others() => {
+                        let Value::Int(time) = pop(&mut stack)? else {
+                            return Err("internal error: not a time".into());
+                        };
+                        out.flush().map_err(|e| e.to_string())?;
+                        Some(Why::Sleep(time))
+                    }
+                    _ => None,
+                };
+                if let Some(why) = why {
+                    stack.push(Value::Nothing); // What the call gives, once it goes on
+                    if !switch!(true, why) {
+                        break;
+                    }
+                    continue;
+                }
                 // Collect while the arguments are still on the stack
                 if builtin == crate::builtins::Builtin::Collect || builtin.allocates() && heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 builtin.call(&mut stack, heap, input, out)?;
             }
@@ -307,7 +433,7 @@ fn execute(
                 if heap.is_full() {
                     // Roots: the stack and the variables of every frame
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 stack.push(Value::Object(heap.allocate(class, program.field_counts[class])));
             }
@@ -377,7 +503,7 @@ fn execute(
             Op::NewList(count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 let handle = heap.allocate(LIST, 0);
                 *heap.fields(handle)? = stack.split_off(stack.len() - count);
@@ -386,7 +512,7 @@ fn execute(
             Op::NewMap(count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 let handle = heap.allocate(MAP, 0);
                 let mut pairs = stack.split_off(stack.len() - count * 2).into_iter();
@@ -446,7 +572,7 @@ fn execute(
             Op::MakeClosure(index, count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 let handle = heap.allocate(CLOSURE, 0);
                 let mut fields = vec![Value::Int(index as i64)];
@@ -473,7 +599,7 @@ fn execute(
             Op::NewArray(count) | Op::NewTuple(count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 let kind = if matches!(op, Op::NewTuple(_)) { TUPLE } else { ARRAY };
                 let handle = heap.allocate(kind, 0);
@@ -512,7 +638,7 @@ fn execute(
                 // The operands stay on the stack while the collector runs
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
-                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals).chain(roots(&tasks)));
                 }
                 let (Value::Int(to), Value::Int(from)) = (pop(&mut stack)?, pop(&mut stack)?) else {
                     return Err("internal error: not an Int".into());
@@ -604,6 +730,32 @@ fn execute(
         }
     }
     Ok(())
+    })();
+    // An error in a task: the trace is the task's, but what the script holds
+    // is given back, for the REPL to keep its variables
+    let stuck = matches!(&result, Err(message) if message == crate::tasks::DEADLOCK);
+    if result.is_err() && (!main || stuck) {
+        if !stuck && thrown.is_empty() {
+            *thrown = positions(frames);
+        }
+        if let Some(script) = tasks.take(|fiber| fiber.main) {
+            *frames = script.frames;
+            if stuck {
+                // Shows where the program's own code waits: the script, or
+                // when it has ended, one of the tasks
+                let other = match user_line(program, frames) {
+                    Some(_) => None,
+                    None => tasks.take(|fiber| user_line(program, &fiber.frames).is_some()),
+                };
+                let waits = other.as_ref().map_or(&*frames, |fiber| &fiber.frames);
+                if let Some(at) = user_line(program, waits) {
+                    *line = at;
+                    *thrown = positions(waits);
+                }
+            }
+        }
+    }
+    result
 }
 
 // No implicit conversion: both sides must have the same type

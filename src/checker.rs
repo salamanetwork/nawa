@@ -1320,6 +1320,15 @@ impl<'a> Checker<'a> {
         Ok(format!("the types of this call of '{name}' are not known yet"))
     }
 
+    fn requests_channel_loop(&self, items: &Expr) {
+        let node = items as *const Expr;
+        let mut requests = self.globals.requests.borrow_mut();
+        if !requests.iter().any(|r| r.node == node) {
+            let template = crate::templates::CHANNEL_LOOP.into();
+            requests.push(Request { node, template, types: Vec::new(), line: self.line });
+        }
+    }
+
     // Is a value of type "ty" allowed where "of T as wanted" asks?
     fn is_one(&self, ty: &Ty, wanted: &str) -> Result<bool, String> {
         let number = matches!(ty, Ty::Int | Ty::Float | Ty::Decimal | Ty::ULong | Ty::Sized(_));
@@ -2472,6 +2481,11 @@ impl<'a> Checker<'a> {
             StmtKind::ForEach { name, items, body } => {
                 // The array is read once, before the first round
                 let element = match self.type_of(items)? {
+                    // Written out as a loop of "receive", by templates.rs
+                    Ty::Object(class) if class.starts_with("Channel of ") => {
+                        self.requests_channel_loop(items);
+                        return Err("the loop over a channel is not written out yet".into());
+                    }
                     Ty::Array(element) => *element,
                     Ty::List => any_or_null(),
                     Ty::Str => Ty::Char,
@@ -2641,6 +2655,20 @@ impl<'a> Checker<'a> {
                 Ty::Function(params, Box::new(self.resolve(&f.returns)?))
             }
             Expr::Lambda(lambda) => self.lambda_type(e, lambda, None)?,
+            // Which task it makes depends on what the call gives: templates.rs
+            // writes it out once that is known, and everything is checked again
+            Expr::Spawn(work) => {
+                let Ty::Function(_, returns) = self.type_of(work)? else {
+                    return Err("'spawn' starts a call".into());
+                };
+                self.globals.requests.borrow_mut().push(Request {
+                    node: e as *const Expr,
+                    template: crate::templates::SPAWN.into(),
+                    types: vec![("T".into(), written_type(&returns))],
+                    line: self.line,
+                });
+                return Err("the type of this task is not known yet".into());
+            }
             Expr::Name(name) => match (self.lookup(name), self.globals.consts.get(name.as_str())) {
                 (Ok(ty), _) => {
                     self.note_narrowed(e, name, &ty);

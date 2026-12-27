@@ -348,7 +348,7 @@ impl Rewrite<'_> {
                     self.expr(&mut a.value)?;
                 }
             }
-            Expr::Old(x) | Expr::Try(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
+            Expr::Old(x) | Expr::Spawn(x) | Expr::Try(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
             Expr::Range(a, b, step, _) => {
                 self.expr(a)?;
                 self.expr(b)?;

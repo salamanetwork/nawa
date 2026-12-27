@@ -24,6 +24,10 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
         .into_iter()
         .partition(|c| !c.generics.is_empty());
     program.classes = classes;
+    // Which tasks "spawn" makes is only known once the program is checked
+    program.task = templates.iter()
+        .find(|c| c.name == "Task" && crate::loader::library_name(c.line) == Some("Nawa.Tasks"))
+        .map(|c| Box::new(c.clone()));
     let mut found = Instances {
         templates: HashMap::new(),
         done: HashSet::new(),
@@ -86,6 +90,30 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
         }
     }
     found.error.map_or(Ok(()), Err)
+}
+
+/// Adds "Template of T" after the rest was expanded, unless it is there
+pub fn add(
+    there: &mut HashSet<String>, made: &mut Vec<Class>, template: &Class, of: Type,
+) -> String {
+    let mut found = Instances {
+        templates: HashMap::from([(template.name.clone(), template.clone())]),
+        done: std::mem::take(there),
+        queue: Vec::new(),
+        functions: HashMap::new(),
+        typed: HashSet::new(),
+        made: Vec::new(),
+        open: Vec::new(),
+        line: template.line,
+        error: None,
+    };
+    let name = found.instance(&template.name.clone(), vec![of]);
+    while let Some(mut class) = found.queue.pop() {
+        found.class(&mut class);
+        made.push(class);
+    }
+    *there = found.done;
+    name
 }
 
 // Does the function write a generic class, or a call, with its own "T"?

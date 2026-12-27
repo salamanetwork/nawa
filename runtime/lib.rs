@@ -26,12 +26,21 @@ mod text;
 #[path = "../src/text_ops.rs"]
 mod text_ops;
 mod heap;
+#[allow(dead_code)]
+#[path = "../src/tasks.rs"]
+mod tasks;
+mod context;
+mod green;
 
 // What diagnostics.rs expects to find
 mod loader {
     pub use crate::sources::{SourceFile, STRIDE};
 
     const LIBRARY: usize = 4_000; // As the loader has it
+
+    pub fn users(line: usize) -> bool {
+        line / STRIDE < LIBRARY
+    }
 
     pub fn library_name(line: usize) -> Option<&'static str> {
         (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()
@@ -71,6 +80,9 @@ fn calls(line: i64) -> String {
     for i in (1..depth).rev() {
         let id = unsafe { *ids.add(i) };
         let name = functions.iter().find(|(n, _)| *n == id).map_or("?", |(_, name)| name);
+        if name.is_empty() {
+            continue; // A function value of the library's own
+        }
         let at = if i == depth - 1 { line } else { unsafe { *lines.add(i) } };
         text.push_str(&format!("\n\u{1}{name}\u{1}{at}"));
     }
@@ -82,12 +94,21 @@ unsafe fn text<'a>(at: *const u8, length: usize) -> &'a str {
     std::str::from_utf8_unchecked(std::slice::from_raw_parts(at, length))
 }
 
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
 // Reports the error as "nawa file.nw" does, and ends the program
 fn fail(line: i64, message: &str) -> ! {
+    fail_at(line, line, message)
+}
+
+// The same, when the innermost call is at another line than the one shown
+fn fail_at(line: i64, inner: i64, message: &str) -> ! {
     let _ = std::io::stdout().flush();
     let files = FILES.lock().unwrap_or_else(|broken| broken.into_inner());
     let path = files.first().map_or("", |f| &f.path);
-    let report = format!("line {line}: {message}{}", calls(line));
+    let report = format!("line {line}: {message}{}", calls(inner));
     eprint!("{}", diagnostics::render(path, &files, &report));
     std::process::exit(1);
 }
@@ -919,6 +940,9 @@ pub extern "C" fn nawa_rt_time_now() -> i64 {
 #[no_mangle]
 pub extern "C" fn nawa_rt_time_sleep(time: i64, line: i64) {
     let _ = std::io::stdout().flush();
+    if time >= 0 && green::sleep(time, line) {
+        return;
+    }
     or_fail(system::sleep(time), line)
 }
 

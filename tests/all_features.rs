@@ -244,6 +244,10 @@ fn nothing_in_the_language_is_left_out() {
             if pattern.starts_with("(\"Process\"") {
                 name = "run"; // "start" is private: "Process.run" is how it is reached
             }
+            // "Task" and "Channel" are how these are reached
+            if pattern.starts_with("(\"Scheduler\"") && name != "pause" {
+                continue;
+            }
             if !code.contains(&format!(".{name}(")) {
                 missing.push(format!(".{name}()"));
             }

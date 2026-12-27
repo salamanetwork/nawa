@@ -47,6 +47,7 @@ pub enum Expr {
     It,
     Tuple(Vec<Expr>),
     Lambda(Box<Lambda>), // function(x as Int) => x * 2
+    Spawn(Box<Expr>),    // "spawn f(x)": holds "function() => f(x)"
     Map(Vec<(Expr, Expr)>), // ["a": 1], or [:] when empty
     Is(Box<Expr>, Type), // value is Int
     Field(Box<Expr>, String),
@@ -150,6 +151,7 @@ pub struct Function {
 #[derive(Debug, Default, Clone)]
 pub struct Program {
     pub templates: Vec<Function>, // Copied for the types of each call
+    pub task: Option<Box<Class>>, // "Task of T", copied for what "spawn" gives
     pub notes: std::collections::HashMap<String, String>, // Of those copies
     pub functions: Vec<Function>,
     pub classes: Vec<Class>,

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 18] = [
+const STANDARD: [(&str, &str); 19] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -31,6 +31,7 @@ const STANDARD: [(&str, &str); 18] = [
     ("Nawa.Random", include_str!("../lib/Nawa/Random.nw")),
     ("Nawa.Json", include_str!("../lib/Nawa/Json.nw")),
     ("Nawa.Event", include_str!("../lib/Nawa/Event.nw")),
+    ("Nawa.Tasks", include_str!("../lib/Nawa/Tasks.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -39,9 +40,9 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 13] = [
+const NEWER: [&str; 14] = [
     "Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Path",
-    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event",
+    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event", "Nawa.Tasks",
 ];
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
@@ -201,7 +202,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
     let functions: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
         // Core is always there, and so is what the built-in Decimal can do
-        if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"].contains(name) && !imports.iter().any(|i| i == name) {
+        if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Tasks"].contains(name) && !imports.iter().any(|i| i == name) {
             continue;
         }
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
@@ -213,6 +214,12 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
             part.extensions.retain(|e| {
                 !own.contains(&e.target.of.as_ref().map_or(&e.target, |t| t).name)
             });
+        }
+        // "startJob" makes a "Task": a program with its own goes without both
+        let own_task = own.iter().any(|o| o == "Task") || functions.iter().any(|f| f == "startJob");
+        if *name == "Nawa.Tasks" && own_task {
+            part.classes.retain(|c| c.name != "Task");
+            part.functions.clear();
         }
         program.classes.append(&mut part.classes);
         program.interfaces.append(&mut part.interfaces);

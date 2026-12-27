@@ -35,7 +35,9 @@ import features.Flow;
 import features.Locals;
 import features.Inferred;
 import features.Ranges;
+import features.Tasks;
 import Nawa.IO;
+import Nawa.Time;
 
 function title(name as String) as Void
     echo! "== ${name}";
@@ -110,6 +112,8 @@ function main(args as Array of String) as Void
     inferredSection();
     title("Ranges");
     rangesSection();
+    title("Tasks");
+    tasksSection();
 end
 
 test "functions"

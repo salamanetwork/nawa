@@ -190,7 +190,7 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
             }
             block(v, &mut lambda.body);
         }
-        Expr::Old(a) | Expr::Try(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
+        Expr::Old(a) | Expr::Spawn(a) | Expr::Try(a) | Expr::Unary(_, a) | Expr::Field(a, _) => expr(v, a),
         Expr::Is(a, t) => {
             expr(v, a);
             ty(v, t);

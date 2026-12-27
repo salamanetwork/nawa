@@ -156,6 +156,19 @@ pub struct Frame {
     // "count" references follow, each null or an object
 }
 
+/// What the frames from "frame" to the oldest keep
+pub fn frames(mut frame: *const Frame, found: &mut Vec<*mut Header>) {
+    while !frame.is_null() {
+        unsafe {
+            let slots = frame.add(1).cast::<*mut Header>();
+            for i in 0..(*frame).count as usize {
+                found.push(*slots.add(i));
+            }
+            frame = (*frame).previous;
+        }
+    }
+}
+
 struct Heap {
     roots: *const *const Frame, // The program's pointer to the newest frame
     pinned: Vec<*mut Header>,   // Roots the runtime itself holds while working
@@ -206,16 +219,9 @@ impl Heap {
         self.collections += 1;
         self.peak = self.peak.max(self.used);
         let mut pending: Vec<*mut Header> = self.pinned.clone();
-        let mut frame = if self.roots.is_null() { std::ptr::null() } else { unsafe { *self.roots } };
-        while !frame.is_null() {
-            unsafe {
-                let slots = frame.add(1).cast::<*mut Header>();
-                for i in 0..(*frame).count as usize {
-                    pending.push(*slots.add(i));
-                }
-                frame = (*frame).previous;
-            }
-        }
+        let newest = if self.roots.is_null() { std::ptr::null() } else { unsafe { *self.roots } };
+        frames(newest, &mut pending);
+        crate::green::roots(&mut pending);
         // Mark: everything reachable from the roots (cycles are fine)
         while let Some(object) = pending.pop() {
             if object.is_null() {

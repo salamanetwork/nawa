@@ -1,0 +1,93 @@
+// Green threads: spawn, wait and channels
+import Nawa.IO;
+import Nawa.Time;
+
+class Summer
+    public
+        var label as String = "sum";
+
+        function total(numbers as Array of Int) as Int
+            var found = 0;
+            for n in numbers do
+                found += n;
+            end
+            return found;
+        end
+    end
+end
+
+function slowDouble(x as Int, ms as Int) as Int
+    Time.sleep(ms);
+    return x * 2;
+end
+
+function produce(out as Channel of Int, count as Int)
+    for i in [1..count] do
+        out.send(i);
+    end
+    out.close();
+end
+
+function square(input as Channel of Int, output as Channel of Int)
+    for n in input do
+        output.send(n * n);
+    end
+    output.close();
+end
+
+function report(name as String, done as Channel of String)
+    echo! "${name} starts";
+    Scheduler.pause();                  // lets the others run first
+    echo! "${name} ends";
+    done.send(name);
+end
+
+function tasksSection()
+    // A task, and what it gives
+    var slow = spawn slowDouble(10, 30);
+    var fast = spawn slowDouble(20, 1);
+    echo! "started";
+    echo! "${slow.wait()} ${fast.wait()} ${slow.done()}";
+
+    var numbers = [1, 2, 3, 4];
+    var summer = new Summer();
+    var job = spawn summer.total(numbers);
+    echo! "${summer.label} ${job.wait()}";
+
+    var jobs as Array of Task of Int = [];
+    for i in [1..5] do
+        jobs.add(spawn slowDouble(i, 0));
+    end
+    var all = 0;
+    for each in jobs do
+        all += each.wait();
+    end
+    echo! all;
+
+    // Channels: a pipeline, each stage a task
+    var first = new Channel of Int();
+    var second = new Channel of Int();
+    spawn produce(first, 5);
+    spawn square(first, second);
+    for n in second do
+        echo! "square ${n}";
+    end
+    echo! second.receive() ?? -1;       // closed and empty
+
+    // With room, "send" does not wait until the room is full
+    var box = new Channel of String(2);
+    box.send("a");
+    box.send("b");
+    box.close();
+    for item in box do
+        echo! item;
+    end
+
+    // The order is the same on every run
+    var done = new Channel of String();
+    spawn report("first", done);
+    spawn report("second", done);
+    var one = done.receive() ?? "";
+    var two = done.receive() ?? "";
+    echo! "${one}, ${two}";
+end
