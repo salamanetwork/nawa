@@ -425,6 +425,7 @@ function texts()
     echo! "a,b,c".split(",").join(" ");
     echo! "7".padLeft(3, '0') + "|" + "7".padRight(3) + "|" + "-".repeat(5);
     echo! "${'5'.isDigit()} ${Char.from(65) ?? '?'}";
+    echo! "${'é'.isAlphanumeric()} ${' '.isWhitespace()} ${'x'.isWhitespace()}";
     echo! "abc" < "abd";
     echo! "tab\there \"quoted\" back\\slash \u{48}\u{49}";   // escapes
     echo! r"C:\new\${x}";                   // raw text: nothing is read in it

@@ -27,6 +27,8 @@ end
 extend Char
     native function isDigit() as Bool;
     native function isLetter() as Bool;
+    native function isAlphanumeric() as Bool;    // a letter or a number
+    native function isWhitespace() as Bool;      // space, tab, new line ...
     native function code() as Int;
 end
 

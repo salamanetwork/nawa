@@ -30,6 +30,42 @@ pub enum TokenKind {
     Eof,
 }
 
+impl TokenKind {
+    // "nawa tokens" writes this; selfhost/Lexer.nw has to write the same
+    pub fn describe(&self) -> String {
+        use TokenKind::*;
+        match self {
+            Int(v) => format!("Int {v}"),
+            Float(v) => format!("Float {v:?}"),
+            Decimal(text) => format!("Decimal {text}"),
+            Str(text) => format!("Str {}", one_line(text)),
+            RawStr(text) => format!("RawStr {}", one_line(text)),
+            Char(c) => format!("Char {}", one_line(&c.to_string())),
+            Ident(name) => format!("Ident {name}"),
+            MacroName(name) => format!("MacroName {name}"),
+            Keyword(crate::token::Keyword::SelfKw) => "Keyword self".into(),
+            Keyword(word) => format!("Keyword {}", format!("{word:?}").to_lowercase()),
+            symbol => format!("{symbol:?}"),
+        }
+    }
+}
+
+// A text on one line: the new lines, the tabs and "\" are written as escapes
+fn one_line(text: &str) -> String {
+    let mut made = String::new();
+    for c in text.chars() {
+        match c {
+            '\\' => made.push_str("\\\\"),
+            '\n' => made.push_str("\\n"),
+            '\r' => made.push_str("\\r"),
+            '\t' => made.push_str("\\t"),
+            c if (c as u32) < 32 => made.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => made.push(c),
+        }
+    }
+    made
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,

@@ -1,0 +1,656 @@
+// The lexer of Nawa, written in Nawa: it turns the text of a program into
+// tokens. It does what src/lexer.rs does, with the same tokens, places and
+// messages (tests/selfhost.rs compares them).
+import Token;
+
+// What is wrong with the text, and where
+class LexError inherits Error
+    public
+        property line as Int private set;
+        property column as Int private set;
+
+        function LexError(message as String, line as Int, column as Int) as Self
+            super(message);
+            self.line = line;
+            self.column = column;
+        end
+    end
+end
+
+class Lexer
+    private
+        var source as String = "";
+        var pos as Int = 0;         // of the next character
+        var line as Int = 1;
+        var column as Int = 1;
+        var tokens as Array of Token = [];
+    end
+
+    public
+        function Lexer(source as String) as Self
+            self.source = source;
+            // The mark some Windows editors put first is not part of the text
+            while self.peek() == '\u{feff}' do
+                self.pos += 1;
+            end
+        end
+
+        // All the tokens of the text; the last one is Eof
+        function tokenize() as Array of Token throws LexError
+            while true do
+                self.skipTrivia();
+                var line = self.line;
+                var column = self.column;
+                var kind = self.next();
+                self.tokens.add(new Token(kind, line, column));
+                if kind == TokenKind.Eof then
+                    break;
+                end
+            end
+            return self.tokens;
+        end
+    end
+
+    private
+        // The character "offset" places ahead, or null after the end
+        function peek(offset as Int = 0) as Char?
+            if self.pos + offset >= self.source.length then
+                return null;
+            end
+            return self.source[self.pos + offset];
+        end
+
+        // Takes the next character, and keeps the line and column
+        function advance() as Char?
+            var c = self.peek();
+            if c == null then
+                return null;
+            end
+            self.pos += 1;
+            if c == '\n' then
+                self.line += 1;
+                self.column = 1;
+            else
+                self.column += 1;
+            end
+            return c;
+        end
+
+        function skip(count as Int)
+            for i in 1..count do
+                self.advance();
+            end
+        end
+
+        // An error at the place reached now
+        function fail(message as String) as LexError
+            return new LexError(message, self.line, self.column);
+        end
+
+        // ---------------------------------------------------- what is skipped
+        function skipTrivia() throws LexError
+            while true do
+                var c = self.peek();
+                if c == null then
+                    return;
+                end
+                if c.isWhitespace() or c == '\u{feff}' then     // or the BOM of Windows editors
+                    self.advance();
+                else if c == '/' and self.peek(1) == '/' then
+                    while self.peek() != null and self.peek() != '\n' do
+                        self.advance();
+                    end
+                else if c == '/' and self.peek(1) == '*' then
+                    var unterminated = self.fail("unterminated block comment");
+                    self.skip(2);
+                    while not (self.peek() == '*' and self.peek(1) == '/') do
+                        if self.advance() == null then
+                            throw unterminated;
+                        end
+                    end
+                    self.skip(2);
+                else
+                    return;
+                end
+            end
+        end
+
+        // ---------------------------------------------------- the next token
+        function next() as TokenKind throws LexError
+            var c = self.peek();
+            if c == null then
+                return TokenKind.Eof;
+            end
+            if c == 'r' and self.peek(1) == '"' then
+                return self.rawText();
+            end
+            if c.isLetter() or c == '_' then
+                return self.word();
+            end
+            if c.isDigit() then
+                return self.number();
+            end
+            if self.threeQuotes(0) then
+                return TokenKind.Text(self.textBlock(false));
+            end
+            if c == '"' then
+                return self.text();
+            end
+            if c == '\'' then
+                return self.letter();
+            end
+            return self.symbol();
+        end
+
+        // ---------------------------------------------------- words
+        function word() as TokenKind
+            var start = self.pos;
+            while self.inWord(self.peek()) do
+                self.advance();
+            end
+            var word = self.source[start..<self.pos];
+            // "echo!" is a macro name, but "a!=b" is a comparison
+            if self.peek() == '!' and self.peek(1) != '=' then
+                self.advance();
+                return TokenKind.MacroName(word + "!");
+            end
+            if isKeyword(word) then
+                return TokenKind.Keyword(word);
+            end
+            return TokenKind.Ident(word);
+        end
+
+        function inWord(c as Char?) as Bool
+            if c == null then
+                return false;
+            end
+            return c.isAlphanumeric() or c == '_';
+        end
+
+        // ---------------------------------------------------- numbers
+        // Digits of one base; "_" may stand between two of them
+        function digits(base as Int) as String throws LexError
+            var text = new StringBuilder();
+            while true do
+                var c = self.peek();
+                if c == null or not (digitOf(c, base) != null or c == '_') then
+                    break;
+                end
+                if c == '_' then
+                    var next = self.peek(1);
+                    if text.length == 0 or next == null or digitOf(next, base) == null then
+                        throw self.fail("'_' goes between two digits");
+                    end
+                else
+                    text.add(c);
+                end
+                self.advance();
+            end
+            if text.length == 0 then
+                throw self.fail("a digit is missing");
+            end
+            return text.toString();
+        end
+
+        function number() as TokenKind throws LexError
+            var base = 10;
+            if self.peek() == '0' and self.peek(1) == 'x' then
+                base = 16;
+            else if self.peek() == '0' and self.peek(1) == 'b' then
+                base = 2;
+            end
+            if base != 10 then
+                self.skip(2);
+                var digits = self.digits(base);
+                var after = self.peek();
+                if after != null and after.isAlphanumeric() then
+                    throw self.fail("this is not a digit of the number");
+                end
+                return TokenKind.IntNumber(self.valueOf(digits, base));
+            end
+
+            var text = self.digits(10);
+            // A dot starts a fraction only if a digit follows, so "1..3" works
+            var isFloat = false;
+            var fraction = self.peek(1);
+            if self.peek() == '.' and fraction != null and fraction.isDigit() then
+                isFloat = true;
+                self.advance();
+                text += "." + self.digits(10);
+            end
+            // "d" right after the digits makes a Decimal
+            if self.peek() == 'd' and not self.inWord(self.peek(1)) then
+                self.advance();
+                if Decimal(text) == null then
+                    throw self.fail("this Decimal has too many digits");
+                end
+                return TokenKind.DecimalNumber(text);
+            end
+            if isFloat then
+                var value = Float(text);
+                if value == null then
+                    throw self.fail("invalid float");
+                end
+                return TokenKind.FloatNumber(value);
+            end
+            var value = Int(text);
+            if value == null then
+                throw self.fail("integer is too large");
+            end
+            return TokenKind.IntNumber(value);
+        end
+
+        // The number that "digits" write in base 2 or 16
+        function valueOf(digits as String, base as Int) as Int throws LexError
+            var value = 0;
+            for c in digits do
+                var digit = digitOf(c, base) ?? 0;
+                if value > (9223372036854775807 - digit) / base then
+                    throw self.fail("integer is too large");
+                end
+                value = value * base + digit;
+            end
+            return value;
+        end
+
+        // ---------------------------------------------------- texts and characters
+        function threeQuotes(at as Int) as Bool
+            return self.peek(at) == '"' and self.peek(at + 1) == '"' and self.peek(at + 2) == '"';
+        end
+
+        // r"..." on one line, or r""" as a block: "\" and "${" are themselves
+        function rawText() as TokenKind throws LexError
+            self.advance(); // r
+            if self.threeQuotes(0) then
+                return TokenKind.RawText(self.textBlock(true));
+            end
+            self.advance(); // "
+            var start = self.pos;
+            while true do
+                var c = self.advance();
+                if c == '"' then
+                    break;
+                end
+                if c == null or c == '\n' then
+                    throw self.fail("unterminated string");
+                end
+            end
+            return TokenKind.RawText(self.source[start..<self.pos - 1]);
+        end
+
+        // "\u{1F600}": a character by its number
+        function codePoint() as Char throws LexError
+            var wrong = "write the number as \\u{41}";
+            if self.advance() != '{' then
+                throw self.fail(wrong);
+            end
+            var value = 0;
+            var count = 0;
+            while true do
+                var c = self.advance();
+                if c == '}' then
+                    break;
+                end
+                if c == null or digitOf(c, 16) == null or count >= 6 then
+                    throw self.fail(wrong);
+                end
+                value = value * 16 + (digitOf(c, 16) ?? 0);
+                count += 1;
+            end
+            var found = Char.from(value);
+            if count == 0 or found == null then
+                throw self.fail("there is no character with this number");
+            end
+            return found;
+        end
+
+        // What follows a "\"
+        function escape() as Char throws LexError
+            var c = self.advance();
+            if c != null then
+                match c
+                    case 'e' then return '\e';
+                    case '0' then return '\0';
+                    case 'u' then return self.codePoint();
+                    case 'n' then return '\n';
+                    case 'r' then return '\r';
+                    case 't' then return '\t';
+                    case '"', '\'', '\\' then return c;
+                    else
+                end
+            end
+            throw self.fail("unknown escape sequence");
+        end
+
+        function text() as TokenKind throws LexError
+            var unterminated = self.fail("unterminated string");
+            self.advance(); // the opening quote
+            var made = new StringBuilder();
+            while true do
+                var c = self.advance();
+                if c == null or c == '\n' then
+                    throw unterminated;
+                end
+                if c == '"' then
+                    break;
+                end
+                if c == '\\' then
+                    made.add(self.escape());
+                else if c == '$' and self.peek() == '{' then
+                    self.advance();
+                    made.add('$');
+                    made.add('{');
+                    if not self.codeInText(made) then
+                        throw unterminated;
+                    end
+                else
+                    made.add(c);
+                end
+            end
+            return TokenKind.Text(made.toString());
+        end
+
+        // What is between "${" and its "}" is code, and may hold texts of its
+        // own. False if the line or the file ends first
+        function codeInText(made as StringBuilder) as Bool throws LexError
+            var depth = 0;
+            while true do
+                var c = self.advance();
+                if c == null or c == '\n' then
+                    return false;
+                end
+                if c == '\\' then
+                    // A wrong escape here is reported as a text that does not end
+                    try
+                        made.add(self.escape());
+                    catch e as LexError
+                        return false;
+                    end
+                else if c == '"' or c == '\'' then
+                    made.add(c);
+                    if not self.textInCode(made, c) then
+                        return false;
+                    end
+                else
+                    made.add(c);
+                    if c == '{' then
+                        depth += 1;
+                    else if c == '}' then
+                        if depth == 0 then
+                            return true;
+                        end
+                        depth -= 1;
+                    end
+                end
+            end
+            return false;
+        end
+
+        // A text or character inside "${...}", kept as written
+        function textInCode(made as StringBuilder, quote as Char) as Bool throws LexError
+            while true do
+                var c = self.advance();
+                if c == null then
+                    return false;
+                end
+                made.add(c);
+                if c == '\n' then
+                    return false;
+                else if c == '\\' then
+                    var escaped = self.advance();
+                    if escaped == null or escaped == '\n' then
+                        return false;
+                    end
+                    made.add(escaped);
+                else if c == '$' and quote == '"' and self.peek() == '{' then
+                    self.advance();
+                    made.add('{');
+                    if not self.codeInText(made) then
+                        return false;
+                    end
+                else if c == quote then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // """ on a line of its own ... """: the spaces before the closing
+        // quotes are taken off every line. "\r\n" counts as "\n"
+        function textBlock(raw as Bool) as String throws LexError
+            var unterminated = self.fail("unterminated multi-line string");
+            self.skip(3);
+            while self.peek() == ' ' or self.peek() == '\t' or self.peek() == '\r' do
+                self.advance();
+            end
+            if self.advance() != '\n' then
+                throw self.fail("the text starts on the line after \"\"\"");
+            end
+
+            var lines as Array of String = [];
+            var numbers as Array of Int = [];
+            var indent = "";
+            while true do
+                var start = self.pos;
+                while self.peek() == ' ' or self.peek() == '\t' do
+                    self.advance();
+                end
+                var space = self.source[start..<self.pos];
+                if self.threeQuotes(0) then
+                    self.skip(3);
+                    indent = space;
+                    break;
+                end
+                numbers.add(self.line);
+                lines.add(space + self.restOfLine(raw, unterminated));
+            end
+
+            var joined = new StringBuilder();
+            for i in 0..<lines.length do
+                if i > 0 then
+                    joined.add('\n');
+                end
+                var line = lines[i];
+                var rest = "";
+                if line.startsWith(indent) then
+                    rest = line[indent.length..<line.length];
+                else if line.trim() != "" then
+                    var message = "this line has less space before it than the closing \"\"\"";
+                    throw new LexError(message, numbers[i], 1);
+                end
+                if raw then
+                    joined.add(rest);
+                else
+                    joined.add(unescape(rest, numbers[i]));
+                end
+            end
+            return joined.toString();
+        end
+
+        // The line of a text block, without its end. Escapes are kept: they are
+        // read after the indentation is taken off
+        function restOfLine(raw as Bool, unterminated as LexError) as String throws LexError
+            var made = new StringBuilder();
+            while true do
+                var c = self.peek();
+                if c == null then
+                    throw unterminated;
+                end
+                if c == '\n' then
+                    self.advance();
+                    break;
+                end
+                if c == '\r' and self.peek(1) == '\n' then
+                    self.advance();
+                else if c == '\\' and not raw then
+                    self.advance();
+                    var escaped = self.advance();
+                    if escaped == null or escaped == '\n' then
+                        throw self.fail("unknown escape sequence");
+                    end
+                    made.add('\\');
+                    made.add(escaped);
+                else
+                    made.add(c);
+                    self.advance();
+                end
+            end
+            return made.toString();
+        end
+
+        // 'x'
+        function letter() as TokenKind throws LexError
+            self.advance(); // the opening quote
+            var c = self.advance();
+            var value = 'x';
+            if c == '\\' then
+                value = self.escape();
+            else if c != null and c != '\'' and c != '\n' then
+                value = c;
+            else
+                throw self.fail("invalid char literal");
+            end
+            if self.advance() != '\'' then
+                throw self.fail("char literal must hold one character");
+            end
+            return TokenKind.Letter(value);
+        end
+
+        // ---------------------------------------------------- symbols
+        // Longest first: 3 characters, then 2, then 1
+        function symbol() as TokenKind throws LexError
+            var length = 3;
+            while length > 0 do
+                if self.pos + length <= self.source.length then
+                    var name = symbolName(self.source[self.pos..<self.pos + length]);
+                    if name != null then
+                        self.skip(length);
+                        return TokenKind.Symbol(name);
+                    end
+                end
+                length -= 1;
+            end
+            var c = self.peek() ?? ' ';
+            var shown = match c
+                case '\\' => "\\\\";
+                case '\'' => "\\'";
+                else => String(c);
+            end;
+            throw self.fail("unexpected character '${shown}'");
+        end
+    end
+end
+
+// The value of "c" as a digit of this base, or null
+function digitOf(c as Char, base as Int) as Int?
+    var value = match c
+        case '0'..'9' => c.code() - '0'.code();
+        case 'a'..'f' => c.code() - 'a'.code() + 10;
+        case 'A'..'F' => c.code() - 'A'.code() + 10;
+        else => 99;
+    end;
+    if value >= base then
+        return null;
+    end
+    return value;
+end
+
+// The escapes of one line of a text block
+function unescape(text as String, line as Int) as String throws LexError
+    var made = new StringBuilder();
+    var i = 0;
+    while i < text.length do
+        var c = text[i];
+        if c == '\\' then
+            i += 1;
+            var wrong = new LexError("unknown escape sequence", line, 1);
+            if i >= text.length then
+                throw wrong;
+            end
+            var after = text[i];
+            match after
+                case 'e' then made.add('\e');
+                case '0' then made.add('\0');
+                case 'n' then made.add('\n');
+                case 'r' then made.add('\r');
+                case 't' then made.add('\t');
+                case '"', '\'', '\\' then made.add(after);
+                else
+                    throw wrong;
+            end
+        else
+            made.add(c);
+        end
+        i += 1;
+    end
+    return made.toString();
+end
+
+// The words the language keeps for itself (src/token.rs)
+function isKeyword(word as String) as Bool
+    return match word
+        case "and", "as", "break", "class", "const", "continue", "define", "do",
+            "else", "end", "ensures", "enum", "false", "for", "function", "if",
+            "implements", "import", "in", "inherits", "is", "interface",
+            "invariant", "macro", "new", "not", "null", "of", "old", "open", "or",
+            "override", "package", "private", "public", "requires", "result",
+            "return", "self", "static", "super", "then", "true", "var", "while",
+            "when", "default", "match", "case", "record", "struct", "test",
+            "throws", "try", "catch", "assert", "throw", "async", "await" => true;
+        else => false;
+    end;
+end
+
+// The name of a symbol, or null if the text is not one
+function symbolName(text as String) as String?
+    return match text
+        case "..<" => "DotDotLess";
+        case "<<=" => "ShlAssign";
+        case ">>=" => "ShrAssign";
+        case "**=" => "PowerAssign";
+        case "<<" => "Shl";
+        case ">>" => "Shr";
+        case "**" => "Power";
+        case "&=" => "AmpAssign";
+        case "|=" => "PipeAssign";
+        case "^=" => "CaretAssign";
+        case "|>" => "PipeTo";
+        case ".." => "DotDot";
+        case "==" => "Eq";
+        case "=>" => "FatArrow";
+        case "!=" => "NotEq";
+        case "<=" => "LessEq";
+        case ">=" => "GreaterEq";
+        case "+=" => "PlusAssign";
+        case "-=" => "MinusAssign";
+        case "*=" => "StarAssign";
+        case "/=" => "SlashAssign";
+        case "%=" => "PercentAssign";
+        case "??" => "Coalesce";
+        case "?." => "QuestionDot";
+        case "&" => "Amp";
+        case "|" => "Pipe";
+        case "^" => "Caret";
+        case "~" => "Tilde";
+        case "+" => "Plus";
+        case "-" => "Minus";
+        case "*" => "Star";
+        case "/" => "Slash";
+        case "%" => "Percent";
+        case "=" => "Assign";
+        case "<" => "Less";
+        case ">" => "Greater";
+        case "." => "Dot";
+        case "," => "Comma";
+        case ";" => "Semicolon";
+        case ":" => "Colon";
+        case "?" => "Question";
+        case "(" => "LParen";
+        case ")" => "RParen";
+        case "[" => "LBracket";
+        case "]" => "RBracket";
+        case "{" => "LBrace";
+        case "}" => "RBrace";
+        else => null;
+    end;
+end

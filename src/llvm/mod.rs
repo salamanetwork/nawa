@@ -62,6 +62,8 @@ declare ptr @nawa_rt_replace(ptr, ptr, ptr, i64)
 declare ptr @nawa_rt_repeat(ptr, i64, i64)
 declare ptr @nawa_rt_pad(ptr, i64, i32, i32, i64)
 declare zeroext i8 @nawa_rt_is_letter(i32)
+declare zeroext i8 @nawa_rt_is_alphanumeric(i32)
+declare zeroext i8 @nawa_rt_is_whitespace(i32)
 declare ptr @nawa_rt_to_fixed(double, i64, i64)
 declare double @nawa_rt_sqrt(double, i64)
 declare i64 @nawa_rt_abs_int(i64, i64)
@@ -622,6 +624,14 @@ impl Writer<'_> {
             }
             ("Char.isLetter", [Type::Char]) => {
                 boolean(self, format!("nawa_rt_is_letter(i32 {})", v[0]));
+                return Ok(());
+            }
+            ("Char.isAlphanumeric", [Type::Char]) => {
+                boolean(self, format!("nawa_rt_is_alphanumeric(i32 {})", v[0]));
+                return Ok(());
+            }
+            ("Char.isWhitespace", [Type::Char]) => {
+                boolean(self, format!("nawa_rt_is_whitespace(i32 {})", v[0]));
                 return Ok(());
             }
             ("Math.approxEqual", [Type::F64, Type::F64]) => {

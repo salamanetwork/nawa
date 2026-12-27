@@ -89,6 +89,7 @@ true true false
 a b c
 007|7  |-----
 true A
+true true false
 true
 tab	here "quoted" back\slash HI
 C:\new\${x}

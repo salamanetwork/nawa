@@ -130,6 +130,18 @@ fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, S
     Ok(failed == 0)
 }
 
+// "nawa tokens file.nw": what the lexer reads, "line:column token" a line
+fn tokens(path: &str) {
+    match lexer::Lexer::new(&read_source(path)).tokenize() {
+        Ok(found) => {
+            for token in found {
+                println!("{}:{} {}", token.line, token.column, token.kind.describe());
+            }
+        }
+        Err(e) => println!("error {}:{} {}", e.line, e.column, e.message),
+    }
+}
+
 fn read_source(path: &str) -> String {
     let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
@@ -161,6 +173,7 @@ const USAGE: &str = "usage: nawa [repl]
        nawa <file.nw> [arguments]
        nawa test <file.nw>
        nawa ir <file.nw>
+       nawa tokens <file.nw>
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
        nawa --version";
 
@@ -169,6 +182,9 @@ fn tool() {
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");
     let building = args.first().map_or(false, |a| a == "build");
+    if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
+        return tokens(&args[1]);
+    }
     if testing || showing || building {
         args.remove(0);
     }

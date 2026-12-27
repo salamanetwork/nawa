@@ -1,0 +1,29 @@
+// Prints the tokens of a file, one a line, as "nawa tokens" does:
+//
+//   nawa selfhost/lex.nw examples/demo.nw
+import Nawa.IO;
+import Nawa.File;
+import Nawa.Env;
+import Nawa.Text;
+import Lexer;
+import Token;
+
+function main(args as Array of String) as Void
+    if args.length != 1 then
+        Console.error("usage: nawa selfhost/lex.nw <file.nw>");
+        Env.exit(2);
+    end
+    var source = File.read(args[0]);
+    if source == null then
+        Console.error("cannot read ${args[0]}");
+        Env.exit(1);
+    else
+        try
+            for token in new Lexer(source).tokenize() do
+                echo! "${token.line}:${token.column} ${token.kind.describe()}";
+            end
+        catch e as LexError
+            echo! "error ${e.line}:${e.column} ${e.message}";
+        end
+    end
+end

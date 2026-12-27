@@ -130,6 +130,8 @@ a b c
 -----
 true true A
 true
+true true false
+true true false
 أول سطر
   تاني سطر
 10: 1;2;3;end

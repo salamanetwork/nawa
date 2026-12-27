@@ -22,6 +22,8 @@ pub enum Builtin {
     Join,
     IsDigit, // Char
     IsLetter,
+    IsAlphanumeric,
+    IsWhitespace,
     Code,
     CharFrom,
     ToFixed, // Float
@@ -86,6 +88,8 @@ impl Builtin {
             ("Array", "joinText") => Join,
             ("Char", "isDigit") => IsDigit,
             ("Char", "isLetter") => IsLetter,
+            ("Char", "isAlphanumeric") => IsAlphanumeric,
+            ("Char", "isWhitespace") => IsWhitespace,
             ("Char", "code") => Code,
             ("Float", "toFixed") => ToFixed,
             ("Decimal", "round") => Round,
@@ -256,13 +260,15 @@ impl Builtin {
                 }
                 Value::Str(text.into())
             }
-            IsDigit | IsLetter | Code => {
+            IsDigit | IsLetter | IsAlphanumeric | IsWhitespace | Code => {
                 let Value::Char(c) = pop(stack)? else {
                     return Err("internal error: not a Char".into());
                 };
                 match self {
                     IsDigit => Value::Bool(c.is_ascii_digit()),
                     IsLetter => Value::Bool(c.is_alphabetic()),
+                    IsAlphanumeric => Value::Bool(c.is_alphanumeric()),
+                    IsWhitespace => Value::Bool(c.is_whitespace()),
                     _ => Value::Int(i64::from(u32::from(c))),
                 }
             }

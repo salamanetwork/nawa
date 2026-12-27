@@ -1496,6 +1496,7 @@ end
 |---|---|
 | `nawa file.nw [args]` | يشغّل البرنامج |
 | `nawa test file.nw` | يشغّل الاختبارات |
+| `nawa tokens file.nw` | يطبع الـ tokens، واحدة في السطر. و `nawa selfhost/lex.nw file.nw` نفس الكلام بـ lexer مكتوب بـ Nawa |
 | `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 
@@ -1544,7 +1545,7 @@ true
 A
 ```
 
-الدوال كمان: `startsWith` `endsWith` `padRight` `isLetter`.
+الدوال كمان: `startsWith` `endsWith` `padRight` `isLetter` `isAlphanumeric` `isWhitespace`.
 
 ### نص متعدد السطور
 

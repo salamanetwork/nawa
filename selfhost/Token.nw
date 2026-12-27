@@ -1,0 +1,67 @@
+// What the lexer reads: the kinds of token, and one token with its place.
+// The same kinds as src/token.rs.
+
+enum TokenKind
+    define IntNumber(value as Int);
+    define FloatNumber(value as Float);
+    define DecimalNumber(written as String);
+    define Text(value as String);       // "${...}" is split later, by the parser
+    define RawText(value as String);    // r"...": nothing in it is read
+    define Letter(value as Char);
+    define Ident(name as String);
+    define MacroName(name as String);   // "echo!"
+    define Keyword(word as String);
+    define Symbol(name as String);      // "Plus", "LParen" ...
+    define Eof;
+
+    // The token in one line, as "nawa tokens" writes it
+    function describe() as String
+        return match self
+            case IntNumber(value) => "Int ${value}";
+            case FloatNumber(value) => "Float ${value}";
+            case DecimalNumber(written) => "Decimal ${written}";
+            case Text(value) => "Str " + oneLine(value);
+            case RawText(value) => "RawStr " + oneLine(value);
+            case Letter(value) => "Char " + oneLine(String(value));
+            case Ident(name) => "Ident ${name}";
+            case MacroName(name) => "MacroName ${name}";
+            case Keyword(word) => "Keyword ${word}";
+            case Symbol(name) => name;
+            case Eof => "Eof";
+        end;
+    end
+end
+
+// "line" and "column" count from 1; "column" counts characters
+record Token(kind as TokenKind, line as Int, column as Int);
+
+// A text on one line: new lines, tabs and "\" are written as escapes
+function oneLine(text as String) as String
+    var made = new StringBuilder();
+    for c in text do
+        match c
+            case '\\' then made.add("\\\\");
+            case '\n' then made.add("\\n");
+            case '\r' then made.add("\\r");
+            case '\t' then made.add("\\t");
+            else
+                if c.code() < 32 then
+                    made.add("\\u{" + hex(c.code()) + "}");
+                else
+                    made.add(c);
+                end
+        end
+    end
+    return made.toString();
+end
+
+function hex(number as Int) as String
+    var digits = "0123456789abcdef";
+    var made = String(digits[number % 16]);
+    var rest = number / 16;
+    while rest > 0 do
+        made = String(digits[rest % 16]) + made;
+        rest /= 16;
+    end
+    return made;
+end

@@ -431,6 +431,16 @@ pub extern "C" fn nawa_rt_is_letter(value: u32) -> u8 {
 }
 
 #[no_mangle]
+pub extern "C" fn nawa_rt_is_alphanumeric(value: u32) -> u8 {
+    u8::from(char_of(value).is_alphanumeric())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_is_whitespace(value: u32) -> u8 {
+    u8::from(char_of(value).is_whitespace())
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_to_fixed(value: f64, digits: i64, line: i64) -> *mut heap::Header {
     owned(or_fail(text_ops::to_fixed(value, digits), line))
 }

@@ -27,6 +27,8 @@ function textsSection() as Void
     echo! "-".repeat(5);
     echo! "${'5'.isDigit()} ${'x'.isLetter()} ${Char.from(65) ?? '?'}";
     echo! "abc" < "abd";
+    echo! "${'é'.isAlphanumeric()} ${'7'.isAlphanumeric()} ${'-'.isAlphanumeric()}";
+    echo! "${' '.isWhitespace()} ${'\t'.isWhitespace()} ${'x'.isWhitespace()}";
     var text = """
         أول سطر
           تاني سطر
