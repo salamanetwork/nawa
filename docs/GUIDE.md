@@ -943,6 +943,55 @@ NAWA!
 6
 ```
 
+### اسم تاني لنوع
+
+`type` بتدي اسم تاني لأي نوع.
+
+```nawa
+import Nawa.IO;
+
+type Price = Int;
+type Stock = Map of (String, Price);
+
+function main() as Void
+    var stock as Stock = ["pen": 3, "book": 20];
+    for name, price in stock do
+        echo! "${name} ${price}";
+    end
+end
+```
+
+```text
+pen 3
+book 20
+```
+
+### دوال المصفوفات
+
+```nawa
+import Nawa.IO;
+
+function main() as Void
+    var numbers = [3, 1, 2];
+    echo! numbers.map(function(n as Int) => n * 10);
+    echo! numbers.filter(function(n as Int) => n > 1);
+    echo! numbers.reduce(0, function(total as Int, n as Int) => total + n);
+    numbers.sortBy(function(a as Int, b as Int) => a < b);
+    echo! numbers.join(" < ");
+end
+```
+
+```text
+[30, 10, 20]
+[3, 2]
+6
+1 < 2 < 3
+```
+
+الباقي: `find` و `any` و `all` و `count` و `indexOf` و `copy` و `insert` و `reverse`.
+`var b = a;` مرجع لنفس المصفوفة؛ لو عايز نسخة مستقلة استخدم `a.copy()` (نسخة سطحية: العناصر
+نفسها ما بتتنسخش). ده ينطبق على المصفوفة اللي جوه `record` أو `struct` كمان.
+
 ## 17. macros
 
 الـ macro بتتفرد في مكان استخدامها وقت الترجمة، ومتغيراتها الداخلية ما بتتلخبطش مع متغيراتك.

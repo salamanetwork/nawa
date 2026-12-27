@@ -2387,9 +2387,9 @@ impl<'a> Builder<'a> {
                 let receiver = self.expression(object)?;
                 let receiver = self.sure(receiver);
                 let ty = self.type_of(receiver);
-                let bound: Vec<(&str, Type)> = match &ty {
-                    Type::Array(item) => vec![("T", (**item).clone())],
-                    Type::Map(k, v) => vec![("K", (**k).clone()), ("V", (**v).clone())],
+                let mut bound: Vec<(String, Type)> = match &ty {
+                    Type::Array(item) => vec![("T".into(), (**item).clone())],
+                    Type::Map(k, v) => vec![("K".into(), (**k).clone()), ("V".into(), (**v).clone())],
                     _ => Vec::new(),
                 };
                 let kind = match extension.target.name.as_str() {
@@ -2398,16 +2398,49 @@ impl<'a> Builder<'a> {
                 };
                 if f.native {
                     crate::builtins::Builtin::find(kind, name)?;
-                    return self.native(kind, f, vec![receiver], args, &bound);
+                    return self.native(kind, f, vec![receiver], args, &views(&bound));
                 }
-                let real = resolve(program, &f.returns, &bound)?;
-                let bound = bound.into_iter().map(|(n, t)| (n.to_string(), t)).collect();
+                // The method's own names: the arguments that speak of them say
+                let mut given: HashMap<usize, Reg> = HashMap::new();
+                if !f.generics.is_empty() {
+                    let ordered = order_args(f, args).ok()?;
+                    for arg in args {
+                        let place = ordered.iter().position(|o| {
+                            o.map_or(false, |value| std::ptr::eq(value, &arg.value))
+                        })?;
+                        let written = &f.params[place].ty;
+                        if mentions(written, &f.generics) {
+                            let value = self.expression(&arg.value)?;
+                            unify(written, &self.type_of(value), &f.generics, &mut bound);
+                            given.insert(place, value);
+                        }
+                    }
+                }
+                let real = resolve(program, &f.returns, &views(&bound))?;
                 let index = self.context.added + number;
                 let full = format!("{kind}.{name}");
                 let copy = self.copy(f, full, index, Some(ty), bound, None)?;
                 let (params, returns) = self.signature_of(copy)?;
                 let mut values = vec![self.coerce(receiver, &params[0])?];
-                values.extend(self.arguments(f, &params[1..], args)?);
+                if f.generics.is_empty() {
+                    values.extend(self.arguments(f, &params[1..], args)?);
+                } else {
+                    let ordered = order_args(f, args).ok()?;
+                    for (place, param) in f.params.iter().enumerate() {
+                        let wanted = &params[place + 1];
+                        let value = match (given.get(&place), ordered[place]) {
+                            (Some(&value), _) => self.coerce(value, wanted)?,
+                            (None, Some(value)) => self.expression_as(value, wanted)?,
+                            (None, None) => {
+                                let hidden = std::mem::take(&mut self.scope);
+                                let value = self.expression_as(param.default.as_ref()?, wanted);
+                                self.scope = hidden;
+                                value?
+                            }
+                        };
+                        values.push(value);
+                    }
+                }
                 self.typed_call(returns, real, copy, values, f.throws)
             }
             _ => None,

@@ -124,6 +124,7 @@ fn append(program: &mut Program, mut part: Program) {
     program.interfaces.append(&mut part.interfaces);
     program.enums.append(&mut part.enums);
     program.consts.append(&mut part.consts);
+        program.aliases.append(&mut part.aliases);
     program.macros.append(&mut part.macros);
     program.extensions.append(&mut part.extensions);
     program.tests.append(&mut part.tests);
@@ -177,7 +178,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.extensions.append(&mut part.extensions);
     }
     crate::expand::expand(program)?;
-    crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"));
+    crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"))?;
     crate::generics::expand(program)?;
     crate::desugar::desugar(program)
 }

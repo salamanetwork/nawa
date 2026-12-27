@@ -154,6 +154,7 @@ pub struct Program {
     pub macros: Vec<Macro>,
     pub statements: Vec<Stmt>, // Temporary "script mode"
     pub tests: Vec<Function>,  // test "name" ... end
+    pub aliases: Vec<(String, Type, usize)>, // type Name = Type; and its line
 }
 
 #[derive(Debug, Clone)]

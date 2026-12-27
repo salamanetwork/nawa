@@ -32,8 +32,9 @@ extend Float
     native function toFixed(digits as Int) as String;
 end
 
+// "join" below is for any array; this one does the work
 extend Array of String
-    native function join(separator as String) as String;
+    native function joinText(separator as String) as String;
 end
 
 // "T" is the element type of the array the method is called on
@@ -41,6 +42,159 @@ extend Array of T
     mutating native function add(item as T) as Void;
     native function contains(item as T) as Bool;
     mutating native function removeAt(index as Int) as T;
+end
+
+// Written in Nawa. A program's own method of the same name wins
+extend Array of T
+    // A new array with "change" applied to every item
+    function map of U(change as function(T) as U) as Array of U
+        var made as Array of U = [];
+        for item in self do
+            made.add(change(item));
+        end
+        return made;
+    end
+
+    // The items "wanted" says yes to
+    function filter(wanted as function(T) as Bool) as Array of T
+        var made as Array of T = [];
+        for item in self do
+            if wanted(item) then
+                made.add(item);
+            end
+        end
+        return made;
+    end
+
+    // All the items folded into one value, from the first to the last
+    function reduce of A(start as A, step as function(A, T) as A) as A
+        var total = start;
+        for item in self do
+            total = step(total, item);
+        end
+        return total;
+    end
+
+    function find(wanted as function(T) as Bool) as T?
+        for item in self do
+            if wanted(item) then
+                return item;
+            end
+        end
+        return null;
+    end
+
+    function any(wanted as function(T) as Bool) as Bool
+        for item in self do
+            if wanted(item) then
+                return true;
+            end
+        end
+        return false;
+    end
+
+    function all(wanted as function(T) as Bool) as Bool
+        for item in self do
+            if not wanted(item) then
+                return false;
+            end
+        end
+        return true;
+    end
+
+    function count(wanted as function(T) as Bool) as Int
+        var found = 0;
+        for item in self do
+            if wanted(item) then
+                found += 1;
+            end
+        end
+        return found;
+    end
+
+    // The place of the first item equal to "item"
+    function indexOf(item as T) as Int?
+        for i in 0..<self.length do
+            if self[i] == item then
+                return i;
+            end
+        end
+        return null;
+    end
+
+    // The items as text, with "separator" between them
+    function join(separator as String) as String
+        var parts as Array of String = [];
+        for item in self do
+            parts.add("${item}");
+        end
+        return parts.joinText(separator);
+    end
+
+    // A new array with the same items; changing it leaves this one alone
+    function copy() as Array of T
+        var made as Array of T = [];
+        for item in self do
+            made.add(item);
+        end
+        return made;
+    end
+
+    // Puts "item" at "index"; the items from there move one place up
+    mutating function insert(index as Int, item as T) as Void
+        requires index >= 0 and index <= self.length
+        self.add(item);
+        var at = self.length - 1;
+        while at > index do
+            self[at] = self[at - 1];
+            at -= 1;
+        end
+        self[index] = item;
+    end
+
+    mutating function reverse() as Void
+        var low = 0;
+        var high = self.length - 1;
+        while low < high do
+            var held = self[low];
+            self[low] = self[high];
+            self[high] = held;
+            low += 1;
+            high -= 1;
+        end
+    end
+
+    // "before(a, b)" says whether "a" comes first. Equal items keep their order
+    mutating function sortBy(before as function(T, T) as Bool) as Void
+        var width = 1;
+        while width < self.length do
+            var from = self.copy();
+            var start = 0;
+            while start < from.length do
+                var middle = start + width;
+                if middle > from.length then
+                    middle = from.length;
+                end
+                var stop = start + 2 * width;
+                if stop > from.length then
+                    stop = from.length;
+                end
+                var left = start;
+                var right = middle;
+                for place in start..<stop do
+                    if right >= stop or (left < middle and not before(from[right], from[left])) then
+                        self[place] = from[left];
+                        left += 1;
+                    else
+                        self[place] = from[right];
+                        right += 1;
+                    end
+                end
+                start += 2 * width;
+            end
+            width *= 2;
+        end
+    end
 end
 
 // Only elements with an order can be sorted

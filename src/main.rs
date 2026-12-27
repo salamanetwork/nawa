@@ -158,6 +158,13 @@ fn main() {
     }
 }
 
+const USAGE: &str = "usage: nawa [repl]
+       nawa <file.nw> [arguments]
+       nawa test <file.nw>
+       nawa ir <file.nw>
+       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
+       nawa --version";
+
 fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let testing = args.first().map_or(false, |a| a == "test");
@@ -165,6 +172,13 @@ fn tool() {
     let building = args.first().map_or(false, |a| a == "build");
     if testing || showing || building {
         args.remove(0);
+    }
+    if !testing && !showing && !building {
+        match args.first().map(String::as_str) {
+            Some("--version" | "-V") => return println!("nawa {}", env!("CARGO_PKG_VERSION")),
+            Some("--help" | "-h") => return println!("{USAGE}"),
+            _ => {}
+        }
     }
     if !testing && !showing && !building && (args.is_empty() || args[0] == "repl") {
         let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
@@ -175,7 +189,7 @@ fn tool() {
         return;
     }
     if args.is_empty() {
-        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>\n       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]");
+        eprintln!("{USAGE}");
         process::exit(2);
     }
     let path = args.remove(0);

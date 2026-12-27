@@ -111,6 +111,17 @@ impl Parser {
                 program.classes.push(self.class()?);
             } else if *self.peek(0) == T::Keyword(K::Test) {
                 program.tests.push(self.test_block()?);
+            } else if self.word("type")
+                && matches!(self.peek(1), T::Ident(_))
+                && *self.peek(2) == T::Assign
+            {
+                let line = self.line();
+                self.advance();
+                let name = self.name()?;
+                self.advance(); // =
+                let ty = self.type_name()?;
+                self.semicolon()?;
+                program.aliases.push((name, ty, line));
             } else if self.word("extend") && matches!(self.peek(1), T::Ident(_)) {
                 program.extensions.push(self.extension()?);
             } else if *self.peek(0) == T::Keyword(K::Function) {
@@ -988,8 +999,12 @@ impl Parser {
     fn for_statement(&mut self) -> Parsed<StmtKind> {
         self.advance();
         let name = self.name()?;
+        let value = if self.eat(T::Comma) { Some(self.name()?) } else { None };
         self.expect(T::Keyword(K::In), "'in'")?;
         let from = self.expression()?;
+        if let Some(value) = value {
+            return self.for_pairs(name, value, from);
+        }
         // Without ".." it is a loop over the elements of an array
         if self.keyword(K::Do) {
             let body = self.block()?;
@@ -1008,6 +1023,39 @@ impl Parser {
         let body = self.block()?;
         self.end()?;
         Ok(StmtKind::For { name, from, to, inclusive, body })
+    }
+
+    // "for key, value in map": the pairs as they are when the loop starts. It is
+    // written with the statements the language has; no program can write "#"
+    fn for_pairs(&mut self, key: String, value: String, map: Expr) -> Parsed<StmtKind> {
+        let line = self.line();
+        self.expect(T::Keyword(K::Do), "'do'")?;
+        let mut body = self.block()?;
+        self.end()?;
+        let hidden = |what: &str| format!("#{what}{line}_{}", self.pos);
+        let (held, keys, values, place) =
+            (hidden("map"), hidden("keys"), hidden("values"), hidden("at"));
+        let var = |name: &str, value: Expr| Stmt {
+            line,
+            kind: StmtKind::Var { name: name.into(), ty: None, value: Some(value) },
+        };
+        let named = |name: &str| Box::new(Expr::Name(name.into()));
+        let items = |method: &str| {
+            Expr::Call(Box::new(Expr::Field(named(&held), method.into())), Vec::new())
+        };
+        let at = |list: &str| Expr::Index(named(list), named(&place));
+        body.splice(0..0, [var(&key, at(&keys)), var(&value, at(&values))]);
+        let count = Expr::Field(named(&keys), "length".into());
+        let turns = StmtKind::For {
+            name: place.clone(), from: Expr::Int(0), to: count, inclusive: false, body,
+        };
+        let all = vec![
+            var(&held, map),
+            var(&keys, items("keys")),
+            var(&values, items("values")),
+            Stmt { line, kind: turns },
+        ];
+        Ok(StmtKind::If { branches: vec![(Expr::Bool(true), all)], otherwise: Vec::new() })
     }
 
     fn group_assign(&mut self) -> Parsed<StmtKind> {

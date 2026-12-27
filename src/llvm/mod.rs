@@ -1559,7 +1559,7 @@ impl Writer<'_> {
                 }
             }
             "Array.sort" => self.line(&format!("call void @nawa_rt_sort(ptr {first})")),
-            "Array.join" => {
+            "Array.joinText" => {
                 let by = self.value(args[1]);
                 self.line(&format!(
                     "{r} = call ptr @nawa_rt_join(ptr {first}, ptr {by}, i64 {line})"

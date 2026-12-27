@@ -26,6 +26,7 @@ import features.Enums;
 import features.Generics;
 import features.Namespaces;
 import features.Structs;
+import features.Aliases;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -83,6 +84,8 @@ function main(args as Array of String) as Void
     namespacesSection();
     title("Structs");
     structsSection();
+    title("Aliases");
+    aliasesSection();
 end
 
 test "functions"

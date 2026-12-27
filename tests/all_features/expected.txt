@@ -230,3 +230,17 @@ Spot(x: 6, y: 2)
 [Spot(x: 1, y: 2), Spot(x: 5, y: 2)]
 true
 3
+== Aliases
+[pen: 6, book: 40]
+[pen, book, bag]
+2
+38
+Item(name: pen, price: 3)
+true
+true
+2
+pen < bag < book
+3, 20, 15
+[3, 2, 9, 1]
+2
+a+b

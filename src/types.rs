@@ -4,7 +4,7 @@
 use crate::ast::*;
 use crate::limits::Limit;
 use crate::visit::{self, Visit};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // Always there
 const CORE: [(&str, &str); 5] = [
@@ -55,6 +55,7 @@ pub fn limit(written: &str) -> Option<Limit> {
 
 struct Rename {
     own: HashSet<String>, // The program's names win
+    aliases: HashMap<String, Type>,
     more: bool,
 }
 
@@ -70,12 +71,35 @@ impl Rename {
     }
 }
 
+impl Rename {
+    // "type Name = ...": the type it stands for takes its place
+    fn alias(&self, t: &mut Type) {
+        let Some(meant) = self.aliases.get(&t.name) else {
+            return;
+        };
+        if t.of.is_none() && t.items.is_empty() {
+            let nullable = t.nullable || meant.nullable;
+            *t = meant.clone();
+            t.nullable = nullable;
+        }
+    }
+}
+
 impl Visit for Rename {
     fn ty(&mut self, t: &mut Type) {
+        self.alias(t);
         self.name(&mut t.name);
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        // "new Name()" where Name is another name of a class
+        if let Expr::New { class, of, .. } = e {
+            if let Some(meant) = self.aliases.get(class.as_str()).filter(|_| of.is_empty()) {
+                *class = meant.name.clone();
+                *of = meant.of.iter().map(|t| (**t).clone()).chain(meant.items.clone()).collect();
+                self.name(class);
+            }
+        }
         // "Byte(x)" and "Character.from(65)"
         let target = match e {
             Expr::Call(callee, _) => Some(&mut **callee),
@@ -88,7 +112,40 @@ impl Visit for Rename {
     }
 }
 
-pub fn rename(program: &mut Program, more: bool) {
+// Aliases that speak of aliases are followed to the end
+fn aliases(program: &Program) -> Result<HashMap<String, Type>, (usize, String)> {
+    let taken: HashSet<&str> = program.classes.iter().map(|c| c.name.as_str())
+        .chain(program.interfaces.iter().map(|i| i.name.as_str()))
+        .chain(program.enums.iter().map(|e| e.name.as_str()))
+        .collect();
+    let mut found = HashMap::new();
+    for (name, ty, line) in &program.aliases {
+        if taken.contains(name.as_str()) || found.insert(name.clone(), ty.clone()).is_some() {
+            return Err((*line, format!("the name '{name}' is taken")));
+        }
+    }
+    let mut full = HashMap::new();
+    for (name, ty, line) in &program.aliases {
+        let mut v = Rename { own: HashSet::new(), aliases: found.clone(), more: false };
+        let mut meant = ty.clone();
+        for _ in 0..20 {
+            visit::ty(&mut v, &mut meant);
+        }
+        if speaks_of(&meant, &found) {
+            return Err((*line, format!("'type {name}' stands for itself")));
+        }
+        full.insert(name.clone(), meant);
+    }
+    Ok(full)
+}
+
+fn speaks_of(t: &Type, names: &HashMap<String, Type>) -> bool {
+    names.contains_key(&t.name)
+        || t.of.as_ref().map_or(false, |of| speaks_of(of, names))
+        || t.items.iter().any(|i| speaks_of(i, names))
+}
+
+pub fn rename(program: &mut Program, more: bool) -> Result<(), (usize, String)> {
     let mut own: HashSet<String> = program.classes.iter()
         .flat_map(|c| std::iter::once(&c.name).chain(&c.generics))
         .chain(program.interfaces.iter().map(|i| &i.name))
@@ -99,7 +156,7 @@ pub fn rename(program: &mut Program, more: bool) {
         own.insert(f.name.clone());
         own.extend(f.generics.iter().cloned());
     }
-    let mut v = Rename { own, more };
+    let mut v = Rename { own, aliases: aliases(program)?, more };
     program.classes.iter_mut().for_each(|c| visit::class(&mut v, c));
     program.functions.iter_mut().chain(&mut program.tests)
         .for_each(|f| visit::function(&mut v, f));
@@ -114,4 +171,5 @@ pub fn rename(program: &mut Program, more: bool) {
             visit::function(&mut v, &mut m.function);
         }
     }
+    Ok(())
 }

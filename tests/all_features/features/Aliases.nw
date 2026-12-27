@@ -1,0 +1,39 @@
+// type, "for key, value", and what arrays can do with functions
+import Nawa.IO;
+
+type Price = Int;
+type Stock = Map of (String, Price);
+
+record Item(name as String, price as Price);
+
+function aliasesSection() as Void
+    var stock as Stock = ["pen": 3, "book": 20];
+    for name, price in stock do
+        stock[name] = price * 2;
+    end
+    echo! stock;
+
+    var items = [new Item("pen", 3), new Item("book", 20), new Item("bag", 15)];
+    echo! items.map(function(i as Item) => i.name);
+    echo! items.filter(function(i as Item) => i.price > 10).length;
+    echo! items.reduce(0, function(total as Int, i as Item) => total + i.price);
+    var cheap = items.find(function(i as Item) => i.price < 5);
+    if cheap != null then
+        echo! cheap;
+    end
+    echo! items.any(function(i as Item) => i.name == "bag");
+    echo! items.all(function(i as Item) => i.price > 0);
+    echo! items.count(function(i as Item) => i.price > 10);
+
+    var sorted = items.copy();
+    sorted.sortBy(function(a as Item, b as Item) => a.price < b.price);
+    echo! sorted.map(function(i as Item) => i.name).join(" < ");
+    echo! items.map(function(i as Item) => i.price).join(", ");
+
+    var numbers = [1, 2, 3];
+    numbers.insert(1, 9);
+    numbers.reverse();
+    echo! numbers;
+    echo! numbers.indexOf(9) ?? -1;
+    echo! ["a", "b"].joinText("+");
+end

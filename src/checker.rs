@@ -428,6 +428,7 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
         c.this = Some(a.target.clone());
         c.mutating = a.method.mutating;
         c.generics = generic_names(&a.target);
+        c.generics.extend(f.generics.iter().cloned());
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     for f in &program.functions {
@@ -661,9 +662,16 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
             if clash {
                 return Err(fail(f.line, format!("'{}' is already added to {target}", f.name)));
             }
+            // "function map of U": names of its own, beside those of the value
+            if let Some(taken) = f.generics.iter().find(|g| c.generics.contains(g)) {
+                return Err(fail(f.line, format!("'{taken}' already names a type of {target}")));
+            }
+            let own = c.generics.len();
+            c.generics.extend(f.generics.iter().cloned());
             let params = f.params.iter().map(|p| c.resolve(&p.ty)).collect::<Result<_, _>>()
                 .map_err(|m| fail(f.line, m))?;
             let returns = c.resolve(&f.returns).map_err(|m| fail(f.line, m))?;
+            c.generics.truncate(own);
             added.push(Added { target: target.clone(), params, returns, method });
         }
     }
@@ -1236,7 +1244,22 @@ impl<'a> Checker<'a> {
         }
         let f = &added.method.function;
         self.may_throw(&errors_of(f), &format!("'{name}'"))?;
-        for ((param, ty), given) in f.params.iter().zip(&added.params).zip(order_args(f, args)?) {
+        let ordered = order_args(f, args)?;
+        // The method's own names are read off the arguments
+        for (ty, given) in added.params.iter().zip(&ordered) {
+            if let Some(value) = given {
+                if mentions(ty) && **value != Expr::Null && !f.generics.is_empty() {
+                    let ty = substitute(ty, &types);
+                    if mentions(&ty) {
+                        unify(&ty, &self.type_of(value)?, &mut types);
+                    }
+                }
+            }
+        }
+        if let Some(name) = f.generics.iter().find(|g| !types.contains_key(*g)) {
+            return Err(format!("cannot tell what '{name}' is in this call of '{}'", f.name));
+        }
+        for ((param, ty), given) in f.params.iter().zip(&added.params).zip(ordered) {
             match given {
                 Some(value) => {
                     let what = format!("argument '{}' of '{name}'", param.name);

@@ -74,7 +74,7 @@ impl Builtin {
             ("String", "repeat") => Repeat,
             ("String", "padLeft") => PadLeft,
             ("String", "padRight") => PadRight,
-            ("Array", "join") => Join,
+            ("Array", "joinText") => Join,
             ("Char", "isDigit") => IsDigit,
             ("Char", "isLetter") => IsLetter,
             ("Char", "code") => Code,
