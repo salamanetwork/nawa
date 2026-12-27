@@ -1300,19 +1300,34 @@ impl<'a> Checker<'a> {
                 let Ty::Array(element) = self.type_of(object)? else {
                     return Err("not an array".into());
                 };
-                if name != "add" {
-                    return Err(format!("an array has no method '{name}'"));
-                }
-                let [arg] = args.as_slice() else {
-                    return Err("'add' takes one value".into());
+                let element = *element;
+                let result = match name.as_str() {
+                    "add" => {
+                        self.check_mutable(object)?;
+                        self.takes(name, args, std::slice::from_ref(&element))?;
+                        Ty::Void
+                    }
+                    "contains" => {
+                        self.takes(name, args, std::slice::from_ref(&element))?;
+                        Ty::Bool
+                    }
+                    "removeAt" => {
+                        self.check_mutable(object)?;
+                        self.takes(name, args, &[Ty::Int])?;
+                        element
+                    }
+                    "sort" => {
+                        self.check_mutable(object)?;
+                        if !matches!(element, Ty::Int | Ty::Float | Ty::Char | Ty::Str) {
+                            return Err(format!("cannot sort an Array of {element}"));
+                        }
+                        self.takes(name, args, &[])?;
+                        Ty::Void
+                    }
+                    _ => return Err(format!("an array has no method '{name}'")),
                 };
-                if arg.name.is_some() {
-                    return Err("'add' takes no named arguments".into());
-                }
-                self.check_mutable(object)?;
-                self.check_value(&element, &arg.value, "add")?;
                 self.mark_array(callee);
-                Ty::Void
+                result
             }
             Expr::Call(callee, args)
                 if matches!(&**callee, Expr::Name(n) if is_conversion(n)) =>

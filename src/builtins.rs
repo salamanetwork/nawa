@@ -10,6 +10,10 @@ pub enum Builtin {
     Trim,
     ToUpper,
     ToLower,
+    Has, // Array: "contains"
+    RemoveAt,
+    Sort,
+    Copy, // Used by "for x in array", not by programs
 }
 
 impl Builtin {
@@ -22,13 +26,16 @@ impl Builtin {
             ("String", "trim") => Trim,
             ("String", "toUpper") => ToUpper,
             ("String", "toLower") => ToLower,
+            ("Array", "contains") => Has,
+            ("Array", "removeAt") => RemoveAt,
+            ("Array", "sort") => Sort,
             _ => return None,
         })
     }
 
     /// May make a new array, so the collector has to run first
     pub fn allocates(self) -> bool {
-        self == Builtin::Split
+        matches!(self, Builtin::Split | Builtin::Copy)
     }
 
     /// Takes the receiver and the arguments from the stack, leaves the result
@@ -53,6 +60,29 @@ impl Builtin {
             Trim => Value::Str(pop_text(stack)?.trim().into()),
             ToUpper => Value::Str(pop_text(stack)?.to_uppercase().into()),
             ToLower => Value::Str(pop_text(stack)?.to_lowercase().into()),
+            Has => {
+                let wanted = pop(stack)?;
+                Value::Bool(heap.fields(pop_array(stack)?)?.contains(&wanted))
+            }
+            RemoveAt => {
+                let index = match pop(stack)? {
+                    Value::Int(index) => index,
+                    _ => return Err("internal error: not an Int".into()),
+                };
+                let items = heap.fields(pop_array(stack)?)?;
+                let at = position(index, items.len())?;
+                items.remove(at)
+            }
+            Sort => {
+                heap.fields(pop_array(stack)?)?.sort_by(order);
+                Value::Nothing // "sort" is Void
+            }
+            Copy => {
+                let items = heap.fields(pop_array(stack)?)?.clone();
+                let handle = heap.allocate(ARRAY, 0);
+                *heap.fields(handle)? = items;
+                Value::Object(handle)
+            }
         };
         stack.push(result);
         Ok(())
@@ -61,6 +91,30 @@ impl Builtin {
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
     stack.pop().ok_or_else(|| "internal error: empty stack".to_string())
+}
+
+fn pop_array(stack: &mut Vec<Value>) -> Result<usize, String> {
+    match pop(stack)? {
+        Value::Object(handle) => Ok(handle),
+        _ => Err("internal error: not an array".into()),
+    }
+}
+
+pub fn position(index: i64, length: usize) -> Result<usize, String> {
+    usize::try_from(index).ok()
+        .filter(|i| *i < length)
+        .ok_or_else(|| format!("index {index} is out of range (length {length})"))
+}
+
+// The checker lets "sort" see one of these types at a time
+fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+        (Value::Char(a), Value::Char(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 fn pop_text(stack: &mut Vec<Value>) -> Result<std::rc::Rc<str>, String> {

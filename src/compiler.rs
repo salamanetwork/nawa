@@ -489,6 +489,10 @@ impl<'a> Compiler<'a> {
                 self.expression(object)?;
                 self.builtin("String", name, args)?;
             }
+            Expr::Field(object, name) if self.on_array(callee) && name != "add" => {
+                self.expression(object)?;
+                self.builtin("Array", name, args)?;
+            }
             Expr::Field(object, _) if self.on_array(callee) => {
                 self.expression(object)?;
                 let value = args.first().ok_or("'add' takes one value")?;
@@ -751,10 +755,12 @@ impl<'a> Compiler<'a> {
                 let mark = self.locals.len();
                 self.scope_start = mark;
 
+                // The loop visits the elements as they are now, so adding or
+                // removing inside it is safe
                 self.expression(items)?;
+                self.emit(Op::Builtin(Builtin::Copy));
                 let array = self.declare("for array", true)?;
                 self.emit(Op::Store(array));
-                // Elements added inside the loop are not visited
                 let end = self.declare("for end", true)?;
                 self.emit(Op::Load(array));
                 self.emit(Op::Length);

@@ -1,3 +1,4 @@
+use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, Value};
 use crate::heap::{Heap, ARRAY};
 use std::io::Write;
@@ -24,12 +25,6 @@ fn pop_int(stack: &mut Vec<Value>) -> Result<i64, String> {
         Value::Int(v) => Ok(v),
         _ => Err("internal error: not an Int".into()),
     }
-}
-
-fn position(index: i64, length: usize) -> Result<usize, String> {
-    usize::try_from(index).ok()
-        .filter(|i| *i < length)
-        .ok_or_else(|| format!("index {index} is out of range (length {length})"))
 }
 
 pub fn run(program: &Bytecode, args: &[String], out: &mut impl Write) -> Result<(), String> {
@@ -929,6 +924,29 @@ mod tests {
             "echo! \"a\".contains(1);",
             "echo! \"a\".split(\"\").length;",
             "var s as String? = null; echo! s.length;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn array_methods() {
+        let source = "var a = [3, 1, 2]; a.sort(); for x in a do echo! x; a.removeAt(0); end \
+            echo! a.length; var w = [\"b\", \"a\"]; w.sort(); echo! w[0] + w[1]; \
+            echo! w.contains(\"a\"); echo! w.contains(\"z\"); var last = w.removeAt(1); echo! last; \
+            for i in 0..300 do var t = [\"x\", \"y\"]; for s in t do var u = \"a,b\".split(\",\"); \
+              if u.length != 2 or s == \"\" then echo! \"bad\"; end end end echo! \"ok\";";
+        assert_eq!(output(source).unwrap(), "1\n2\n3\n0\nab\ntrue\nfalse\nb\nok\n");
+    }
+
+    #[test]
+    fn array_method_errors() {
+        for bad in [
+            "var a = [1]; a.removeAt(5);",
+            "var a = [true]; a.sort();",
+            "var a = [1]; a.contains(\"1\");",
+            "class C public var a as Array of Int = [1]; end end var c = new C(); c.a.sort();",
+            "class C public var a as Array of Int = [1]; end end var c = new C(); c.a.removeAt(0);",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }

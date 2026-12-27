@@ -63,6 +63,7 @@ cargo run -- examples/classes.nw
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
 - Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
+- Arrays: `add`, `contains`, `removeAt`, `sort`
 - Mark-and-sweep garbage collector
 
 ## Design rules
