@@ -891,4 +891,16 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn safe_access_keeps_the_owner_rule() {
+        let class = "class Bag public var items as Array? of Int = null; var other as Bag? = null; \
+              function mine() as Void self.items = [1]; self.items?.add(2); \
+                for x in self.items ?? [] do echo! x; end end";
+        let ok = format!("{class} end end new Bag().mine();");
+        assert_eq!(output(&ok).unwrap(), "1\n2\n");
+        let bad = format!("{class} function theirs() as Void self.other?.items?.add(9); end end end");
+        let error = output(&bad).unwrap_err();
+        assert!(error.contains("only the owner"), "{error}");
+    }
 }

@@ -1,0 +1,35 @@
+import Nawa.IO;
+
+class User
+    public
+        var name as String = "";
+        var nickname as String? = null;
+
+        function User(name as String, nickname as String? = null) as Self
+            self.name = name;
+            self.nickname = nickname;
+        end
+
+        function display() as String
+            return self.nickname ?? self.name;
+        end
+end
+end
+
+function main(args as Array of String) as Void
+    var users = [new User("Ahmed"), new User("Salama", "sal")];
+    for user in users do
+        echo! user.display();
+    end
+
+    var missing as User? = null;
+    echo! missing?.display() ?? "no user";
+
+    var total = 0;
+    for text in ["10", "abc", "5"] do
+        total += Int(text) ?? 0;
+    end
+    total *= 3;
+    total %= 40;
+    echo! "Total: " + String(total);
+end
