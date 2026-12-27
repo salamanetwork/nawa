@@ -70,7 +70,7 @@ fn function(m: &Module, f: &Function) -> Result<(), String> {
             check_inst(m, f, &known, inst)
                 .map_err(|e| format!("b{number}, line {}: {e}", inst.line))?;
             known.regs.extend(inst.result);
-            if let Op::Store(local, _) = inst.op {
+            if let Op::Store(local, _) | Op::Clear(local) = inst.op {
                 known.locals.insert(local);
             }
         }
@@ -93,7 +93,7 @@ fn flow(f: &Function) -> Vec<Option<Known>> {
         let block = &f.blocks[number];
         for inst in &block.code {
             out.regs.extend(inst.result);
-            if let Op::Store(local, _) = inst.op {
+            if let Op::Store(local, _) | Op::Clear(local) = inst.op {
                 out.locals.insert(local);
             }
         }
@@ -272,6 +272,10 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 return Err(format!("${name} is read before it is stored"));
             }
             Some(ty.clone())
+        }
+        Op::Clear(l) => {
+            f.locals.get(*l).ok_or("no such local")?;
+            None
         }
         Op::Store(l, r) => {
             let (_, ty) = f.locals.get(*l).ok_or("no such local")?;

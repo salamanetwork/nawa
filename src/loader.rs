@@ -5,8 +5,7 @@ use crate::ast::Program;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 
-/// A line number holds the file too: file * STRIDE + line in that file
-pub const STRIDE: usize = 1_000_000;
+pub use crate::sources::{SourceFile, STRIDE};
 /// File numbers from here on belong to the standard library
 pub const LIBRARY: usize = 4_000;
 
@@ -29,11 +28,6 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 
 // Modules added after 0.3: a program's own type of the same name wins
 const NEWER: [&str; 3] = ["Nawa.Text", "Nawa.Decimal", "Nawa.Set"];
-
-pub struct SourceFile {
-    pub path: String,
-    pub source: String,
-}
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
 /// `files` receives every file read, so that errors can show their code.

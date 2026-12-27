@@ -68,6 +68,7 @@ fn operation(m: &Module, f: &Function, result: Option<Reg>, op: &Op) -> String {
         },
         Op::Load(l) => format!("load ${}", local(l)),
         Op::Store(l, r) => format!("store ${}, %{}", local(l), r.0),
+        Op::Clear(l) => format!("clear ${}", local(l)),
         Op::LoadStatic(s) => format!("loadstatic {}", m.statics.get(*s).map_or("?", |x| &x.0)),
         Op::StoreStatic(s, r) => {
             format!("storestatic {}, %{}", m.statics.get(*s).map_or("?", |x| &x.0), r.0)

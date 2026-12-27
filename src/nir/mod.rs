@@ -78,6 +78,7 @@ pub enum Op {
     Const(Const),
     Load(usize),       // A local
     Store(usize, Reg),
+    Clear(usize), // The local has no value yet
     LoadStatic(usize),
     StoreStatic(usize, Reg),
     Binary(BinOp, Reg, Reg),

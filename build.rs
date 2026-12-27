@@ -3,7 +3,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=runtime");
+    for used in ["runtime", "src/diagnostics.rs", "src/numbers.rs", "src/sources.rs"] {
+        println!("cargo:rerun-if-changed={used}");
+    }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let windows = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let library = out.join(if windows { "nawart.lib" } else { "libnawart.a" });

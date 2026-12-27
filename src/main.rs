@@ -16,8 +16,10 @@ mod nir;
 mod text;
 mod types;
 mod loader;
+mod numbers;
 mod parser;
 mod repl;
+mod sources;
 mod token;
 mod visit;
 mod vm;
@@ -56,7 +58,7 @@ fn run(
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
-// "nawa build file.nw [-o name] [--emit-llvm]": a program of its own
+// "nawa build file.nw [-o name] [--emit-llvm] [--no-source]": a program of its own
 fn build(
     path: &str,
     source: &str,
@@ -65,11 +67,13 @@ fn build(
 ) -> Result<(), String> {
     let mut output = None;
     let mut only_ir = false;
+    let mut with_source = true;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match option.as_str() {
             "-o" => output = Some(options.next().ok_or("'-o' needs a name")?.clone()),
             "--emit-llvm" => only_ir = true,
+            "--no-source" => with_source = false,
             other => return Err(format!("unknown option '{other}'")),
         }
     }
@@ -78,7 +82,14 @@ fn build(
         return Err("there is no 'main' function".into());
     }
     let (module, entry) = compiler::nir_program(&tree)?;
-    let ir = llvm::emit(&module, entry)?;
+    // Error reports of the built program show the line they are about
+    let embedded: Vec<SourceFile> = files.iter()
+        .map(|f| SourceFile {
+            path: f.path.clone(),
+            source: if with_source { f.source.clone() } else { String::new() },
+        })
+        .collect();
+    let ir = llvm::emit(&module, entry, &embedded)?;
     let stem = Path::new(path).file_stem().map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
     let ending = match () {
         _ if only_ir => ".ll",
@@ -141,7 +152,7 @@ fn main() {
         return;
     }
     if args.is_empty() {
-        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>\n       nawa build <file.nw> [-o name] [--emit-llvm]");
+        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>\n       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]");
         process::exit(2);
     }
     let path = args.remove(0);

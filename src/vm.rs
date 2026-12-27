@@ -1,4 +1,5 @@
 use crate::builtins::position;
+use crate::numbers::{self, power, truncate, Unsigned};
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
 use crate::decimal::Decimal;
 use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP};
@@ -591,16 +592,6 @@ fn execute(
     Ok(())
 }
 
-// Int(x) drops the fraction, and fails when the number does not fit
-fn truncate(v: f64) -> Result<i64, String> {
-    const LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2 to the power 63
-    if v >= -LIMIT && v < LIMIT {
-        Ok(v as i64)
-    } else {
-        Err(format!("'{v:?}' does not fit in an Int"))
-    }
-}
-
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Char, Decimal as Dec, Float, Int, Str, ULong};
@@ -662,43 +653,23 @@ fn slice_range(from: i64, to: i64, inclusive: bool, length: usize) -> Result<(us
     }
 }
 
-// By squaring; None on overflow
-fn power(mut base: i64, mut exponent: i64) -> Option<i64> {
-    let mut result: i64 = 1;
-    while exponent > 0 {
-        if exponent & 1 == 1 {
-            result = result.checked_mul(base)?;
-        }
-        exponent >>= 1;
-        if exponent > 0 {
-            base = base.checked_mul(base)?;
-        }
-    }
-    Some(result)
-}
-
-// UnsignedInteger64 arithmetic, worked out wide so that nothing wraps around
+// UnsignedInteger64 with itself or with an Int
 fn unsigned(op: Op, a: i128, b: i128) -> Result<Value, String> {
-    let shift = || u32::try_from(b).ok().filter(|n| *n < 64)
-        .ok_or_else(|| format!("cannot shift by {b}: use 0 to 63"));
-    let divisor = || Some(b).filter(|b| *b != 0).ok_or_else(|| "division by zero".to_string());
-    let result = match op {
-        Op::Add => a.checked_add(b),
-        Op::Sub => a.checked_sub(b),
-        Op::Mul => a.checked_mul(b),
-        Op::Div => a.checked_div(divisor()?),
-        Op::Rem => a.checked_rem(divisor()?),
-        Op::BitAnd => Some(a & b),
-        Op::BitOr => Some(a | b),
-        Op::BitXor => Some(a ^ b),
-        Op::Shl => Some((a << shift()?) & u64::MAX as i128),
-        Op::Shr => Some(a >> shift()?),
-        Op::Pow => u32::try_from(b).ok().and_then(|p| a.checked_pow(p)),
+    let code = match op {
+        Op::Add => Unsigned::Add,
+        Op::Sub => Unsigned::Sub,
+        Op::Mul => Unsigned::Mul,
+        Op::Div => Unsigned::Div,
+        Op::Rem => Unsigned::Rem,
+        Op::BitAnd => Unsigned::BitAnd,
+        Op::BitOr => Unsigned::BitOr,
+        Op::BitXor => Unsigned::BitXor,
+        Op::Shl => Unsigned::Shl,
+        Op::Shr => Unsigned::Shr,
+        Op::Pow => Unsigned::Pow,
         other => return compare(other, a, b),
     };
-    result.and_then(|v| u64::try_from(v).ok())
-        .map(Value::ULong)
-        .ok_or_else(|| "UnsignedInteger64 overflow".to_string())
+    numbers::unsigned(code, a, b).map(Value::ULong)
 }
 
 fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
@@ -732,6 +703,16 @@ mod tests {
         let mut out = Vec::new();
         run(&code, &[], &mut typed.as_bytes(), &mut out)?;
         String::from_utf8(out).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_variable_may_be_declared_without_a_value() {
+        assert_eq!(output("function main() as Void var x as Int; x = 2; echo! x; end").unwrap(), "2\n");
+        let error = output(
+            "function main() as Void for i in 0..1 do var x as Int; if i == 0 then x = 7; end echo! x; end end",
+        )
+        .unwrap_err();
+        assert!(error.contains("variable has no value yet"), "{error}");
     }
 
     #[test]

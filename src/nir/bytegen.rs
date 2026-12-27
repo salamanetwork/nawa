@@ -12,7 +12,7 @@ fn operands(op: &Op) -> Result<Vec<Reg>, String> {
         Op::Caught | Op::Args | Op::CheckInvariant => Vec::new(),
         Op::Closure(_, list) => list.clone(),
         Op::Call(Callee::Value(f), list) => [vec![*f], list.clone()].concat(),
-        Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
+        Op::Const(_) | Op::Load(_) | Op::Clear(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
         Op::StoreStatic(_, r) | Op::GetField(r, _) => vec![*r],
         Op::SetField(o, _, v) => vec![*o, *v],
         Op::Call(Callee::Virtual(..) | Callee::Interface(_), list) => list.clone(),
@@ -213,6 +213,11 @@ impl Writer<'_> {
             }
             Op::Load(local) => {
                 self.emit(Code::Load(self.locals[*local]), line);
+            }
+            Op::Clear(local) => {
+                self.constant(Value::Nothing, line);
+                self.emit(Code::Store(self.locals[*local]), line);
+                gives = false;
             }
             Op::Store(local, _) => {
                 self.emit(Code::Store(self.locals[*local]), line);

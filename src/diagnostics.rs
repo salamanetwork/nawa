@@ -42,6 +42,10 @@ fn render_error(path: &str, files: &[SourceFile], error: &str) -> String {
         return plain();
     };
     let (path, source, line) = (&file.path, &file.source, line % STRIDE);
+    // A program built with --no-source can still say where
+    if source.is_empty() {
+        return format!("{path}:{line}: error: {message}\n");
+    }
     let Some(text) = line.checked_sub(1).and_then(|i| source.lines().nth(i)) else {
         return plain();
     };

@@ -4,39 +4,394 @@ pub mod link;
 #[cfg(test)]
 mod tests;
 
-use crate::nir::{BlockId, Callee, Function, Module, Op, Terminator, Type};
+use crate::nir::{BinOp, BlockId, Callee, CmpOp, Const, Function, Module, Op, Reg};
+use crate::nir::{Terminator, Type, UnOp};
+use crate::limits::Limit;
+use crate::numbers::Unsigned;
+use crate::sources::SourceFile;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+
+// What the runtime and LLVM give
+const DECLARATIONS: &str = "\
+declare void @nawa_rt_start()
+declare void @nawa_rt_finish()
+declare void @nawa_rt_source(ptr, i64, ptr, i64)
+declare void @nawa_rt_fail(ptr, i64, i64) noreturn cold
+declare void @nawa_rt_print_i64(i64, i64)
+declare void @nawa_rt_print_u64(i64, i64)
+declare void @nawa_rt_print_f64(double, i64)
+declare void @nawa_rt_print_bool(i8 zeroext, i64)
+declare void @nawa_rt_print_str(ptr, i64, i64)
+declare i64 @nawa_rt_pow_int(i64, i64, i64)
+declare double @nawa_rt_pow_float(double, double)
+declare void @nawa_rt_bad_shift(i64, i64) noreturn cold
+declare i64 @nawa_rt_to_int(double, i64)
+declare void @nawa_rt_negative_unsigned(i64, i64) noreturn cold
+declare i64 @nawa_rt_unsigned(i32, i64, i32, i64, i32, i64)
+declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+";
+
+// Line and message, as diagnostics.rs reads them
+type Built<T> = Result<T, String>;
 
 fn unsupported(line: usize, what: &str) -> String {
     format!("line {line}: not supported by 'nawa build' yet: {what}")
 }
 
-/// The whole program: what the script at "entry" reaches, and "main"
-pub fn emit(module: &Module, entry: usize) -> Result<String, String> {
-    let mut out = String::from(
-        "declare void @nawa_rt_start()\ndeclare void @nawa_rt_finish()\n",
-    );
+// The constant texts of the program
+#[derive(Default)]
+struct Texts {
+    defined: String,
+    names: HashMap<String, String>,
+}
+
+impl Texts {
+    // The global's name and its length in bytes
+    fn add(&mut self, text: &str) -> (String, usize) {
+        let count = self.names.len();
+        let name = match self.names.get(text) {
+            Some(name) => name.clone(),
+            None => {
+                let name = format!("@s{count}");
+                let mut escaped = String::new();
+                for byte in text.bytes() {
+                    match byte {
+                        b' '..=b'~' if byte != b'"' && byte != b'\\' => escaped.push(byte.into()),
+                        _ => {
+                            let _ = write!(escaped, "\\{byte:02X}");
+                        }
+                    }
+                }
+                let _ = writeln!(
+                    self.defined,
+                    "{name} = private unnamed_addr constant [{} x i8] c\"{escaped}\"",
+                    text.len(),
+                );
+                self.names.insert(text.into(), name.clone());
+                name
+            }
+        };
+        (name, text.len())
+    }
+}
+
+/// The whole program: what the script at "entry" reaches, and "main".
+/// "files" are embedded for error reports
+pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String> {
+    let mut out = String::from(DECLARATIONS);
+    let mut texts = Texts::default();
     let mut written = vec![false; module.functions.len()];
     let mut waiting = vec![entry];
     while let Some(index) = waiting.pop() {
         if !std::mem::replace(&mut written[index], true) {
-            function(&mut out, &module.functions[index], index, &mut waiting)?;
+            let f = &module.functions[index];
+            function(&mut out, f, index, index == entry, &mut waiting, &mut texts)?;
         }
+    }
+    out.push_str("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
+    for file in files {
+        let (path, path_length) = texts.add(&file.path);
+        let (source, length) = texts.add(&file.source);
+        let _ = writeln!(
+            out,
+            "  call void @nawa_rt_source(ptr {path}, i64 {path_length}, ptr {source}, i64 {length})",
+        );
     }
     let _ = write!(
         out,
-        "\ndefine i32 @main() {{\n  call void @nawa_rt_start()\n  call void @nawa_f{entry}()\n  \
-         call void @nawa_rt_finish()\n  ret i32 0\n}}\n",
+        "  call void @nawa_f{entry}()\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
+        texts.defined,
     );
     Ok(out)
+}
+
+// The LLVM type of the values built so far
+fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
+    match ty {
+        Type::I64 | Type::U64 => Ok("i64"),
+        Type::F64 => Ok("double"),
+        Type::Bool => Ok("i1"),
+        Type::Str => Err(unsupported(line, "String values")),
+        Type::Dec => Err(unsupported(line, "Decimal")),
+        Type::Obj(_) | Type::Iface(_) => Err(unsupported(line, "classes and interfaces")),
+        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::List => {
+            Err(unsupported(line, "collections"))
+        }
+        Type::Opt(_) => Err(unsupported(line, "values that may be null")),
+        Type::Char => Err(unsupported(line, "Char")),
+        _ => Err(unsupported(line, "this type")),
+    }
+}
+
+// One function being written
+struct Writer<'a> {
+    out: &'a mut String,
+    texts: &'a mut Texts,
+    f: &'a Function,
+    constants: HashMap<Reg, String>,
+    strings: HashMap<Reg, (String, usize)>,
+    // UnsignedInteger64 registers that still hold an Int, sign and all
+    ints: HashSet<Reg>,
+    names: usize, // For the values and labels that are not NIR registers
+}
+
+impl Writer<'_> {
+    fn line(&mut self, text: &str) {
+        self.out.push_str("  ");
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    fn fresh(&mut self) -> usize {
+        self.names += 1;
+        self.names
+    }
+
+    fn value(&self, r: Reg) -> String {
+        self.constants.get(&r).cloned().unwrap_or_else(|| format!("%r{}", r.0))
+    }
+
+    fn ty(&self, r: Reg) -> &Type {
+        &self.f.regs[r.0]
+    }
+
+    // A new name for the result of "text"
+    fn temporary(&mut self, text: &str) -> String {
+        let name = format!("%t{}", self.fresh());
+        self.line(&format!("{name} = {text}"));
+        name
+    }
+
+    // Goes on only if "condition" is false; "call" ends the program
+    fn check(&mut self, condition: &str, call: &str) {
+        let n = self.fresh();
+        self.line(&format!("br i1 {condition}, label %bad{n}, label %good{n}"));
+        let _ = writeln!(self.out, "bad{n}:");
+        self.line(call);
+        self.line("unreachable");
+        let _ = writeln!(self.out, "good{n}:");
+    }
+
+    fn fail_if(&mut self, condition: &str, message: &str, line: usize) {
+        let (name, length) = self.texts.add(message);
+        let call = format!("call void @nawa_rt_fail(ptr {name}, i64 {length}, i64 {line})");
+        self.check(condition, &call);
+    }
+
+    // Fails when an Int is negative: it is about to become unsigned
+    fn not_negative(&mut self, value: &str, line: usize) {
+        let negative = self.temporary(&format!("icmp slt i64 {value}, 0"));
+        let call = format!("call void @nawa_rt_negative_unsigned(i64 {value}, i64 {line})");
+        self.check(&negative, &call);
+    }
+
+    // For comparing: an i128 holds every Int and every UnsignedInteger64
+    fn wide(&mut self, r: Reg) -> String {
+        let signed = self.ints.contains(&r) || *self.ty(r) == Type::I64;
+        let extend = if signed { "sext" } else { "zext" };
+        let value = self.value(r);
+        self.temporary(&format!("{extend} i64 {value} to i128"))
+    }
+
+    // An Int where an UnsignedInteger64 goes keeps its sign only in arithmetic
+    fn plain(&self, r: Reg, line: usize) -> Built<()> {
+        if self.ints.contains(&r) {
+            return Err(unsupported(line, "an Int used as an UnsignedInteger64"));
+        }
+        Ok(())
+    }
+
+    fn binary(&mut self, result: Reg, op: BinOp, a: Reg, b: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let (x, y) = (self.value(a), self.value(b));
+        match self.ty(result) {
+            Type::I64 => {}
+            Type::U64 => {
+                let code = match op {
+                    BinOp::Add => Unsigned::Add,
+                    BinOp::Sub => Unsigned::Sub,
+                    BinOp::Mul => Unsigned::Mul,
+                    BinOp::Div => Unsigned::Div,
+                    BinOp::Rem => Unsigned::Rem,
+                    BinOp::BitAnd => Unsigned::BitAnd,
+                    BinOp::BitOr => Unsigned::BitOr,
+                    BinOp::BitXor => Unsigned::BitXor,
+                    BinOp::Shl => Unsigned::Shl,
+                    BinOp::Shr => Unsigned::Shr,
+                    BinOp::Pow => Unsigned::Pow,
+                };
+                let is_int = |w: &Self, r: Reg| {
+                    u8::from(w.ints.contains(&r) || *w.ty(r) == Type::I64)
+                };
+                let (left, right) = (is_int(self, a), is_int(self, b));
+                self.line(&format!(
+                    "{r} = call i64 @nawa_rt_unsigned(i32 {}, i64 {x}, i32 {left}, i64 {y}, \
+                     i32 {right}, i64 {line})",
+                    code as u32,
+                ));
+                return Ok(());
+            }
+            Type::F64 => {
+                let name = match op {
+                    BinOp::Add => "fadd",
+                    BinOp::Sub => "fsub",
+                    BinOp::Mul => "fmul",
+                    BinOp::Div => "fdiv",
+                    BinOp::Rem => "frem",
+                    BinOp::Pow => {
+                        self.line(&format!(
+                            "{r} = call double @nawa_rt_pow_float(double {x}, double {y})"
+                        ));
+                        return Ok(());
+                    }
+                    _ => return Err(unsupported(line, "this operator")),
+                };
+                self.line(&format!("{r} = {name} double {x}, {y}"));
+                return Ok(());
+            }
+            _ => return Err(unsupported(line, "this operator on these values")),
+        }
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let name = match op {
+                    BinOp::Add => "sadd",
+                    BinOp::Sub => "ssub",
+                    _ => "smul",
+                };
+                let both = self.temporary(&format!(
+                    "call {{i64, i1}} @llvm.{name}.with.overflow.i64(i64 {x}, i64 {y})"
+                ));
+                let over = self.temporary(&format!("extractvalue {{i64, i1}} {both}, 1"));
+                self.fail_if(&over, "integer overflow", line);
+                self.line(&format!("{r} = extractvalue {{i64, i1}} {both}, 0"));
+            }
+            BinOp::Div | BinOp::Rem => {
+                let zero = self.temporary(&format!("icmp eq i64 {y}, 0"));
+                self.fail_if(&zero, "division by zero", line);
+                let lowest = self.temporary(&format!("icmp eq i64 {x}, {}", i64::MIN));
+                let minus = self.temporary(&format!("icmp eq i64 {y}, -1"));
+                let over = self.temporary(&format!("and i1 {lowest}, {minus}"));
+                self.fail_if(&over, "integer overflow", line);
+                let name = if op == BinOp::Div { "sdiv" } else { "srem" };
+                self.line(&format!("{r} = {name} i64 {x}, {y}"));
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let outside = self.temporary(&format!("icmp ugt i64 {y}, 63"));
+                let call = format!("call void @nawa_rt_bad_shift(i64 {y}, i64 {line})");
+                self.check(&outside, &call);
+                let name = if op == BinOp::Shl { "shl" } else { "ashr" };
+                self.line(&format!("{r} = {name} i64 {x}, {y}"));
+            }
+            BinOp::Pow => {
+                self.line(&format!("{r} = call i64 @nawa_rt_pow_int(i64 {x}, i64 {y}, i64 {line})"));
+            }
+            BinOp::BitAnd => self.line(&format!("{r} = and i64 {x}, {y}")),
+            BinOp::BitOr => self.line(&format!("{r} = or i64 {x}, {y}")),
+            BinOp::BitXor => self.line(&format!("{r} = xor i64 {x}, {y}")),
+        }
+        Ok(())
+    }
+
+    fn compare(&mut self, result: Reg, op: CmpOp, a: Reg, b: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let (left, right) = (self.ty(a).clone(), self.ty(b).clone());
+        let (signed, ordered) = match op {
+            CmpOp::Eq => ("eq", "oeq"),
+            CmpOp::Ne => ("ne", "une"),
+            CmpOp::Lt => ("slt", "olt"),
+            CmpOp::Le => ("sle", "ole"),
+            CmpOp::Gt => ("sgt", "ogt"),
+            CmpOp::Ge => ("sge", "oge"),
+        };
+        let text = match (&left, &right) {
+            (Type::F64, Type::F64) => {
+                format!("fcmp {ordered} double {}, {}", self.value(a), self.value(b))
+            }
+            (Type::I64, Type::I64) => {
+                format!("icmp {signed} i64 {}, {}", self.value(a), self.value(b))
+            }
+            (Type::Bool, Type::Bool) if matches!(op, CmpOp::Eq | CmpOp::Ne) => {
+                format!("icmp {signed} i1 {}, {}", self.value(a), self.value(b))
+            }
+            (Type::U64 | Type::I64, Type::U64 | Type::I64) => {
+                let (x, y) = (self.wide(a), self.wide(b));
+                format!("icmp {signed} i128 {x}, {y}")
+            }
+            _ => return Err(unsupported(line, "comparing these values")),
+        };
+        self.line(&format!("{r} = {text}"));
+        Ok(())
+    }
+
+    fn convert(&mut self, result: Reg, from: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let x = self.value(from);
+        let int = self.ints.contains(&from);
+        match (self.ty(from).clone(), self.ty(result).clone()) {
+            (Type::I64, Type::F64) => self.line(&format!("{r} = sitofp i64 {x} to double")),
+            (Type::U64, Type::F64) => {
+                let name = if int { "sitofp" } else { "uitofp" };
+                self.line(&format!("{r} = {name} i64 {x} to double"));
+            }
+            (Type::F64, Type::I64) => {
+                self.line(&format!("{r} = call i64 @nawa_rt_to_int(double {x}, i64 {line})"));
+            }
+            (Type::U64, Type::I64) => {
+                if !int {
+                    let over = self.temporary(&format!("icmp slt i64 {x}, 0"));
+                    self.fail_if(&over, "integer overflow", line);
+                }
+                self.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+            }
+            // "ints" has the result of the first one: the sign stays
+            (Type::I64 | Type::U64, Type::U64) | (Type::I64, Type::I64) => {
+                self.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+            }
+            (Type::F64, Type::F64) => {
+                self.line(&format!("{r} = select i1 true, double {x}, double 0.0"));
+            }
+            _ => return Err(unsupported(line, "this conversion")),
+        }
+        Ok(())
+    }
+
+    fn print(&mut self, value: Reg, line: usize) -> Built<()> {
+        if let Some((name, length)) = self.strings.get(&value) {
+            let call = format!("call void @nawa_rt_print_str(ptr {name}, i64 {length}, i64 {line})");
+            self.line(&call);
+            return Ok(());
+        }
+        let x = self.value(value);
+        let (kind, argument) = match self.ty(value) {
+            Type::I64 => ("i64", format!("i64 {x}")),
+            Type::U64 if self.ints.contains(&value) => ("i64", format!("i64 {x}")),
+            Type::U64 => ("u64", format!("i64 {x}")),
+            Type::F64 => ("f64", format!("double {x}")),
+            Type::Bool => {
+                let byte = self.temporary(&format!("zext i1 {x} to i8"));
+                ("bool", format!("i8 zeroext {byte}"))
+            }
+            other => {
+                llvm_type(other, line)?;
+                return Err(unsupported(line, "echo! of this value"));
+            }
+        };
+        self.line(&format!("call void @nawa_rt_print_{kind}({argument}, i64 {line})"));
+        Ok(())
+    }
 }
 
 fn function(
     out: &mut String,
     f: &Function,
     index: usize,
+    script: bool,
     waiting: &mut Vec<usize>,
-) -> Result<(), String> {
+    texts: &mut Texts,
+) -> Built<()> {
     let line = f.blocks.first().map_or(0, |b| b.line);
     if f.external {
         return Err(unsupported(line, &f.name));
@@ -44,28 +399,146 @@ fn function(
     if !f.params.is_empty() || f.returns != Type::Void {
         return Err(unsupported(line, "parameters and results"));
     }
+    let mut w = Writer {
+        out,
+        texts,
+        f,
+        constants: HashMap::new(),
+        strings: HashMap::new(),
+        ints: HashSet::new(),
+        names: 0,
+    };
+    // Constants and Ints passing as unsigned are needed wherever they are used
+    let mut cleared = HashSet::new();
+    for inst in f.blocks.iter().flat_map(|b| &b.code) {
+        if let Op::Clear(local) = inst.op {
+            cleared.insert(local);
+        }
+        let Some(result) = inst.result else {
+            continue;
+        };
+        match &inst.op {
+            Op::Const(constant) => match constant {
+                Const::Int(v) => {
+                    w.constants.insert(result, v.to_string());
+                }
+                Const::UInt(v) => {
+                    w.constants.insert(result, v.to_string());
+                }
+                Const::Float(v) => {
+                    w.constants.insert(result, format!("0x{:016X}", v.to_bits()));
+                }
+                Const::Bool(v) => {
+                    w.constants.insert(result, v.to_string());
+                }
+                Const::Str(text) => {
+                    let global = w.texts.add(text);
+                    w.strings.insert(result, global);
+                }
+                Const::Char(_) => return Err(unsupported(inst.line, "Char")),
+                Const::Dec(_) => return Err(unsupported(inst.line, "Decimal")),
+                Const::Null(_) => return Err(unsupported(inst.line, "null")),
+            },
+            Op::Convert(from) if f.regs[result.0] == Type::U64 && f.regs[from.0] == Type::I64 => {
+                w.ints.insert(result);
+            }
+            _ => {}
+        }
+    }
+
     // LLVM's first block cannot be jumped to; NIR's can
-    let _ = write!(out, "\ndefine internal void @nawa_f{index}() {{\nstart:\n  br label %b0\n");
+    let _ = writeln!(w.out, "\ndefine internal void @nawa_f{index}() {{\nstart:");
+    let mut types = Vec::new();
+    for (number, (_, ty)) in f.locals.iter().enumerate() {
+        // A local whose type is not built yet is refused where it is used
+        let ty = llvm_type(ty, line).ok();
+        if let Some(ty) = ty {
+            w.line(&format!("%l{number} = alloca {ty}"));
+        }
+        types.push(ty);
+    }
+    // Whether a local declared without a value has one now
+    for local in &cleared {
+        w.line(&format!("%set{local} = alloca i1"));
+    }
+    w.line("br label %b0");
     for (number, block) in f.blocks.iter().enumerate() {
-        let _ = writeln!(out, "b{number}:");
+        let _ = writeln!(w.out, "b{number}:");
         for inst in &block.code {
-            match &inst.op {
-                Op::Call(Callee::Function(to), args) if args.is_empty() && inst.result.is_none() => {
-                    let _ = writeln!(out, "  call void @nawa_f{to}()");
+            let at = inst.line;
+            let result = inst.result;
+            let r = result.map_or(String::new(), |r| format!("%r{}", r.0));
+            match (&inst.op, result) {
+                (Op::Const(_), _) => {} // Written where it is used
+                (Op::Clear(local), _) => {
+                    types[*local].ok_or_else(|| llvm_type(&f.locals[*local].1, at).unwrap_err())?;
+                    w.line(&format!("store i1 false, ptr %set{local}"));
+                }
+                (Op::Load(local), Some(_)) => {
+                    let ty = llvm_type(&f.locals[*local].1, at)?;
+                    if cleared.contains(local) {
+                        let set = w.temporary(&format!("load i1, ptr %set{local}"));
+                        let unset = w.temporary(&format!("xor i1 {set}, true"));
+                        w.fail_if(&unset, "variable has no value yet", at);
+                    }
+                    w.line(&format!("{r} = load {ty}, ptr %l{local}"));
+                }
+                (Op::Store(local, value), _) => {
+                    let ty = llvm_type(&f.locals[*local].1, at)?;
+                    w.plain(*value, at)?;
+                    let x = w.value(*value);
+                    w.line(&format!("store {ty} {x}, ptr %l{local}"));
+                    if cleared.contains(local) {
+                        w.line(&format!("store i1 true, ptr %set{local}"));
+                    }
+                }
+                (Op::Binary(op, a, b), Some(to)) => w.binary(to, *op, *a, *b, at)?,
+                (Op::Compare(op, a, b), Some(to)) => w.compare(to, *op, *a, *b, at)?,
+                (Op::Convert(from), Some(to)) => w.convert(to, *from, at)?,
+                (Op::Unary(op, a), Some(to)) => {
+                    let x = w.value(*a);
+                    match (op, &f.regs[to.0]) {
+                        (UnOp::Neg, Type::I64) => {
+                            let over = w.temporary(&format!("icmp eq i64 {x}, {}", i64::MIN));
+                            w.fail_if(&over, "integer overflow", at);
+                            w.line(&format!("{r} = sub i64 0, {x}"));
+                        }
+                        (UnOp::Neg, Type::F64) => w.line(&format!("{r} = fneg double {x}")),
+                        (UnOp::Not, Type::Bool) => w.line(&format!("{r} = xor i1 {x}, true")),
+                        (UnOp::BitNot, Type::I64) => w.line(&format!("{r} = xor i64 {x}, -1")),
+                        _ => return Err(unsupported(at, "this operator on these values")),
+                    }
+                }
+                // The only sized type so far: it has no other way to be declared
+                (Op::Fit(Limit::UInt64, a), Some(to)) if f.regs[to.0] == Type::U64 => {
+                    let x = w.value(*a);
+                    match &f.regs[a.0] {
+                        Type::I64 => w.not_negative(&x, at),
+                        Type::U64 if w.ints.contains(a) => w.not_negative(&x, at),
+                        Type::U64 => {}
+                        _ => return Err(unsupported(at, "this conversion")),
+                    }
+                    w.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+                }
+                (Op::Fit(..), _) => return Err(unsupported(at, "sized types")),
+                (Op::Native(name, args), _) if name == "Console.writeLine" && args.len() == 1 => {
+                    w.print(args[0], at)?;
+                }
+                // Calls between functions come with their call stack in 3.3
+                (Op::Call(Callee::Function(to), args), None) if script && args.is_empty() => {
+                    w.line(&format!("call void @nawa_f{to}()"));
                     waiting.push(*to);
                 }
-                other => return Err(unsupported(inst.line, &what(other))),
+                (other, _) => return Err(unsupported(at, &what(other))),
             }
         }
         match &block.end {
-            Some(Terminator::Jump(BlockId(to))) => {
-                let _ = writeln!(out, "  br label %b{to}");
-            }
-            Some(Terminator::Return(None)) => out.push_str("  ret void\n"),
-            _ => return Err(unsupported(block.line, "this kind of control flow")),
+            Some(Terminator::Jump(BlockId(to))) => w.line(&format!("br label %b{to}")),
+            Some(Terminator::Return(None)) => w.line("ret void"),
+            _ => return Err(unsupported(block.line, "conditions and loops")),
         }
     }
-    out.push_str("}\n");
+    w.out.push_str("}\n");
     Ok(())
 }
 
@@ -73,9 +546,10 @@ fn function(
 fn what(op: &Op) -> String {
     match op {
         Op::Native(name, _) => format!("'{name}'"),
-        Op::Const(_) | Op::Load(_) | Op::Store(..) => "values and variables".into(),
         Op::New(_) => "class".into(),
-        Op::Call(..) => "calls with values".into(),
+        Op::Call(..) => "calling functions".into(),
+        Op::Check(..) | Op::CheckEqual(..) => "require, ensure and assert".into(),
+        Op::ToString(_) | Op::Concat(_) => "making text".into(),
         _ => "this statement".into(),
     }
 }

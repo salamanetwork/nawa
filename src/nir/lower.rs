@@ -1129,6 +1129,12 @@ impl<'a> Builder<'a> {
                 self.define(name, ty.as_ref(), value)?;
             }
             StmtKind::Const { name, ty, value } => self.define(name, ty.as_ref(), value)?,
+            // No value yet: reading it is an error, also the next time round a loop
+            StmtKind::Var { name, ty: Some(ty), value: None } => {
+                let ty = self.written(ty)?;
+                let local = self.declare(name, ty);
+                self.effect(Op::Clear(local));
+            }
             StmtKind::Assign { target, op, value } => {
                 // Where it goes
                 let (place, ty) = match target {
