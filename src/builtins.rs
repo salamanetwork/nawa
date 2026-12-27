@@ -13,6 +13,10 @@ pub enum Builtin {
     Has, // Array: "contains"
     RemoveAt,
     Sort,
+    Abs, // Math
+    Min,
+    Max,
+    Sqrt,
     Copy, // Used by "for x in array", not by programs
 }
 
@@ -29,6 +33,10 @@ impl Builtin {
             ("Array", "contains") => Has,
             ("Array", "removeAt") => RemoveAt,
             ("Array", "sort") => Sort,
+            ("Math", "abs") => Abs,
+            ("Math", "min") => Min,
+            ("Math", "max") => Max,
+            ("Math", "sqrt") => Sqrt,
             _ => return None,
         })
     }
@@ -77,6 +85,28 @@ impl Builtin {
                 heap.fields(pop_array(stack)?)?.sort_by(order);
                 Value::Nothing // "sort" is Void
             }
+            Abs => match pop(stack)? {
+                Value::Int(v) => Value::Int(v.checked_abs().ok_or("integer overflow")?),
+                Value::Float(v) => Value::Float(v.abs()),
+                _ => return Err("internal error: not a number".into()),
+            },
+            Min | Max => {
+                let (b, a) = (pop(stack)?, pop(stack)?);
+                match (a, b) {
+                    (Value::Int(a), Value::Int(b)) => {
+                        Value::Int(if self == Min { a.min(b) } else { a.max(b) })
+                    }
+                    (Value::Float(a), Value::Float(b)) => {
+                        Value::Float(if self == Min { a.min(b) } else { a.max(b) })
+                    }
+                    _ => return Err("internal error: not two numbers".into()),
+                }
+            }
+            Sqrt => match pop(stack)? {
+                Value::Float(v) if v >= 0.0 => Value::Float(v.sqrt()),
+                Value::Float(v) => return Err(format!("'sqrt' of a negative number: {v:?}")),
+                _ => return Err("internal error: not a Float".into()),
+            },
             Copy => {
                 let items = heap.fields(pop_array(stack)?)?.clone();
                 let handle = heap.allocate(ARRAY, 0);

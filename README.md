@@ -64,6 +64,7 @@ cargo run -- examples/classes.nw
 - `for item in array`
 - Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
 - Arrays: `add`, `contains`, `removeAt`, `sort`
+- `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
 - Mark-and-sweep garbage collector
 
 ## Design rules
@@ -77,7 +78,7 @@ cargo run -- examples/classes.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- Only two small modules: `Nawa.IO` (`echo!`) and `Nawa.Math` (`approxEqual`).
+- Only two small modules: `Nawa.IO` (`echo!`) and `Nawa.Math`.
 - A `null` check narrows local variables and parameters only, not fields.
 - No generics or error handling yet.
 

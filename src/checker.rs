@@ -509,6 +509,31 @@ impl<'a> Checker<'a> {
         Ok(gives)
     }
 
+    fn namespace_function(&self, space: &str, name: &str, args: &[Arg]) -> Result<Ty, String> {
+        if space == "Math" && !self.globals.math {
+            return Err("Math needs: import Nawa.Math;".into());
+        }
+        let full = format!("{space}.{name}");
+        Ok(match (space, name) {
+            // These work on Int or on Float, never a mix
+            ("Math", "abs" | "min" | "max") => {
+                let count = if name == "abs" { 1 } else { 2 };
+                let first = args.first().ok_or_else(|| format!("'{full}' takes {count}"))?;
+                let ty = self.type_of(&first.value)?;
+                if !matches!(ty, Ty::Int | Ty::Float) {
+                    return Err(format!("'{full}' needs an Int or a Float, found {ty}"));
+                }
+                self.takes(&full, args, &vec![ty.clone(); count])?;
+                ty
+            }
+            ("Math", "sqrt") => {
+                self.takes(&full, args, &[Ty::Float])?;
+                Ty::Float
+            }
+            _ => return Err(format!("unknown function '{full}'")),
+        })
+    }
+
     fn is_array_call(&self, callee: &Expr) -> bool {
         match callee {
             Expr::Field(object, _) => {
@@ -1265,6 +1290,10 @@ impl<'a> Checker<'a> {
                     same(&Ty::Float, &found, "Math.approxEqual")?;
                 }
                 Ty::Bool
+            }
+            Expr::Call(callee, args) if namespace_call(callee).is_some() => {
+                let (space, name) = namespace_call(callee).ok_or("not a built-in")?;
+                self.namespace_function(space, name, args)?
             }
             Expr::Call(callee, args) if is_console(callee) => {
                 let [arg] = args.as_slice() else {

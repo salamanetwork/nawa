@@ -479,6 +479,10 @@ impl<'a> Compiler<'a> {
                 }
                 self.emit(Op::ApproxEqual);
             }
+            _ if namespace_call(callee).is_some() => {
+                let (space, name) = namespace_call(callee).ok_or("not a built-in")?;
+                self.builtin(space, name, args)?;
+            }
             _ if is_console(callee) => {
                 let value = args.first().ok_or("'writeLine' takes one value")?;
                 self.expression(&value.value)?;

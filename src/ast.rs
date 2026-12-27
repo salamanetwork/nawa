@@ -170,6 +170,17 @@ pub struct Macro {
     pub line: usize,
 }
 
+/// "Math.abs" and the like: a function that lives under a built-in name
+pub fn namespace_call(callee: &Expr) -> Option<(&str, &str)> {
+    match callee {
+        Expr::Field(object, name) => match &**object {
+            Expr::Name(space) if space == "Math" => Some((space, name)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The built-in "Console.writeLine"
 pub fn is_console(callee: &Expr) -> bool {
     matches!(callee, Expr::Field(object, name)

@@ -951,4 +951,20 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn math_functions() {
+        let source = "echo! Math.abs(-4) + Math.min(3, 9) + Math.max(3, 9); \
+            echo! Math.abs(-1.5); echo! Math.max(1.0, 2.5); echo! Math.sqrt(16.0);";
+        assert_eq!(output(&format!("import Nawa.Math; {source}")).unwrap(), "16\n1.5\n2.5\n4.0\n");
+    }
+
+    #[test]
+    fn math_function_errors() {
+        for bad in ["echo! Math.sqrt(-1.0);", "echo! Math.sqrt(4);", "echo! Math.min(1, 2.0);",
+                    "echo! Math.cube(2);"] {
+            assert!(output(&format!("import Nawa.Math; {bad}")).is_err(), "{bad}");
+        }
+        assert!(output("echo! Math.abs(1);").is_err());
+    }
 }
