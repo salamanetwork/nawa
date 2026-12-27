@@ -593,7 +593,13 @@ fn execute(
             Op::Eq | Op::NotEq => {
                 let right = pop(&mut stack)?;
                 let left = pop(&mut stack)?;
-                stack.push(Value::Bool(heap.equals(&left, &right) == (op == Op::Eq)));
+                let equal = match (&left, &right) {
+                    (Value::Decimal(d), Value::Int(i)) | (Value::Int(i), Value::Decimal(d)) => {
+                        **d == Decimal::from_int(*i)
+                    }
+                    _ => heap.equals(&left, &right),
+                };
+                stack.push(Value::Bool(equal == (op == Op::Eq)));
             }
             _ => {
                 let right = pop(&mut stack)?;
@@ -643,6 +649,8 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Div, Dec(a), Dec(b)) => a.div(*b).map(|d| Dec(d.into())),
         (Op::Rem, Dec(a), Dec(b)) => a.rem(*b).map(|d| Dec(d.into())),
         (op, Dec(a), Dec(b)) => compare(op, *a, *b),
+        (op, Dec(a), Int(b)) => binary(op, Dec(a), Dec(Decimal::from_int(b).into())),
+        (op, Int(a), Dec(b)) => binary(op, Dec(Decimal::from_int(a).into()), Dec(b)),
         (Op::Add, Float(a), Float(b)) => Ok(Float(a + b)),
         (Op::Sub, Float(a), Float(b)) => Ok(Float(a - b)),
         (Op::Mul, Float(a), Float(b)) => Ok(Float(a * b)),
@@ -1955,7 +1963,10 @@ mod tests {
     fn decimal_errors() {
         for (source, message) in [
             ("echo! 1d;", "needs: import Nawa.Decimal"),
-            ("import Nawa.Decimal; echo! 1d + 1;", "Decimal"),
+            ("import Nawa.Decimal; var n = 1; n += 1d;", "Decimal"),
+            ("import Nawa.Decimal; var n = 1d; n += 1.5;", "Decimal"),
+            ("import Nawa.Decimal; echo! 1d ** 2;", "Decimal"),
+            ("import Nawa.Decimal; var x as Decimal = 5;", "Decimal"),
             ("import Nawa.Decimal; echo! 1d == 1.0;", "Decimal"),
             ("import Nawa.Decimal; echo! Decimal(1.5);", "a Float is not exact"),
             ("import Nawa.Decimal; echo! 1d / 0d;", "division by zero"),
@@ -1973,5 +1984,15 @@ mod tests {
         assert_eq!(output(source).unwrap(), "7\n");
         let function = "function Decimal(x as Int) as Int return x; end echo! Decimal(2);";
         assert_eq!(output(function).unwrap(), "2\n");
+    }
+
+    #[test]
+    fn an_int_joins_a_decimal() {
+        let source = "import Nawa.Decimal; var q = 3; var p = 2.50d; echo! p * q; echo! q * p; echo! q - p; \
+            echo! 10 / 4d; echo! p % 2; var t = 0d; t += q; t *= 2; t -= 1; echo! t; t /= 2; echo! t; \
+            echo! p > 2; echo! 3 <= p; echo! 5d == 5; echo! 5 != 5.00d; var m as Decimal? = 4d; echo! m == 4; \
+            var n as Int? = null; echo! n == p;";
+        assert_eq!(output(source).unwrap(),
+            "7.50\n7.50\n0.50\n2.5\n0.50\n5\n2.5\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n");
     }
 }

@@ -1577,7 +1577,14 @@ impl<'a> Checker<'a> {
                     (Some(i), AssignOp::Set) => self.variables[i].ty.clone(),
                     _ => target.clone(),
                 };
-                self.check_value(&expected, value, "assignment")?;
+                // "total += 1": an Int is exact as a Decimal
+                let counted = expected == Ty::Decimal
+                    && matches!(op, AssignOp::Add | AssignOp::Sub | AssignOp::Mul
+                        | AssignOp::Div | AssignOp::Rem)
+                    && self.type_of(value)? == Ty::Int;
+                if !counted {
+                    self.check_value(&expected, value, "assignment")?;
+                }
                 if let Some(i) = local {
                     let narrowed = self.variables[i].narrowed.borrow().clone();
                     if let (Some(n), AssignOp::Set) = (narrowed, op) {
@@ -1977,7 +1984,8 @@ impl<'a> Checker<'a> {
                         other => other.clone(),
                     };
                     let (a, b) = (plain(&left), plain(&right));
-                    let ok = a == Ty::Null && b != Ty::Void
+                    let ok = decimal_and_int(&a, &b)
+                        || a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
                         || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
                             && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
@@ -1992,6 +2000,14 @@ impl<'a> Checker<'a> {
                 {
                     return Err(format!("this operator does not work on {found}; {NULL_HINT}"));
                 }
+                // An Int joins a Decimal in arithmetic: nothing is lost
+                let (left, right) = if decimal_and_int(&left, &right)
+                    && matches!(op, Add | Sub | Mul | Div | Rem | Less | LessEq | Greater | GreaterEq)
+                {
+                    (Ty::Decimal, Ty::Decimal)
+                } else {
+                    (left, right)
+                };
                 same(&left, &right, "both sides")?;
                 let (allowed, result) = match op {
                     And | Or => (left == Ty::Bool, Ty::Bool),
@@ -2225,6 +2241,10 @@ impl<'a> Checker<'a> {
             _ => return Err("this expression is not supported yet".into()),
         })
     }
+}
+
+fn decimal_and_int(a: &Ty, b: &Ty) -> bool {
+    matches!((a, b), (Ty::Decimal, Ty::Int) | (Ty::Int, Ty::Decimal))
 }
 
 // "Int(x)", "Float(x)" and "String(x)"
