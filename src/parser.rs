@@ -207,6 +207,7 @@ impl Parser {
                 let name = match literal {
                     Expr::Int(_) => "Int",
                     Expr::Float(_) => "Float",
+                    Expr::Decimal(_) => "Decimal",
                     Expr::Str(_) => "String",
                     Expr::Char(_) => "Char",
                     Expr::Bool(_) => "Bool",
@@ -1171,6 +1172,7 @@ impl Parser {
         let expr = match self.peek(0).clone() {
             T::Int(v) => Expr::Int(v),
             T::Float(v) => Expr::Float(v),
+            T::Decimal(v) => Expr::Decimal(v),
             T::Str(v) => self.string(&v)?,
             T::Char(v) => Expr::Char(v),
             T::Ident(v) => Expr::Name(v),

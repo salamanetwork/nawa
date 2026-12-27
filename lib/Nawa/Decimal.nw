@@ -1,0 +1,12 @@
+// import Nawa.Decimal;
+// Exact decimal numbers, written 19.99d. They never mix with Float.
+extend Decimal
+    // Exactly "places" digits after the point; halves go away from zero
+    native function round(places as Int) as Decimal;
+    native function toFixed(places as Int) as String;
+    native function abs() as Decimal;
+end
+
+extend Array of Decimal
+    mutating native function sort() as Void;
+end

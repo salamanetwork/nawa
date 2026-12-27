@@ -4,6 +4,7 @@ mod bytecode;
 mod checker;
 mod classes;
 mod compiler;
+mod decimal;
 mod diagnostics;
 mod expand;
 mod generics;

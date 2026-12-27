@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, TypeTest, Value};
 use crate::checker::{check, order_args, Owners};
+use crate::decimal::Decimal;
 use crate::classes::{self, Classes, Info};
 use std::collections::HashMap;
 
@@ -141,6 +142,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
             "List" => "List",
             "Char" => "Char",
             "Float" => "Float",
+            "Decimal" => "Decimal",
             "Map" => "Map",
             _ => "Array",
         };
@@ -648,6 +650,7 @@ impl<'a> Compiler<'a> {
         Ok(match name {
             "Int" => TypeTest::Int,
             "Float" => TypeTest::Float,
+            "Decimal" => TypeTest::Decimal,
             "Bool" => TypeTest::Bool,
             "Char" => TypeTest::Char,
             "String" => TypeTest::Str,
@@ -708,12 +711,16 @@ impl<'a> Compiler<'a> {
                     None => self.emit(Op::Call(index)),
                 };
             }
-            Expr::Name(name) if matches!(name.as_str(), "Int" | "Float" | "String") => {
+            Expr::Name(name)
+                if matches!(name.as_str(), "Int" | "Float" | "String")
+                    || (name == "Decimal" && self.is_marked(callee, "decimal")) =>
+            {
                 let value = args.first().ok_or("a conversion takes one value")?;
                 self.expression(&value.value)?;
                 self.emit(match name.as_str() {
                     "Int" => Op::ToInt,
                     "Float" => Op::ToFloat,
+                    "Decimal" => Op::ToDecimal,
                     _ => Op::ToString,
                 });
             }
@@ -1139,6 +1146,10 @@ impl<'a> Compiler<'a> {
         match expression {
             Expr::Int(v) => self.constant(Value::Int(*v)),
             Expr::Float(v) => self.constant(Value::Float(*v)),
+            Expr::Decimal(text) => {
+                let value = Decimal::parse(text).ok_or("internal error: bad Decimal")?;
+                self.constant(Value::Decimal(value.into()));
+            }
             Expr::Bool(v) => self.constant(Value::Bool(*v)),
             Expr::Null => self.constant(Value::Null),
             Expr::Char(v) => self.constant(Value::Char(*v)),

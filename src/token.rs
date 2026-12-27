@@ -3,6 +3,7 @@ pub enum TokenKind {
     // Literals and names
     Int(i64),
     Float(f64),
+    Decimal(String), // 19.99d
     Str(String),       // Raw text; "${...}" is split later by the parser
     Char(char),
     Ident(String),

@@ -9,6 +9,7 @@ use std::{cell::RefCell, collections::HashMap, fmt};
 enum Ty {
     Int,
     Float,
+    Decimal,
     Bool,
     Char,
     Str,
@@ -171,6 +172,7 @@ struct Globals<'a> {
     interfaces: HashMap<&'a str, &'a Interface>,
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
+    decimal: bool, // "Decimal" means the built-in type here
     owners: RefCell<Owners>,
     added: Vec<Added<'a>>,
 }
@@ -304,11 +306,17 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         interfaces: HashMap::new(),
         enums: HashMap::new(),
         consts: HashMap::new(),
+        // A program's own "Decimal" wins over the module's
+        decimal: program.imports.iter().any(|i| i == "Nawa.Decimal")
+            && !program.classes.iter().map(|c| &c.name)
+                .chain(program.interfaces.iter().map(|i| &i.name))
+                .chain(program.enums.iter().map(|e| &e.name))
+                .any(|n| n == "Decimal"),
         owners: RefCell::default(),
         added: Vec::new(),
     };
     for f in &program.functions {
-        if is_conversion(&f.name) {
+        if is_conversion(&f.name) || (f.name == "Decimal" && globals.decimal) {
             return Err(format!("line {}: '{}' is a built-in name", f.line, f.name));
         }
         if globals.functions.insert(f.name.as_str(), f).is_some() {
@@ -547,7 +555,7 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
             _ => Vec::new(),
         };
         let target = c.resolve(&extension.target).map_err(|m| fail(extension.line, m))?;
-        if !matches!(target, Ty::Str | Ty::Char | Ty::Float | Ty::List | Ty::Array(_) | Ty::Map(..)) {
+        if !matches!(target, Ty::Str | Ty::Char | Ty::Float | Ty::Decimal | Ty::List | Ty::Array(_) | Ty::Map(..)) {
             return Err(fail(extension.line, format!("cannot extend {target}")));
         }
         for method in &extension.methods {
@@ -555,7 +563,7 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
             if f.name == "length" {
                 return Err(fail(f.line, "'length' is already there".into()));
             }
-            if method.mutating && matches!(target, Ty::Str | Ty::Char | Ty::Float) {
+            if method.mutating && matches!(target, Ty::Str | Ty::Char | Ty::Float | Ty::Decimal) {
                 return Err(fail(f.line, format!("a {target} never changes")));
             }
             if f.native {
@@ -563,6 +571,7 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
                     Ty::Str => "String",
                     Ty::Char => "Char",
                     Ty::Float => "Float",
+                    Ty::Decimal => "Decimal",
                     Ty::List => "List",
                     Ty::Map(..) => "Map",
                     _ => "Array",
@@ -663,6 +672,7 @@ impl<'a> Checker<'a> {
         match (t.name.as_str(), &t.of) {
             ("Int", None) => Ok(Ty::Int),
             ("Float", None) => Ok(Ty::Float),
+            ("Decimal", None) if self.globals.decimal => Ok(Ty::Decimal),
             ("Bool", None) => Ok(Ty::Bool),
             ("Char", None) => Ok(Ty::Char),
             ("String", None) => Ok(Ty::Str),
@@ -1019,7 +1029,7 @@ impl<'a> Checker<'a> {
         match callee {
             Expr::Field(object, _) => {
                 self.type_name(object).is_none()
-                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Char | Ty::Float | Ty::Array(_) | Ty::List | Ty::Map(..)))
+                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Char | Ty::Float | Ty::Decimal | Ty::Array(_) | Ty::List | Ty::Map(..)))
             }
             _ => false,
         }
@@ -1578,9 +1588,9 @@ impl<'a> Checker<'a> {
                 }
                 let allowed = match op {
                     AssignOp::Set => true,
-                    AssignOp::Add => matches!(target, Ty::Int | Ty::Float | Ty::Str),
+                    AssignOp::Add => matches!(target, Ty::Int | Ty::Float | Ty::Decimal | Ty::Str),
                     AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
-                        matches!(target, Ty::Int | Ty::Float)
+                        matches!(target, Ty::Int | Ty::Float | Ty::Decimal)
                     }
                     AssignOp::BitOr | AssignOp::BitXor | AssignOp::BitAnd | AssignOp::Shl
                     | AssignOp::Shr => target == Ty::Int,
@@ -1729,6 +1739,8 @@ impl<'a> Checker<'a> {
         Ok(match e {
             Expr::Int(_) => Ty::Int,
             Expr::Float(_) => Ty::Float,
+            Expr::Decimal(_) if self.globals.decimal => Ty::Decimal,
+            Expr::Decimal(_) => return Err("a Decimal needs: import Nawa.Decimal;".into()),
             Expr::Bool(_) => Ty::Bool,
             Expr::Char(_) => Ty::Char,
             Expr::Str(_) => Ty::Str,
@@ -1854,7 +1866,7 @@ impl<'a> Checker<'a> {
                 let ty = self.type_of(inner)?;
                 match (op, ty) {
                     (UnaryOp::Not, Ty::Bool) => Ty::Bool,
-                    (UnaryOp::Neg, t @ (Ty::Int | Ty::Float)) => t,
+                    (UnaryOp::Neg, t @ (Ty::Int | Ty::Float | Ty::Decimal)) => t,
                     (UnaryOp::BitNot, Ty::Int) => Ty::Int,
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
@@ -1882,7 +1894,7 @@ impl<'a> Checker<'a> {
                     return Err(format!("'is' works on Any and on objects, not on {from}"));
                 }
                 let target = self.resolve(ty)?;
-                if !matches!(target, Ty::Int | Ty::Float | Ty::Bool | Ty::Char | Ty::Str
+                if !matches!(target, Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str
                     | Ty::List | Ty::Object(_))
                 {
                     return Err(format!("'is' cannot test for {target}"));
@@ -1985,10 +1997,10 @@ impl<'a> Checker<'a> {
                     And | Or => (left == Ty::Bool, Ty::Bool),
                     Eq | NotEq => (true, Ty::Bool), // Returned above
                     Less | LessEq | Greater | GreaterEq => {
-                        (matches!(left, Ty::Int | Ty::Float | Ty::Char | Ty::Str), Ty::Bool)
+                        (matches!(left, Ty::Int | Ty::Float | Ty::Decimal | Ty::Char | Ty::Str), Ty::Bool)
                     }
-                    Add => (matches!(left, Ty::Int | Ty::Float | Ty::Str), left.clone()),
-                    Sub | Mul | Div | Rem => (matches!(left, Ty::Int | Ty::Float), left.clone()),
+                    Add => (matches!(left, Ty::Int | Ty::Float | Ty::Decimal | Ty::Str), left.clone()),
+                    Sub | Mul | Div | Rem => (matches!(left, Ty::Int | Ty::Float | Ty::Decimal), left.clone()),
                     BitOr | BitXor | BitAnd | Shl | Shr => (left == Ty::Int, Ty::Int),
                     Pow => (matches!(left, Ty::Int | Ty::Float), left.clone()),
                 };
@@ -2108,7 +2120,8 @@ impl<'a> Checker<'a> {
                 self.added_call(callee, args)?
             }
             Expr::Call(callee, args)
-                if matches!(&**callee, Expr::Name(n) if is_conversion(n)) =>
+                if matches!(&**callee, Expr::Name(n)
+                    if is_conversion(n) || (n == "Decimal" && self.globals.decimal)) =>
             {
                 let Expr::Name(target) = &**callee else {
                     return Err("this cannot be called".into());
@@ -2123,14 +2136,23 @@ impl<'a> Checker<'a> {
                 if let Ty::Optional(_) = from {
                     return Err(format!("cannot convert {from}; {NULL_HINT}"));
                 }
+                if target == "Decimal" {
+                    self.mark(callee, "decimal");
+                }
                 match (target.as_str(), from) {
-                    ("Int", Ty::Int | Ty::Float) => Ty::Int,
+                    ("Int", Ty::Int | Ty::Float | Ty::Decimal) => Ty::Int,
+                    ("Float", Ty::Decimal) => Ty::Float,
                     // Text may not hold a number, so the result can be null
                     ("Int", Ty::Str) => Ty::Optional(Box::new(Ty::Int)),
                     ("Float", Ty::Int | Ty::Float) => Ty::Float,
                     ("Float", Ty::Str) => Ty::Optional(Box::new(Ty::Float)),
-                    ("String", Ty::Int | Ty::Float | Ty::Bool | Ty::Char | Ty::Str | Ty::Enum(_)) => {
+                    ("String", Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str | Ty::Enum(_)) => {
                         Ty::Str
+                    }
+                    ("Decimal", Ty::Int | Ty::Decimal) => Ty::Decimal,
+                    ("Decimal", Ty::Str) => Ty::Optional(Box::new(Ty::Decimal)),
+                    ("Decimal", Ty::Float) => {
+                        return Err("a Float is not exact; write 1.50d, or Decimal(\"1.50\")".into());
                     }
                     (_, from) => return Err(format!("cannot convert {from} to {target}")),
                 }
@@ -2212,9 +2234,11 @@ fn is_conversion(name: &str) -> bool {
 
 fn is_constant(e: &Expr) -> bool {
     match e {
-        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
+        Expr::Int(_) | Expr::Float(_) | Expr::Decimal(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
         Expr::Null => true,
-        Expr::Unary(UnaryOp::Neg, inner) => matches!(**inner, Expr::Int(_) | Expr::Float(_)),
+        Expr::Unary(UnaryOp::Neg, inner) => {
+            matches!(**inner, Expr::Int(_) | Expr::Float(_) | Expr::Decimal(_))
+        }
         Expr::Array(items) => items.iter().all(is_constant),
         Expr::Field(object, _) => matches!(**object, Expr::Name(_)), // An enum value
         _ => false,

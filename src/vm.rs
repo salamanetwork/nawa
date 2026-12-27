@@ -1,5 +1,6 @@
 use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
+use crate::decimal::Decimal;
 use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP};
 use std::io::{BufRead, Write};
 
@@ -232,11 +233,23 @@ fn execute(
             Op::Neg => match pop(&mut stack)? {
                 Value::Int(v) => stack.push(Value::Int(v.checked_neg().ok_or("integer overflow")?)),
                 Value::Float(v) => stack.push(Value::Float(-v)),
+                Value::Decimal(v) => stack.push(Value::Decimal(v.negate()?.into())),
                 _ => return Err("'-' needs a number".into()),
             },
+            Op::ToDecimal => {
+                let value = match pop(&mut stack)? {
+                    Value::Int(v) => Value::Decimal(Decimal::from_int(v).into()),
+                    Value::Str(s) => Decimal::parse(s.trim())
+                        .map_or(Value::Null, |d| Value::Decimal(d.into())),
+                    v @ Value::Decimal(_) => v,
+                    _ => return Err("internal error: cannot make a Decimal".into()),
+                };
+                stack.push(value);
+            }
             Op::ToInt => {
                 let value = match pop(&mut stack)? {
                     Value::Float(v) => Value::Int(truncate(v)?),
+                    Value::Decimal(v) => Value::Int(v.to_int().ok_or("integer overflow")?),
                     Value::Str(s) => s.trim().parse().map_or(Value::Null, Value::Int),
                     v => v,
                 };
@@ -245,6 +258,7 @@ fn execute(
             Op::ToFloat => {
                 let value = match pop(&mut stack)? {
                     Value::Int(v) => Value::Float(v as f64),
+                    Value::Decimal(v) => v.to_string().parse().map_or(Value::Null, Value::Float),
                     // "inf" and "nan" do not count as numbers here
                     Value::Str(s) => s.trim().parse().ok().filter(|v: &f64| v.is_finite())
                         .map_or(Value::Null, Value::Float),
@@ -268,6 +282,7 @@ fn execute(
                 let found = match (test, pop(&mut stack)?) {
                     (TypeTest::Int, Value::Int(_)) => true,
                     (TypeTest::Float, Value::Float(_)) => true,
+                    (TypeTest::Decimal, Value::Decimal(_)) => true,
                     (TypeTest::Bool, Value::Bool(_)) => true,
                     (TypeTest::Char, Value::Char(_)) => true,
                     (TypeTest::Str, Value::Str(_)) => true,
@@ -602,7 +617,7 @@ fn truncate(v: f64) -> Result<i64, String> {
 
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
-    use Value::{Char, Float, Int, Str};
+    use Value::{Char, Decimal as Dec, Float, Int, Str};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
@@ -622,6 +637,12 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Pow, Int(_), Int(b)) if b < 0 => Err("an Int cannot take a negative power".into()),
         (Op::Pow, Int(a), Int(b)) => int(power(a, b)),
         (Op::Pow, Float(a), Float(b)) => Ok(Float(a.powf(b))),
+        (Op::Add, Dec(a), Dec(b)) => a.add(*b).map(|d| Dec(d.into())),
+        (Op::Sub, Dec(a), Dec(b)) => a.sub(*b).map(|d| Dec(d.into())),
+        (Op::Mul, Dec(a), Dec(b)) => a.mul(*b).map(|d| Dec(d.into())),
+        (Op::Div, Dec(a), Dec(b)) => a.div(*b).map(|d| Dec(d.into())),
+        (Op::Rem, Dec(a), Dec(b)) => a.rem(*b).map(|d| Dec(d.into())),
+        (op, Dec(a), Dec(b)) => compare(op, *a, *b),
         (Op::Add, Float(a), Float(b)) => Ok(Float(a + b)),
         (Op::Sub, Float(a), Float(b)) => Ok(Float(a - b)),
         (Op::Mul, Float(a), Float(b)) => Ok(Float(a * b)),
@@ -1913,5 +1934,44 @@ mod tests {
             echo! new StringBuilder().hi();";
         assert_eq!(output(own).unwrap(), "1\n");
         assert!(output("new StringBuilder();").is_err());
+    }
+
+    #[test]
+    fn decimals_are_exact() {
+        let source = "import Nawa.Decimal; var price as Decimal = 19.99d; var total = price * 3d; echo! total; \
+            echo! 0.1d + 0.2d == 0.3d; echo! 1.50d; echo! 10.00d / 4d; echo! -price; echo! 1_000.50d; \
+            echo! 2.675d.round(2); echo! 5d.toFixed(2); echo! (-3.2d).abs(); echo! 7.5d % 2d; \
+            total += 0.03d; echo! \"total ${total}\"; echo! Int(total); echo! Float(2.5d); echo! String(1.10d); \
+            echo! Decimal(4) + (Decimal(\"0.5\") ?? 0d);";
+        assert_eq!(output(source).unwrap(), "59.97\ntrue\n1.50\n2.50\n-19.99\n1000.50\n2.68\n5.00\n3.2\n1.5\n\
+            total 60.00\n60\n2.5\n1.10\n4.5\n");
+        let kinds = "import Nawa.Decimal; var list as Array of Decimal = [2d, 1.5d, -1d]; list.sort(); \
+            for x in list do echo! x; end echo! list.contains(1.50d); var m as Decimal? = Decimal(\"x\"); echo! m == null; \
+            var a as Any = 3d; if a is Decimal then echo! a + 1d; end echo! 0x1d;";
+        assert_eq!(output(kinds).unwrap(), "-1\n1.5\n2\ntrue\ntrue\n4\n29\n");
+    }
+
+    #[test]
+    fn decimal_errors() {
+        for (source, message) in [
+            ("echo! 1d;", "needs: import Nawa.Decimal"),
+            ("import Nawa.Decimal; echo! 1d + 1;", "Decimal"),
+            ("import Nawa.Decimal; echo! 1d == 1.0;", "Decimal"),
+            ("import Nawa.Decimal; echo! Decimal(1.5);", "a Float is not exact"),
+            ("import Nawa.Decimal; echo! 1d / 0d;", "division by zero"),
+            ("import Nawa.Decimal; var x = 99999999999999999999999999999999999999d; echo! x + x;", "Decimal overflow"),
+            ("import Nawa.Decimal; echo! 1d.round(40);", "0 to 28 places"),
+        ] {
+            let error = output(source).unwrap_err();
+            assert!(error.contains(message), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_program_may_have_its_own_decimal() {
+        let source = "import Nawa.Decimal; class Decimal public var v as Int = 7; end end echo! new Decimal().v;";
+        assert_eq!(output(source).unwrap(), "7\n");
+        let function = "function Decimal(x as Int) as Int return x; end echo! Decimal(2);";
+        assert_eq!(output(function).unwrap(), "2\n");
     }
 }

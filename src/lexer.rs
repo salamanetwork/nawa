@@ -167,6 +167,17 @@ impl Lexer {
             self.advance();
             text.push('.');
             self.digits(&mut text, 10)?;
+        }
+        // "d" right after the digits makes a Decimal
+        let alone = !self.peek(1).map_or(false, |c| c.is_alphanumeric() || c == '_');
+        if self.peek(0) == Some('d') && alone {
+            self.advance();
+            return match crate::decimal::Decimal::parse(&text) {
+                Some(_) => Ok(TokenKind::Decimal(text)),
+                None => Err(self.error("this Decimal has too many digits")),
+            };
+        }
+        if is_float {
             text.parse()
                 .map(TokenKind::Float)
                 .map_err(|_| self.error("invalid float"))

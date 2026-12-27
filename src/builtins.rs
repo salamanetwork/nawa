@@ -24,6 +24,9 @@ pub enum Builtin {
     Code,
     CharFrom,
     ToFixed, // Float
+    Round,   // Decimal
+    DecimalFixed,
+    DecimalAbs,
     Add, // Array
     Has, // "contains"
     RemoveAt,
@@ -66,6 +69,9 @@ impl Builtin {
             ("Char", "isLetter") => IsLetter,
             ("Char", "code") => Code,
             ("Float", "toFixed") => ToFixed,
+            ("Decimal", "round") => Round,
+            ("Decimal", "toFixed") => DecimalFixed,
+            ("Decimal", "abs") => DecimalAbs,
             ("Array" | "List", "add") => Add,
             ("Array" | "List", "contains") => Has,
             ("Array" | "List", "removeAt") => RemoveAt,
@@ -211,6 +217,26 @@ impl Builtin {
                 };
                 Value::Str(format!("{value:.digits$}").into())
             }
+            Round | DecimalFixed => {
+                let places = match pop(stack)? {
+                    Value::Int(p @ 0..=28) => p as u32,
+                    Value::Int(p) => return Err(format!("a Decimal has 0 to 28 places, not {p}")),
+                    _ => return Err("internal error: not an Int".into()),
+                };
+                let Value::Decimal(value) = pop(stack)? else {
+                    return Err("internal error: not a Decimal".into());
+                };
+                let rounded = value.round(places)?;
+                if self == Round {
+                    Value::Decimal(rounded.into())
+                } else {
+                    Value::Str(rounded.to_string().into())
+                }
+            }
+            DecimalAbs => match pop(stack)? {
+                Value::Decimal(value) => Value::Decimal(value.abs()?.into()),
+                _ => return Err("internal error: not a Decimal".into()),
+            },
             Add => {
                 let value = pop(stack)?;
                 heap.fields(pop_array(stack)?)?.push(value);
@@ -368,6 +394,7 @@ fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
         (Value::Char(a), Value::Char(b)) => a.cmp(b),
+        (Value::Decimal(a), Value::Decimal(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         _ => std::cmp::Ordering::Equal,
     }

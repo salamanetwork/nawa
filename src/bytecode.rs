@@ -1,3 +1,4 @@
+use crate::decimal::Decimal;
 use crate::builtins::Builtin;
 use std::{collections::HashMap, fmt, rc::Rc};
 
@@ -10,6 +11,7 @@ pub enum Value {
     Bool(bool),
     Char(char),
     Str(Rc<str>),
+    Decimal(Rc<Decimal>),
     Object(usize), // Handle into the heap
 }
 
@@ -23,6 +25,7 @@ impl fmt::Display for Value {
             Value::Bool(v) => write!(f, "{v}"),
             Value::Char(v) => write!(f, "{v}"),
             Value::Str(v) => write!(f, "{v}"),
+            Value::Decimal(v) => write!(f, "{v}"),
             Value::Object(_) => write!(f, "<object>"),
         }
     }
@@ -52,6 +55,7 @@ pub enum Op {
     Dup,
     ToInt,       // Int(x): text that is not a number gives null
     ToFloat,
+    ToDecimal,   // Decimal(x): text that is not a number gives null
     ToString,
     Is(TypeTest), // Pops a value, pushes whether it has that type
     Builtin(Builtin), // A method or function from builtins.rs
@@ -123,5 +127,6 @@ pub enum TypeTest {
     Char,
     Str,
     List,
+    Decimal,
     Classes(usize), // Index into "class_sets"
 }

@@ -19,6 +19,7 @@ pub struct Arg {
 pub enum Expr {
     Int(i64),
     Float(f64),
+    Decimal(String),
     Str(String),
     Interpolation(Vec<Expr>), // "a ${b} c"
     Char(char),

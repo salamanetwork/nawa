@@ -11,12 +11,13 @@ pub const STRIDE: usize = 1_000_000;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 5] = [
+const STANDARD: [(&str, &str); 6] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
     ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
     ("Nawa.Text", include_str!("../lib/Nawa/Text.nw")),
+    ("Nawa.Decimal", include_str!("../lib/Nawa/Decimal.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -25,7 +26,7 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 1] = ["Nawa.Text"];
+const NEWER: [&str; 2] = ["Nawa.Text", "Nawa.Decimal"];
 
 pub struct SourceFile {
     pub path: String,
@@ -140,11 +141,15 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         // A newer module never takes a name the program already uses
         if NEWER.contains(name) {
             part.classes.retain(|c| !own.contains(&c.name));
+            part.extensions.retain(|e| {
+                !own.contains(&e.target.of.as_ref().map_or(&e.target, |t| t).name)
+            });
         }
         program.classes.append(&mut part.classes);
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }
+    program.imports = imports; // The checker asks which modules are there
     crate::expand::expand(program)?;
     crate::generics::expand(program)
 }
