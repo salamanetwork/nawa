@@ -136,3 +136,25 @@ match x case 1 then a();
 break
 ---
 return 1
+---
+if a then
+else
+    // a comment between them
+    if b then c(); end
+    d();
+end
+---
+if a then else if b then else c(); end
+---
+if a then
+else
+    if b then
+    else if c then
+    end
+end
+---
+if a then
+else
+    if b then
+end
+x = 1;

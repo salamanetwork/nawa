@@ -108,7 +108,8 @@ pub struct Parser {
     anonymous: Vec<Class>, // Classes written inside expressions
     tokens: Vec<Token>, // Always ends with Eof
     pos: usize,
-    // Line of an "else" whose "if" is on a later line: easy to mistake for a block
+    // Line of an "if" written on the line after "else". It starts its own block,
+    // with its own "end"; a missing "end" gets a note that says so
     split_else_if: Option<usize>,
 }
 
@@ -990,7 +991,7 @@ impl Parser {
         let mut message = message.into();
         if let (Some(line), true) = (self.split_else_if, message.contains("'end'")) {
             message.push_str(&format!(
-                " (note: 'else' and 'if' on line {} make one 'else if', closed by a single 'end')",
+                " (note: the 'if' on line {}, after 'else', has its own 'end'; for one chain write 'else if' on one line)",
                 line % crate::loader::STRIDE
             ));
         }
@@ -1376,12 +1377,15 @@ impl Parser {
             if !self.keyword(K::Else) {
                 break;
             }
-            // "else if" continues the chain and shares one "end"
+            // "else if" on ONE line continues the chain and shares one "end".
+            // An "if" on a line of its own is an ordinary "if" inside the
+            // "else" block, and has its own "end". The layout says which
             let else_line = self.tokens[self.pos - 1].line;
-            if *self.peek(0) == T::Keyword(K::If) && self.line() != else_line {
-                self.split_else_if = Some(else_line);
+            let same_line = self.line() == else_line;
+            if *self.peek(0) == T::Keyword(K::If) && !same_line {
+                self.split_else_if = Some(self.line());
             }
-            if !self.keyword(K::If) {
+            if !(same_line && self.keyword(K::If)) {
                 otherwise = self.block()?;
                 break;
             }

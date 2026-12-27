@@ -52,8 +52,8 @@ class Parser
         var tokens as Array of Token = [];  // Always ends with Eof
         var pos as Int = 0;                 // The next token to read
         var depth as Int = 0;               // How deep we are inside the code
-        // Line of an "else" whose "if" is on a later line, or 0. It looks like
-        // "else if" but is not, so a missing "end" gets a note about it
+        // Line of an "if" written on the line after "else", or 0. It starts its
+        // own block with its own "end"; a missing "end" gets a note that says so
         var splitElseIf as Int = 0;
     end
 
@@ -291,6 +291,9 @@ class Parser
         end
 
         // if a then ... else if b then ... else ... end      (one "end" for all)
+        //
+        // "else if" is one chain only when the two words are on the SAME line.
+        // An "if" on the next line is an ordinary "if" inside the "else" block
         function ifStatement() as StmtKind throws ParseError, LexError
             self.advance(); // if
             var branches as Array of Branch = [];
@@ -305,10 +308,11 @@ class Parser
                     break;
                 end
                 var elseLine = self.tokens[self.pos - 1].line;
-                if self.isWord("if") and self.tokens[self.pos].line != elseLine then
-                    self.splitElseIf = elseLine;
+                var sameLine = self.tokens[self.pos].line == elseLine;
+                if self.isWord("if") and not sameLine then
+                    self.splitElseIf = self.tokens[self.pos].line;
                 end
-                if not self.word("if") then
+                if not (sameLine and self.word("if")) then
                     otherwise = self.block();
                     break;
                 end
@@ -1648,7 +1652,7 @@ class Parser
                 // Imported files have their lines counted from a multiple of
                 // 2^20 (loader.rs); only the line inside the file is shown
                 var line = self.splitElseIf % 1048576;
-                message += " (note: 'else' and 'if' on line ${line} make one 'else if', closed by a single 'end')";
+                message += " (note: the 'if' on line ${line}, after 'else', has its own 'end'; for one chain write 'else if' on one line)";
             end
             var token = self.tokens[self.pos];
             return new ParseError(message, token.line, token.column);

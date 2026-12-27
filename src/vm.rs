@@ -2217,14 +2217,18 @@ mod tests {
     }
 
     #[test]
-    fn an_extra_end_after_a_split_else_if_is_explained() {
-        let source = "function f(n as Int) as Void\n if n > 0 then\n else\n if n < 0 then\n end\n end\nend";
-        let error = output(source).unwrap_err();
-        assert!(error.contains("'else' and 'if' on line 3 make one 'else if'"), "{error}");
-        // No note when the two words are on one line, or when nothing is wrong
-        let error = output("if true then else if false then end end").unwrap_err();
+    fn else_if_is_one_chain_only_on_one_line() {
+        // On two lines the "if" is inside the "else" block and has its own "end"
+        let source = "function f(n as Int) as Void\n if n > 0 then\n echo! 1;\n else\n // why\n if n < 0 then\n echo! 2;\n end\n echo! 3;\n end\nend\nf(0); f(-1); f(5);";
+        assert_eq!(output(source).unwrap(), "3\n2\n3\n1\n");
+        // On one line it is a chain with one "end"
+        let chain = "if false then\n else if true then\n echo! 1;\n else\n echo! 2;\n end";
+        assert_eq!(output(chain).unwrap(), "1\n");
+        // Code that relied on the old rule is told what to change
+        let error = output("if false then\n else\n if true then\n echo! 1;\n end").unwrap_err();
+        assert!(error.contains("the 'if' on line 3, after 'else', has its own 'end'"), "{error}");
+        let error = output("if true then else if false then").unwrap_err();
         assert!(!error.contains("note"), "{error}");
-        assert_eq!(output("if false then\n else\n if true then echo! 1; end").unwrap(), "1\n");
     }
 
     // Programs written for older versions keep printing what they printed.

@@ -149,7 +149,24 @@ lower
 
 خطوة قيمتها 0 خطأ وقت التشغيل.
 
-**انتبه:** `else if` سلسلة واحدة ليها `end` واحدة، حتى لو كتبت الـ `if` في سطر جديد بعد `else`. ولو زوّدت `end` بالغلط، رسالة الخطأ هتنبهك للسبب ده.
+**انتبه:** `else if` تبقى سلسلة واحدة ليها `end` واحدة لما الكلمتين يكونوا **في نفس السطر**. ولو كتبت `if` في سطر جديد بعد `else`، تبقى `if` عادية جوه الـ `else` وليها `end` خاصة بيها:
+
+```nawa
+import Nawa.IO;
+
+var n = 0;
+if n > 0 then
+    echo! "positive";
+else
+    if n < 0 then
+        echo! "negative";
+    end
+    echo! "not positive";
+end
+```
+```text
+not positive
+```
 
 ## 4. الدوال
 
