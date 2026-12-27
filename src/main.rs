@@ -3,6 +3,7 @@ mod bytecode;
 mod checker;
 mod classes;
 mod compiler;
+mod diagnostics;
 mod expand;
 mod heap;
 mod lexer;
@@ -20,7 +21,7 @@ fn run(source: &str, args: &[String]) -> Result<(), String> {
         .parse_program()
         .map_err(|e| format!("{}:{}: {}", e.line, e.column, e.message))?;
     if let Some(statement) = tree.statements.first() {
-        return Err(format!("{}: statements must be inside a function", statement.line));
+        return Err(format!("line {}: statements must be inside a function", statement.line));
     }
     if !tree.functions.iter().any(|f| f.name == "main") {
         return Err("there is no 'main' function".into());
@@ -38,9 +39,11 @@ fn main() {
         eprintln!("cannot read {path}: {e}");
         process::exit(1);
     });
+    // Some Windows editors start the file with a BOM
+    let source = source.trim_start_matches('\u{feff}');
     let args: Vec<String> = env::args().skip(2).collect();
-    if let Err(message) = run(&source, &args) {
-        eprintln!("{path}: error: {message}");
+    if let Err(message) = run(source, &args) {
+        eprint!("{}", diagnostics::render(&path, source, &message));
         process::exit(1);
     }
 }

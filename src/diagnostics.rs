@@ -1,0 +1,70 @@
+// Turns "line N: message" or "N:C: message" into a report that shows the code.
+
+pub fn render(path: &str, source: &str, error: &str) -> String {
+    let plain = || format!("{path}: error: {error}\n");
+    let Some((line, column, message)) = locate(error) else {
+        return plain();
+    };
+    let Some(text) = line.checked_sub(1).and_then(|i| source.lines().nth(i)) else {
+        return plain();
+    };
+
+    // Without an exact column, underline the whole statement
+    let first = text.chars().take_while(|c| c.is_whitespace()).count() + 1;
+    let start = column.unwrap_or(first);
+    let mark = match column {
+        Some(_) => "^".to_string(),
+        None => "~".repeat(text.trim().chars().count().max(1)),
+    };
+    // Tabs are kept, so the mark stays under the right character
+    let padding: String = text.chars()
+        .take(start.saturating_sub(1))
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    let gutter = " ".repeat(line.to_string().len());
+
+    format!(
+        "{path}:{line}:{start}: error: {message}\n\
+         {gutter} |\n\
+         {line} | {text}\n\
+         {gutter} | {padding}{mark}\n"
+    )
+}
+
+// (line, exact column if known, message)
+fn locate(error: &str) -> Option<(usize, Option<usize>, &str)> {
+    if let Some(rest) = error.strip_prefix("line ") {
+        let (line, message) = rest.split_once(": ")?;
+        return Some((line.parse().ok()?, None, message));
+    }
+    let mut parts = error.splitn(3, ':');
+    let line = parts.next()?.parse().ok()?;
+    let column = parts.next()?.parse().ok()?;
+    Some((line, Some(column), parts.next()?.trim_start()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn underlines_the_statement() {
+        let report = render("a.nw", "x\n    var y = 1;", "line 2: boom");
+        assert_eq!(
+            report,
+            "a.nw:2:5: error: boom\n  |\n2 |     var y = 1;\n  |     ~~~~~~~~~~\n"
+        );
+    }
+
+    #[test]
+    fn points_at_the_exact_column() {
+        let report = render("a.nw", "abc;", "1:2: bad");
+        assert_eq!(report, "a.nw:1:2: error: bad\n  |\n1 | abc;\n  |  ^\n");
+    }
+
+    #[test]
+    fn keeps_errors_without_a_location() {
+        let report = render("a.nw", "", "there is no 'main' function");
+        assert_eq!(report, "a.nw: error: there is no 'main' function\n");
+    }
+}
