@@ -151,6 +151,12 @@ hello Nawa?
 3.. 2.. 1.. go
 1true 2true 3true 4true 5false 
 true
+8 N Nawa لغة
+a 97 true
+b 98 true
+[trim] نوا لغة
+007---2.50
+3 9 1.4142135623730951
 == SizedTypes
 400 1 -32768 8080 2147483647 -5 4294967295
 1 2 3 4 5

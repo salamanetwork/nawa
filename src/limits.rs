@@ -1,6 +1,7 @@
 // Types that are a built-in type with a narrower range: a value is checked
 // when it is stored in one. "UnsignedInteger64" is a type of its own.
 use crate::bytecode::Value;
+use crate::text_ops;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Limit {
@@ -44,6 +45,11 @@ impl Limit {
         ALL.iter().find(|(_, l)| *l == self).map_or("?", |(n, _)| n)
     }
 
+    /// The highest code of the two Char types
+    pub fn last_code(self) -> u32 {
+        if self == AnsiChar { 0xFF } else { 0xFFFF }
+    }
+
     /// The lowest and highest Int it holds; None for the types that are not Ints
     pub fn range(self) -> Option<(i64, i64)> {
         Some(match self {
@@ -82,22 +88,10 @@ impl Limit {
                 .filter(|v| v.is_finite())
                 .map_or(Value::Null, |v| Value::Float(v.into()))),
             (AnsiChar | WideChar, Value::Char(c)) => {
-                let last = if self == AnsiChar { 0xFF } else { 0xFFFF };
-                if u32::from(c) > last {
-                    return no(format!("'{c}'"), &format!("codes 0 to {last}"));
-                }
-                Ok(Value::Char(c))
+                text_ops::fit_char(c, self.name(), self.last_code()).map(Value::Char)
             }
-            (ShortString, Value::Str(s)) => {
-                if s.chars().count() > 255 {
-                    return no("this text".into(), "at most 255 characters");
-                }
-                Ok(Value::Str(s))
-            }
-            (AnsiString, Value::Str(s)) => match s.chars().find(|c| u32::from(*c) > 0xFF) {
-                Some(c) => no(format!("'{c}'"), "codes 0 to 255"),
-                None => Ok(Value::Str(s)),
-            },
+            (ShortString, Value::Str(s)) => text_ops::fit_short_string(&s).map(|_| Value::Str(s)),
+            (AnsiString, Value::Str(s)) => text_ops::fit_ansi_string(&s).map(|_| Value::Str(s)),
             (_, Value::Int(v)) => {
                 let (low, high) = self.range().unwrap_or((i64::MIN, i64::MAX));
                 if v < low || v > high {

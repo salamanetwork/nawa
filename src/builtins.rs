@@ -2,6 +2,7 @@
 // The checker knows their types; here is the list and what they do.
 use crate::bytecode::Value;
 use crate::heap::{Heap, ARRAY};
+use crate::text_ops::{self, position, room};
 use std::io::{BufRead, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,38 +146,20 @@ impl Builtin {
             Replace => {
                 let new = pop_text(stack)?;
                 let old = pop_text(stack)?;
-                if old.is_empty() {
-                    return Err("'replace' needs some text to look for".into());
-                }
-                let text = pop_text(stack)?;
-                let times = text.matches(&*old).count();
-                room(text.len().saturating_add(times.saturating_mul(new.len())))?;
-                Value::Str(text.replace(&*old, &new).into())
+                Value::Str(text_ops::replace(&pop_text(stack)?, &old, &new)?.into())
             }
             Repeat => {
-                let count = pop_count(stack, "'repeat'")?;
-                let text = pop_text(stack)?;
-                room(text.len().saturating_mul(count))?;
-                Value::Str(text.repeat(count).into())
+                let count = pop_int(stack)?;
+                Value::Str(text_ops::repeat(&pop_text(stack)?, count)?.into())
             }
             PadLeft | PadRight => {
                 let fill = match pop(stack)? {
                     Value::Char(c) => c,
                     _ => return Err("internal error: not a Char".into()),
                 };
-                let width = match pop(stack)? {
-                    Value::Int(width) => usize::try_from(width).unwrap_or(0),
-                    _ => return Err("internal error: not an Int".into()),
-                };
+                let width = pop_int(stack)?;
                 let text = pop_text(stack)?;
-                let missing = width.saturating_sub(text.chars().count());
-                room(missing.saturating_mul(fill.len_utf8()).saturating_add(text.len()))?;
-                let padding: String = std::iter::repeat(fill).take(missing).collect();
-                Value::Str(if self == PadLeft {
-                    format!("{padding}{text}").into()
-                } else {
-                    format!("{text}{padding}").into()
-                })
+                Value::Str(text_ops::pad(&text, width, fill, self == PadLeft)?.into())
             }
             Join => {
                 let separator = pop_text(stack)?;
@@ -207,15 +190,11 @@ impl Builtin {
                 _ => return Err("internal error: not an Int".into()),
             },
             ToFixed => {
-                let digits = match pop(stack)? {
-                    Value::Int(d @ 0..=17) => d as usize,
-                    Value::Int(d) => return Err(format!("'toFixed' takes 0 to 17, not {d}")),
-                    _ => return Err("internal error: not an Int".into()),
-                };
+                let digits = pop_int(stack)?;
                 let Value::Float(value) = pop(stack)? else {
                     return Err("internal error: not a Float".into());
                 };
-                Value::Str(format!("{value:.digits$}").into())
+                Value::Str(text_ops::to_fixed(value, digits)?.into())
             }
             Round | DecimalFixed => {
                 let places = match pop(stack)? {
@@ -278,8 +257,7 @@ impl Builtin {
                 }
             }
             Sqrt => match pop(stack)? {
-                Value::Float(v) if v >= 0.0 => Value::Float(v.sqrt()),
-                Value::Float(v) => return Err(format!("'sqrt' of a negative number: {v:?}")),
+                Value::Float(v) => Value::Float(text_ops::sqrt(v)?),
                 _ => return Err("internal error: not a Float".into()),
             },
             ReadLine => {
@@ -310,7 +288,7 @@ impl Builtin {
                 Value::Nothing
             }
             ApproxEqual => match (pop(stack)?, pop(stack)?) {
-                (Value::Float(b), Value::Float(a)) => Value::Bool(approx_equal(a, b)),
+                (Value::Float(b), Value::Float(a)) => Value::Bool(text_ops::approx_equal(a, b)),
                 _ => return Err("internal error: not two Floats".into()),
             },
             MapHas => {
@@ -356,36 +334,11 @@ fn pop_array(stack: &mut Vec<Value>) -> Result<usize, String> {
     }
 }
 
-// Text built in one step has a limit, so a wrong number is an error, not a crash
-fn room(bytes: usize) -> Result<(), String> {
-    if bytes > 100_000_000 {
-        return Err("the text would be longer than 100 million bytes".into());
-    }
-    Ok(())
-}
-
-fn pop_count(stack: &mut Vec<Value>, what: &str) -> Result<usize, String> {
+fn pop_int(stack: &mut Vec<Value>) -> Result<i64, String> {
     match pop(stack)? {
-        Value::Int(n) => usize::try_from(n).map_err(|_| format!("{what} takes 0 or more, not {n}")),
+        Value::Int(n) => Ok(n),
         _ => Err("internal error: not an Int".into()),
     }
-}
-
-pub fn position(index: i64, length: usize) -> Result<usize, String> {
-    usize::try_from(index).ok()
-        .filter(|i| *i < length)
-        .ok_or_else(|| format!("index {index} is out of range (length {length})"))
-}
-
-// Close enough, relative to the size of the numbers
-fn approx_equal(a: f64, b: f64) -> bool {
-    const ABSOLUTE: f64 = 1e-12; // For values near zero
-    const RELATIVE: f64 = 1e-9;
-    if a == b {
-        return true; // Also covers equal infinities
-    }
-    let difference = (a - b).abs();
-    difference.is_finite() && difference <= ABSOLUTE.max(RELATIVE * a.abs().max(b.abs()))
 }
 
 // The checker lets "sort" see one of these types at a time

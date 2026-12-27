@@ -13,6 +13,9 @@ mod sources;
 #[allow(dead_code)]
 #[path = "../src/text.rs"]
 mod text;
+#[allow(dead_code)]
+#[path = "../src/text_ops.rs"]
+mod text_ops;
 mod heap;
 
 // What diagnostics.rs expects to find
@@ -206,13 +209,14 @@ pub extern "C" fn nawa_rt_float32(value: f64, line: i64) -> f64 {
     narrow.into()
 }
 
-/// "kind": 0 Int, 1 UnsignedInteger64, 2 Float, 3 Bool
+/// "kind": 0 Int, 1 UnsignedInteger64, 2 Float, 3 Bool, 4 Char
 #[no_mangle]
 pub extern "C" fn nawa_rt_not_equal(kind: u32, left: u64, right: u64, line: i64) -> ! {
     let show = |bits: u64| match kind {
         0 => (bits as i64).to_string(),
         1 => bits.to_string(),
         2 => format!("{:?}", f64::from_bits(bits)),
+        4 => char_of(bits as u32).to_string(),
         _ => (bits != 0).to_string(),
     };
     fail(line, &format!("assert failed: left is {}, right is {}", show(left), show(right)))
@@ -301,4 +305,174 @@ pub unsafe extern "C" fn nawa_rt_text_not_equal(
 ) -> ! {
     let (left, right) = (heap::read(left), heap::read(right));
     fail(line, &format!("assert failed: left is {left}, right is {right}"))
+}
+
+// --- Char, and the methods of String, Float and Math ---
+
+fn char_of(code: u32) -> char {
+    char::from_u32(code).unwrap_or('\u{FFFD}')
+}
+
+fn owned(text: impl Into<text::Text>) -> *mut heap::Header {
+    heap::text(text.into())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_print_char(value: u32, line: i64) {
+    print(char_of(value), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_text_char(value: u32) -> *mut heap::Header {
+    new_text(char_of(value))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_length(value: *const heap::Header) -> i64 {
+    heap::read(value).count() as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_char_at(value: *const heap::Header, index: i64, line: i64) -> u32 {
+    or_fail(text_ops::char_at(heap::read(value), index), line).into()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_slice(
+    value: *const heap::Header,
+    from: i64,
+    to: i64,
+    inclusive: u32,
+    line: i64,
+) -> *mut heap::Header {
+    let part = or_fail(text_ops::slice(heap::read(value), from, to, inclusive != 0), line);
+    heap::text(part)
+}
+
+/// "which": 0 contains, 1 startsWith, 2 endsWith
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_test(
+    which: u32,
+    value: *const heap::Header,
+    part: *const heap::Header,
+) -> u8 {
+    let (value, part) = (heap::read(value), &**heap::read(part));
+    u8::from(match which {
+        0 => value.contains(part),
+        1 => value.starts_with(part),
+        _ => value.ends_with(part),
+    })
+}
+
+/// "which": 0 trim, 1 toUpper, 2 toLower
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_change(which: u32, value: *const heap::Header) -> *mut heap::Header {
+    let value = heap::read(value);
+    let changed = match which {
+        0 => value.trim().to_string(),
+        1 => value.to_uppercase(),
+        _ => value.to_lowercase(),
+    };
+    owned(changed)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_replace(
+    value: *const heap::Header,
+    old: *const heap::Header,
+    new: *const heap::Header,
+    line: i64,
+) -> *mut heap::Header {
+    let made = text_ops::replace(heap::read(value), heap::read(old), heap::read(new));
+    owned(or_fail(made, line))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_repeat(
+    value: *const heap::Header,
+    count: i64,
+    line: i64,
+) -> *mut heap::Header {
+    let made = text_ops::repeat(heap::read(value), count);
+    owned(or_fail(made, line))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_pad(
+    value: *const heap::Header,
+    width: i64,
+    fill: u32,
+    left: u32,
+    line: i64,
+) -> *mut heap::Header {
+    let made = text_ops::pad(heap::read(value), width, char_of(fill), left != 0);
+    owned(or_fail(made, line))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_is_letter(value: u32) -> u8 {
+    u8::from(char_of(value).is_alphabetic())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_to_fixed(value: f64, digits: i64, line: i64) -> *mut heap::Header {
+    owned(or_fail(text_ops::to_fixed(value, digits), line))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_sqrt(value: f64, line: i64) -> f64 {
+    or_fail(text_ops::sqrt(value), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_abs_int(value: i64, line: i64) -> i64 {
+    value.checked_abs().unwrap_or_else(|| fail(line, "integer overflow"))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_abs_float(value: f64) -> f64 {
+    value.abs()
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_min_int(a: i64, b: i64) -> i64 {
+    a.min(b)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_max_int(a: i64, b: i64) -> i64 {
+    a.max(b)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_min_float(a: f64, b: f64) -> f64 {
+    a.min(b)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_max_float(a: f64, b: f64) -> f64 {
+    a.max(b)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_approx_equal(a: f64, b: f64) -> u8 {
+    u8::from(text_ops::approx_equal(a, b))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_fit_char(value: u32, last: u32, line: i64) -> u32 {
+    let name = if last == 0xFF { "AnsiCharacter" } else { "WideCharacter" };
+    or_fail(text_ops::fit_char(char_of(value), name, last), line).into()
+}
+
+/// "which": 0 ShortString, 1 AnsiString
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_fit_string(which: u32, value: *const heap::Header, line: i64) {
+    let value = heap::read(value);
+    let checked = if which == 0 {
+        text_ops::fit_short_string(value)
+    } else {
+        text_ops::fit_ansi_string(value)
+    };
+    or_fail(checked, line)
 }

@@ -1,4 +1,4 @@
-use crate::builtins::position;
+use crate::text_ops::{self, position, slice_range};
 use crate::numbers::{self, power, truncate, Unsigned};
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
 use crate::decimal::Decimal;
@@ -475,11 +475,7 @@ fn execute(
                     let Value::Int(index) = index else {
                         return Err("internal error: not an Int".into());
                     };
-                    let found = usize::try_from(index).ok().and_then(|i| text.char_at(i));
-                    stack.push(Value::Char(found.ok_or_else(|| {
-                        let length = text.count();
-                        format!("index {index} is out of range (length {length})")
-                    })?));
+                    stack.push(Value::Char(text_ops::char_at(&text, index)?));
                     continue;
                 }
                 let handle = pop_handle(&mut stack)?;
@@ -505,8 +501,7 @@ fn execute(
                 };
                 let value = match pop(&mut stack)? {
                     Value::Str(text) => {
-                        let (start, end) = slice_range(from, to, inclusive, text.count())?;
-                        Value::Str(text.part(start, end))
+                        Value::Str(text_ops::slice(&text, from, to, inclusive)?)
                     }
                     Value::Object(handle) => {
                         let class = heap.class_of(handle)?;
@@ -637,20 +632,6 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (op, Char(a), Char(b)) => compare(op, a, b),
         (op, Str(a), Str(b)) => compare(op, a, b),
         (op, a, b) => Err(format!("cannot apply {op:?} to '{a}' and '{b}'")),
-    }
-}
-
-// The places a slice covers, the end not included
-fn slice_range(from: i64, to: i64, inclusive: bool, length: usize) -> Result<(usize, usize), String> {
-    let end = if inclusive { to.checked_add(1) } else { Some(to) };
-    let start = usize::try_from(from).ok().filter(|s| *s <= length);
-    let end = end.and_then(|e| usize::try_from(e).ok()).filter(|e| *e <= length);
-    match (start, end) {
-        (Some(start), Some(end)) if start <= end => Ok((start, end)),
-        _ => {
-            let dots = if inclusive { ".." } else { "..<" };
-            Err(format!("slice {from}{dots}{to} is out of range (length {length})"))
-        }
     }
 }
 

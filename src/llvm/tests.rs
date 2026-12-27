@@ -375,9 +375,9 @@ fn errors_are_reported_as_by_the_vm() {
 
 #[test]
 fn what_is_not_built_yet_is_refused_with_its_line() {
-    let source = "import Nawa.IO;\nfunction main() as Void\n  var s = 'a';\nend";
+    let source = "import Nawa.IO;\nfunction main() as Void\n  var s = [1];\nend";
     let error = ir(source).unwrap_err();
-    assert!(error.starts_with("line 3: not supported by 'nawa build' yet: Char"), "{error}");
+    assert!(error.starts_with("line 3: not supported by 'nawa build' yet: "), "{error}");
 }
 
 #[test]
@@ -428,4 +428,56 @@ end
 fn a_text_with_no_value_is_reported() {
     let report = same("unset", "  var s as String;\n  echo! s;");
     assert!(report.contains("no value"), "{report}");
+}
+
+#[test]
+fn chars_and_text_methods() {
+    same_program("chars", r#"
+import Nawa.Math;
+function main() as Void
+  var s = "Nawa لغة";
+  var c = s[0];
+  echo! "${s.length} ${s[5]} ${s[0..<4]} ${s[5..7]} ${c}";
+  echo! c;
+  for x in s do echo! x.code(); end
+  for x in "" do echo! x; end
+  echo! s.contains("aw") == s.startsWith("Na");
+  echo! s.endsWith("x");
+  echo! "-".repeat(3) + "  x  ".trim() + "7".padLeft(3, '0') + "|" + "7".padRight(3) + "|";
+  echo! s.replace("a", "@").toUpper() + " " + "MiXed".toLower();
+  echo! "${'5'.isDigit()} ${'x'.isDigit()} ${"لا".length > 0}";
+  echo! "${c.isLetter()} ${c < 'z'} ${c == 'N'} ${String(c) + String(5)}";
+  var a as AnsiCharacter = 'a';
+  var w as WideCharacter = 'ل';
+  var short as ShortString = "short";
+  var ansi as AnsiString = "ansi";
+  var back as String = short;
+  echo! "${a} ${w} ${back} ${ansi}";
+  echo! 2.5.toFixed(3);
+  echo! "${Math.abs(-3)} ${Math.abs(-2.5)} ${Math.min(3, 9)} ${Math.max(1.5, 2.0)}";
+  echo! Math.sqrt(2.0);
+  echo! Math.approxEqual(0.1 + 0.2, 0.3);
+  assert c == 'M';
+end
+"#.trim_start());
+}
+
+#[test]
+fn text_errors_are_the_vms() {
+    let cases = [
+        ("at", "var s = \"ab\"; echo! s[2];"),
+        ("below", "var s = \"ab\"; var i = -1; echo! s[i];"),
+        ("cut", "echo! \"ab\"[1..5];"),
+        ("repeat", "echo! \"ab\".repeat(-1);"),
+        ("huge", "echo! \"ab\".repeat(100000000);"),
+        ("replace", "echo! \"ab\".replace(\"\", \"x\");"),
+        ("fixed", "echo! 1.5.toFixed(99);"),
+        ("ansichar", "var c as AnsiCharacter = 'ل'; echo! c;"),
+        ("ansitext", "var t as AnsiString = \"لغة\"; echo! t;"),
+        ("shorttext", "var t as ShortString = \"a\".repeat(256); echo! t;"),
+    ];
+    for (name, body) in cases {
+        let report = same(name, body);
+        assert!(report.contains("error"), "{name}: {report}");
+    }
 }

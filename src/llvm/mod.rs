@@ -25,6 +25,28 @@ declare void @nawa_rt_print_u64(i64, i64)
 declare void @nawa_rt_print_f64(double, i64)
 declare void @nawa_rt_print_bool(i8 zeroext, i64)
 declare void @nawa_rt_roots(ptr)
+declare void @nawa_rt_print_char(i32, i64)
+declare ptr @nawa_rt_text_char(i32)
+declare i64 @nawa_rt_length(ptr)
+declare i32 @nawa_rt_char_at(ptr, i64, i64)
+declare ptr @nawa_rt_slice(ptr, i64, i64, i32, i64)
+declare zeroext i8 @nawa_rt_test(i32, ptr, ptr)
+declare ptr @nawa_rt_change(i32, ptr)
+declare ptr @nawa_rt_replace(ptr, ptr, ptr, i64)
+declare ptr @nawa_rt_repeat(ptr, i64, i64)
+declare ptr @nawa_rt_pad(ptr, i64, i32, i32, i64)
+declare zeroext i8 @nawa_rt_is_letter(i32)
+declare ptr @nawa_rt_to_fixed(double, i64, i64)
+declare double @nawa_rt_sqrt(double, i64)
+declare i64 @nawa_rt_abs_int(i64, i64)
+declare double @nawa_rt_abs_float(double)
+declare i64 @nawa_rt_min_int(i64, i64)
+declare i64 @nawa_rt_max_int(i64, i64)
+declare double @nawa_rt_min_float(double, double)
+declare double @nawa_rt_max_float(double, double)
+declare zeroext i8 @nawa_rt_approx_equal(double, double)
+declare i32 @nawa_rt_fit_char(i32, i32, i64)
+declare void @nawa_rt_fit_string(i32, ptr, i64)
 declare void @nawa_rt_constant(ptr, ptr, i64)
 declare ptr @nawa_rt_concat(ptr, i64)
 declare ptr @nawa_rt_text_i64(i64)
@@ -175,7 +197,7 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
             Err(unsupported(line, "collections"))
         }
         Type::Opt(_) => Err(unsupported(line, "values that may be null")),
-        Type::Char => Err(unsupported(line, "Char")),
+        Type::Char => Ok("i32"), // The code point
         _ => Err(unsupported(line, "this type")),
     }
 }
@@ -280,6 +302,84 @@ impl Writer<'_> {
         }
     }
 
+    // A method of String, Char, Float or Math
+    fn native(&mut self, result: Reg, name: &str, args: &[Reg], line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let v: Vec<String> = args.iter().map(|a| self.value(*a)).collect();
+        let types: Vec<Type> = args.iter().map(|a| self.ty(*a).clone()).collect();
+        // A runtime function that gives a Bool as a byte
+        let boolean = |w: &mut Self, call: String| {
+            let byte = w.temporary(&format!("call zeroext i8 @{call}"));
+            w.line(&format!("{r} = icmp ne i8 {byte}, 0"));
+        };
+        let call = match (name, types.as_slice()) {
+            ("String.contains" | "String.startsWith" | "String.endsWith", [Type::Str, Type::Str]) => {
+                let which = match name {
+                    "String.contains" => 0,
+                    "String.startsWith" => 1,
+                    _ => 2,
+                };
+                boolean(self, format!("nawa_rt_test(i32 {which}, ptr {}, ptr {})", v[0], v[1]));
+                return Ok(());
+            }
+            ("Char.isLetter", [Type::Char]) => {
+                boolean(self, format!("nawa_rt_is_letter(i32 {})", v[0]));
+                return Ok(());
+            }
+            ("Math.approxEqual", [Type::F64, Type::F64]) => {
+                boolean(self, format!("nawa_rt_approx_equal(double {}, double {})", v[0], v[1]));
+                return Ok(());
+            }
+            ("Char.isDigit", [Type::Char]) => {
+                let from_zero = self.temporary(&format!("sub i32 {}, 48", v[0]));
+                self.line(&format!("{r} = icmp ult i32 {from_zero}, 10"));
+                return Ok(());
+            }
+            ("Char.code", [Type::Char]) => {
+                self.line(&format!("{r} = zext i32 {} to i64", v[0]));
+                return Ok(());
+            }
+            ("String.trim" | "String.toUpper" | "String.toLower", [Type::Str]) => {
+                let which = match name {
+                    "String.trim" => 0,
+                    "String.toUpper" => 1,
+                    _ => 2,
+                };
+                format!("ptr @nawa_rt_change(i32 {which}, ptr {})", v[0])
+            }
+            ("String.replace", [Type::Str, Type::Str, Type::Str]) => format!(
+                "ptr @nawa_rt_replace(ptr {}, ptr {}, ptr {}, i64 {line})", v[0], v[1], v[2]
+            ),
+            ("String.repeat", [Type::Str, Type::I64]) => {
+                format!("ptr @nawa_rt_repeat(ptr {}, i64 {}, i64 {line})", v[0], v[1])
+            }
+            ("String.padLeft" | "String.padRight", [Type::Str, Type::I64, Type::Char]) => {
+                let left = u8::from(name == "String.padLeft");
+                format!(
+                    "ptr @nawa_rt_pad(ptr {}, i64 {}, i32 {}, i32 {left}, i64 {line})",
+                    v[0], v[1], v[2]
+                )
+            }
+            ("Float.toFixed", [Type::F64, Type::I64]) => {
+                format!("ptr @nawa_rt_to_fixed(double {}, i64 {}, i64 {line})", v[0], v[1])
+            }
+            ("Math.sqrt", [Type::F64]) => format!("double @nawa_rt_sqrt(double {}, i64 {line})", v[0]),
+            ("Math.abs", [Type::I64]) => format!("i64 @nawa_rt_abs_int(i64 {}, i64 {line})", v[0]),
+            ("Math.abs", [Type::F64]) => format!("double @nawa_rt_abs_float(double {})", v[0]),
+            ("Math.min" | "Math.max", [Type::I64, Type::I64]) => {
+                let which = &name[5..];
+                format!("i64 @nawa_rt_{which}_int(i64 {}, i64 {})", v[0], v[1])
+            }
+            ("Math.min" | "Math.max", [Type::F64, Type::F64]) => {
+                let which = &name[5..];
+                format!("double @nawa_rt_{which}_float(double {}, double {})", v[0], v[1])
+            }
+            _ => return Err(unsupported(line, &format!("'{name}'"))),
+        };
+        self.line(&format!("{r} = call {call}"));
+        Ok(())
+    }
+
     fn concat(&mut self, result: Reg, parts: &[Reg]) {
         for (i, part) in parts.iter().enumerate() {
             let at = self.temporary(&format!("getelementptr ptr, ptr %parts, i64 {i}"));
@@ -297,6 +397,11 @@ impl Writer<'_> {
         let x = self.value(from);
         let call = match self.ty(from).clone() {
             Type::I64 => format!("nawa_rt_text_i64(i64 {x})"),
+            Type::Str => {
+                self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+                return Ok(());
+            }
+            Type::Char => format!("nawa_rt_text_char(i32 {x})"),
             Type::U64 if self.ints.contains(&from) => format!("nawa_rt_text_i64(i64 {x})"),
             Type::U64 => format!("nawa_rt_text_u64(i64 {x})"),
             Type::F64 => format!("nawa_rt_text_f64(double {x})"),
@@ -429,6 +534,9 @@ impl Writer<'_> {
             (Type::Bool, Type::Bool) if matches!(op, CmpOp::Eq | CmpOp::Ne) => {
                 format!("icmp {signed} i1 {}, {}", self.value(a), self.value(b))
             }
+            (Type::Char, Type::Char) => {
+                format!("icmp {signed} i32 {}, {}", self.value(a), self.value(b))
+            }
             (Type::Str, Type::Str) => {
                 let (x, y) = (self.value(a), self.value(b));
                 let order = self.temporary(&format!("call i32 @nawa_rt_compare(ptr {x}, ptr {y})"));
@@ -471,6 +579,9 @@ impl Writer<'_> {
             (Type::F64, Type::F64) => {
                 self.line(&format!("{r} = select i1 true, double {x}, double 0.0"));
             }
+            // A narrow text type to String, or back after its check
+            (Type::Str, Type::Str) => self.line(&format!("{r} = select i1 true, ptr {x}, ptr null")),
+            (Type::Char, Type::Char) => self.line(&format!("{r} = select i1 true, i32 {x}, i32 0")),
             _ => return Err(unsupported(line, "this conversion")),
         }
         Ok(())
@@ -487,6 +598,17 @@ impl Writer<'_> {
                     self.not_negative(&x, line);
                 }
                 self.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+            }
+            (Limit::AnsiChar | Limit::WideChar, Type::Char, Type::Char) => {
+                let last = limit.last_code();
+                self.line(&format!(
+                    "{r} = call i32 @nawa_rt_fit_char(i32 {x}, i32 {last}, i64 {line})"
+                ));
+            }
+            (Limit::ShortString | Limit::AnsiString, Type::Str, Type::Str) => {
+                let which = u8::from(limit == Limit::AnsiString);
+                self.line(&format!("call void @nawa_rt_fit_string(i32 {which}, ptr {x}, i64 {line})"));
+                self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
             }
             (Limit::Float32, Type::F64, Type::F64) => {
                 self.line(&format!("{r} = call double @nawa_rt_float32(double {x}, i64 {line})"));
@@ -534,6 +656,7 @@ impl Writer<'_> {
         }
         let (kind, different) = match ty {
             Type::F64 => (2, format!("fcmp une double {x}, {y}")),
+            Type::Char => (4, format!("icmp ne i32 {x}, {y}")),
             Type::Bool => (3, format!("icmp ne i1 {x}, {y}")),
             ref other => (u32::from(*other == Type::U64), format!("icmp ne i64 {x}, {y}")),
         };
@@ -545,6 +668,7 @@ impl Writer<'_> {
         let bits = |w: &mut Self, v: &str| match ty {
             Type::F64 => w.temporary(&format!("bitcast double {v} to i64")),
             Type::Bool => w.temporary(&format!("zext i1 {v} to i64")),
+            Type::Char => w.temporary(&format!("zext i32 {v} to i64")),
             _ => v.to_string(),
         };
         let (left, right) = (bits(self, &x), bits(self, &y));
@@ -560,6 +684,7 @@ impl Writer<'_> {
         let x = self.value(value);
         let (kind, argument) = match self.ty(value) {
             Type::Str => ("text", format!("ptr {x}")),
+            Type::Char => ("char", format!("i32 {x}")),
             Type::I64 => ("i64", format!("i64 {x}")),
             Type::U64 if self.ints.contains(&value) => ("i64", format!("i64 {x}")),
             Type::U64 => ("u64", format!("i64 {x}")),
@@ -630,7 +755,9 @@ fn function(
                     w.constants.insert(result, v.to_string());
                 }
                 Const::Str(_) => {} // Loaded where it is made
-                Const::Char(_) => return Err(unsupported(inst.line, "Char")),
+                Const::Char(v) => {
+                    w.constants.insert(result, u32::from(*v).to_string());
+                }
                 Const::Dec(_) => return Err(unsupported(inst.line, "Decimal")),
                 Const::Null(_) => return Err(unsupported(inst.line, "null")),
             },
@@ -775,6 +902,23 @@ fn function(
                 (Op::Native(name, args), _) if name == "Console.writeLine" && args.len() == 1 => {
                     w.print(args[0], at)?;
                 }
+                (Op::Len(value), Some(_)) if f.regs[value.0] == Type::Str => {
+                    let x = w.value(*value);
+                    w.line(&format!("{r} = call i64 @nawa_rt_length(ptr {x})"));
+                }
+                (Op::Index(value, index), Some(_)) if f.regs[value.0] == Type::Str => {
+                    let (x, i) = (w.value(*value), w.value(*index));
+                    w.line(&format!("{r} = call i32 @nawa_rt_char_at(ptr {x}, i64 {i}, i64 {at})"));
+                }
+                (Op::Slice(value, from, to, inclusive), Some(_)) if f.regs[value.0] == Type::Str => {
+                    let (x, from, to) = (w.value(*value), w.value(*from), w.value(*to));
+                    let inclusive = u8::from(*inclusive);
+                    w.line(&format!(
+                        "{r} = call ptr @nawa_rt_slice(ptr {x}, i64 {from}, i64 {to}, \
+                         i32 {inclusive}, i64 {at})"
+                    ));
+                }
+                (Op::Native(name, args), Some(to)) => w.native(to, name, args, at)?,
                 (Op::Call(Callee::Function(to), args), result) => {
                     let mut given = Vec::new();
                     for arg in args {

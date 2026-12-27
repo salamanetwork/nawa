@@ -1252,11 +1252,12 @@ impl<'a> Builder<'a> {
                     Type::Str => Type::Char,
                     _ => return None,
                 };
-                let held = match &ty {
-                    Type::Str => Type::Array(Box::new(Type::Char)),
-                    _ => ty,
+                // A String cannot change, so it needs no copy
+                let copy = match ty {
+                    Type::Str => items,
+                    _ => self.value(ty.clone(), Op::Native("copy".into(), vec![items])),
                 };
-                let copy = self.value(held.clone(), Op::Native("copy".into(), vec![items]));
+                let held = ty;
                 let array = self.declare("for array", held);
                 self.effect(Op::Store(array, copy));
                 let now = self.load(array);

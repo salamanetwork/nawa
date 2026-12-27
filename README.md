@@ -75,8 +75,8 @@ cargo run -- examples/inventory.nw
   output, so a new feature is added there too
 - `nawa build file.nw [-o name]` makes a program of its own through LLVM, many times faster
   than the VM (needs clang from LLVM 23.1; `NAWA_CLANG` names another one). So far it builds
-  numbers (also the sized types), `Bool`, `String` values and `${}`, `echo!`, conditions, loops, `match`, functions and
-  contracts; text methods, collections and classes come next (see `docs/LLVM.md`). Errors
+  numbers (also the sized types), `Bool`, `Char`, `String` and its methods (not the ones that give null or arrays yet), `Math`, `echo!`, conditions, loops, `match`, functions and
+  contracts; collections and classes come next (see `docs/LLVM.md`). Errors
   show the source line; `--no-source` leaves the source out
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws StockError, OtherError` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
