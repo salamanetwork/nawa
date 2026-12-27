@@ -159,6 +159,8 @@ pub struct Class {
     pub fields: Vec<(String, Type)>,
     pub methods: Vec<usize>, // By slot: the function
     pub parent: Option<usize>,
+    pub record: bool,        // Compared and printed by value
+    pub invariants: bool,    // Its own or a parent's
 }
 
 #[derive(Debug, Clone, Default)]

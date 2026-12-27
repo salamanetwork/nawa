@@ -289,6 +289,8 @@ pub fn program(
             methods: context.vtables[class].clone(),
             parent: def.parent.as_ref()
                 .and_then(|p| program.classes.iter().position(|c| c.name == *p)),
+            record: def.record,
+            invariants: !info.invariants.is_empty(),
         });
     }
     for (class, field) in &context.statics {
@@ -401,6 +403,7 @@ impl Context<'_> {
         let classes = self.program.classes.iter()
             .map(|c| Class {
                 name: c.name.clone(), fields: Vec::new(), methods: Vec::new(), parent: None,
+                record: c.record, invariants: false,
             })
             .collect();
         Module { classes, ..Module::default() }

@@ -1,0 +1,49 @@
+// Records, classes with static members, and values that may be null
+import Nawa.IO;
+
+record Device(name as String, note as String?, ports as Int = 4) end
+
+class Link
+    private
+        var from as String = "";
+        var next as Link? = null;
+    end
+
+    public
+        static var made as Int = 0;
+
+        function Link(from as String) as Self
+            self.from = from;
+            Link.made += 1;
+        end
+
+        function follow(next as Link) as Void
+            self.next = next;
+        end
+
+        function path() as String
+            return self.from + " " + (self.next?.path() ?? "|");
+        end
+end
+end
+
+function position(text as String, part as String) as String
+    var at = text.indexOf(part);
+    if at == null then return "no ${part}"; end
+    return "${part} at ${at}";
+end
+
+function recordsSection() as Void
+    var router = new Device("router", "core", 8);
+    var spare = new Device("switch", null);
+    echo! router;
+    echo! spare;
+    echo! "${router == new Device("router", "core", 8)} ${router == spare}";
+    var a = new Link("a");
+    var b = new Link("b");
+    a.follow(b);
+    echo! "${a.path()} (${Link.made} links)";
+    echo! position("10.0.0.1", ".");
+    echo! position("localhost", ":");
+    echo! "${Int("8080") ?? 0} ${Int("x") ?? 0} ${Float("1.5") ?? 0.0}";
+end

@@ -209,17 +209,18 @@ pub extern "C" fn nawa_rt_float32(value: f64, line: i64) -> f64 {
     narrow.into()
 }
 
-/// "kind": 0 Int, 1 UnsignedInteger64, 2 Float, 3 Bool, 4 Char
+/// A side is its kind (heap::Kind) and its bits
 #[no_mangle]
-pub extern "C" fn nawa_rt_not_equal(kind: u32, left: u64, right: u64, line: i64) -> ! {
-    let show = |bits: u64| match kind {
-        0 => (bits as i64).to_string(),
-        1 => bits.to_string(),
-        2 => format!("{:?}", f64::from_bits(bits)),
-        4 => char_of(bits as u32).to_string(),
-        _ => (bits != 0).to_string(),
-    };
-    fail(line, &format!("assert failed: left is {}, right is {}", show(left), show(right)))
+pub extern "C" fn nawa_rt_not_equal(
+    left_kind: u32,
+    left: u64,
+    right_kind: u32,
+    right: u64,
+    line: i64,
+) -> ! {
+    let left = heap::show(heap::Kind::of(left_kind), left);
+    let right = heap::show(heap::Kind::of(right_kind), right);
+    fail(line, &format!("assert failed: left is {left}, right is {right}"))
 }
 
 /// "a_is_int": that side is an Int, so its bits are read with a sign
@@ -295,16 +296,6 @@ pub unsafe extern "C" fn nawa_rt_compare(a: *const heap::Header, b: *const heap:
 #[no_mangle]
 pub unsafe extern "C" fn nawa_rt_print_text(value: *const heap::Header, line: i64) {
     print(heap::read(value), line)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nawa_rt_text_not_equal(
-    left: *const heap::Header,
-    right: *const heap::Header,
-    line: i64,
-) -> ! {
-    let (left, right) = (heap::read(left), heap::read(right));
-    fail(line, &format!("assert failed: left is {left}, right is {right}"))
 }
 
 // --- Char, and the methods of String, Float and Math ---
@@ -475,4 +466,69 @@ pub unsafe extern "C" fn nawa_rt_fit_string(which: u32, value: *const heap::Head
         text_ops::fit_ansi_string(value)
     };
     or_fail(checked, line)
+}
+
+// --- Classes and records, and values that may be null ---
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_class(number: u32, name: *const u8, length: usize, record: u32) {
+    heap::class(number as usize, text(name, length).into(), record != 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_field(
+    number: u32,
+    name: *const u8,
+    length: usize,
+    kind: u32,
+    optional: u32,
+) {
+    let name = text(name, length).into();
+    let kind = heap::Kind::of(kind);
+    heap::field(number as usize, heap::Field { name, kind, optional: optional != 0 })
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_new(class: u32) -> *mut heap::Header {
+    heap::object(class as usize)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_equals(a: *const heap::Header, b: *const heap::Header) -> u8 {
+    u8::from(heap::equals(a, b))
+}
+
+/// The text of a text, an object or null
+#[no_mangle]
+pub extern "C" fn nawa_rt_show(value: *const heap::Header) -> *mut heap::Header {
+    owned(heap::show(heap::Kind::Reference, value as u64))
+}
+
+/// -1 when "part" is not there
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_index_of(
+    value: *const heap::Header,
+    part: *const heap::Header,
+) -> i64 {
+    text_ops::index_of(heap::read(value), heap::read(part)).unwrap_or(-1)
+}
+
+/// -1 when there is no such character
+#[no_mangle]
+pub extern "C" fn nawa_rt_char_from(code: i64) -> i64 {
+    u32::try_from(code).ok().and_then(char::from_u32).map_or(-1, |c| u32::from(c).into())
+}
+
+/// "which": 0 Int, 1 UnsignedInteger64, 2 Float. Writes the bits of the number
+/// and says whether the text is one
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_parse(which: u32, value: *const heap::Header, to: *mut u64) -> u8 {
+    let value = heap::read(value);
+    let bits = match which {
+        0 => text_ops::parse_int(value).map(|v| v as u64),
+        1 => text_ops::parse_unsigned(value),
+        _ => text_ops::parse_float(value).map(f64::to_bits),
+    };
+    *to = bits.unwrap_or(0);
+    u8::from(bits.is_some())
 }

@@ -75,7 +75,7 @@ impl Limit {
             (UInt64, Value::Int(v)) => u64::try_from(v)
                 .map(Value::ULong)
                 .or_else(|_| no(v.to_string(), "0 or more")),
-            (UInt64, Value::Str(s)) => Ok(s.trim().parse().map_or(Value::Null, Value::ULong)),
+            (UInt64, Value::Str(s)) => Ok(text_ops::parse_unsigned(&s).map_or(Value::Null, Value::ULong)),
             (Float32, Value::Int(v)) => Float32.fit(Value::Float(v as f64)),
             (Float32, Value::Float(v)) => {
                 let narrow = v as f32;

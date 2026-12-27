@@ -116,3 +116,21 @@ pub fn fit_ansi_string(text: &str) -> Result<(), String> {
         None => Ok(()),
     }
 }
+
+// "Int(s)" and the like give null for text that is not such a number
+pub fn parse_int(text: &str) -> Option<i64> {
+    text.trim().parse().ok()
+}
+
+pub fn parse_unsigned(text: &str) -> Option<u64> {
+    text.trim().parse().ok()
+}
+
+pub fn parse_float(text: &str) -> Option<f64> {
+    text.trim().parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// The character where "part" starts
+pub fn index_of(text: &str, part: &str) -> Option<i64> {
+    text.find(part).map(|at| text[..at].chars().count() as i64)
+}

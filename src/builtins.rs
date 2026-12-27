@@ -131,8 +131,7 @@ impl Builtin {
                 let part = pop_text(stack)?;
                 let text = pop_text(stack)?;
                 // Counted in characters, like "length"
-                text.find(&*part)
-                    .map_or(Value::Null, |at| Value::Int(text[..at].chars().count() as i64))
+                text_ops::index_of(&text, &part).map_or(Value::Null, Value::Int)
             }
             StartsWith | EndsWith => {
                 let part = pop_text(stack)?;

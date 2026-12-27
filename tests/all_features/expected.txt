@@ -157,6 +157,14 @@ b 98 true
 [trim] نوا لغة
 007---2.50
 3 9 1.4142135623730951
+== Records
+Device(name: router, note: core, ports: 8)
+Device(name: switch, note: null, ports: 4)
+true false
+a b | (2 links)
+. at 2
+no :
+8080 0 1.5
 == SizedTypes
 400 1 -32768 8080 2147483647 -5 4294967295
 1 2 3 4 5

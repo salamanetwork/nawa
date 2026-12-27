@@ -481,3 +481,184 @@ fn text_errors_are_the_vms() {
         assert!(report.contains("error"), "{name}: {report}");
     }
 }
+
+#[test]
+fn classes_records_statics_and_null() {
+    same_program("classes", r#"
+record Point(x as Int, y as Int = 2) end
+record Box(name as String, at as Point?, n as Int?) end
+record Mix(f as Float, b as Bool, c as Char, u as UnsignedInteger64, w as Float?, t as String?) end
+
+class Counter
+  private
+    var value as Int = 0;
+    var next as Counter? = null;
+  end
+
+  public
+    static var made as Int = 0;
+    static var last as String? = null;
+    const LIMIT = 10;
+
+    function Counter(start as Int = 0) as Self
+      self.value = start;
+      Counter.made += 1;
+    end
+
+    function add(step as Int = 1) as Void
+      requires step > 0
+      ensures self.value == old(self.value) + step
+      self.value += step;
+    end
+
+    function current() as Int
+      return self.value;
+    end
+
+    function link(other as Counter) as Void
+      self.next = other;
+    end
+
+    function chain() as Int
+      return self.value + (self.next?.chain() ?? 0);
+    end
+
+    static function keep(text as String) as Void
+      Counter.last = text;
+    end
+end
+end
+
+function find(x as Int) as Int?
+  if x > 0 then return x; end
+  return null;
+end
+
+function main() as Void
+  var a = new Counter();
+  a.add();
+  a.add(5);
+  var b = new Counter(10);
+  b.link(a);
+  echo! "${a.current()} ${b.chain()} ${Counter.made} ${Counter.LIMIT}";
+  var p = new Point(1);
+  var q = new Point(1, 2);
+  echo! p;
+  echo! "${p == q} ${p != new Point(2)}";
+  var box = new Box("n", p, null);
+  echo! box;
+  echo! new Box("m${1}", null, 3);
+  assert box == new Box("n", q, null);
+  echo! box == new Box("n", null, null);
+  echo! box.at?.x ?? 0;
+  echo! new Mix(1.5, true, 'ل', 9, null, "t");
+  echo! new Mix(2.0, false, 'a', 0, 0.5, null);
+  var m = find(3);
+  var none = find(0);
+  echo! "${m ?? 5} ${none ?? 5} ${none == null} ${m == 3} ${m != none}";
+  if m != null then echo! m + 1; end
+  echo! "${"abc".indexOf("b") ?? -1} ${"abc".indexOf("x") ?? -1} ${Char.from(65) ?? '?'} ${Char.from(-1) ?? '?'}";
+  echo! "${Int(" 12 ") ?? 0} ${Int("x") ?? 0} ${Float("2.5") ?? 0.0} ${Float("inf") ?? 0.5}";
+  var same = a;
+  echo! "${same == a} ${a == b}";
+  Counter.keep("kept ${1}");
+  echo! Counter.last ?? "-";
+  assert box.n == 4;
+end
+"#);
+}
+
+#[test]
+fn objects_live_as_long_as_something_holds_them() {
+    same_program("graph", r#"
+class Node
+  public
+    var name as String = "";
+    var next as Node? = null;
+    var other as Node? = null;
+    static var root as Node? = null;
+
+    function Node(name as String) as Self
+      self.name = name;
+    end
+
+    function tie(next as Node, other as Node) as Void
+      self.next = next;
+      self.other = other;
+    end
+
+    static function plant() as Void
+      var a = new Node("root ${1}");
+      var b = new Node("leaf ${2}");
+      a.tie(b, a); // A cycle
+      b.tie(a, b);
+      Node.root = a;
+    end
+end
+end
+
+function build(n as Int) as Node
+  var node = new Node("n${n}");
+  if n > 0 then
+    var left = build(n - 1);
+    var right = build(n - 1);
+    node.tie(left, right);
+  end
+  return node;
+end
+
+function main() as Void
+  Node.plant();
+  var tree = build(6);
+  for i in 0..<200 do
+    var lost = build(2);
+    if i % 50 == 0 then echo! "${lost.name} ${lost.next?.name ?? "-"}"; end
+  end
+  echo! "${tree.name} ${tree.next?.next?.name ?? "-"} ${tree.other?.name ?? "-"}";
+  echo! "${Node.root?.name ?? "-"} ${Node.root?.next?.name ?? "-"} ${Node.root?.next?.next?.other?.name ?? "-"}";
+end
+"#);
+}
+
+#[test]
+fn errors_inside_classes_are_the_vms() {
+    let program = r#"
+class A
+  private
+    var n as Int = 0;
+  end
+  public
+    function check(by as Int) as Void
+      requires by > 0
+      self.n += 100 / (by - 1);
+    end
+    static function go(by as Int) as Void
+      var a = new A();
+      a.check(by);
+    end
+end
+end
+
+function main() as Void
+  A.go(BY);
+end
+"#;
+    for (name, by) in [("contract", "0"), ("divide", "1")] {
+        let report = same_program(name, &program.replace("BY", by));
+        assert!(report.contains("check"), "{report}");
+    }
+}
+
+#[test]
+fn classes_not_built_yet_are_refused() {
+    let cases = [
+        ("open class A end class B inherits A end function main() as Void var b = new B(); end", "inheritance"),
+        ("class A invariant self.n > 0 public var n as Int = 1; end end function main() as Void var a = new A(); end", "'invariant'"),
+        ("class A public var n as Int; function A() as Self if true then self.n = 1; end end end end \
+          function main() as Void var a = new A(); end", "a field that gets its value later"),
+    ];
+    for (source, what) in cases {
+        let error = ir(&format!("{IMPORTS}{source}")).unwrap_err();
+        assert!(error.contains(what), "{error}");
+    }
+}

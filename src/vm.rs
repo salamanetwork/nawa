@@ -234,7 +234,7 @@ fn execute(
                     Value::Float(v) => Value::Int(truncate(v)?),
                     Value::Decimal(v) => Value::Int(v.to_int().ok_or("integer overflow")?),
                     Value::ULong(v) => Value::Int(i64::try_from(v).map_err(|_| "integer overflow")?),
-                    Value::Str(s) => s.trim().parse().map_or(Value::Null, Value::Int),
+                    Value::Str(s) => text_ops::parse_int(&s).map_or(Value::Null, Value::Int),
                     v => v,
                 };
                 stack.push(value);
@@ -245,7 +245,7 @@ fn execute(
                     Value::ULong(v) => Value::Float(v as f64),
                     Value::Decimal(v) => v.to_string().parse().map_or(Value::Null, Value::Float),
                     // "inf" and "nan" do not count as numbers here
-                    Value::Str(s) => s.trim().parse().ok().filter(|v: &f64| v.is_finite())
+                    Value::Str(s) => text_ops::parse_float(&s)
                         .map_or(Value::Null, Value::Float),
                     v => v,
                 };

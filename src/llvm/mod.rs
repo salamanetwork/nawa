@@ -55,7 +55,14 @@ declare ptr @nawa_rt_text_f64(double)
 declare ptr @nawa_rt_text_bool(i8 zeroext)
 declare i32 @nawa_rt_compare(ptr, ptr)
 declare void @nawa_rt_print_text(ptr, i64)
-declare void @nawa_rt_text_not_equal(ptr, ptr, i64) noreturn cold
+declare void @nawa_rt_class(i32, ptr, i64, i32)
+declare void @nawa_rt_field(i32, ptr, i64, i32, i32)
+declare ptr @nawa_rt_new(i32)
+declare zeroext i8 @nawa_rt_equals(ptr, ptr)
+declare ptr @nawa_rt_show(ptr)
+declare i64 @nawa_rt_index_of(ptr, ptr)
+declare i64 @nawa_rt_char_from(i64)
+declare zeroext i8 @nawa_rt_parse(i32, ptr, ptr)
 declare i64 @nawa_rt_pow_int(i64, i64, i64)
 declare double @nawa_rt_pow_float(double, double)
 declare void @nawa_rt_bad_shift(i64, i64) noreturn cold
@@ -63,7 +70,7 @@ declare i64 @nawa_rt_to_int(double, i64)
 declare void @nawa_rt_negative_unsigned(i64, i64) noreturn cold
 declare void @nawa_rt_no_fit(i64, ptr, i64, i64, i64, i64) noreturn cold
 declare double @nawa_rt_float32(double, i64)
-declare void @nawa_rt_not_equal(i32, i64, i64, i64) noreturn cold
+declare void @nawa_rt_not_equal(i32, i64, i32, i64, i64) noreturn cold
 declare i64 @nawa_rt_unsigned(i32, i64, i32, i64, i32, i64)
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
@@ -141,20 +148,41 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     let mut out = String::from(DECLARATIONS);
     let mut texts = Texts::default();
     let mut written = vec![false; module.functions.len()];
+    let mut classes = Vec::new();
     let mut waiting = vec![entry];
     while let Some(index) = waiting.pop() {
         if !std::mem::replace(&mut written[index], true) {
             let f = &module.functions[index];
-            function(&mut out, f, index, &mut waiting, &mut texts)?;
+            function(module, &mut classes, &mut out, f, index, &mut waiting, &mut texts)?;
         }
     }
     let _ = write!(
         out,
         "\n@nawa_depth = internal global i64 1\n\
          @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
-         @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n\
-         @nawa_roots = internal global ptr null\n",
+         @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n",
     );
+    // The statics. Those that are references are the oldest frame of roots
+    let references = module.statics.iter().filter(|(_, ty)| is_reference(ty)).count();
+    let oldest = if references > 0 {
+        let _ = writeln!(
+            out,
+            "@nawa_statics = internal global {{ ptr, i64, [{references} x ptr] }} \
+             {{ ptr null, i64 {references}, [{references} x ptr] zeroinitializer }}",
+        );
+        "@nawa_statics"
+    } else {
+        "null"
+    };
+    let _ = writeln!(out, "@nawa_roots = internal global ptr {oldest}");
+    for (place, (_, ty)) in module.statics.iter().enumerate() {
+        // A type that is not built is refused where the static is used
+        if let Ok(ty) = llvm_type(ty, 0).map(str::to_string) {
+            if !is_reference(&module.statics[place].1) {
+                let _ = writeln!(out, "@nawa_static{place} = internal global {ty} zeroinitializer");
+            }
+        }
+    }
     out.push_str("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
     for file in files {
         let (path, path_length) = texts.add(&file.path);
@@ -168,6 +196,26 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines)\n",
     );
     out.push_str("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
+    classes.sort_unstable();
+    classes.dedup();
+    for number in &classes {
+        let class = &module.classes[*number];
+        let (name, length) = texts.add(&class.name);
+        let record = u8::from(class.record);
+        let _ = writeln!(
+            out,
+            "  call void @nawa_rt_class(i32 {number}, ptr {name}, i64 {length}, i32 {record})",
+        );
+        for (field, ty) in &class.fields {
+            let (name, length) = texts.add(field);
+            let (kind, optional) = (kind(ty), u8::from(matches!(ty, Type::Opt(_))));
+            let _ = writeln!(
+                out,
+                "  call void @nawa_rt_field(i32 {number}, ptr {name}, i64 {length}, i32 {kind}, \
+                 i32 {optional})",
+            );
+        }
+    }
     for (global, bytes, length) in &texts.objects {
         let _ = writeln!(out, "  call void @nawa_rt_constant(ptr {global}, ptr {bytes}, i64 {length})");
     }
@@ -192,18 +240,59 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
         Type::Bool => Ok("i1"),
         Type::Str => Ok("ptr"),
         Type::Dec => Err(unsupported(line, "Decimal")),
-        Type::Obj(_) | Type::Iface(_) => Err(unsupported(line, "classes and interfaces")),
+        Type::Obj(_) => Ok("ptr"),
+        Type::Iface(_) => Err(unsupported(line, "interfaces")),
         Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::List => {
             Err(unsupported(line, "collections"))
         }
-        Type::Opt(_) => Err(unsupported(line, "values that may be null")),
+        // A reference is null itself; a number gets a flag beside it
+        Type::Opt(inner) => match llvm_type(inner, line)? {
+            "ptr" => Ok("ptr"),
+            "i64" => Ok("{ i1, i64 }"),
+            "double" => Ok("{ i1, double }"),
+            "i1" => Ok("{ i1, i1 }"),
+            "i32" => Ok("{ i1, i32 }"),
+            _ => Err(unsupported(line, "this type")),
+        },
         Type::Char => Ok("i32"), // The code point
         _ => Err(unsupported(line, "this type")),
     }
 }
 
+// Whether a value of this type is in the collector's hands
+fn is_reference(ty: &Type) -> bool {
+    match ty {
+        Type::Str | Type::Obj(_) => true,
+        Type::Opt(inner) => is_reference(inner),
+        _ => false,
+    }
+}
+
+// heap::Kind in the runtime
+fn kind(ty: &Type) -> u32 {
+    match ty {
+        Type::I64 => 0,
+        Type::U64 => 1,
+        Type::F64 => 2,
+        Type::Bool => 3,
+        Type::Char => 4,
+        Type::Opt(inner) => kind(inner),
+        _ => 5,
+    }
+}
+
+// How many slots a field takes
+fn slots(ty: &Type) -> usize {
+    match ty {
+        Type::Opt(inner) if !is_reference(inner) => 2,
+        _ => 1,
+    }
+}
+
 // One function being written
 struct Writer<'a> {
+    module: &'a Module,
+    classes: &'a mut Vec<usize>, // Those that are made: the runtime is told
     out: &'a mut String,
     texts: &'a mut Texts,
     f: &'a Function,
@@ -374,6 +463,27 @@ impl Writer<'_> {
                 let which = &name[5..];
                 format!("double @nawa_rt_{which}_float(double {}, double {})", v[0], v[1])
             }
+            // These give -1 for null
+            ("String.indexOf", [Type::Str, Type::Str]) | ("charfrom", [Type::I64]) => {
+                let (inner, call) = if name == "charfrom" {
+                    ("i32", format!("nawa_rt_char_from(i64 {})", v[0]))
+                } else {
+                    ("i64", format!("nawa_rt_index_of(ptr {}, ptr {})", v[0], v[1]))
+                };
+                let found = self.temporary(&format!("call i64 @{call}"));
+                let flag = self.temporary(&format!("icmp sge i64 {found}, 0"));
+                let value = self.temporary(&format!("select i1 {flag}, i64 {found}, i64 0"));
+                let value = if inner == "i32" {
+                    self.temporary(&format!("trunc i64 {value} to i32"))
+                } else {
+                    value
+                };
+                let half = self.temporary(&format!(
+                    "insertvalue {{ i1, {inner} }} zeroinitializer, i1 {flag}, 0"
+                ));
+                self.line(&format!("{r} = insertvalue {{ i1, {inner} }} {half}, {inner} {value}, 1"));
+                return Ok(());
+            }
             _ => return Err(unsupported(line, &format!("'{name}'"))),
         };
         self.line(&format!("{r} = call {call}"));
@@ -402,6 +512,7 @@ impl Writer<'_> {
                 return Ok(());
             }
             Type::Char => format!("nawa_rt_text_char(i32 {x})"),
+            Type::Obj(_) => format!("nawa_rt_show(ptr {x})"),
             Type::U64 if self.ints.contains(&from) => format!("nawa_rt_text_i64(i64 {x})"),
             Type::U64 => format!("nawa_rt_text_u64(i64 {x})"),
             Type::F64 => format!("nawa_rt_text_f64(double {x})"),
@@ -514,7 +625,10 @@ impl Writer<'_> {
     }
 
     fn compare(&mut self, result: Reg, op: CmpOp, a: Reg, b: Reg, line: usize) -> Built<()> {
-        let r = format!("%r{}", result.0);
+        self.comparison(&format!("%r{}", result.0), op, a, b, line)
+    }
+
+    fn comparison(&mut self, r: &str, op: CmpOp, a: Reg, b: Reg, line: usize) -> Built<()> {
         let (left, right) = (self.ty(a).clone(), self.ty(b).clone());
         let (signed, ordered) = match op {
             CmpOp::Eq => ("eq", "oeq"),
@@ -536,6 +650,27 @@ impl Writer<'_> {
             }
             (Type::Char, Type::Char) => {
                 format!("icmp {signed} i32 {}, {}", self.value(a), self.value(b))
+            }
+            _ if matches!(op, CmpOp::Eq | CmpOp::Ne) && is_reference(&left) && is_reference(&right) => {
+                let (x, y) = (self.value(a), self.value(b));
+                let same = self.temporary(&format!("call zeroext i8 @nawa_rt_equals(ptr {x}, ptr {y})"));
+                format!("icmp {signed} i8 {same}, 1")
+            }
+            (Type::Opt(inner), Type::Opt(_)) if matches!(op, CmpOp::Eq | CmpOp::Ne) => {
+                // Null holds zero, so both parts can be compared
+                let inner = llvm_type(inner, line)?;
+                let ty = llvm_type(&left, line)?;
+                let (x, y) = (self.value(a), self.value(b));
+                let part = |w: &mut Self, v: &str, i: u32| {
+                    w.temporary(&format!("extractvalue {ty} {v}, {i}"))
+                };
+                let (p, q) = (part(self, &x, 0), part(self, &y, 0));
+                let flags = self.temporary(&format!("icmp eq i1 {p}, {q}"));
+                let (p, q) = (part(self, &x, 1), part(self, &y, 1));
+                let test = if inner == "double" { "fcmp oeq" } else { "icmp eq" };
+                let values = self.temporary(&format!("{test} {inner} {p}, {q}"));
+                let same = self.temporary(&format!("and i1 {flags}, {values}"));
+                format!("icmp {signed} i1 {same}, true")
             }
             (Type::Str, Type::Str) => {
                 let (x, y) = (self.value(a), self.value(b));
@@ -578,6 +713,21 @@ impl Writer<'_> {
             }
             (Type::F64, Type::F64) => {
                 self.line(&format!("{r} = select i1 true, double {x}, double 0.0"));
+            }
+            (Type::Str, Type::Opt(to)) if matches!(*to, Type::I64 | Type::U64 | Type::F64) => {
+                let which = match *to {
+                    Type::I64 => 0,
+                    Type::U64 => 1,
+                    _ => 2,
+                };
+                let ty = llvm_type(&to, line)?;
+                let found = self.temporary(&format!(
+                    "call zeroext i8 @nawa_rt_parse(i32 {which}, ptr {x}, ptr %parsed)"
+                ));
+                let found = self.temporary(&format!("icmp ne i8 {found}, 0"));
+                let number = self.temporary(&format!("load {ty}, ptr %parsed"));
+                let both = self.temporary(&format!("insertvalue {{ i1, {ty} }} zeroinitializer, i1 {found}, 0"));
+                self.line(&format!("{r} = insertvalue {{ i1, {ty} }} {both}, {ty} {number}, 1"));
             }
             // A narrow text type to String, or back after its check
             (Type::Str, Type::Str) => self.line(&format!("{r} = select i1 true, ptr {x}, ptr null")),
@@ -637,46 +787,164 @@ impl Writer<'_> {
         Ok(())
     }
 
+    // What the runtime shows a value as: its kind and its bits
+    fn shown(&mut self, r: Reg, line: usize) -> Built<(String, String)> {
+        let ty = self.ty(r).clone();
+        let whole = llvm_type(&ty, line)?;
+        let value = self.value(r);
+        let (inner, bare, flag) = match &ty {
+            Type::Opt(inner) if !is_reference(inner) => {
+                let flag = self.temporary(&format!("extractvalue {whole} {value}, 0"));
+                let bare = self.temporary(&format!("extractvalue {whole} {value}, 1"));
+                (llvm_type(inner, line)?, bare, Some(flag))
+            }
+            _ => (whole, value, None),
+        };
+        let bits = match inner {
+            "double" => self.temporary(&format!("bitcast double {bare} to i64")),
+            "ptr" => self.temporary(&format!("ptrtoint ptr {bare} to i64")),
+            "i64" => bare,
+            narrow => self.temporary(&format!("zext {narrow} {bare} to i64")),
+        };
+        let kind = match flag {
+            Some(flag) => self.temporary(&format!("select i1 {flag}, i32 {}, i32 6", kind(&ty))),
+            None => kind(&ty).to_string(),
+        };
+        Ok((kind, bits))
+    }
+
     // "assert a == b": a failure shows both values
     fn equal(&mut self, a: Reg, b: Reg, line: usize) -> Built<()> {
         self.plain(a, line)?;
         self.plain(b, line)?;
-        let ty = self.ty(a).clone();
-        llvm_type(&ty, line)?;
-        if ty != *self.ty(b) {
-            return Err(unsupported(line, "comparing these values"));
-        }
-        let (x, y) = (self.value(a), self.value(b));
-        if ty == Type::Str {
-            let order = self.temporary(&format!("call i32 @nawa_rt_compare(ptr {x}, ptr {y})"));
-            let different = self.temporary(&format!("icmp ne i32 {order}, 0"));
-            let call = format!("call void @nawa_rt_text_not_equal(ptr {x}, ptr {y}, i64 {line})");
-            self.check(&different, &call);
-            return Ok(());
-        }
-        let (kind, different) = match ty {
-            Type::F64 => (2, format!("fcmp une double {x}, {y}")),
-            Type::Char => (4, format!("icmp ne i32 {x}, {y}")),
-            Type::Bool => (3, format!("icmp ne i1 {x}, {y}")),
-            ref other => (u32::from(*other == Type::U64), format!("icmp ne i64 {x}, {y}")),
-        };
-        let different = self.temporary(&different);
+        let name = format!("%same{}", self.fresh());
+        self.comparison(&name, CmpOp::Eq, a, b, line)?;
+        let different = self.temporary(&format!("xor i1 {name}, true"));
         let n = self.fresh();
         self.line(&format!("br i1 {different}, label %bad{n}, label %good{n}"));
         let _ = writeln!(self.out, "bad{n}:");
-        // The runtime takes both as the bits of an i64
-        let bits = |w: &mut Self, v: &str| match ty {
-            Type::F64 => w.temporary(&format!("bitcast double {v} to i64")),
-            Type::Bool => w.temporary(&format!("zext i1 {v} to i64")),
-            Type::Char => w.temporary(&format!("zext i32 {v} to i64")),
-            _ => v.to_string(),
-        };
-        let (left, right) = (bits(self, &x), bits(self, &y));
+        let (left_kind, left) = self.shown(a, line)?;
+        let (right_kind, right) = self.shown(b, line)?;
         self.line(&format!(
-            "call void @nawa_rt_not_equal(i32 {kind}, i64 {left}, i64 {right}, i64 {line})"
+            "call void @nawa_rt_not_equal(i32 {left_kind}, i64 {left}, i32 {right_kind}, \
+             i64 {right}, i64 {line})"
         ));
         self.line("unreachable");
         let _ = writeln!(self.out, "good{n}:");
+        Ok(())
+    }
+
+    fn new_object(&mut self, result: Reg, class: usize, line: usize) -> Built<()> {
+        let module = self.module;
+        let made = &module.classes[class];
+        if made.invariants {
+            return Err(unsupported(line, "'invariant'"));
+        }
+        if in_a_family(module, class) {
+            return Err(unsupported(line, "inheritance"));
+        }
+        for (_, ty) in &made.fields {
+            llvm_type(ty, line)?;
+        }
+        // Reading a field that has no value yet is an error in the VM, which
+        // a built program cannot see: the constructor must set all of them first
+        let own = Type::Obj(class);
+        let constructor = module.functions.iter().find(|f| {
+            f.name == made.name && f.returns == own && f.params.first().map(|p| &f.regs[p.0]) == Some(&own)
+        });
+        if !constructor.map_or(false, |f| set_at_once(module, class, f).iter().all(|set| *set)) {
+            return Err(unsupported(line, "a field that gets its value later"));
+        }
+        self.classes.push(class);
+        self.line(&format!("%r{} = call ptr @nawa_rt_new(i32 {class})", result.0));
+        Ok(())
+    }
+
+    // The address of slot "slot" of an object: its header takes the first one
+    fn slot(&mut self, object: &str, slot: usize) -> String {
+        self.temporary(&format!("getelementptr i64, ptr {object}, i64 {}", slot + 1))
+    }
+
+    fn place_of(&mut self, object: Reg, field: usize, line: usize) -> Built<(usize, Type)> {
+        let Type::Obj(class) = *self.ty(object) else {
+            return Err(unsupported(line, "fields of this value"));
+        };
+        let fields = &self.module.classes[class].fields;
+        let at = fields[..field].iter().map(|(_, ty)| slots(ty)).sum();
+        Ok((at, fields[field].1.clone()))
+    }
+
+    fn get_field(&mut self, result: Reg, object: Reg, field: usize, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let (at, ty) = self.place_of(object, field, line)?;
+        let whole = llvm_type(&ty, line)?;
+        let object = self.value(object);
+        match &ty {
+            Type::Opt(inner) if !is_reference(inner) => {
+                let inner = llvm_type(inner, line)?;
+                let flag = self.slot(&object, at);
+                let flag = self.temporary(&format!("load i1, ptr {flag}"));
+                let value = self.slot(&object, at + 1);
+                let value = self.temporary(&format!("load {inner}, ptr {value}"));
+                let half = self.temporary(&format!("insertvalue {whole} zeroinitializer, i1 {flag}, 0"));
+                self.line(&format!("{r} = insertvalue {whole} {half}, {inner} {value}, 1"));
+            }
+            _ => {
+                let from = self.slot(&object, at);
+                self.line(&format!("{r} = load {whole}, ptr {from}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn set_field(&mut self, object: Reg, field: usize, value: Reg, line: usize) -> Built<()> {
+        let (at, ty) = self.place_of(object, field, line)?;
+        let whole = llvm_type(&ty, line)?;
+        self.plain(value, line)?;
+        let (object, x) = (self.value(object), self.value(value));
+        match &ty {
+            Type::Opt(inner) if !is_reference(inner) => {
+                let inner = llvm_type(inner, line)?;
+                let flag = self.temporary(&format!("extractvalue {whole} {x}, 0"));
+                let bare = self.temporary(&format!("extractvalue {whole} {x}, 1"));
+                let to = self.slot(&object, at);
+                self.line(&format!("store i1 {flag}, ptr {to}"));
+                let to = self.slot(&object, at + 1);
+                self.line(&format!("store {inner} {bare}, ptr {to}"));
+            }
+            _ => {
+                let to = self.slot(&object, at);
+                self.line(&format!("store {whole} {x}, ptr {to}"));
+            }
+        }
+        Ok(())
+    }
+
+    // Into "T?" and out of it
+    fn wrap(&mut self, result: Reg, from: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let ty = llvm_type(self.ty(result), line)?;
+        self.plain(from, line)?;
+        let x = self.value(from);
+        if ty == "ptr" {
+            self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+            return Ok(());
+        }
+        let inner = llvm_type(self.ty(from), line)?;
+        let half = self.temporary(&format!("insertvalue {ty} zeroinitializer, i1 true, 0"));
+        self.line(&format!("{r} = insertvalue {ty} {half}, {inner} {x}, 1"));
+        Ok(())
+    }
+
+    fn unwrap(&mut self, result: Reg, from: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let ty = llvm_type(self.ty(from), line)?;
+        let x = self.value(from);
+        if ty == "ptr" {
+            self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+        } else {
+            self.line(&format!("{r} = extractvalue {ty} {x}, 1"));
+        }
         Ok(())
     }
 
@@ -684,6 +952,10 @@ impl Writer<'_> {
         let x = self.value(value);
         let (kind, argument) = match self.ty(value) {
             Type::Str => ("text", format!("ptr {x}")),
+            Type::Obj(_) => {
+                let shown = self.temporary(&format!("call ptr @nawa_rt_show(ptr {x})"));
+                ("text", format!("ptr {shown}"))
+            }
             Type::Char => ("char", format!("i32 {x}")),
             Type::I64 => ("i64", format!("i64 {x}")),
             Type::U64 if self.ints.contains(&value) => ("i64", format!("i64 {x}")),
@@ -703,7 +975,24 @@ impl Writer<'_> {
     }
 }
 
+// Where static "place" is kept: references sit in a frame the collector walks
+fn static_name(module: &Module, place: usize) -> String {
+    let references: Vec<usize> = (0..module.statics.len())
+        .filter(|i| is_reference(&module.statics[*i].1))
+        .collect();
+    match references.iter().position(|i| *i == place) {
+        Some(slot) => format!(
+            "getelementptr ({{ ptr, i64, [{} x ptr] }}, ptr @nawa_statics, i64 0, i32 2, i64 {slot})",
+            references.len(),
+        ),
+        None => format!("@nawa_static{place}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn function(
+    module: &Module,
+    classes: &mut Vec<usize>,
     out: &mut String,
     f: &Function,
     index: usize,
@@ -724,6 +1013,8 @@ fn function(
         .collect::<Built<Vec<_>>>()?
         .join(", ");
     let mut w = Writer {
+        module,
+        classes,
         out,
         texts,
         f,
@@ -759,7 +1050,10 @@ fn function(
                     w.constants.insert(result, u32::from(*v).to_string());
                 }
                 Const::Dec(_) => return Err(unsupported(inst.line, "Decimal")),
-                Const::Null(_) => return Err(unsupported(inst.line, "null")),
+                Const::Null(of) => {
+                    let null = if is_reference(of) { "null" } else { "zeroinitializer" };
+                    w.constants.insert(result, null.into());
+                }
             },
             Op::Convert(from) if f.regs[result.0] == Type::U64 && f.regs[from.0] == Type::I64 => {
                 w.ints.insert(result);
@@ -776,9 +1070,9 @@ fn function(
         .filter(|i| matches!(i.op, Op::Const(_)))
         .filter_map(|i| i.result.map(|r| r.0))
         .collect();
-    let rooted_locals: Vec<usize> = (0..f.locals.len()).filter(|n| f.locals[*n].1 == Type::Str).collect();
+    let rooted_locals: Vec<usize> = (0..f.locals.len()).filter(|n| is_reference(&f.locals[*n].1)).collect();
     let rooted: Vec<usize> = (0..f.regs.len())
-        .filter(|r| f.regs[*r] == Type::Str && !constant.contains(r))
+        .filter(|r| is_reference(&f.regs[*r]) && !constant.contains(r))
         .collect();
     let slots = rooted_locals.len() + rooted.len();
     if slots > 0 {
@@ -795,10 +1089,14 @@ fn function(
         let count = format!("getelementptr {frame}, ptr %frame, i64 0, i32 1");
         let count = w.temporary(&count);
         w.line(&format!("store i64 {slots}, ptr {count}"));
-        for param in f.params.iter().filter(|p| f.regs[p.0] == Type::Str) {
+        for param in f.params.iter().filter(|p| is_reference(&f.regs[p.0])) {
             w.line(&format!("store ptr %r{0}, ptr %s{0}", param.0));
         }
         w.line("store ptr %frame, ptr @nawa_roots");
+    }
+    // Where "Int(s)" and the like write their number
+    if f.blocks.iter().flat_map(|b| &b.code).any(|i| matches!(i.op, Op::Convert(r) if f.regs[r.0] == Type::Str)) {
+        w.line("%parsed = alloca i64");
     }
     // Room for the parts of the longest text being joined
     let parts = f.blocks.iter().flat_map(|b| &b.code)
@@ -815,7 +1113,7 @@ fn function(
     let mut types = Vec::new();
     for (number, (_, ty)) in f.locals.iter().enumerate() {
         // A local whose type is not built yet is refused where it is used
-        let rooted = *ty == Type::Str;
+        let rooted = is_reference(ty);
         let ty = llvm_type(ty, line).ok();
         if let Some(ty) = ty.filter(|_| !rooted) {
             w.line(&format!("%l{number} = alloca {ty}"));
@@ -902,6 +1200,24 @@ fn function(
                 (Op::Native(name, args), _) if name == "Console.writeLine" && args.len() == 1 => {
                     w.print(args[0], at)?;
                 }
+                (Op::New(class), Some(to)) => w.new_object(to, *class, at)?,
+                (Op::GetField(object, field), Some(to)) => w.get_field(to, *object, *field, at)?,
+                (Op::SetField(object, field, value), _) => w.set_field(*object, *field, *value, at)?,
+                (Op::CheckInvariant, _) => {} // Classes with one are refused at "new"
+                (Op::LoadStatic(place), Some(_)) => {
+                    let ty = llvm_type(&module.statics[*place].1, at)?;
+                    let from = static_name(module, *place);
+                    w.line(&format!("{r} = load {ty}, ptr {from}"));
+                }
+                (Op::StoreStatic(place, value), _) => {
+                    let ty = llvm_type(&module.statics[*place].1, at)?;
+                    w.plain(*value, at)?;
+                    let x = w.value(*value);
+                    let to = static_name(module, *place);
+                    w.line(&format!("store {ty} {x}, ptr {to}"));
+                }
+                (Op::Wrap(value), Some(to)) => w.wrap(to, *value, at)?,
+                (Op::Unwrap(value), Some(to)) => w.unwrap(to, *value, at)?,
                 (Op::Len(value), Some(_)) if f.regs[value.0] == Type::Str => {
                     let x = w.value(*value);
                     w.line(&format!("{r} = call i64 @nawa_rt_length(ptr {x})"));
@@ -919,7 +1235,16 @@ fn function(
                     ));
                 }
                 (Op::Native(name, args), Some(to)) => w.native(to, name, args, at)?,
-                (Op::Call(Callee::Function(to), args), result) => {
+                (Op::Call(callee, args), result) => {
+                    let to = match callee {
+                        Callee::Function(to) => *to,
+                        // With no inheritance, the method is known here
+                        Callee::Virtual(class, slot) if !in_a_family(module, *class) => {
+                            module.classes[*class].methods[*slot]
+                        }
+                        Callee::Virtual(..) => return Err(unsupported(at, "inheritance")),
+                        _ => return Err(unsupported(at, &what(&inst.op))),
+                    };
                     let mut given = Vec::new();
                     for arg in args {
                         let ty = llvm_type(&f.regs[arg.0], at)?;
@@ -934,8 +1259,8 @@ fn function(
                         }
                         None => format!("call void @nawa_f{to}({given})"),
                     };
-                    w.call(*to, &call, at);
-                    waiting.push(*to);
+                    w.call(to, &call, at);
+                    waiting.push(to);
                 }
                 (other, _) => return Err(unsupported(at, &what(other))),
             }
@@ -970,6 +1295,29 @@ fn function(
     }
     w.out.push_str("}\n");
     Ok(())
+}
+
+// Whether some class inherits "class", or it inherits one
+fn in_a_family(module: &Module, class: usize) -> bool {
+    module.classes[class].parent.is_some()
+        || module.classes.iter().any(|c| c.parent == Some(class))
+}
+
+// The fields of "class" that "constructor" may leave without a value
+fn set_at_once(module: &Module, class: usize, constructor: &Function) -> Vec<bool> {
+    let mut set = vec![false; module.classes[class].fields.len()];
+    let mut loaded = HashSet::new(); // Registers that hold "self"
+    for inst in constructor.blocks.first().iter().flat_map(|b| &b.code) {
+        match &inst.op {
+            Op::Load(0) => loaded.extend(inst.result),
+            Op::SetField(object, field, _) if loaded.contains(object) => set[*field] = true,
+            // Anything else done with the object may read it
+            Op::GetField(object, field) if loaded.contains(object) && !set[*field] => break,
+            Op::Call(_, args) if args.iter().any(|a| loaded.contains(a)) => break,
+            _ => {}
+        }
+    }
+    set
 }
 
 // The blocks that the first one leads to. What is not built yet counts too,
