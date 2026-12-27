@@ -65,10 +65,10 @@
 | 20 ✅ | namespaces | `import shop.Order as o;` و`o.total()` | `import` من غير `as` يفضل زي ما هو |
 | 21 | اسم بديل لنوع | `type UserId = Int;` | اسم تاني لنفس النوع، مش نوع جديد |
 | 22 | المسارات | `Nawa.Path` | `/` شغالة على Windows |
-| 23 | ملفات أكتر | `append` `exists` `delete` `lines` | الفشل يرجّع `false` أو `null` |
+| 23 ✅ | ملفات أكتر | `append` `exists` `delete` `lines` | الفشل يرجّع `false` أو `null` |
 | 24 | الفولدرات | `Directory.list` `create` | النتيجة مترتبة بالاسم |
 | 25 | البيئة | `Nawa.Env`: المتغيرات وكود الخروج | |
-| 26 | تشغيل برامج | `Nawa.Process` | المعاملات مصفوفة، من غير shell |
+| 26 ✅ | تشغيل برامج | `Nawa.Process` | المعاملات مصفوفة، من غير shell |
 | 27 | الطباعة | `Console.write` و`Console.error` | |
 
 ## الدفعة 4 (0.7): البرمجة الكائنية والعقود

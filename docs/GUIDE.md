@@ -935,7 +935,8 @@ end
 |---|---|
 | `Nawa.IO` | `echo!` |
 | `Nawa.Math` | `abs` `min` `max` `sqrt` `approxEqual` |
-| `Nawa.File` | `File.read` `File.write` |
+| `Nawa.File` | `File.read` `write` `append` `lines` `readBytes` `writeBytes` `exists` `delete` |
+| `Nawa.Process` | `Process.run` |
 | `Nawa.Text` | `StringBuilder` |
 | من غير استيراد | `Console.writeLine` `Console.readLine` `Memory.collect`، ودوال النصوص والمجموعات |
 
@@ -963,6 +964,30 @@ b
 
 `File.read(path)` بترجّع `null` لو القراءة فشلت، و`File.write(path, text)` بترجّع `false`.
 و`args` فيها اللي بتكتبه بعد اسم الملف.
+
+الملفات الـ binary: `File.readBytes(path)` بترجّع `Array? of Int` (كل byte من 0 لـ 255)، و`writeBytes`
+بترجّع `false` ومش بتكتب حاجة لو فيه قيمة برّه المدى.
+
+`Process.run(program, args)` بتشغّل برنامج تاني وتستناه، والمعاملات بتوصله زي ما هي من غير shell.
+بترجّع `null` لو البرنامج ما اتشغّلش، وإلا `code` و`output` و`errors`:
+
+```nawa
+import Nawa.IO;
+import Nawa.Process;
+
+function main() as Void
+    var made = Process.run("no-such-program", ["--version"]);
+    if made == null then
+        echo! "not found";
+    else
+        echo! "${made.code}: ${made.output}";
+    end
+end
+```
+
+```text
+not found
+```
 
 الذاكرة بتتنضف لوحدها. `Memory.collect()` بتطلب تنضيف دلوقتي، مثلا بعد ما تخلص من بيانات كبيرة.
 

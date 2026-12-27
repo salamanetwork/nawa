@@ -1,6 +1,18 @@
 // LLVM IR as text, written from NIR (docs/LLVM.md), and the clang call that
 // makes it a program
 pub mod link;
+// The runtime's function for a "native" whose answer is a Bool
+fn answered(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "File.write" => "write_file",
+        "File.append" => "append_file",
+        "File.writeBytes" => "write_bytes",
+        "File.exists" => "file_exists",
+        "File.delete" => "delete_file",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -92,6 +104,12 @@ declare ptr @nawa_rt_args()
 declare ptr @nawa_rt_read_line(i64)
 declare ptr @nawa_rt_read_file(ptr)
 declare zeroext i8 @nawa_rt_write_file(ptr, ptr)
+declare zeroext i8 @nawa_rt_append_file(ptr, ptr)
+declare zeroext i8 @nawa_rt_file_exists(ptr)
+declare zeroext i8 @nawa_rt_delete_file(ptr)
+declare ptr @nawa_rt_read_bytes(ptr)
+declare zeroext i8 @nawa_rt_write_bytes(ptr, ptr)
+declare ptr @nawa_rt_run(ptr, ptr)
 declare void @nawa_rt_decimal_constant(ptr, ptr, i64)
 declare ptr @nawa_rt_decimal(i32, ptr, ptr, i64)
 declare i32 @nawa_rt_decimal_compare(ptr, ptr)
@@ -2024,10 +2042,21 @@ fn function(
                     let path = w.value(args[0]);
                     w.line(&format!("{r} = call ptr @nawa_rt_read_file(ptr {path})"));
                 }
-                (Op::Native(name, args), _) if name == "File.write" => {
-                    let (path, text) = (w.value(args[0]), w.value(args[1]));
+                (Op::Native(name, args), Some(_))
+                    if matches!(name.as_str(), "File.readBytes" | "Process.start") =>
+                {
+                    let function = if name == "Process.start" { "run" } else { "read_bytes" };
+                    let given: Vec<String> =
+                        args.iter().map(|a| format!("ptr {}", w.value(*a))).collect();
+                    w.line(&format!("{r} = call ptr @nawa_rt_{function}({})", given.join(", ")));
+                }
+                // These say whether they worked
+                (Op::Native(name, args), _) if answered(name).is_some() => {
+                    let function = answered(name).unwrap_or_default();
+                    let given: Vec<String> =
+                        args.iter().map(|a| format!("ptr {}", w.value(*a))).collect();
                     let done = w.temporary(&format!(
-                        "call zeroext i8 @nawa_rt_write_file(ptr {path}, ptr {text})"
+                        "call zeroext i8 @nawa_rt_{function}({})", given.join(", ")
                     ));
                     if result.is_some() {
                         w.line(&format!("{r} = icmp ne i8 {done}, 0"));

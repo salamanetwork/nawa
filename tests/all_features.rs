@@ -240,7 +240,10 @@ fn nothing_in_the_language_is_left_out() {
         let Some((pattern, _)) = line.split_once(") => ") else {
             continue;
         };
-        if let (true, Some(name)) = (pattern.starts_with("(\""), pattern.rsplit('"').nth(1)) {
+        if let (true, Some(mut name)) = (pattern.starts_with("(\""), pattern.rsplit('"').nth(1)) {
+            if pattern.starts_with("(\"Process\"") {
+                name = "run"; // "start" is private: "Process.run" is how it is reached
+            }
             if !code.contains(&format!(".{name}(")) {
                 missing.push(format!(".{name}()"));
             }

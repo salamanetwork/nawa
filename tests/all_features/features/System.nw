@@ -2,6 +2,7 @@
 import Nawa.IO;
 import Nawa.Math;
 import Nawa.File;
+import Nawa.Process;
 
 function systemSection(args as Array of String) as Void
     for a in args do
@@ -15,6 +16,12 @@ function systemSection(args as Array of String) as Void
     echo! File.write("note.txt", "from nawa");
     echo! File.read("note.txt") ?? "unreadable";
     echo! File.read("no/such/file") == null;
+    echo! File.append("note.txt", "\r\nsecond\n");
+    echo! File.lines("note.txt") ?? [];
+    echo! File.writeBytes("note.bin", [0, 255, 65]);
+    echo! File.readBytes("note.bin") ?? [];
+    echo! "${File.exists("note.bin")} ${File.delete("note.bin")} ${File.exists("note.bin")}";
+    echo! Process.run("no-such-program", []) == null;
     echo! "${Math.abs(-3)} ${Math.abs(-2.5)} ${Math.min(3, 9)} ${Math.max(3, 9)}";
     echo! "${Math.sqrt(16.0)} ${Math.approxEqual(0.1 + 0.2, 0.3)}";
 end

@@ -1891,6 +1891,18 @@ mod tests {
     }
 
     #[test]
+    fn another_program_can_be_run() {
+        let (program, args) = if cfg!(windows) {
+            ("cmd", r#"["/C", "echo out& exit 3"]"#)
+        } else {
+            ("sh", r#"["-c", "echo out; exit 3"]"#)
+        };
+        let source = format!("import Nawa.Process; var made = Process.run(\"{program}\", {args}); \
+            if made != null then echo! made.code; echo! made.output.trim(); end");
+        assert_eq!(output(&source).unwrap(), "3\nout\n");
+    }
+
+    #[test]
     fn what_interfaces_and_abstract_classes_refuse() {
         let refused = |source: &str, why: &str| {
             let error = output(source).unwrap_err();

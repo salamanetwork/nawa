@@ -5,5 +5,26 @@ class File
         static native function read(path as String) as String?;
         // false when the file cannot be written
         static native function write(path as String, text as String) as Bool;
+        static native function append(path as String, text as String) as Bool;
+        // Each byte is an Int from 0 to 255
+        static native function readBytes(path as String) as Array? of Int;
+        // false too when a value is not a byte; nothing is written then
+        static native function writeBytes(path as String, bytes as Array of Int) as Bool;
+        static native function exists(path as String) as Bool;
+        static native function delete(path as String) as Bool;
+
+        // The lines without their ends; null when the file cannot be read
+        static function lines(path as String) as Array? of String
+            var text = File.read(path);
+            if text == null then
+                return null;
+            end
+            var all = text.replace("\r\n", "\n").split("\n");
+            // The end of the last line does not start another one
+            if all[all.length - 1] == "" then
+                all.removeAt(all.length - 1);
+            end
+            return all;
+        end
     end
 end

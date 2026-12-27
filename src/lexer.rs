@@ -191,6 +191,7 @@ impl Lexer {
     fn escape(&mut self) -> Result<char, LexError> {
         match self.advance() {
             Some('n') => Ok('\n'),
+            Some('r') => Ok('\r'),
             Some('t') => Ok('\t'),
             Some('"') => Ok('"'),
             Some('\'') => Ok('\''),
@@ -355,6 +356,7 @@ impl Lexer {
                 result.push(match c {
                     '\\' => match chars.next() {
                         Some('n') => '\n',
+                        Some('r') => '\r',
                         Some('t') => '\t',
                         Some(c @ ('"' | '\'' | '\\')) => c,
                         _ => {

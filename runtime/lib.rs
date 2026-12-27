@@ -925,3 +925,90 @@ pub unsafe extern "C" fn nawa_rt_write_file(
     let written = std::fs::write(&*heap::read(path).to_string(), heap::read(text).as_bytes());
     u8::from(written.is_ok())
 }
+
+unsafe fn path_of(path: *const heap::Header) -> String {
+    heap::read(path).to_string()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_append_file(
+    path: *const heap::Header,
+    text: *const heap::Header,
+) -> u8 {
+    let added = std::fs::OpenOptions::new().append(true).create(true).open(path_of(path))
+        .and_then(|mut file| file.write_all(heap::read(text).as_bytes()));
+    u8::from(added.is_ok())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_file_exists(path: *const heap::Header) -> u8 {
+    u8::from(std::path::Path::new(&path_of(path)).exists())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_delete_file(path: *const heap::Header) -> u8 {
+    u8::from(std::fs::remove_file(path_of(path)).is_ok())
+}
+
+/// Each byte as an Int; null when the file cannot be read
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_read_bytes(path: *const heap::Header) -> *mut heap::Header {
+    let Ok(bytes) = std::fs::read(path_of(path)) else {
+        return std::ptr::null_mut();
+    };
+    let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Int]);
+    heap::pinned(array, || {
+        for byte in bytes {
+            heap::push(array, value(u64::from(byte), 1));
+        }
+    });
+    array
+}
+
+/// False, with nothing written, when a value is not a byte
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_write_bytes(
+    path: *const heap::Header,
+    array: *const heap::Header,
+) -> u8 {
+    let mut bytes = Vec::new();
+    for at in 0..heap::length(array) {
+        let Ok(byte) = u8::try_from(heap::get(array, at).bits as i64) else {
+            return 0;
+        };
+        bytes.push(byte);
+    }
+    u8::from(std::fs::write(path_of(path), bytes).is_ok())
+}
+
+/// [code, output, errors] of a program that has run; null when it cannot start
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_run(
+    program: *const heap::Header,
+    args: *const heap::Header,
+) -> *mut heap::Header {
+    let args: Vec<String> = (0..heap::length(args))
+        .map(|at| heap::read(heap::get(args, at).bits as *const heap::Header).to_string())
+        .collect();
+    // What was printed before this must come first
+    let _ = std::io::stdout().flush();
+    let ran = std::process::Command::new(path_of(program)).args(args)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let Ok(ran) = ran else {
+        return std::ptr::null_mut();
+    };
+    let parts = [
+        ran.status.code().unwrap_or(-1).to_string(),
+        String::from_utf8_lossy(&ran.stdout).into_owned(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+    ];
+    let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
+    heap::pinned(array, || {
+        for part in parts {
+            let part = owned(&*part);
+            heap::push(array, value(part as u64, 1));
+        }
+    });
+    array
+}

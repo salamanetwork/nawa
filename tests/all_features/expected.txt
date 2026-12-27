@@ -183,6 +183,12 @@ direct
 true
 from nawa
 true
+true
+[from nawa, second]
+true
+[0, 255, 65]
+true true false
+true
 3 2.5 3 9
 4.0 true
 == Cleanup

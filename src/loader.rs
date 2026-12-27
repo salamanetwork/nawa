@@ -12,7 +12,7 @@ use std::collections::HashMap;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 10] = [
+const STANDARD: [(&str, &str); 11] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -23,6 +23,7 @@ const STANDARD: [(&str, &str); 10] = [
     ("Nawa.Types", include_str!("../lib/Nawa/Types.nw")),
     ("Nawa.Memory", include_str!("../lib/Nawa/Memory.nw")),
     ("Nawa.Result", include_str!("../lib/Nawa/Result.nw")),
+    ("Nawa.Process", include_str!("../lib/Nawa/Process.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -31,7 +32,7 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 5] = ["Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"];
+const NEWER: [&str; 6] = ["Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"];
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
 /// `files` receives every file read, so that errors can show their code.

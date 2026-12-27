@@ -1,0 +1,21 @@
+// import Nawa.Process;
+// What a program that has run gave back
+record ProcessResult(code as Int, output as String, errors as String);
+
+class Process
+    private
+        // [code, output, errors], or null when the program cannot be started
+        static native function start(program as String, args as Array of String) as Array? of String;
+    end
+
+    public
+        // Waits for the program. The arguments go to it as they are: no shell
+        static function run(program as String, args as Array of String) as ProcessResult?
+            var parts = Process.start(program, args);
+            if parts == null then
+                return null;
+            end
+            return new ProcessResult(Int(parts[0]) ?? 0, parts[1], parts[2]);
+        end
+    end
+end

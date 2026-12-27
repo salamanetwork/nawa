@@ -41,6 +41,12 @@ pub enum Builtin {
     ApproxEqual, // Math
     Read, // File
     Write,
+    Append,
+    ReadBytes,
+    WriteBytes,
+    Exists,
+    Delete,
+    Run, // Process
     MapHas,
     MapRemove,
     MapKeys,
@@ -90,6 +96,12 @@ impl Builtin {
             ("Memory", "collect") => Collect,
             ("File", "read") => Read,
             ("File", "write") => Write,
+            ("File", "append") => Append,
+            ("File", "readBytes") => ReadBytes,
+            ("File", "writeBytes") => WriteBytes,
+            ("File", "exists") => Exists,
+            ("File", "delete") => Delete,
+            ("Process", "start") => Run,
             ("Console", "writeLine") => WriteLine,
             ("Math", "approxEqual") => ApproxEqual,
             _ => return None,
@@ -98,7 +110,8 @@ impl Builtin {
 
     /// May make a new array, so the collector has to run first
     pub fn allocates(self) -> bool {
-        matches!(self, Builtin::Split | Builtin::Copy | Builtin::MapKeys | Builtin::MapValues)
+        matches!(self, Builtin::Split | Builtin::Copy | Builtin::MapKeys | Builtin::MapValues
+            | Builtin::ReadBytes | Builtin::Run)
     }
 
     /// Takes the receiver and the arguments from the stack, leaves the result
@@ -283,6 +296,61 @@ impl Builtin {
                 let text = pop_text(stack)?;
                 let path = pop_text(stack)?;
                 Value::Bool(std::fs::write(&*path, text.as_bytes()).is_ok())
+            }
+            Append => {
+                let text = pop_text(stack)?;
+                let path = pop_text(stack)?;
+                let added = std::fs::OpenOptions::new().append(true).create(true).open(&*path)
+                    .and_then(|mut file| file.write_all(text.as_bytes()));
+                Value::Bool(added.is_ok())
+            }
+            ReadBytes => {
+                let path = pop_text(stack)?;
+                match std::fs::read(&*path) {
+                    Ok(bytes) => {
+                        let handle = heap.allocate(ARRAY, 0);
+                        *heap.fields(handle)? =
+                            bytes.into_iter().map(|b| Value::Int(i64::from(b))).collect();
+                        Value::Object(handle)
+                    }
+                    Err(_) => Value::Null,
+                }
+            }
+            WriteBytes => {
+                let items = heap.fields(pop_array(stack)?)?;
+                let bytes: Option<Vec<u8>> = items.iter()
+                    .map(|v| match v {
+                        Value::Int(n) => u8::try_from(*n).ok(),
+                        _ => None,
+                    })
+                    .collect();
+                let path = pop_text(stack)?;
+                Value::Bool(bytes.map_or(false, |b| std::fs::write(&*path, b).is_ok()))
+            }
+            Exists => Value::Bool(std::path::Path::new(&*pop_text(stack)?).exists()),
+            Delete => Value::Bool(std::fs::remove_file(&*pop_text(stack)?).is_ok()),
+            Run => {
+                let items = heap.fields(pop_array(stack)?)?;
+                let args: Vec<String> = items.iter().map(|v| v.to_string()).collect();
+                let program = pop_text(stack)?;
+                out.flush().map_err(|e| e.to_string())?;
+                let ran = std::process::Command::new(&*program).args(args)
+                    .stdin(std::process::Stdio::null())
+                    .output();
+                match ran {
+                    Ok(ran) => {
+                        let parts = [
+                            ran.status.code().unwrap_or(-1).to_string(),
+                            String::from_utf8_lossy(&ran.stdout).into_owned(),
+                            String::from_utf8_lossy(&ran.stderr).into_owned(),
+                        ];
+                        let handle = heap.allocate(ARRAY, 0);
+                        *heap.fields(handle)? =
+                            parts.into_iter().map(|p| Value::Str(p.into())).collect();
+                        Value::Object(handle)
+                    }
+                    Err(_) => Value::Null,
+                }
             }
             WriteLine => {
                 let value = heap.show(&pop(stack)?);
