@@ -18,6 +18,11 @@ const STANDARD: [(&str, &str); 4] = [
     ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
 ];
 
+/// The module a line of the standard library is in
+pub fn library_name(line: usize) -> Option<&'static str> {
+    (line / STRIDE).checked_sub(LIBRARY).and_then(|n| STANDARD.get(n)).map(|(name, _)| *name)
+}
+
 pub struct SourceFile {
     pub path: String,
     pub source: String,

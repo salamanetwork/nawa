@@ -34,6 +34,9 @@ fn render_error(path: &str, files: &[SourceFile], error: &str) -> String {
     let Some((line, column, message)) = locate(error) else {
         return plain();
     };
+    if let Some(module) = crate::loader::library_name(line) {
+        return format!("{module}:{}: error: {message}\n", line % STRIDE);
+    }
     // The line number says which file it is in
     let Some(file) = files.get(line / STRIDE) else {
         return plain();
@@ -105,6 +108,13 @@ mod tests {
         let error = "line 2: boom\n\u{1}f\u{1}2\n\u{1}main\u{1}1";
         let report = render("a.nw", &one("a\nb"), error);
         assert!(report.ends_with("  at f (a.nw:2)\n  at main (a.nw:1)\n"), "{report}");
+    }
+
+    #[test]
+    fn names_the_library_file() {
+        let line = crate::loader::LIBRARY * STRIDE + 13;
+        let report = render("a.nw", &one(""), &format!("line {line}: boom"));
+        assert_eq!(report, "Nawa.Core:13: error: boom\n");
     }
 
     #[test]
