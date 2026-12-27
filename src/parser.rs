@@ -96,6 +96,10 @@ impl Parser {
                 program.interfaces.push(self.interface()?);
             } else if *self.peek(0) == T::Keyword(K::Record) {
                 program.classes.push(self.record()?);
+            } else if *self.peek(0) == T::Keyword(K::Struct) {
+                let mut made = self.record()?;
+                made.struct_ = true;
+                program.classes.push(made);
             } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open))
                 || self.word("abstract")
                     && matches!(self.peek(1), T::Keyword(K::Class) | T::Keyword(K::Open))
@@ -268,7 +272,7 @@ impl Parser {
         line: usize,
     ) -> Parsed<()> {
         let mut base = Class {
-            generics: generics.clone(), record: true, open: true, abstract_: true, parent: None,
+            generics: generics.clone(), record: true, struct_: false, open: true, abstract_: true, parent: None,
             cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
             static_methods: Vec::new(), name: name.clone(), fields: Vec::new(), methods: Vec::new(),
             line,
@@ -420,6 +424,7 @@ impl Parser {
         Ok(Class {
             generics,
             record: false,
+            struct_: false,
             open, abstract_, parent, cases: Vec::new(), implements, invariants, statics, static_methods,
             name, fields, methods, line,
         })
@@ -491,7 +496,7 @@ impl Parser {
             }
         }
         Ok(Class {
-            generics, record: true, open: false, abstract_: false, parent: None, cases: Vec::new(), implements, invariants,
+            generics, record: true, struct_: false, open: false, abstract_: false, parent: None, cases: Vec::new(), implements, invariants,
             statics: Vec::new(), static_methods: Vec::new(), name, fields, methods, line,
         })
     }
@@ -1476,7 +1481,7 @@ fn record_class(name: String, params: Vec<Param>, line: usize) -> Class {
     let methods =
         vec![Method { function: constructor, public: true, open: false, overrides: false, abstract_: false }];
 Class {
-        generics: Vec::new(), record: true, open: false, abstract_: false, parent: None,
+        generics: Vec::new(), record: true, struct_: false, open: false, abstract_: false, parent: None,
         cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
         static_methods: Vec::new(), name, fields, methods, line,
     }

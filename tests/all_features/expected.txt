@@ -222,3 +222,10 @@ nawa!
 6
 4
 features.Aliased.Tag(name: new)
+== Structs
+Spot(x: 1, y: 2) Spot(x: 9, y: 2)
+Spot(x: 1, y: 100)
+Spot(x: 6, y: 2)
+[Spot(x: 1, y: 2), Spot(x: 5, y: 2)]
+true
+3

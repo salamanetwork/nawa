@@ -1228,6 +1228,8 @@ impl<'a> Builder<'a> {
                 self.effect(Op::Clear(local));
             }
             StmtKind::Assign { target, op, value } => {
+                // "p.x = v" on a struct: "p" gets a copy, and the copy is changed
+                let mut copied = None;
                 // Where it goes
                 let (place, ty) = match target {
                     Expr::Name(name) => {
@@ -1238,6 +1240,32 @@ impl<'a> Builder<'a> {
                         let (_, class) = self.type_member(target)?;
                         let (place, ty) = self.static_place(class, name)?;
                         (Place::Static(place), ty)
+                    }
+                    Expr::Field(object, name) if self.struct_variable(object).is_some() => {
+                        let Expr::Name(variable) = &**object else {
+                            return None;
+                        };
+                        let context = self.context;
+                        let class = self.struct_variable(object)?;
+                        let class = context.program.classes[class].name.as_str();
+                        let info = context.classes.get(class)?;
+                        let local = self.resolve(variable)?;
+                        let old = self.load(local);
+                        let old = self.sure(old);
+                        let old = self.coerce(old, &Type::Obj(info.index))?;
+                        let copy = self.value(Type::Obj(info.index), Op::New(info.index));
+                        let mut changed = None;
+                        for (at, (field, _)) in info.fields.iter().enumerate() {
+                            let ty = simple(context.program, &field.ty)?;
+                            let value = self.value(ty.clone(), Op::GetField(old, at));
+                            self.effect(Op::SetField(copy, at, value));
+                            if field.name == *name {
+                                changed = Some((at, ty));
+                            }
+                        }
+                        copied = Some((local, copy, info.index));
+                        let (at, ty) = changed?;
+                        (Place::Field(copy, at), ty)
                     }
                     Expr::Field(object, name) => {
                         let (object, place, ty) = self.field(target, object, name)?;
@@ -1304,6 +1332,15 @@ impl<'a> Builder<'a> {
                     Place::Field(object, at) => Op::SetField(object, at, result),
                     Place::Index(whole, key) => Op::SetIndex(whole, key, result),
                 });
+                // The copy is checked like a new one, then takes the old one's place
+                if let Some((local, copy, class)) = copied {
+                    if let Some(check) = self.context.invariants[class] {
+                        self.effect(Op::Call(Callee::Function(check), vec![copy]));
+                    }
+                    let ty = self.f.locals[local].1.clone();
+                    let copy = self.coerce(copy, &ty)?;
+                    self.effect(Op::Store(local, copy));
+                }
             }
             // All the values are worked out before any field changes
             StmtKind::GroupAssign { fields, values } => {
@@ -1736,6 +1773,17 @@ impl<'a> Builder<'a> {
             None => return Some(None),
         };
         Some(Some(self.fit(e, value)))
+    }
+
+    // The class of a variable that holds a struct
+    fn struct_variable(&self, object: &Expr) -> Option<usize> {
+        let Expr::Name(name) = object else {
+            return None;
+        };
+        match self.f.locals[self.resolve(name)?].1 {
+            Type::Obj(class) if self.context.program.classes[class].struct_ => Some(class),
+            _ => None,
+        }
     }
 
     // "new": the object, after its constructor and invariants

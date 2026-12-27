@@ -532,6 +532,45 @@ true
 3
 ```
 
+### struct
+
+`struct` زي `record` (مقارنة وطباعة بالقيمة، و`invariant`، وmethods)، وزيادة عليه إن المتغير
+اللي شايلها يقدر يغيّر حقل. التغيير بيخص المتغير ده بس: أي نسخة تانية ما بتتأثرش.
+
+```nawa
+import Nawa.IO;
+
+struct Point(x as Int, y as Int);
+
+function lifted(point as Point) as Point
+    point.y = 100;
+    return point;
+end
+
+function main() as Void
+    var a = new Point(1, 2);
+    var b = a;
+    b.x = 9;
+    echo! a;
+    echo! b;
+    echo! lifted(a);
+    echo! a;
+end
+```
+
+```text
+Point(x: 1, y: 2)
+Point(x: 9, y: 2)
+Point(x: 1, y: 100)
+Point(x: 1, y: 2)
+```
+
+- التغيير من خلال متغير اسمه لوحده: `a.x = 1`. لحقل جوه struct تانية أو عنصر في مصفوفة: خد
+  نسخة، غيّرها، وحطها مكانها.
+- methods الـ struct ما بتغيّرهاش: `var next = self; next.x = 1; return next;`.
+- حاليا كل تعديل بيعمل نسخة على الـ heap. تخزينها في مكانها من غير GC تحسين سرعة لسه ما
+  اتعملش، وما بيغيّرش سلوك أي برنامج.
+
 ## 11. المجموعات
 
 | النوع | بيشيل إيه |

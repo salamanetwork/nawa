@@ -302,6 +302,7 @@ struct Variable {
     name: String,
     ty: Ty,
     narrowed: RefCell<Option<Ty>>, // What a check has shown it to be here
+    constant: bool,
 }
 
 struct Checker<'a> {
@@ -963,10 +964,47 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Is this "p.x" where "p" is a variable holding a struct? Marks it if so
+    fn struct_field(&self, target: &Expr) -> Result<bool, String> {
+        let Expr::Field(object, name) = target else {
+            return Ok(false);
+        };
+        // "self.x" follows the rules of a record
+        if **object == Expr::SelfRef {
+            return Ok(false);
+        }
+        let held = |object: &Expr| match self.type_of(object) {
+            Ok(Ty::Object(class)) => self.globals.classes.get(class.as_str())
+                .filter(|info| info.def.struct_),
+            _ => None,
+        };
+        let Some(info) = held(object) else {
+            // "a.b.x", "items[0].x": the struct is not in a variable of its own
+            return Ok(false);
+        };
+        let plain = matches!(&**object, Expr::Name(n) if self.position(n).map_or(false, |i| {
+            matches!(self.variables[i].ty, Ty::Object(_))
+        }));
+        if !plain {
+            return Err(format!(
+                "a field of a struct changes through a variable of type '{}': take a copy, \
+                 change it, and put it back", info.def.name
+            ));
+        }
+        if info.field(name).is_none() {
+            return Err(format!("no field '{name}' in '{}'", info.def.name));
+        }
+        Ok(true)
+    }
+
     fn check_record(&self, object: &Expr) -> Checked {
         if let (false, Expr::SelfRef, Some(class)) = (self.constructing, object, self.class) {
             if class.def.record {
-                return Err("a record cannot be changed; make a new one".into());
+                return Err(if class.def.struct_ {
+                    "a method cannot change its struct; change a copy: var next = self;".into()
+                } else {
+                    "a record cannot be changed; make a new one".into()
+                });
             }
         }
         Ok(())
@@ -1079,7 +1117,7 @@ impl<'a> Checker<'a> {
         c.in_lambda = true;
         c.variables = self.variables.iter()
             .map(|v| Variable {
-                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(),
+                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(), constant: v.constant,
             })
             .collect();
         c.captured = c.variables.len();
@@ -1455,12 +1493,12 @@ impl<'a> Checker<'a> {
         let mut c = Checker::new(self.globals, self.class);
         c.variables = self.variables.iter()
             .map(|v| Variable {
-                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(),
+                name: v.name.clone(), ty: v.ty.clone(), narrowed: v.narrowed.clone(), constant: v.constant,
             })
             .collect();
         for (name, ty) in names {
             c.variables.push(Variable {
-                name: name.clone(), ty: ty.clone(), narrowed: RefCell::default(),
+                name: name.clone(), ty: ty.clone(), narrowed: RefCell::default(), constant: false,
             });
         }
         c.scope_start = c.variables.len();
@@ -1674,7 +1712,7 @@ impl<'a> Checker<'a> {
             return Err(format!("'{name}' cannot be Void"));
         }
         let narrowed = RefCell::default();
-        self.variables.push(Variable { name: name.to_string(), ty, narrowed });
+        self.variables.push(Variable { name: name.to_string(), ty, narrowed, constant: false });
         Ok(())
     }
 
@@ -1947,25 +1985,41 @@ impl<'a> Checker<'a> {
                     return Err(format!("write the type: const {name} as String? = null;"));
                 }
                 self.declare(name, ty)?;
+                if let Some(made) = self.variables.last_mut() {
+                    made.constant = true;
+                }
             }
             StmtKind::Assign { target, op, value } => {
                 if self.is_constant_target(target) {
                     return Err("a constant cannot be changed".into());
                 }
-                match target {
-                    Expr::Field(object, _) => {
-                        self.check_owner(object)?;
-                        self.check_record(object)?;
+                // "p.x = 1" gives the variable "p" a copy with another "x"
+                let copied = self.struct_field(target)?;
+                let named = match target {
+                    Expr::Name(name) => Some(name),
+                    Expr::Field(object, _) if copied => match &**object {
+                        Expr::Name(name) => Some(name),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    if self.position(name).map_or(false, |i| self.variables[i].constant) {
+                        return Err("a constant cannot be changed".into());
                     }
-                    Expr::Index(array, _) => self.check_mutable(array)?,
-                    _ => {}
-                }
-                if let Expr::Name(name) = target {
                     if self.position(name).map_or(false, |i| i < self.captured) {
                         return Err(format!(
                             "a function value has a copy of '{name}' and cannot change it"
                         ));
                     }
+                }
+                match target {
+                    Expr::Field(object, _) if !copied => {
+                        self.check_owner(object)?;
+                        self.check_record(object)?;
+                    }
+                    Expr::Index(array, _) => self.check_mutable(array)?,
+                    _ => {}
                 }
                 let local = match target {
                     Expr::Name(name) => self.position(name),

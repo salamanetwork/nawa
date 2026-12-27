@@ -1903,6 +1903,26 @@ mod tests {
     }
 
     #[test]
+    fn a_struct_is_copied_and_a_constant_stays() {
+        let p = "struct P(x as Int, y as Int); struct W(p as P); ";
+        let source = format!("{p} var a = new P(1, 2); var b = a; b.x = 9; b.y += 1; echo! a; echo! b;");
+        assert_eq!(output(&source).unwrap(), "P(x: 1, y: 2)\nP(x: 9, y: 3)\n");
+        for (body, why) in [
+            ("const c = new P(1, 2); c.x = 2;", "a constant cannot be changed"),
+            ("const n = 1; n = 2;", "a constant cannot be changed"),
+            ("var w = new W(new P(1, 2)); w.p.x = 2;", "through a variable"),
+            ("var all = [new P(1, 2)]; all[0].x = 2;", "through a variable"),
+            ("var a = new P(1, 2); a.z = 2;", "no field 'z'"),
+        ] {
+            let source = format!("{p} function main() as Void {body} end");
+            let error = output(&source).unwrap_err();
+            assert!(error.contains(why), "{body}: {error}");
+        }
+        let source = "struct Q(x as Int) function bump() as Void self.x = 1; end end";
+        assert!(output(source).unwrap_err().contains("cannot change its struct"));
+    }
+
+    #[test]
     fn what_interfaces_and_abstract_classes_refuse() {
         let refused = |source: &str, why: &str| {
             let error = output(source).unwrap_err();

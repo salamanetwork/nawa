@@ -229,7 +229,7 @@ fn nothing_in_the_language_is_left_out() {
     let tokens = source("src/token.rs");
     let table = tokens.split("keywords! {").nth(1).unwrap().split('}').next().unwrap();
     // Kept for later versions: they mean nothing yet
-    let reserved = ["package", "struct", "default", "async", "await"];
+    let reserved = ["package", "default", "async", "await"];
     for keyword in table.split('"').skip(1).step_by(2) {
         if !reserved.contains(&keyword) && !words.contains(keyword) {
             missing.push(keyword.to_string());
