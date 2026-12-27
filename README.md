@@ -65,7 +65,7 @@ cargo run -- examples/classes.nw
 - `Tuple` groups values: `var (name, age) = ("Ahmed", 40);`
 - `List` holds values of different types, nested as deep as needed
 - `Any` holds any value; `value is Int` tests it and narrows the variable
-- `extend String` and `extend Array of T` add methods; `mutating` ones may
+- `extend String`, `extend List` and `extend Array of T` add methods; `mutating` ones may
   change the array
 - Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
 - Arrays: `add`, `contains`, `removeAt`, `sort`

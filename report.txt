@@ -1,0 +1,1 @@
+count 3, min 4, max 25
