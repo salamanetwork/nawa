@@ -12,7 +12,7 @@ use std::collections::HashMap;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 16] = [
+const STANDARD: [(&str, &str); 17] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -29,6 +29,7 @@ const STANDARD: [(&str, &str); 16] = [
     ("Nawa.Env", include_str!("../lib/Nawa/Env.nw")),
     ("Nawa.Time", include_str!("../lib/Nawa/Time.nw")),
     ("Nawa.Random", include_str!("../lib/Nawa/Random.nw")),
+    ("Nawa.Json", include_str!("../lib/Nawa/Json.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -37,9 +38,9 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 11] = [
+const NEWER: [&str; 12] = [
     "Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Path",
-    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random",
+    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json",
 ];
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
@@ -206,11 +207,13 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         if NEWER.contains(name) {
             // "Result.Ok" goes with "Result"
             part.classes.retain(|c| !own.iter().any(|o| c.name.split('.').next() == Some(o)));
+            part.interfaces.retain(|i| !own.contains(&i.name));
             part.extensions.retain(|e| {
                 !own.contains(&e.target.of.as_ref().map_or(&e.target, |t| t).name)
             });
         }
         program.classes.append(&mut part.classes);
+        program.interfaces.append(&mut part.interfaces);
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }

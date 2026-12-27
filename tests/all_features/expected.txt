@@ -280,3 +280,31 @@ ${not}
 [3, 4]
 [10, 20, 30, 40]
 10
+== Json
+{"a":[1,2.5,true,null],"b":"x\ty A"}
+{
+  "a": [
+    1,
+    2.5,
+    true,
+    null
+  ],
+  "b": "x\ty A"
+}
+5
+2
+2.5
+true
+true
+4
+[a, b]
+object
+true
+{"list":[null,false],"number":0.5,"more":["done"],"whole":7}
+{"k":1}
+{"name":"core","speed":1000,"labels":[{"name":"a","weight":1.5}],"floors":{"one":1},"owner":null,"ports":4}
+Label(name: a, weight: 1.5)
+bad JSON at line 1, column 2: expected a name in quotes
+bad JSON at line 1, column 4: expected a value
+this JSON value is list, not object
+there is no '5' in Speed

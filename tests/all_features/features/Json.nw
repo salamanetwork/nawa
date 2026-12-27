@@ -1,0 +1,63 @@
+// Nawa.Json: JSON text as values, and classes that go both ways
+import Nawa.IO;
+import Nawa.Json;
+
+enum Speed as Int
+    define Slow as 100;
+    define Fast as 1000;
+end
+
+record Label(name as String, weight as Float = 1.5) implements Serializable;
+
+class Switch implements Serializable
+    public
+        var name as String = "";
+        property ports as Int = 4;
+        var speed as Speed = Speed.Slow;
+        var labels as Array of Label = [];
+        var floors as Map of (String, Int) = [:];
+        var owner as String? = null;
+    end
+end
+
+function jsonSection() as Void
+    try
+        var value = Json.parse("{\"a\": [1, 2.5, true, null], \"b\": \"x\\ty \\u0041\"}");
+        echo! value.write();
+        echo! value.pretty();
+        echo! value.need("b").asText().length;
+        echo! value.need("a").at(0).asInt() + 1;
+        echo! value.need("a").at(1).asFloat();
+        echo! value.need("a").at(2).asBool();
+        echo! value.need("a").at(3).isNull();
+        echo! value.need("a").list().length;
+        echo! value.names();
+        echo! value.typeName();
+        echo! value.get("c") == null;
+
+        var made = Json.object();
+        made.set("list", Json.ofList([Json.nothing(), Json.ofBool(false)]));
+        made.set("number", Json.ofFloat(0.5));
+        var more = Json.ofList([]);
+        more.add(Json.ofText("done"));
+        made.set("more", more);
+        made.set("whole", Json.ofInt(7));
+        echo! made.write();
+        echo! Json.ofObject(["k": Json.ofInt(1)]).write();
+
+        var switch1 = Switch.fromJson(Json.parse(
+            "{\"name\": \"core\", \"speed\": 1000, \"labels\": [{\"name\": \"a\"}], \"floors\": {\"one\": 1}}"));
+        echo! switch1.toJson().write();
+        echo! switch1.labels[0];
+    catch e as JsonError
+        echo! e.message;
+    end
+
+    for bad in ["{", "[1,]", "[1]", "{\"speed\": 5}"] do
+        try
+            Switch.fromJson(Json.parse(bad));
+        catch e as JsonError
+            echo! e.message;
+        end
+    end
+end

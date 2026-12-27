@@ -6,6 +6,7 @@ mod classes;
 mod compiler;
 mod decimal;
 mod desugar;
+mod serial;
 mod diagnostics;
 mod expand;
 mod generics;

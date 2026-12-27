@@ -30,6 +30,7 @@ import features.Aliases;
 import features.Library;
 import features.Members;
 import features.Writing;
+import features.Json;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -95,6 +96,8 @@ function main(args as Array of String) as Void
     membersSection();
     title("Writing");
     writingSection();
+    title("Json");
+    jsonSection();
 end
 
 test "functions"

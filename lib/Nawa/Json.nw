@@ -1,0 +1,565 @@
+// import Nawa.Json;
+// JSON text as values: read it with Json.parse, write it with write() or
+// pretty(). A class or record that "implements Serializable" goes both ways.
+
+// What reading or asking for the wrong kind of value throws
+class JsonError inherits Error
+    public
+        function JsonError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+// Has a "toJson", which the compiler writes when the class does not
+interface Serializable
+    function toJson() as Json;
+end
+
+// One JSON value: null, a Bool, a number, a text, a list or an object
+class Json
+    private
+        var kind as String = "null";
+        var raw as String = ""; // The text, or the number as it is written
+        var items as Array of Json = [];
+        var members as Map of (String, Json) = [:];
+    end
+
+    public
+        static function nothing() as Json
+            return new Json();
+        end
+
+        static function ofBool(value as Bool) as Json
+            var made = new Json();
+            made.become("bool", "${value}");
+            return made;
+        end
+
+        static function ofInt(value as Int) as Json
+            var made = new Json();
+            made.become("number", "${value}");
+            return made;
+        end
+
+        // JSON has no "infinity" or "not a number": they are written as null
+        static function ofFloat(value as Float) as Json
+            var made = new Json();
+            var text = "${value}";
+            if text.indexOf("inf") == null and text.indexOf("NaN") == null then
+                made.become("number", text);
+            end
+            return made;
+        end
+
+        // Only the reader calls this, with text it has checked
+        static function ofNumber(written as String) as Json
+            var made = new Json();
+            made.become("number", written);
+            return made;
+        end
+
+        static function ofText(value as String) as Json
+            var made = new Json();
+            made.become("text", value);
+            return made;
+        end
+
+        static function ofList(values as Array of Json) as Json
+            var made = new Json();
+            made.become("list", "");
+            made.fill(values);
+            return made;
+        end
+
+        static function object() as Json
+            var made = new Json();
+            made.become("object", "");
+            return made;
+        end
+
+        static function ofObject(values as Map of (String, Json)) as Json
+            var made = Json.object();
+            made.take(values);
+            return made;
+        end
+
+        // Reads one value; nothing but spaces may follow it
+        static function parse(text as String) as Json throws JsonError
+            return new JsonReader(text).whole();
+        end
+
+        // "null", "bool", "number", "text", "list" or "object"
+        function typeName() as String
+            return self.kind;
+        end
+
+        function isNull() as Bool
+            return self.kind == "null";
+        end
+
+        // Puts a member into an object, or changes it
+        function set(name as String, value as Json) as Json throws JsonError
+            self.wanted("object");
+            self.members[name] = value;
+            return self;
+        end
+
+        // Puts a value at the end of a list
+        function add(value as Json) as Json throws JsonError
+            self.wanted("list");
+            self.items.add(value);
+            return self;
+        end
+
+        // The member of an object, or null when there is none
+        function get(name as String) as Json?
+            return self.members[name];
+        end
+
+        // Fails when this is not an object
+        function mustBeObject() as Void throws JsonError
+            self.wanted("object");
+        end
+
+        function need(name as String) as Json throws JsonError
+            var found = self.members[name];
+            if found == null then
+                throw new JsonError("there is no '${name}' in this JSON ${self.kind}");
+            end
+            return found;
+        end
+
+        function at(index as Int) as Json throws JsonError
+            self.wanted("list");
+            if index < 0 or index >= self.items.length then
+                throw new JsonError("there is no item ${index} in this JSON list");
+            end
+            return self.items[index];
+        end
+
+        function list() as Array of Json throws JsonError
+            self.wanted("list");
+            return self.items.copy();
+        end
+
+        function names() as Array of String throws JsonError
+            self.wanted("object");
+            var found as Array of String = [];
+            for name in self.members.keys() do
+                found.add(name);
+            end
+            return found;
+        end
+
+        function asBool() as Bool throws JsonError
+            self.wanted("bool");
+            return self.raw == "true";
+        end
+
+        function asInt() as Int throws JsonError
+            self.wanted("number");
+            var found = Int(self.raw);
+            if found == null then
+                throw new JsonError("${self.raw} is not a whole number that fits an Int");
+            end
+            return found;
+        end
+
+        function asFloat() as Float throws JsonError
+            self.wanted("number");
+            var found = Float(self.raw);
+            if found == null then
+                throw new JsonError("${self.raw} is not a number that fits a Float");
+            end
+            return found;
+        end
+
+        function asText() as String throws JsonError
+            self.wanted("text");
+            return self.raw;
+        end
+
+        // All on one line
+        function write() as String
+            var parts as Array of String = [];
+            self.writeInto(parts, "", "");
+            return parts.join("");
+        end
+
+        // A member or item to a line, two spaces further in at each level
+        function pretty() as String
+            var parts as Array of String = [];
+            self.writeInto(parts, "\n", "  ");
+            return parts.join("");
+        end
+    end
+
+    private
+        function become(kind as String, raw as String) as Void
+            self.kind = kind;
+            self.raw = raw;
+        end
+
+        function fill(values as Array of Json) as Void
+            self.items = values.copy();
+        end
+
+        function take(values as Map of (String, Json)) as Void
+            for name, value in values do
+                self.members[name] = value;
+            end
+        end
+
+        function wanted(kind as String) as Void throws JsonError
+            if self.kind != kind then
+                throw new JsonError("this JSON value is ${self.kind}, not ${kind}");
+            end
+        end
+
+        // "line" starts each line at this depth; empty when all is on one line
+        function writeInto(parts as Array of String, line as String, step as String) as Void
+            if self.kind == "text" then
+                Json.quote(self.raw, parts);
+            else if self.kind == "list" then
+                parts.add("[");
+                var first = true;
+                for item in self.items do
+                    if not first then
+                        parts.add(",");
+                    end
+                    first = false;
+                    parts.add(line + step);
+                    item.writeInto(parts, line + step, step);
+                end
+                if not first then
+                    parts.add(line);
+                end
+                parts.add("]");
+            else if self.kind == "object" then
+                parts.add("{");
+                var first = true;
+                for name, value in self.members do
+                    if not first then
+                        parts.add(",");
+                    end
+                    first = false;
+                    parts.add(line + step);
+                    Json.quote(name, parts);
+                    parts.add(":");
+                    if step != "" then
+                        parts.add(" ");
+                    end
+                    value.writeInto(parts, line + step, step);
+                end
+                if not first then
+                    parts.add(line);
+                end
+                parts.add("}");
+            else if self.kind == "null" then
+                parts.add("null");
+            else
+                parts.add(self.raw);
+            end
+        end
+
+        static function quote(text as String, parts as Array of String) as Void
+            parts.add("\"");
+            for c in text do
+                var code = c.code();
+                if c == '"' or c == '\\' then
+                    parts.add("\\");
+                    parts.add("${c}");
+                else if code >= 32 then
+                    parts.add("${c}");
+                else if c == '\n' then
+                    parts.add("\\n");
+                else if c == '\r' then
+                    parts.add("\\r");
+                else if c == '\t' then
+                    parts.add("\\t");
+                else
+                    var digits = "0123456789abcdef";
+                    parts.add("\\u00${digits[code / 16]}${digits[code % 16]}");
+                end
+            end
+            parts.add("\"");
+        end
+    end
+end
+
+// Reads JSON text one character at a time
+class JsonReader
+    private
+        var chars as Array of Char = [];
+        var at as Int = 0;
+        var depth as Int = 0;
+    end
+
+    public
+        function JsonReader(text as String) as Self
+            for c in text do
+                self.chars.add(c);
+            end
+        end
+
+        function whole() as Json throws JsonError
+            var found = self.value();
+            self.spaces();
+            if self.at < self.chars.length then
+                throw self.error("there is more after the value");
+            end
+            return found;
+        end
+    end
+
+    private
+        function error(what as String) as JsonError
+            var line = 1;
+            var column = 1;
+            for i in 0..<self.at do
+                if i < self.chars.length then
+                    if self.chars[i] == '\n' then
+                        line += 1;
+                        column = 1;
+                    else
+                        column += 1;
+                    end
+                end
+            end
+            return new JsonError("bad JSON at line ${line}, column ${column}: ${what}");
+        end
+
+        // The next character, or a NUL at the end
+        function peek() as Char
+            if self.at < self.chars.length then
+                return self.chars[self.at];
+            end
+            return '\0';
+        end
+
+        function spaces() as Void
+            while self.peek() == ' ' or self.peek() == '\n' or self.peek() == '\r' or self.peek() == '\t' do
+                self.at += 1;
+            end
+        end
+
+        // Goes past "wanted" if it is next
+        function eat(wanted as Char) as Bool
+            self.spaces();
+            if self.peek() != wanted then
+                return false;
+            end
+            self.at += 1;
+            return true;
+        end
+
+        function value() as Json throws JsonError
+            self.spaces();
+            var next = self.peek();
+            if next == '"' then
+                return Json.ofText(self.text());
+            end
+            if next == '{' or next == '[' then
+                if self.depth >= 500 then
+                    throw self.error("too many levels of lists and objects");
+                end
+                self.depth += 1;
+                var found = Json.nothing();
+                if next == '{' then
+                    found = self.object();
+                else
+                    found = self.list();
+                end
+                self.depth -= 1;
+                return found;
+            end
+            if self.word("true") then
+                return Json.ofBool(true);
+            end
+            if self.word("false") then
+                return Json.ofBool(false);
+            end
+            if self.word("null") then
+                return Json.nothing();
+            end
+            return self.number();
+        end
+
+        function word(wanted as String) as Bool
+            var i = self.at;
+            for c in wanted do
+                if i >= self.chars.length or self.chars[i] != c then
+                    return false;
+                end
+                i += 1;
+            end
+            self.at = i;
+            return true;
+        end
+
+        function object() as Json throws JsonError
+            self.at += 1;
+            var made = Json.object();
+            if self.eat('}') then
+                return made;
+            end
+            while true do
+                self.spaces();
+                if self.peek() != '"' then
+                    throw self.error("expected a name in quotes");
+                end
+                var name = self.text();
+                if not self.eat(':') then
+                    throw self.error("expected ':'");
+                end
+                made.set(name, self.value());
+                if self.eat('}') then
+                    return made;
+                end
+                if not self.eat(',') then
+                    throw self.error("expected ',' or '}'");
+                end
+            end
+            return made;
+        end
+
+        function list() as Json throws JsonError
+            self.at += 1;
+            var made = Json.ofList([]);
+            if self.eat(']') then
+                return made;
+            end
+            while true do
+                made.add(self.value());
+                if self.eat(']') then
+                    return made;
+                end
+                if not self.eat(',') then
+                    throw self.error("expected ',' or ']'");
+                end
+            end
+            return made;
+        end
+
+        function digits() as Void throws JsonError
+            if not self.isDigit() then
+                throw self.error("expected a value");
+            end
+            while self.isDigit() do
+                self.at += 1;
+            end
+        end
+
+        function isDigit() as Bool
+            return self.peek() >= '0' and self.peek() <= '9';
+        end
+
+        function number() as Json throws JsonError
+            var parts as Array of String = [];
+            var start = self.at;
+            if self.peek() == '-' then
+                self.at += 1;
+            end
+            if self.peek() == '0' then
+                self.at += 1;
+            else
+                self.digits();
+            end
+            if self.peek() == '.' then
+                self.at += 1;
+                self.digits();
+            end
+            if self.peek() == 'e' or self.peek() == 'E' then
+                self.at += 1;
+                if self.peek() == '+' or self.peek() == '-' then
+                    self.at += 1;
+                end
+                self.digits();
+            end
+            for i in start..<self.at do
+                parts.add("${self.chars[i]}");
+            end
+            return Json.ofNumber(parts.join(""));
+        end
+
+        // The four digits after "\u"
+        function hex() as Int throws JsonError
+            var found = 0;
+            for i in 0..<4 do
+                var digit = "0123456789abcdef".indexOf("${self.peek()}".toLower());
+                if digit == null then
+                    throw self.error("'\\u' needs four digits");
+                end
+                found = found * 16 + digit;
+                self.at += 1;
+            end
+            return found;
+        end
+
+        function text() as String throws JsonError
+            self.at += 1;
+            var parts as Array of String = [];
+            while true do
+                if self.at >= self.chars.length then
+                    throw self.error("the text does not end");
+                end
+                var c = self.chars[self.at];
+                if c.code() < 32 then
+                    throw self.error("a text cannot hold this character as it is");
+                end
+                self.at += 1;
+                if c == '"' then
+                    return parts.join("");
+                end
+                if c != '\\' then
+                    parts.add("${c}");
+                else
+                    parts.add("${self.escaped()}");
+                end
+            end
+            return "";
+        end
+
+        function escaped() as Char throws JsonError
+            var c = self.peek();
+            self.at += 1;
+            if c == '"' or c == '\\' or c == '/' then
+                return c;
+            end
+            if c == 'n' then
+                return '\n';
+            end
+            if c == 'r' then
+                return '\r';
+            end
+            if c == 't' then
+                return '\t';
+            end
+            if c == 'b' or c == 'f' then
+                var number = 12;
+                if c == 'b' then
+                    number = 8;
+                end
+                return Char.from(number) ?? ' ';
+            end
+            if c != 'u' then
+                throw self.error("unknown escape sequence");
+            end
+            var code = self.hex();
+            // Characters above 65535 are written as two halves
+            if code >= 55296 and code <= 56319 and self.word("\\u") then
+                var low = self.hex();
+                if low < 56320 or low > 57343 then
+                    throw self.error("half a character");
+                end
+                code = 65536 + (code - 55296) * 1024 + (low - 56320);
+            end
+            var made = Char.from(code);
+            if made == null then
+                throw self.error("half a character");
+            end
+            return made;
+        end
+    end
+end

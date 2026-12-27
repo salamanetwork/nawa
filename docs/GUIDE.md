@@ -1253,6 +1253,40 @@ names txt
 [5, 4, 2, 1, 3]
 ```
 
+### Nawa.Json
+
+`Json.parse(text)` بيقرا النص لقيمة `Json`، و `write()` بيكتبها في سطر، و `pretty()` على كذا سطر.
+اللي يقرا غلط بيرمي `JsonError` بالسطر والعمود.
+
+الـ class أو الـ record اللي `implements Serializable` المترجم بيكتب له `toJson()` و
+`fromJson(json)` من الحقول والـ properties الـ public. الأنواع المسموحة: `Int` و `Float` و `Bool`
+و `String` و `enum` و `Json` وأي class تاني `Serializable`، ومعاهم `?` و `Array of` و
+`Map of (String, ...)`. ولازم ما يكونش له أب ولا أبناء ولا `of`.
+
+```nawa
+import Nawa.IO;
+import Nawa.Json;
+
+record Port(number as Int, name as String = "?") implements Serializable;
+
+try
+    var port = Port.fromJson(Json.parse("{\"number\": 8}"));
+    echo! port;
+    echo! port.toJson().write();
+    echo! Json.parse("[1, [2, 3]]").at(1).at(0).asInt();
+    Json.parse("[1,]");
+catch e as JsonError
+    echo! e.message;
+end
+```
+
+```text
+Port(number: 8, name: ?)
+{"number":8,"name":"?"}
+2
+bad JSON at line 1, column 4: expected a value
+```
+
 ## 19. تقسيم البرنامج على ملفات
 
 `import shop.Order;` بتحمّل الملف `shop/Order.nw`، ومكانه بيتحسب من فولدر الملف الرئيسي.

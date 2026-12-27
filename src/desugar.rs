@@ -92,6 +92,7 @@ fn gather(program: &mut Program) -> Result<(), Failed> {
 }
 
 pub fn desugar(program: &mut Program) -> Result<(), Failed> {
+    crate::serial::write(program)?;
     gather(program)?;
     let mut done: HashMap<String, (Vec<String>, Vec<Wanted>)> = HashMap::new();
     for i in 0..program.interfaces.len() {
