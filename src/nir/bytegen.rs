@@ -14,6 +14,11 @@ fn operands(op: &Op) -> Result<Vec<Reg>, String> {
             vec![*r]
         }
         Op::Binary(_, a, b) | Op::Compare(_, a, b) => vec![*a, *b],
+        Op::Wrap(r) | Op::Unwrap(r) | Op::Len(r) | Op::TupleGet(r, _) => vec![*r],
+        Op::NewArray(list) | Op::NewList(list) | Op::NewTuple(list) => list.clone(),
+        Op::NewMap(pairs) => pairs.iter().flat_map(|(k, v)| [*k, *v]).collect(),
+        Op::Index(a, b) => vec![*a, *b],
+        Op::SetIndex(a, b, c) | Op::Slice(a, b, c, _) => vec![*a, *b, *c],
         Op::Check(_, r) => vec![*r],
         Op::CheckEqual(a, b) => vec![*a, *b],
         Op::Concat(list) | Op::Call(Callee::Function(_), list) | Op::Native(_, list) => list.clone(),
@@ -204,7 +209,11 @@ impl Writer<'_> {
                 self.emit(Code::Fit(*limit), line);
             }
             Op::Convert(_) => {
-                let code = match inst.result.map(|r| &self.f.regs[r.0]) {
+                let to = inst.result.map(|r| match &self.f.regs[r.0] {
+                    Type::Opt(inner) => &**inner,
+                    other => other,
+                });
+                let code = match to {
                     Some(Type::I64) => Code::ToInt,
                     Some(Type::F64) => Code::ToFloat,
                     Some(Type::Dec) => Code::ToDecimal,
@@ -221,10 +230,41 @@ impl Writer<'_> {
             Op::Call(Callee::Function(index), _) => {
                 self.emit(Code::Call(*index), line);
             }
+            // Only the type changes
+            Op::Wrap(_) | Op::Unwrap(_) => {}
+            Op::NewArray(list) | Op::NewTuple(list) => {
+                self.emit(Code::NewArray(list.len()), line);
+            }
+            Op::NewList(list) => {
+                self.emit(Code::NewList(list.len()), line);
+            }
+            Op::NewMap(pairs) => {
+                self.emit(Code::NewMap(pairs.len()), line);
+            }
+            Op::TupleGet(_, place) => {
+                self.constant(Value::Int(*place as i64), line);
+                self.emit(Code::GetIndex, line);
+            }
+            Op::Index(..) => {
+                self.emit(Code::GetIndex, line);
+            }
+            Op::SetIndex(..) => {
+                self.emit(Code::SetIndex, line);
+                gives = false;
+            }
+            Op::Slice(.., inclusive) => {
+                self.emit(Code::Slice(*inclusive), line);
+            }
+            Op::Len(_) => {
+                self.emit(Code::Length, line);
+            }
             Op::Native(name, _) => {
-                let builtin = name.split_once('.')
-                    .and_then(|(class, name)| Builtin::find(class, name))
-                    .ok_or_else(|| format!("internal error: no native {name}"))?;
+                let builtin = if name == "copy" {
+                    Some(Builtin::Copy)
+                } else {
+                    name.split_once('.').and_then(|(class, name)| Builtin::find(class, name))
+                };
+                let builtin = builtin.ok_or_else(|| format!("internal error: no native {name}"))?;
                 self.emit(Code::Builtin(builtin), line);
             }
             Op::Check(kind, _) => {

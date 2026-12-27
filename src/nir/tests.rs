@@ -245,3 +245,77 @@ fn contracts_and_asserts_go_through_nir() {
         assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
     }
 }
+
+#[test]
+fn strings_and_collections_go_through_nir() {
+    let source = "
+        function words(text as String) as Array of String => text.split(\" \");
+        function count(items as Array of String) as Map of (String, Int)
+            var found as Map of (String, Int) = [:];
+            for item in items do
+                var seen = found[item];
+                if seen != null then found[item] = seen + 1; else found[item] = 1; end
+            end
+            return found;
+        end
+        function pair(n as Int) as Tuple of (Int, String)
+            return (n, \"n=${n}\");
+        end
+        function first(items as Array of Int) as Int?
+            if items.length == 0 then return null; end
+            return items[0];
+        end
+        function main() as Void
+            var all = words(\"b a b c a b\");
+            var found = count(all);
+            for key in found.keys() do echo! \"${key}:${found[key] ?? 0}\"; end
+            echo! all.join(\"+\").toUpper();
+            echo! all[1..<3].join(\"\");
+            var numbers as Array of Int = [];
+            echo! first(numbers) ?? -1;
+            numbers.add(3); numbers.add(1); numbers.add(2);
+            numbers.sort();
+            numbers[0] += 10;
+            echo! first(numbers) ?? -1;
+            var head = first(numbers);
+            if head != null then echo! head * 2; end
+            echo! numbers.contains(3);
+            var (n, label) = pair(7);
+            echo! label;
+            echo! pair(8)[1];
+            var text = \"héllo\";
+            echo! text.length + (text.indexOf(\"l\") ?? 0);
+            echo! text[1];
+            echo! text[1..3];
+            echo! \"${text.padLeft(8, '*')}|${text.padRight(7)}|\";
+            for c in \"ab\" do echo! c; end
+            var mixed as List = [1, \"two\", null];
+            for item in mixed do echo! item; end
+            echo! mixed.length;
+            var parsed = Int(\"42\");
+            if parsed != null then echo! parsed + 1; end
+            echo! Int(\"x\") == null;
+            var grid = [[1, 2], [3, 4]];
+            grid[1][0] = 9;
+            echo! grid[1][0] + grid[0].length;
+            var ages = [\"a\": 1];
+            ages[\"b\"] = 2;
+            echo! ages.length;
+            echo! ages.has(\"b\");
+            const limit = 2;
+            echo! numbers[limit];
+        end";
+    let source = source.replace(" => text.split(\" \");", "\n return text.split(\" \"); end");
+    run_both(&source).unwrap();
+    let text = crate::compiler::nir_text(&parsed(&source)).unwrap();
+    for name in ["words", "count", "pair", "first", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+    for body in [
+        "var a = [1]; echo! a[3];",
+        "var a = [1]; a[-1] = 2;",
+        "var s = \"ab\"; echo! s[0..5];",
+    ] {
+        assert!(run_both(&format!("function main() as Void {body} end")).is_err(), "{body}");
+    }
+}

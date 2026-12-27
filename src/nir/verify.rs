@@ -332,6 +332,8 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             match result {
                 Some(Type::Any) => Some(Type::Any),
                 Some(Type::Opt(wanted)) if **wanted == *inner => result.cloned(),
+                // A map that holds "opt V" is not lowered, so this is exact
+                Some(Type::Opt(wanted)) if **wanted == Type::Any => result.cloned(),
                 _ => return Err(format!("cannot wrap {}", t.show(inner))),
             }
         }
