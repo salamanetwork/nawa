@@ -54,7 +54,7 @@ keywords! {
     Else => "else", End => "end", Ensures => "ensures", Enum => "enum",
     False => "false", For => "for", Function => "function", If => "if",
     Implements => "implements", Import => "import", In => "in",
-    Inherits => "inherits", Interface => "interface", Invariant => "invariant",
+    Inherits => "inherits", Is => "is", Interface => "interface", Invariant => "invariant",
     Macro => "macro", New => "new", Not => "not", Null => "null", Of => "of", Old => "old",
     Open => "open", Or => "or", Override => "override", Package => "package",
     Private => "private", Public => "public", Requires => "requires",

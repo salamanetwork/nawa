@@ -1,6 +1,6 @@
 use crate::ast::*;
 use crate::builtins::Builtin;
-use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, Value};
+use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, TypeTest, Value};
 use crate::checker::{check, order_args, Owners};
 use crate::classes::{self, Classes, Info};
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ struct Globals<'a> {
     code: HashMap<&'a str, ClassCode>,
     empty: &'a Function, // Constructor of a class that declares none
     owners: Owners,
+    sets: std::cell::RefCell<Vec<String>>, // Type names used by "is"
     interfaces: HashMap<&'a str, &'a Interface>,
     names: Vec<&'a str>, // Method names used by interfaces
     enums: HashMap<&'a str, &'a Enum>,
@@ -38,6 +39,31 @@ struct Local {
 struct Loop {
     breaks: Vec<usize>,    // Jumps to patch with the loop exit
     continues: Vec<usize>, // Jumps to patch with the next iteration
+}
+
+impl Globals<'_> {
+    fn set_of(&self, name: &str) -> usize {
+        let mut sets = self.sets.borrow_mut();
+        sets.iter().position(|n| n == name).unwrap_or_else(|| {
+            sets.push(name.to_string());
+            sets.len() - 1
+        })
+    }
+
+    // Is this class, one of its parents, or an interface of it called "name"?
+    fn is_a(&self, class: &str, name: &str) -> bool {
+        let mut current = Some(class);
+        while let Some(class) = current {
+            let Some(info) = self.classes.get(class) else {
+                break;
+            };
+            if class == name || info.interfaces.iter().any(|i| *i == name) {
+                return true;
+            }
+            current = info.def.parent.as_deref();
+        }
+        false
+    }
 }
 
 pub struct Compiler<'a> {
@@ -138,7 +164,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     }
     let globals = Globals {
         functions: signatures, classes, code, empty: &empty, owners, interfaces, names,
-        enums, statics, static_methods, consts, added,
+        enums, statics, static_methods, consts, added, sets: Default::default(),
     };
 
     // Compile in the same order as the indexes
@@ -223,7 +249,10 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let invariants = program.classes.iter()
         .map(|c| globals.code[c.name.as_str()].invariant)
         .collect();
-    Ok(Bytecode { functions, field_counts, vtables, named, invariants, entry })
+    let class_sets = globals.sets.borrow().iter()
+        .map(|name| program.classes.iter().map(|c| globals.is_a(&c.name, name)).collect())
+        .collect();
+    Ok(Bytecode { functions, field_counts, vtables, named, invariants, entry, class_sets })
 }
 
 fn unit<'a>(
@@ -269,7 +298,7 @@ fn invariant_unit<'a>(
 fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
-        Expr::Unary(_, a) | Expr::Field(a, _) => collect_old(a, found),
+        Expr::Unary(_, a) | Expr::Field(a, _) | Expr::Is(a, _) => collect_old(a, found),
         Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
             collect_old(a, found);
             collect_old(b, found);
@@ -452,6 +481,22 @@ impl<'a> Compiler<'a> {
         let owner = self.globals.owners.get(&(node as *const Expr))?;
         let number: usize = owner.strip_prefix("added:")?.parse().ok()?;
         self.globals.added.get(number).copied()
+    }
+
+    // The checker wrote down which type this "is" asks for
+    fn type_test(&self, node: &Expr) -> Result<TypeTest, String> {
+        let globals = self.globals;
+        let name = globals.owners.get(&(node as *const Expr))
+            .and_then(|owner| owner.strip_prefix("is:"))
+            .ok_or("internal error: unchecked 'is'")?;
+        Ok(match name {
+            "Int" => TypeTest::Int,
+            "Float" => TypeTest::Float,
+            "Bool" => TypeTest::Bool,
+            "Char" => TypeTest::Char,
+            "String" => TypeTest::Str,
+            _ => TypeTest::Classes(globals.set_of(name)),
+        })
     }
 
     // For "Type.member": ("enum" or "static", the type's name)
@@ -938,6 +983,11 @@ impl<'a> Compiler<'a> {
                 self.patch(skip, self.here());
             }
             Expr::It => {}
+            Expr::Is(value, _) => {
+                self.expression(value)?;
+                let test = self.type_test(expression)?;
+                self.emit(Op::Is(test));
+            }
             // The right side runs only when the left one is null
             Expr::Coalesce(left, right) => {
                 self.expression(left)?;

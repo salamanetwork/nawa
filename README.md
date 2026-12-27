@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- `Any` holds any value; `value is Int` tests it and narrows the variable
 - `extend String` and `extend Array of T` add methods; `mutating` ones may
   change the array
 - Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`

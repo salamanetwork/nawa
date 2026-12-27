@@ -52,6 +52,7 @@ pub enum Op {
     ToInt,       // Int(x): text that is not a number gives null
     ToFloat,
     ToString,
+    Is(TypeTest), // Pops a value, pushes whether it has that type
     Builtin(Builtin), // A method or function from builtins.rs
     LoadStatic(usize),
     StoreStatic(usize),
@@ -93,4 +94,15 @@ pub struct Bytecode {
     pub named: Vec<HashMap<usize, usize>>, // Per class: name index -> function
     pub invariants: Vec<Option<usize>>,    // Per class: the checking function
     pub entry: usize,
+    pub class_sets: Vec<Vec<bool>>, // Which classes count as one type
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TypeTest {
+    Int,
+    Float,
+    Bool,
+    Char,
+    Str,
+    Classes(usize), // Index into "class_sets"
 }

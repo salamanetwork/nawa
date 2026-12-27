@@ -660,6 +660,9 @@ impl Parser {
 
     fn comparison(&mut self) -> Parsed<Expr> {
         let left = self.coalesce()?;
+        if self.keyword(K::Is) {
+            return Ok(Expr::Is(Box::new(left), self.type_name()?));
+        }
         let op = match self.peek(0) {
             T::Eq => BinaryOp::Eq,
             T::NotEq => BinaryOp::NotEq,

@@ -1,5 +1,5 @@
 use crate::builtins::position;
-use crate::bytecode::{Bytecode, Op, Value};
+use crate::bytecode::{Bytecode, Op, TypeTest, Value};
 use crate::heap::{Heap, ARRAY};
 use std::io::{BufRead, Write};
 
@@ -139,6 +139,21 @@ fn execute(
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
                 builtin.call(&mut stack, &mut heap, input, out)?;
+            }
+            Op::Is(test) => {
+                let found = match (test, pop(&mut stack)?) {
+                    (TypeTest::Int, Value::Int(_)) => true,
+                    (TypeTest::Float, Value::Float(_)) => true,
+                    (TypeTest::Bool, Value::Bool(_)) => true,
+                    (TypeTest::Char, Value::Char(_)) => true,
+                    (TypeTest::Str, Value::Str(_)) => true,
+                    (TypeTest::Classes(set), Value::Object(handle)) => {
+                        let class = heap.class_of(handle)?; // Arrays have no class
+                        program.class_sets[set].get(class).copied().unwrap_or(false)
+                    }
+                    _ => false,
+                };
+                stack.push(Value::Bool(found));
             }
             Op::Concat(count) => {
                 let start = stack.len() - count;
@@ -311,13 +326,9 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Bool, Char, Float, Int, Str};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
-        // Only "==" and "!=" reach here with a null: the checker stops the rest
-        (Op::Eq, Value::Null, other) | (Op::Eq, other, Value::Null) => {
-            Ok(Bool(other == Value::Null))
-        }
-        (Op::NotEq, Value::Null, other) | (Op::NotEq, other, Value::Null) => {
-            Ok(Bool(other != Value::Null))
-        }
+        // Values of different types are simply not equal (this happens with "Any")
+        (Op::Eq, a, b) => Ok(Bool(a == b)),
+        (Op::NotEq, a, b) => Ok(Bool(a != b)),
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
         (Op::Sub, Int(a), Int(b)) => int(a.checked_sub(b)),
         (Op::Mul, Int(a), Int(b)) => int(a.checked_mul(b)),
@@ -334,9 +345,6 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (op, Float(a), Float(b)) => compare(op, a, b),
         (op, Char(a), Char(b)) => compare(op, a, b),
         (op, Str(a), Str(b)) => compare(op, a, b),
-        (op, Bool(a), Bool(b)) if matches!(op, Op::Eq | Op::NotEq) => compare(op, a, b),
-        (Op::Eq, Value::Object(a), Value::Object(b)) => Ok(Bool(a == b)),
-        (Op::NotEq, Value::Object(a), Value::Object(b)) => Ok(Bool(a != b)),
         (op, a, b) => Err(format!("cannot apply {op:?} to '{a}' and '{b}'")),
     }
 }
@@ -1053,6 +1061,41 @@ mod tests {
             "extend String function trim() as String return self; end end",
             "extend Int function f() as Void end end",
             "extend Array of T function f() as T return 1; end end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn any_and_is() {
+        let source = "interface Named function name() as String; end \
+            class A implements Named public function name() as String return \"a\"; end end end \
+            open class B public var n as Int = 1; end end class C inherits B public var m as Int = 2; end end \
+            function show(x as Any?) as Void \
+              if x == null then echo! \"null\"; return; end \
+              if x is Int then echo! x + 1; return; end \
+              if x is String then echo! x.length; return; end \
+              if x is Named then echo! x.name(); return; end \
+              if x is C then echo! x.m; return; end \
+              if x is B then echo! x.n; return; end echo! \"other\"; end \
+            show(1); show(\"abc\"); show(new A()); show(new C()); show(new B()); show(2.5); show(null); \
+            var v as Any = 5; echo! v; echo! v == 5; echo! v == \"5\"; \
+            if v is Int and v > 3 then v += 1; echo! v * 2; v = \"s\"; echo! v; end";
+        assert_eq!(output(source).unwrap(), "2\n3\na\n2\n1\nother\nnull\n5\ntrue\nfalse\n12\ns\n");
+    }
+
+    #[test]
+    fn any_errors() {
+        for bad in [
+            "var v as Any = null;",
+            "var v as Any = 1; var n as Int = v;",
+            "var v as Any = 1; echo! v + 1;",
+            "var v as Any = \"a\"; echo! v.length;",
+            "var n = 1; echo! n is Int;",
+            "var v as Any = 1; echo! v is Any;",
+            "var v as Any = 1; if v is Int then v = \"x\"; echo! v + 1; end",
+            "var v as Any = 1; if v is Int or true then echo! v + 1; end",
+            "var v as Any = 1; if v is Int then end echo! v + 1;",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }

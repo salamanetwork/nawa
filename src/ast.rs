@@ -41,6 +41,7 @@ pub enum Expr {
     // "a?.b": the body is a member or call on "It", which stands for a non-null "a"
     Safe(Box<Expr>, Box<Expr>),
     It,
+    Is(Box<Expr>, Type), // value is Int
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),
