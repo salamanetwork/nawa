@@ -898,6 +898,10 @@ impl<'a> Checker<'a> {
             Ty::Optional(inner) => &**inner,
             other => other,
         };
+        if let (Ty::Function(params, _), Expr::Lambda(lambda)) = (plain, e) {
+            let made = self.lambda_type(e, lambda, Some(params))?;
+            return self.fits(expected, &made, what);
+        }
         if let (Ty::Array(element), Expr::Array(items)) = (plain, e) {
             for item in items {
                 self.check_value(element, item, what)?;
@@ -1118,7 +1122,8 @@ impl<'a> Checker<'a> {
     }
 
     // A function value sees copies of the variables around it
-    fn lambda_type(&self, node: &Expr, lambda: &Lambda) -> Result<Ty, String> {
+    // "known" are the types the place that takes the function gives its names
+    fn lambda_type(&self, node: &Expr, lambda: &Lambda, known: Option<&[Ty]>) -> Result<Ty, String> {
         // In an "open" constructor "self" is not ready to be kept
         let class = self.class.filter(|_| !self.restricted);
         let mut c = Checker::new(self.globals, class);
@@ -1135,8 +1140,16 @@ impl<'a> Checker<'a> {
         c.captured = c.variables.len();
         c.scope_start = c.captured;
         let mut params = Vec::new();
-        for p in &lambda.params {
-            let ty = c.resolve(&p.ty)?;
+        let mut found = Vec::new(); // The types that were not written
+        for (number, p) in lambda.params.iter().enumerate() {
+            let ty = if p.ty.name.is_empty() {
+                let ty = known.and_then(|k| k.get(number)).cloned()
+                    .ok_or_else(|| format!("write the type: {} as ...", p.name))?;
+                found.push(ty.to_string());
+                ty
+            } else {
+                c.resolve(&p.ty)?
+            };
             c.declare(&p.name, ty.clone())?;
             params.push(ty);
         }
@@ -1168,8 +1181,17 @@ impl<'a> Checker<'a> {
         for name in &used {
             self.lookup(name)?; // A function value around this one needs it too
         }
-        self.mark(node, &format!("captures:{}", used.join(",")));
+        self.mark(node, &format!("captures:{}|{}", used.join(","), found.join(";")));
         Ok(Ty::Function(params, Box::new(returns)))
+    }
+
+    // The type of an argument of a generic call, given what is known so far
+    fn argument_type(&self, value: &Expr, param: &Ty, types: &HashMap<String, Ty>) -> Result<Ty, String> {
+        if let (Ty::Function(params, _), Expr::Lambda(lambda)) = (param, value) {
+            let known: Vec<Ty> = params.iter().map(|p| substitute(p, types)).collect();
+            return self.lambda_type(value, lambda, Some(&known));
+        }
+        self.type_of(value)
     }
 
     // A call of "function f of T": T is read off the arguments
@@ -1185,7 +1207,8 @@ impl<'a> Checker<'a> {
                 .ok_or_else(|| format!("missing argument '{}' for '{}'", param.name, f.name))?;
             if mentions(&ty) {
                 if *value != Expr::Null {
-                    unify(&ty, &self.type_of(value)?, &mut types);
+                    let found = self.argument_type(value, &ty, &types)?;
+                    unify(&ty, &found, &mut types);
                 }
             }
             params.push((ty, value, &param.name));
@@ -1255,7 +1278,8 @@ impl<'a> Checker<'a> {
                 if mentions(ty) && **value != Expr::Null && !f.generics.is_empty() {
                     let ty = substitute(ty, &types);
                     if mentions(&ty) {
-                        unify(&ty, &self.type_of(value)?, &mut types);
+                        let found = self.argument_type(value, &ty, &types)?;
+                        unify(&ty, &found, &mut types);
                     }
                 }
             }
@@ -1426,7 +1450,9 @@ impl<'a> Checker<'a> {
             return Err(format!("'match' does not work on {subject}; {NULL_HINT}"));
         }
         let data = self.data_enum(&subject);
+        let asked = arms.iter().all(|a| a.patterns.iter().all(|p| matches!(p, Pattern::Test(_))));
         if data.is_none()
+            && !asked
             && !matches!(subject, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_))
         {
             return Err(format!("'match' does not work on {subject}"));
@@ -1437,6 +1463,13 @@ impl<'a> Checker<'a> {
         for arm in arms {
             let mut names = Vec::new();
             for pattern in &arm.patterns {
+                if let Pattern::Test(question) = pattern {
+                    // "#subject" stands for the value matched on
+                    let mut inner = self.with_bindings(&[("#subject".into(), subject.clone())]);
+                    inner.line = self.line;
+                    inner.check_value(&Ty::Bool, question, "case")?;
+                    continue;
+                }
                 if let Some(info) = data {
                     let Pattern::Value(value) = pattern else {
                         return Err("a range case needs an Int".into());
@@ -1465,6 +1498,7 @@ impl<'a> Checker<'a> {
                             seen.push(value);
                         }
                     }
+                    Pattern::Test(_) => {}
                     Pattern::Range(from, to) => {
                         if subject != Ty::Int {
                             return Err("a range case needs an Int".into());
@@ -2394,7 +2428,7 @@ impl<'a> Checker<'a> {
                     f.params.iter().map(|p| self.resolve(&p.ty)).collect::<Result<_, _>>()?;
                 Ty::Function(params, Box::new(self.resolve(&f.returns)?))
             }
-            Expr::Lambda(lambda) => self.lambda_type(e, lambda)?,
+            Expr::Lambda(lambda) => self.lambda_type(e, lambda, None)?,
             Expr::Name(name) => match (self.lookup(name), self.globals.consts.get(name.as_str())) {
                 (Ok(ty), _) => {
                     self.note_narrowed(e, name, &ty);
@@ -2827,7 +2861,10 @@ impl<'a> Checker<'a> {
             Expr::Call(callee, args) => {
                 let f: &Function = match &**callee {
                     Expr::Name(name) => self.globals.functions.get(name.as_str()).copied()
-                        .ok_or_else(|| format!("unknown function '{name}'"))?,
+                        .ok_or_else(|| match name.as_str() {
+                            "#spread" => "'..' puts items in '[...]' or for a 'params' parameter".into(),
+                            _ => format!("unknown function '{name}'"),
+                        })?,
                     Expr::Field(object, name) if self.type_name(object).is_some() => {
                         let owner = self.type_name(object).ok_or("not a type")?;
                         let class = self.globals.classes.get(owner)

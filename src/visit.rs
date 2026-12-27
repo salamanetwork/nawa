@@ -115,7 +115,7 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
                 for (arm, body) in arms {
                     for pattern in &mut arm.patterns {
                         match pattern {
-                            Pattern::Value(value) => expr(v, value),
+                            Pattern::Value(value) | Pattern::Test(value) => expr(v, value),
                             Pattern::Range(a, b) => {
                                 expr(v, a);
                                 expr(v, b);
@@ -153,7 +153,7 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
             for arm in arms {
                 for pattern in &mut arm.patterns {
                     match pattern {
-                        Pattern::Value(a) => expr(v, a),
+                        Pattern::Value(a) | Pattern::Test(a) => expr(v, a),
                         Pattern::Range(a, b) => {
                             expr(v, a);
                             expr(v, b);

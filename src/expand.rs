@@ -293,7 +293,7 @@ impl Rewrite<'_> {
                     self.expr(subject)?;
                     for (arm, b) in arms {
                         for pattern in &mut arm.patterns {
-                            if let Pattern::Value(value) = pattern {
+                            if let Pattern::Value(value) | Pattern::Test(value) = pattern {
                                 self.expr(value)?;
                             }
                         }
@@ -360,7 +360,7 @@ impl Rewrite<'_> {
                 for arm in arms {
                     for pattern in &mut arm.patterns {
                         match pattern {
-                            Pattern::Value(v) => self.expr(v)?,
+                            Pattern::Value(v) | Pattern::Test(v) => self.expr(v)?,
                             Pattern::Range(a, b) => {
                                 self.expr(a)?;
                                 self.expr(b)?;

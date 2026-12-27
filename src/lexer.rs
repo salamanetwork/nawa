@@ -32,10 +32,11 @@ impl Lexer {
             let (line, column) = (self.line, self.column);
             let kind = match self.peek(0) {
                 None => TokenKind::Eof,
+                Some('r') if self.peek(1) == Some('"') => self.raw()?,
                 Some(c) if c.is_alphabetic() || c == '_' => self.word(),
                 Some(c) if c.is_ascii_digit() => self.number()?,
                 Some('"') if self.peek(1) == Some('"') && self.peek(2) == Some('"') => {
-                    self.text_block()?
+                    self.text_block(false)?
                 }
                 Some('"') => self.string()?,
                 Some('\'') => self.character()?,
@@ -188,8 +189,48 @@ impl Lexer {
         }
     }
 
+    // r"..." on one line, or r""" as a block: a "\" or "${" is itself
+    fn raw(&mut self) -> Result<TokenKind, LexError> {
+        self.advance(); // r
+        if self.peek(1) == Some('"') && self.peek(2) == Some('"') {
+            let TokenKind::Str(text) = self.text_block(true)? else {
+                return Err(self.error("unterminated multi-line string"));
+            };
+            return Ok(TokenKind::RawStr(text));
+        }
+        self.advance(); // "
+        let mut text = String::new();
+        loop {
+            match self.advance() {
+                Some('"') => return Ok(TokenKind::RawStr(text)),
+                Some('\n') | None => return Err(self.error("unterminated string")),
+                Some(c) => text.push(c),
+            }
+        }
+    }
+
+    // "\u{1F600}": a character by its number
+    fn code_point(&mut self) -> Result<char, LexError> {
+        if self.advance() != Some('{') {
+            return Err(self.error("write the number as \\u{41}"));
+        }
+        let mut digits = String::new();
+        loop {
+            match self.advance() {
+                Some('}') => break,
+                Some(c) if c.is_ascii_hexdigit() && digits.len() < 6 => digits.push(c),
+                _ => return Err(self.error("write the number as \\u{41}")),
+            }
+        }
+        u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+            .ok_or_else(|| self.error("there is no character with this number"))
+    }
+
     fn escape(&mut self) -> Result<char, LexError> {
         match self.advance() {
+            Some('e') => Ok('\u{1b}'),
+            Some('0') => Ok('\0'),
+            Some('u') => self.code_point(),
             Some('n') => Ok('\n'),
             Some('r') => Ok('\r'),
             Some('t') => Ok('\t'),
@@ -284,7 +325,7 @@ impl Lexer {
 
     // """ on a line of its own ... """: the spaces before the closing quotes
     // are taken off every line. "\r\n" counts as "\n".
-    fn text_block(&mut self) -> Result<TokenKind, LexError> {
+    fn text_block(&mut self, raw: bool) -> Result<TokenKind, LexError> {
         let start = self.error("unterminated multi-line string");
         for _ in 0..3 {
             self.advance();
@@ -322,7 +363,7 @@ impl Lexer {
                         self.advance();
                     }
                     // Escapes are read after the indentation is removed
-                    Some('\\') => {
+                    Some('\\') if !raw => {
                         self.advance();
                         text.push('\\');
                         match self.advance() {
@@ -354,7 +395,9 @@ impl Lexer {
             let mut chars = rest.chars();
             while let Some(c) = chars.next() {
                 result.push(match c {
-                    '\\' => match chars.next() {
+                    '\\' if !raw => match chars.next() {
+                        Some('e') => '\u{1b}',
+                        Some('0') => '\0',
                         Some('n') => '\n',
                         Some('r') => '\r',
                         Some('t') => '\t',
@@ -435,6 +478,8 @@ impl Lexer {
             (Some(')'), _, _) => (RParen, 1),
             (Some('['), _, _) => (LBracket, 1),
             (Some(']'), _, _) => (RBracket, 1),
+            (Some('{'), _, _) => (LBrace, 1),
+            (Some('}'), _, _) => (RBrace, 1),
             _ => {
                 return Err(self.error(format!("unexpected character {:?}", a.unwrap_or(' '))))
             }

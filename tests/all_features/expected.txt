@@ -259,3 +259,24 @@ true
 1 counter ab 10 1
 42
 hello from Nawa
+== Writing
+negative
+zero
+small or twenties
+small or twenties
+other
+hundred
+on the y axis, high
+starts with 1, ends big
+4 [1, 2, 3, 4]
+[0, 1, 2, 3, 4, 5]
+none: 0
+some: 6
+all of them: 10
+3 x
+0 C:\new\${x} HI
+a\b "quoted"
+${not}
+[3, 4]
+[10, 20, 30, 40]
+10

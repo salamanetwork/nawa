@@ -604,6 +604,41 @@ hello from Nawa
 
 الـ class اللي في مكانه ما بيشوفش متغيرات الدالة؛ القيم اللي محتاجها بتديهالوا بين القوسين.
 
+### أنماط في match
+
+غير القيم والمدى، `case` ممكن يسأل سؤال: مقارنة (`< 0`، `!= 3`)، و `and` و `or` و `not`،
+وشكل object (`{x: 0, y: > 5}`)، وشكل قايمة (`[1, _, ..]` و `_` يعني أي عنصر و `..` أي عدد).
+
+```nawa
+import Nawa.IO;
+
+function describe(numbers as Array of Int) as String
+    return match numbers
+        case [] => "empty";
+        case [_] => "one";
+        case [1, .., > 3] => "from 1 to big";
+        else => "other";
+    end;
+end
+
+function main() as Void
+    echo! describe([]);
+    echo! describe([1, 5, 9]);
+    var age = 30;
+    match age
+        case < 0, > 130 then echo! "?";
+        case >= 18 and < 60 then echo! "adult";
+        else echo! "other";
+    end
+end
+```
+
+```text
+empty
+from 1 to big
+adult
+```
+
 ## 10. record
 
 نوع بيانات حقوله بتتحدد مرة واحدة، وبيتقارن ويتطبع بالقيمة.
@@ -1357,6 +1392,43 @@ end
 ```text
 1;2;3;
 6
+```
+
+### اختصارات للكتابة
+
+- `a[^1]` آخر عنصر، و `a[0..^1]` الكل ما عدا الأخير.
+- `[..a, 5, ..b]` بيحط عناصر القوايم جوه قايمة جديدة.
+- `user?.name = "x";` بيتنفذ بس لو `user` مش `null`.
+- `r"C:\new"` نص زي ما هو. و `\u{48}` حرف برقمه.
+- `nameof(user.name)` يدي `"name"`.
+- `var p as Point = new(1, 2);`
+- `params` في آخر دالة (برا الـ class) بتاخد أي عدد. ولو معاك قايمة جاهزة: `f(..a)`.
+- في function value ممكن ما تكتبش أنواع الأسماء لو المكان اللي بياخدها يعرفها.
+- ممكن تكتب statements برا أي دالة، وهي تبقى `main`. ساعتها ما تكتبش `main`.
+
+```nawa
+import Nawa.IO;
+
+function total(params numbers as Array of Int) as Int
+    return numbers.reduce(0, function(a, b) => a + b);
+end
+
+var items = [1, 2, 3];
+echo! items[^1];
+echo! [0, ..items];
+echo! total(4, 5);
+echo! total(..items);
+echo! items.map(function(x) => x * 10);
+echo! r"C:\new";
+```
+
+```text
+3
+[0, 1, 2, 3]
+9
+6
+[10, 20, 30]
+C:\new
 ```
 
 ## 23. الأرقام و Decimal

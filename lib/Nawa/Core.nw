@@ -142,6 +142,15 @@ extend Array of T
         return made;
     end
 
+    // A new array: these items, then those of "other". "[..a, ..b]" is this
+    function concat(other as Array of T) as Array of T
+        var made = self.copy();
+        for item in other do
+            made.add(item);
+        end
+        return made;
+    end
+
     // Puts "item" at "index"; the items from there move one place up
     mutating function insert(index as Int, item as T) as Void
         requires index >= 0 and index <= self.length

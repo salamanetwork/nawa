@@ -1,0 +1,71 @@
+// Shorter ways to write: patterns, "..", "^", "?.=", raw text, "params"
+import Nawa.IO;
+
+class Marker
+    public
+        property x as Int = 0;
+        property y as Int = 0;
+    end
+end
+
+function sizeWord(n as Int) as String
+    return match n
+        case < 0 => "negative";
+        case 0 => "zero";
+        case > 0 and < 10, 20..30 => "small or twenties";
+        case not 100 => "other";
+        else => "hundred";
+    end;
+end
+
+function sumAll(label as String, params numbers as Array of Int) as String
+    var sum = 0;
+    for n in numbers do
+        sum += n;
+    end
+    return "${label}: ${sum}";
+end
+
+function writingSection() as Void
+    for n in [-5, 0, 5, 25, 50, 100] do
+        echo! sizeWord(n);
+    end
+
+    var spot = new Marker();
+    spot.y = 7;
+    match spot
+        case {x: 0, y: > 5} then echo! "on the y axis, high";
+        else echo! "elsewhere";
+    end
+
+    var items = [1, 2, 3, 4];
+    match items
+        case [] then echo! "empty";
+        case [1, .., > 3] then echo! "starts with 1, ends big";
+        else echo! "something else";
+    end
+
+    echo! "${items[^1]} ${items[0..^1]}";
+    echo! [0, ..items, 5];
+    echo! sumAll("none");
+    echo! sumAll("some", 1, 2, 3);
+    echo! sumAll("all of them", ..items);
+
+    var missing as Marker? = null;
+    missing?.x = 3;
+    var found as Marker? = spot;
+    found?.x += 3;
+    echo! "${spot.x} ${nameof(spot.x)}";
+
+    var made as Marker = new();
+    echo! "${made.y} " + r"C:\new\${x}" + " \u{48}\u{49}";
+    echo! r"""
+        a\b "quoted"
+        ${not}
+        """;
+
+    var limit = 2;
+    echo! items.filter(function(x) => x > limit);
+    echo! items.map(function(x) => x * 10);
+    echo! items.reduce(0, function(a, b) => a + b);
+end

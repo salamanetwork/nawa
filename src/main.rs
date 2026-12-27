@@ -42,11 +42,7 @@ fn load(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<ast::Pr
         let source = fs::read_to_string(&full).map_err(|e| format!("{shown}: {e}"))?;
         Ok(SourceFile { path: shown, source })
     };
-    let tree = loader::load(path, source, &read, files)?;
-    if let Some(statement) = tree.statements.first() {
-        return Err(format!("line {}: statements must be inside a function", statement.line));
-    }
-    Ok(tree)
+    loader::load(path, source, &read, files)
 }
 
 fn run(

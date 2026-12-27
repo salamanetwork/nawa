@@ -46,6 +46,56 @@ impl Visit for Stored<'_> {
     }
 }
 
+/// What "..a" is until the array or call around it takes it apart
+const SPREAD: &str = "#spread";
+
+// Reading it twice does nothing twice
+fn plain(e: &Expr) -> bool {
+    match e {
+        Expr::Name(_) | Expr::SelfRef => true,
+        Expr::Field(object, _) => plain(object),
+        _ => false,
+    }
+}
+
+// "[a, ..b, c]" is "[a].concat(b).concat([c])"; without ".." just the array
+pub fn joined(items: Vec<Expr>) -> Expr {
+    let spread = |e: &Expr| matches!(e, Expr::Call(f, _) if matches!(&**f, Expr::Name(n) if n == SPREAD));
+    if !items.iter().any(spread) {
+        return Expr::Array(items);
+    }
+    let call = |whole: Expr, method: &str, args: Vec<Expr>| {
+        let args = args.into_iter().map(|value| Arg { name: None, value }).collect();
+        Expr::Call(Box::new(Expr::Field(Box::new(whole), method.into())), args)
+    };
+    let mut whole: Option<Expr> = None;
+    let mut run = Vec::new();
+    for item in items {
+        if spread(&item) {
+            let Expr::Call(_, mut args) = item else { continue };
+            let all = args.remove(0).value;
+            if !run.is_empty() {
+                let next = Expr::Array(std::mem::take(&mut run));
+                whole = Some(match whole {
+                    Some(whole) => call(whole, "concat", vec![next]),
+                    None => next,
+                });
+            }
+            whole = Some(match whole {
+                Some(whole) => call(whole, "concat", vec![all]),
+                None => call(all, "copy", Vec::new()),
+            });
+        } else {
+            run.push(item);
+        }
+    }
+    let whole = whole.unwrap_or(Expr::Array(Vec::new()));
+    match run.is_empty() {
+        true => whole,
+        false => call(whole, "concat", vec![Expr::Array(run)]),
+    }
+}
+
 pub struct Parser {
     depth: usize,
     anonymous: Vec<Class>, // Classes written inside expressions
@@ -343,7 +393,7 @@ impl Parser {
                     let name = self.name()?;
                     self.expect(T::Keyword(K::As), "'as'")?;
                     let ty = self.type_name()?;
-                    params.push(Param { name, ty, default: None });
+                    params.push(Param { name, ty, default: None, rest: false });
                     if !self.eat(T::Comma) {
                         break;
                     }
@@ -415,7 +465,7 @@ impl Parser {
             if default.is_none() && params.iter().any(|p: &Param| p.default.is_some()) {
                 return Err(self.error("parameters with defaults must come last"));
             }
-            params.push(Param { name, ty, default });
+            params.push(Param { name, ty, default, rest: false });
             if !self.eat(T::Comma) {
                 break;
             }
@@ -617,7 +667,7 @@ impl Parser {
         let void = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
         let accessor = |kind: &str, body: Vec<Stmt>, contracts: Vec<Contract>| {
             let params = match kind {
-                "set" => vec![Param { name: "value".into(), ty: ty.clone(), default: None }],
+                "set" => vec![Param { name: "value".into(), ty: ty.clone(), default: None, rest: false }],
                 _ => Vec::new(),
             };
             let returns = if kind == "set" { void.clone() } else { ty.clone() };
@@ -730,7 +780,7 @@ impl Parser {
             if default.is_none() && params.iter().any(|p: &Param| p.default.is_some()) {
                 return Err(self.error("parameters with defaults must come last"));
             }
-            params.push(Param { name, ty, default });
+            params.push(Param { name, ty, default, rest: false });
             if !self.eat(T::Comma) {
                 break;
             }
@@ -851,6 +901,15 @@ impl Parser {
         let mut params: Vec<Param> = Vec::new();
         if !self.eat(T::RParen) {
             loop {
+                // "params x as Array of Int", for the last parameter
+                let rest = matches!(self.peek(0), T::Ident(word) if word == "params")
+                    && matches!(self.peek(1), T::Ident(_));
+                if rest {
+                    self.advance();
+                }
+                if params.iter().any(|p| p.rest) {
+                    return Err(self.error("'params' is the last parameter"));
+                }
                 let name = self.name()?;
                 self.expect(T::Keyword(K::As), "'as'")?;
                 let ty = self.type_name()?;
@@ -858,7 +917,10 @@ impl Parser {
                 if default.is_none() && params.iter().any(|p| p.default.is_some()) {
                     return Err(self.error("parameters with defaults must come last"));
                 }
-                params.push(Param { name, ty, default });
+                if rest && (ty.name != "Array" || default.is_some()) {
+                    return Err(self.error("'params' is for an 'Array of ...', with no default"));
+                }
+                params.push(Param { name, ty, default, rest });
                 if !self.eat(T::Comma) {
                     break;
                 }
@@ -1069,8 +1131,12 @@ impl Parser {
         if !self.eat(T::RParen) {
             loop {
                 let name = self.name()?;
-                self.expect(T::Keyword(K::As), "'as'")?;
-                params.push(Param { name, ty: self.type_name()?, default: None });
+                // Without "as", the type is what the place that takes it says
+                let ty = match self.eat(T::Keyword(K::As)) {
+                    true => self.type_name()?,
+                    false => Type { name: String::new(), of: None, nullable: false, items: Vec::new() },
+                };
+                params.push(Param { name, ty, default: None, rest: false });
                 if !self.eat(T::Comma) {
                     break;
                 }
@@ -1117,7 +1183,7 @@ impl Parser {
         Ok(of)
     }
 
-    fn type_name(&mut self) -> Parsed<Type> {
+    pub fn type_name(&mut self) -> Parsed<Type> {
         let before = self.depth;
         self.deeper()?;
         let found = self.type_written()?;
@@ -1163,7 +1229,18 @@ impl Parser {
         }
         let name = self.name()?;
         let ty = self.optional_type()?;
-        let value = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
+        let value = match &ty {
+            _ if !self.eat(T::Assign) => None,
+            // "var p as Point = new(1, 2);": the class is written once
+            Some(ty) if *self.peek(0) == T::Keyword(K::New) && *self.peek(1) == T::LParen => {
+                self.advance();
+                self.advance();
+                let args = self.arguments(T::RParen)?;
+                let of = ty.of.iter().map(|t| (**t).clone()).chain(ty.items.clone()).collect();
+                Some(Expr::New { class: ty.name.clone(), args, of })
+            }
+            _ => Some(self.expression()?),
+        };
         self.semicolon()?;
         Ok(StmtKind::Var { name, ty, value })
     }
@@ -1352,6 +1429,23 @@ impl Parser {
                 return Ok(StmtKind::Expr(target));
             }
         };
+        // "a?.x = v": only when "a" is there
+        if let Expr::Safe(object, body) = &target {
+            if let (Expr::Name(_), Expr::Field(it, name)) = (&**object, &**body) {
+                if **it == Expr::It {
+                    let line = self.line();
+                    let target = Expr::Field(object.clone(), name.clone());
+                    let there = binary((**object).clone(), BinaryOp::NotEq, Expr::Null);
+                    self.advance();
+                    let value = self.expression()?;
+                    self.semicolon()?;
+                    let kind = StmtKind::Assign { target, op, value };
+                    let branches = vec![(there, vec![Stmt { line, kind }])];
+                    return Ok(StmtKind::If { branches, otherwise: Vec::new() });
+                }
+            }
+            return Err(self.error("'?.' on the left needs a variable: variable?.field = value"));
+        }
         if !matches!(target, Expr::Name(_) | Expr::Field(..) | Expr::Index(..)) {
             return Err(self.error("cannot assign to this expression"));
         }
@@ -1541,10 +1635,10 @@ impl Parser {
                 let args = self.arguments(T::RParen)?;
                 expr = Expr::Call(Box::new(expr), args);
             } else if self.eat(T::LBracket) {
-                let index = self.expression()?;
+                let index = self.place(&expr)?;
                 let inclusive = *self.peek(0) == T::DotDot;
                 if self.eat(T::DotDot) || self.eat(T::DotDotLess) {
-                    let end = self.expression()?;
+                    let end = self.place(&expr)?;
                     self.expect(T::RBracket, "']'")?;
                     expr = Expr::Slice(Box::new(expr), Box::new(index), Box::new(end), inclusive);
                 } else {
@@ -1555,6 +1649,27 @@ impl Parser {
                 return Ok(expr);
             }
         }
+    }
+
+    // An item of an array or a call; "..a" puts in all the items of "a"
+    fn item(&mut self) -> Parsed<Expr> {
+        if !self.eat(T::DotDot) {
+            return self.expression();
+        }
+        let all = self.expression()?;
+        Ok(Expr::Call(Box::new(Expr::Name(SPREAD.into())), vec![Arg { name: None, value: all }]))
+    }
+
+    // "a[^1]" is "a[a.length - 1]"
+    fn place(&mut self, whole: &Expr) -> Parsed<Expr> {
+        if !self.eat(T::Caret) {
+            return self.expression();
+        }
+        if !plain(whole) {
+            return Err(self.error("'^' counts from the end of a variable or field: put it in one"));
+        }
+        let length = Expr::Field(Box::new(whole.clone()), "length".into());
+        Ok(binary(length, BinaryOp::Sub, self.sum()?))
     }
 
     /// Reads arguments up to and including `close`.
@@ -1575,7 +1690,8 @@ impl Parser {
             if name.is_none() && args.iter().any(|a| a.name.is_some()) {
                 return Err(self.error("positional argument after a named one"));
             }
-            args.push(Arg { name, value: self.expression()? });
+            let value = if name.is_none() { self.item()? } else { self.expression()? };
+            args.push(Arg { name, value });
             if !self.eat(T::Comma) {
                 break;
             }
@@ -1613,6 +1729,14 @@ impl Parser {
     fn case_head(&mut self) -> Parsed<(Vec<Pattern>, Option<Expr>)> {
         let mut patterns = Vec::new();
         loop {
+            if self.asks() {
+                let subject = Expr::Name("#subject".into());
+                patterns.push(Pattern::Test(self.question(&subject)?));
+                if !self.eat(T::Comma) {
+                    break;
+                }
+                continue;
+            }
             let first = self.expression()?;
             patterns.push(if self.eat(T::DotDot) {
                 Pattern::Range(first, self.expression()?)
@@ -1625,6 +1749,132 @@ impl Parser {
         }
         let guard = if self.keyword(K::When) { Some(self.expression()?) } else { None };
         Ok((patterns, guard))
+    }
+
+    // Does a pattern that asks a question start here?
+    fn asks(&self) -> bool {
+        matches!(
+            self.peek(0),
+            T::Less | T::LessEq | T::Greater | T::GreaterEq | T::NotEq | T::LBrace | T::LBracket
+                | T::Keyword(K::Not)
+        )
+    }
+
+    // "> 0 and < 10", "not 3", "{x: 0, y: > 1}", "[1, _, ..]"
+    fn question(&mut self, of: &Expr) -> Parsed<Expr> {
+        let before = self.depth;
+        self.deeper()?;
+        let mut whole = self.one_and(of)?;
+        while self.keyword(K::Or) {
+            self.deeper()?;
+            whole = binary(whole, BinaryOp::Or, self.one_and(of)?);
+        }
+        self.depth = before;
+        Ok(whole)
+    }
+
+    fn one_and(&mut self, of: &Expr) -> Parsed<Expr> {
+        let mut whole = self.one_question(of)?;
+        while self.keyword(K::And) {
+            self.deeper()?;
+            whole = binary(whole, BinaryOp::And, self.one_question(of)?);
+        }
+        Ok(whole)
+    }
+
+    fn one_question(&mut self, of: &Expr) -> Parsed<Expr> {
+        if self.keyword(K::Not) {
+            self.deeper()?;
+            return Ok(Expr::Unary(UnaryOp::Not, Box::new(self.one_question(of)?)));
+        }
+        let compare = match self.peek(0) {
+            T::Less => Some(BinaryOp::Less),
+            T::LessEq => Some(BinaryOp::LessEq),
+            T::Greater => Some(BinaryOp::Greater),
+            T::GreaterEq => Some(BinaryOp::GreaterEq),
+            T::NotEq => Some(BinaryOp::NotEq),
+            _ => None,
+        };
+        if let Some(op) = compare {
+            self.advance();
+            return Ok(binary(of.clone(), op, self.coalesce()?));
+        }
+        let all = |questions: Vec<Expr>| {
+            questions.into_iter()
+                .reduce(|a, b| binary(a, BinaryOp::And, b))
+                .unwrap_or(Expr::Bool(true))
+        };
+        if self.eat(T::LBrace) {
+            // The fields that matter, each with its own question
+            let mut questions = Vec::new();
+            while !self.eat(T::RBrace) {
+                let mut field = Expr::Field(Box::new(of.clone()), self.name()?);
+                while self.eat(T::Dot) {
+                    field = Expr::Field(Box::new(field), self.name()?);
+                }
+                self.expect(T::Colon, "':'")?;
+                questions.push(self.question(&field)?);
+                if !self.eat(T::Comma) {
+                    self.expect(T::RBrace, "'}'")?;
+                    break;
+                }
+            }
+            return Ok(all(questions));
+        }
+        if self.eat(T::LBracket) {
+            // "_" takes any item, ".." any number of them
+            let mut items = Vec::new();
+            while !self.eat(T::RBracket) {
+                if self.eat(T::DotDot) {
+                    items.push(None);
+                } else {
+                    let start = self.pos;
+                    items.push(Some(start));
+                    let place = Expr::Name("#item".into());
+                    self.question(&place)?;
+                }
+                if !self.eat(T::Comma) {
+                    self.expect(T::RBracket, "']'")?;
+                    break;
+                }
+            }
+            let after = self.pos;
+            let gaps = items.iter().filter(|i| i.is_none()).count();
+            if gaps > 1 {
+                return Err(self.error("a list pattern has one '..' at most"));
+            }
+            let gap = items.iter().position(Option::is_none);
+            let length = Expr::Field(Box::new(of.clone()), "length".into());
+            let wanted = Expr::Int((items.len() - gaps) as i64);
+            let op = if gap.is_some() { BinaryOp::GreaterEq } else { BinaryOp::Eq };
+            let mut questions = vec![binary(length.clone(), op, wanted)];
+            for (number, item) in items.iter().enumerate() {
+                let Some(start) = item else { continue };
+                // After ".." the place is counted from the end
+                let place = match gap {
+                    Some(gap) if number > gap => binary(
+                        length.clone(), BinaryOp::Sub, Expr::Int((items.len() - number) as i64),
+                    ),
+                    _ => Expr::Int(number as i64),
+                };
+                self.pos = *start;
+                if matches!(self.peek(0), T::Ident(word) if word == "_") {
+                    continue;
+                }
+                let at = Expr::Index(Box::new(of.clone()), Box::new(place));
+                questions.push(self.question(&at)?);
+            }
+            self.pos = after;
+            return Ok(all(questions));
+        }
+        // A plain value, or a range
+        let value = self.coalesce()?;
+        if self.eat(T::DotDot) {
+            let low = binary(of.clone(), BinaryOp::GreaterEq, value);
+            let high = binary(of.clone(), BinaryOp::LessEq, self.coalesce()?);
+            return Ok(binary(low, BinaryOp::And, high));
+        }
+        Ok(binary(of.clone(), BinaryOp::Eq, value))
     }
 
     // "case x then ..." makes "match" a statement; "case x => ..." a value
@@ -1687,6 +1937,20 @@ impl Parser {
             T::Float(v) => Expr::Float(v),
             T::Decimal(v) => Expr::Decimal(v),
             T::Str(v) => self.string(&v)?,
+            T::RawStr(v) => Expr::Str(v),
+            // "nameof(user.name)" is "name", and follows a renaming
+            T::Ident(word) if word == "nameof" && *self.peek(1) == T::LParen => {
+                self.advance();
+                self.advance();
+                let mut name = self.name()?;
+                while self.eat(T::Dot) {
+                    name = self.name()?;
+                }
+                if *self.peek(0) != T::RParen {
+                    return Err(self.error("'nameof' takes a name: nameof(a.b)"));
+                }
+                Expr::Str(name)
+            }
             T::Char(v) => Expr::Char(v),
             T::Ident(v) if *self.peek(1) == T::Keyword(K::Of) => {
                 self.advance();
@@ -1727,7 +1991,7 @@ impl Parser {
                 }
                 let mut items = Vec::new();
                 if !self.eat(T::RBracket) {
-                    items.push(self.expression()?);
+                    items.push(self.item()?);
                     if self.eat(T::Colon) {
                         let first = (items.remove(0), self.expression()?);
                         let mut pairs = vec![first];
@@ -1740,11 +2004,11 @@ impl Parser {
                         return Ok(Expr::Map(pairs));
                     }
                     while self.eat(T::Comma) {
-                        items.push(self.expression()?);
+                        items.push(self.item()?);
                     }
                     self.expect(T::RBracket, "']'")?;
                 }
-                return Ok(Expr::Array(items));
+                return Ok(joined(items));
             }
             T::LParen => {
                 self.advance();

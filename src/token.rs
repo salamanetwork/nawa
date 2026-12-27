@@ -23,7 +23,8 @@ pub enum TokenKind {
     QuestionDot, // ?.
 
     // Punctuation
-    Comma, Semicolon, Colon, LParen, RParen, LBracket, RBracket,
+    Comma, Semicolon, Colon, LParen, RParen, LBracket, RBracket, LBrace, RBrace,
+    RawStr(String), // r"C:\new": nothing in it is read as anything else
 
     Eof,
 }

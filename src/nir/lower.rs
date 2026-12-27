@@ -802,7 +802,11 @@ impl<'a> Builder<'a> {
     // "function(x as Int) => x * factor": the code takes what it captures first
     fn lambda(&mut self, node: &Expr, lambda: &ast::Lambda) -> Lowered<Reg> {
         let context = self.context;
-        let used = self.mark(node)?.strip_prefix("captures:")?;
+        let (used, found) = self.mark(node)?.strip_prefix("captures:")?.split_once('|')?;
+        let mut found = found.split(';').map(|written| {
+            let tokens = crate::lexer::Lexer::new(written).tokenize().ok()?;
+            crate::parser::Parser::new(tokens).type_name().ok()
+        });
         let mut names: Vec<&str> = used.split(',').filter(|n| !n.is_empty()).collect();
         if self.class.is_some() && self.resolve("self").is_some() {
             names.retain(|n| *n != "self");
@@ -815,7 +819,11 @@ impl<'a> Builder<'a> {
         }
         let mut params: Vec<Type> = captured.iter().map(|r| self.type_of(*r)).collect();
         for p in &lambda.params {
-            params.push(self.written(&p.ty)?);
+            let ty = match p.ty.name.is_empty() {
+                true => self.written(&found.next()??)?,
+                false => self.written(&p.ty)?,
+            };
+            params.push(ty);
         }
         names.extend(lambda.params.iter().map(|p| p.name.as_str()));
         let declared = match &lambda.returns {
@@ -1745,7 +1753,15 @@ impl<'a> Builder<'a> {
                 binds = Some((value, name));
                 continue;
             }
+            if let ast::Pattern::Test(question) = pattern {
+                let local = self.declare("#subject", ty.clone());
+                self.effect(Op::Store(local, subject));
+                let fits = self.boolean(question)?;
+                self.leave(Terminator::Branch(fits, matched, other), other);
+                continue;
+            }
             let tests = match pattern {
+                ast::Pattern::Test(_) => return None,
                 ast::Pattern::Value(v) => vec![(v, CmpOp::Eq)],
                 ast::Pattern::Range(a, b) => vec![(a, CmpOp::Ge), (b, CmpOp::Le)],
             };

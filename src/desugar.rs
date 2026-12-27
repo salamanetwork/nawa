@@ -30,7 +30,69 @@ fn named(name: &str) -> Type {
     Type { name: name.into(), of: None, nullable: false, items: Vec::new() }
 }
 
+// "sum(1, 2, 3)" of a function with "params" is "sum([1, 2, 3])"
+struct Rest {
+    names: HashMap<String, usize>, // Name and how many come before
+    library: bool,                 // The library means its own names
+}
+
+impl Visit for Rest {
+    fn line(&mut self, line: usize) {
+        self.library = line / crate::loader::STRIDE >= crate::loader::LIBRARY;
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        if self.library {
+            return;
+        }
+        let Expr::Call(callee, args) = e else { return };
+        let Expr::Name(name) = &**callee else { return };
+        let Some(&before) = self.names.get(name) else { return };
+        if args.iter().any(|a| a.name.is_some()) || args.len() < before {
+            return;
+        }
+        let rest = args.split_off(before).into_iter().map(|a| a.value).collect();
+        args.push(Arg { name: None, value: crate::parser::joined(rest) });
+    }
+}
+
+fn gather(program: &mut Program) -> Result<(), Failed> {
+    let methods = program.classes.iter()
+        .flat_map(|c| c.methods.iter().chain(&c.static_methods))
+        .map(|m| &m.function)
+        .chain(program.extensions.iter().flat_map(|x| &x.methods).map(|m| &m.function))
+        .chain(program.interfaces.iter().flat_map(|i| &i.methods));
+    for f in methods {
+        if f.params.iter().any(|p| p.rest) {
+            return Err((f.line, "'params' is for functions outside a class".into()));
+        }
+    }
+    let rest: HashMap<String, usize> = program.functions.iter()
+        .filter(|f| f.params.last().map_or(false, |p| p.rest))
+        .map(|f| (f.name.clone(), f.params.len() - 1))
+        .collect();
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let mut v = Rest { names: rest, library: false };
+    program.classes.iter_mut().for_each(|c| visit::class(&mut v, c));
+    program.functions.iter_mut().chain(&mut program.tests)
+        .for_each(|f| visit::function(&mut v, f));
+    for i in &mut program.interfaces {
+        i.methods.iter_mut().for_each(|f| visit::function(&mut v, f));
+    }
+    program.consts.iter_mut().for_each(|c| visit::field(&mut v, c));
+    visit::block(&mut v, &mut program.statements);
+    for extension in &mut program.extensions {
+        for m in &mut extension.methods {
+            visit::function(&mut v, &mut m.function);
+        }
+    }
+    Ok(())
+}
+
 pub fn desugar(program: &mut Program) -> Result<(), Failed> {
+    gather(program)?;
     let mut done: HashMap<String, (Vec<String>, Vec<Wanted>)> = HashMap::new();
     for i in 0..program.interfaces.len() {
         let name = program.interfaces[i].name.clone();
@@ -46,7 +108,7 @@ pub fn desugar(program: &mut Program) -> Result<(), Failed> {
             function.name = format!("{}.{}", interface.name, method.name);
             function.contracts = Vec::new();
             function.params.insert(0, Param {
-                name: "self".into(), ty: named(&interface.name), default: None,
+                name: "self".into(), ty: named(&interface.name), default: None, rest: false,
             });
             visit::block(&mut SelfName, &mut function.body);
             program.functions.push(function);

@@ -1,7 +1,7 @@
 // A program may be split over several files. "import shop.Order;" loads
 // shop/Order.nw from the folder of the main file. Every file is loaded once,
 // and all declarations share one set of names.
-use crate::ast::Program;
+use crate::ast::{Function, Param, Program, Type};
 use crate::lexer::Lexer;
 use crate::namespaces::{self, Module};
 use crate::parser::Parser;
@@ -52,10 +52,39 @@ pub fn load(
 ) -> Result<Program, String> {
     files.push(SourceFile { path: path.into(), source: source.into() });
     let mut program = Program::default();
-    let parts = vec![(None, parse(source, 0)?)];
+    let mut own = parse(source, 0)?;
+    script(&mut own)?;
+    let parts = vec![(None, own)];
     combine(&mut program, parts, read, files)?;
     link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
+}
+
+// Statements written outside any function are the body of "main"
+fn script(part: &mut Program) -> Result<(), String> {
+    let Some(first) = part.statements.first() else {
+        return Ok(());
+    };
+    let line = first.line;
+    if part.functions.iter().any(|f| f.name == "main") {
+        return Err(format!("line {line}: with a 'main', statements must be inside a function"));
+    }
+    let named = |name: &str| Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
+    let mut texts = named("Array");
+    texts.of = Some(Box::new(named("String")));
+    part.functions.push(Function {
+        name: "main".into(),
+        params: vec![Param { name: "args".into(), ty: texts, default: None, rest: false }],
+        returns: named("Void"),
+        contracts: Vec::new(),
+        body: std::mem::take(&mut part.statements),
+        line,
+        native: false,
+        generics: Vec::new(),
+        throws: true,
+        errors: Vec::new(),
+    });
+    Ok(())
 }
 
 type Imports = Vec<(String, Option<String>)>; // (module, the name after "as")

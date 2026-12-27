@@ -119,6 +119,7 @@ pub struct Param {
     pub name: String,
     pub ty: Type,
     pub default: Option<Expr>,
+    pub rest: bool, // "params": takes all the arguments that are left
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,6 +225,7 @@ pub struct Macro {
 pub enum Pattern {
     Value(Expr),
     Range(Expr, Expr), // 50..99, both ends included
+    Test(Expr),        // "> 10", "{x: 0}", "[1, ..]": a question about "#subject"
 }
 
 /// "case 1, 2 when ready => value;"
