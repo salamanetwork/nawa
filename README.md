@@ -86,6 +86,8 @@ cargo run -- examples/inventory.nw
 - Slices of strings and arrays: `a[1..3]`, `a[0..<2]`
 - Numbers: `1_000_000`, `0xFF`, `0b1010`, `**`, `& | ^ ~ << >>`
 - A built-in `Decimal` for exact decimals: `19.99d * 3`
+- `Integer`, `Double`, `Boolean`, `Character`, `Byte` and `Set of T`; `import Nawa.Types.*;`
+  for `Short`, `Word`, `Int32`, `UnsignedInteger64`, `Float32`, `ShortString` and others
 - Arrays: `add`, `contains`, `removeAt`, `sort`
 - `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
 - `Console.readLine()` gives a line, or `null` when the input ends

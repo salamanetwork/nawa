@@ -28,7 +28,8 @@
 21. [الأوامر](#21-الأوامر)
 22. [النصوص](#22-النصوص)
 23. [الأرقام و Decimal](#23-الأرقام-و-decimal)
-24. [حدود اللغة حاليًا](#24-حدود-اللغة-حاليا)
+24. [باقي الأنواع](#24-باقي-الأنواع)
+25. [حدود اللغة حاليًا](#25-حدود-اللغة-حاليا)
 
 ## 1. البداية
 
@@ -882,7 +883,105 @@ end
 - لحد حوالي 38 رقم، وبعدها خطأ `Decimal overflow` بدل نتيجة غلط.
 - `Decimal(1.5)` خطأ عن قصد، لأن الـ `Float` نفسه مش دقيق.
 
-## 24. حدود اللغة حاليا
+## 24. باقي الأنواع
+
+### من غير import
+
+`Integer` و`Double` و`Boolean` و`Character` أسماء تانية لـ `Int` و`Float` و`Bool` و`Char`.
+و`Byte` من 0 لـ 255: الفحص بيحصل وقت التخزين فيه، والحساب بيه بيطلع `Int`.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var b as Byte = 200;
+    echo! b + b;
+    var n as Integer = 100;
+    b += n;
+end
+```
+
+```error
+300 does not fit in Byte
+```
+
+### Set
+
+كل قيمة مرة واحدة، بترتيب الإضافة.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var a = new Set of String();
+    a.add("router");
+    a.add("switch");
+    echo! a.add("router");
+    echo! a.length;
+    var b = new Set of String();
+    b.add("switch");
+    echo! a.except(b).items().join(", ");
+    echo! a.contains("switch");
+end
+```
+
+```text
+false
+2
+router
+true
+```
+
+الدوال: `add` `remove` `contains` `clear` `items` `union` `intersect` `except` و`length`.
+القيم المسموحة: `Int` و`String` و`Char` و`Bool` و`enum` والأنواع المحدودة.
+
+### من Nawa.Types
+
+```nawa
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main(args as Array of String) as Void
+    var port as Word = 8080;
+    var small as ShortString = "abc";
+    var big = UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0);
+    echo! port;
+    echo! small;
+    echo! big;
+    echo! Word("70000") == null;
+end
+```
+
+```text
+8080
+abc
+18446744073709551615
+true
+```
+
+| النوع | المدى أو المعنى |
+|---|---|
+| `Bit` | 0 أو 1 |
+| `Short` | من -32768 لـ 32767 |
+| `Word` | من 0 لـ 65535 |
+| `Int32` `SignedInteger32` | 32 بت بإشارة |
+| `UnsignedInteger32` | من 0 لـ 4294967295 |
+| `Long` `Int64` `SignedInteger` `SignedInteger64` | نفس `Int` |
+| `UnsignedInteger` `UnsignedInteger64` | من 0 لـ 18446744073709551615 |
+| `Float32` | دقة 32 بت |
+| `Float64` `Real` | نفس `Float` |
+| `AnsiCharacter` | حرف كوده من 0 لـ 255 |
+| `WideCharacter` | حرف كوده من 0 لـ 65535 |
+| `ShortString` | لحد 255 حرف |
+| `AnsiString` | حروفه من 0 لـ 255 |
+| `WideString` | نفس `String` |
+
+- القيمة برّه المدى خطأ، مش بتلف.
+- `Short("12")` بترجّع `null` لو النص مش رقم في المدى.
+- `is` ما بتشتغلش مع الأنواع المحدودة (استخدم `is Int`)، ما عدا `UnsignedInteger64`.
+- لو برنامجك فيه نوع أو دالة بنفس أي اسم من دول، بتاعك هو اللي يغلب.
+
+## 25. حدود اللغة حاليا
 
 - المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
 - الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.
