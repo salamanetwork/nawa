@@ -1122,7 +1122,7 @@ impl Parser {
         while let Some(start) = rest.find("${") {
             parts.push(Expr::Str(rest[..start].to_string()));
             let after = &rest[start + 2..];
-            let length = after.find('}').ok_or_else(|| self.error("missing '}' in string"))?;
+            let length = crate::lexer::closing_brace(after).ok_or_else(|| self.error("missing '}' in string"))?;
             let tokens = Lexer::new(&after[..length]).tokenize()
                 .map_err(|e| self.error(e.message))?;
             let inner = Parser::new(tokens).parse_single_expression()

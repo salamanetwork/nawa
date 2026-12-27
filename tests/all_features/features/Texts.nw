@@ -17,6 +17,9 @@ function textsSection() as Void
     echo! "${inside} ${starts} ${ends}";
     echo! "  trim me  ".trim() + "|";
     echo! "MiXed".toUpper() + " " + "MiXed".toLower();
+    var letters = ["x", "y"];
+    echo! "joined ${letters.join("-")}, braces ${"{}"} ${'}'}";
+    echo! "nested ${"<${letters.join("}")}>"}";
     var pieces = "a,b,c".split(",");
     var spaced = pieces.join(" ");
     echo! spaced;

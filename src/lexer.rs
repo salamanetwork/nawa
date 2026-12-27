@@ -208,7 +208,75 @@ impl Lexer {
                 Some('"') => return Ok(TokenKind::Str(text)),
                 Some('\\') => text.push(self.escape()?),
                 Some('\n') | None => return Err(start),
+                Some('$') if self.peek(0) == Some('{') => {
+                    self.advance();
+                    text.push_str("${");
+                    if !self.code_in_string(&mut text, false) {
+                        return Err(start);
+                    }
+                }
                 Some(c) => text.push(c),
+            }
+        }
+    }
+
+    // What is between "${" and its "}" is code: it may hold strings of its own.
+    // False if the line ends first
+    // "lines": whether the code may go on to the next line, as in a text block
+    fn code_in_string(&mut self, text: &mut String, lines: bool) -> bool {
+        let mut depth = 0;
+        loop {
+            let Some(c) = self.advance() else {
+                return false;
+            };
+            match c {
+                '\n' if !lines => return false,
+                // As outside "${...}", for programs that write \" here
+                '\\' => match self.escape() {
+                    Ok(c) => text.push(c),
+                    Err(_) => return false,
+                },
+                '"' | '\'' => {
+                    text.push(c);
+                    if !self.string_in_code(text, c) {
+                        return false;
+                    }
+                }
+                _ => {
+                    text.push(c);
+                    match c {
+                        '{' => depth += 1,
+                        '}' if depth == 0 => return true,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // A string or Char inside "${...}", kept as written: it is read again later
+    fn string_in_code(&mut self, text: &mut String, quote: char) -> bool {
+        loop {
+            let Some(c) = self.advance() else {
+                return false;
+            };
+            text.push(c);
+            match c {
+                '\n' => return false,
+                '\\' => match self.advance() {
+                    Some('\n') | None => return false,
+                    Some(escaped) => text.push(escaped),
+                },
+                '$' if quote == '"' && self.peek(0) == Some('{') => {
+                    self.advance();
+                    text.push('{');
+                    if !self.code_in_string(text, false) {
+                        return false;
+                    }
+                }
+                c if c == quote => return true,
+                _ => {}
             }
         }
     }
@@ -374,6 +442,16 @@ impl Lexer {
         }
         Ok(kind)
     }
+}
+
+// Where in "code" the "}" that ends a "${" is
+pub fn closing_brace(code: &str) -> Option<usize> {
+    let mut lexer = Lexer::new(code);
+    if !lexer.code_in_string(&mut String::new(), true) {
+        return None;
+    }
+    let before = lexer.pos - 1;
+    Some(code.chars().take(before).map(char::len_utf8).sum())
 }
 
 #[cfg(test)]

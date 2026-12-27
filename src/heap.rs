@@ -5,6 +5,7 @@ use crate::bytecode::Value;
 pub const ARRAY: usize = usize::MAX;
 pub const LIST: usize = usize::MAX - 1;
 pub const CLOSURE: usize = usize::MAX - 3; // Function index, then captures
+pub const TUPLE: usize = usize::MAX - 4;
 pub const MAP: usize = usize::MAX - 2; // Holds key, value, key, value, ...
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -134,7 +135,7 @@ impl Heap {
                 if let Some(Value::Int(index)) = fields.first_mut() {
                     *index = function(*index as usize) as i64;
                 }
-            } else if *tag < CLOSURE {
+            } else if *tag < TUPLE {
                 *tag = class(*tag);
             }
         }
@@ -184,6 +185,7 @@ impl Heap {
         }
         let (open, close) = match *class {
             ARRAY | LIST => ("[".to_string(), "]"),
+            TUPLE => ("(".to_string(), ")"),
             class => match self.shapes.get(class) {
                 Some(shape) if shape.record => (format!("{}(", shape.name), ")"),
                 _ => return text.push_str("<object>"),

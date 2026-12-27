@@ -334,8 +334,11 @@ impl Writer<'_> {
             }
             // Only the type changes
             Op::Wrap(_) | Op::Unwrap(_) => {}
-            Op::NewArray(list) | Op::NewTuple(list) => {
+            Op::NewArray(list) => {
                 self.emit(Code::NewArray(list.len()), line);
+            }
+            Op::NewTuple(list) => {
+                self.emit(Code::NewTuple(list.len()), line);
             }
             Op::NewList(list) => {
                 self.emit(Code::NewList(list.len()), line);

@@ -448,6 +448,25 @@ switch
 
 `Map` الفاضية بتتكتب `[:]`. و`m[key]` بترجّع `null` لو المفتاح مش موجود.
 
+`echo!` و`${...}` بيطبعوا المجموعات كلها، وجوه `${...}` ينفع تكتب نصوص:
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var names = ["a", "b"];
+    echo! names;
+    echo! ["router": 3];
+    echo! "${(1, "two")} ${names.join("-")}";
+end
+```
+
+```text
+[a, b]
+[router: 3]
+(1, two) a-b
+```
+
 ## 12. Any و is
 
 `Any` بيقبل أي قيمة، و`is` بيفحص النوع ويضيّقه.

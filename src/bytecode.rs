@@ -61,6 +61,7 @@ pub enum Op {
     Builtin(Builtin), // A method or function from builtins.rs
     LoadStatic(usize),
     StoreStatic(usize),
+    NewTuple(usize),
     NewArray(usize), // Takes this many values from the stack
     NewList(usize),
     Try(usize),  // Where to go if an error is thrown

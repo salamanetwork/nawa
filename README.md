@@ -62,6 +62,8 @@ cargo run -- examples/inventory.nw
 - Null safety: only `T?` accepts `null`, and it must be checked before use
 - Hygienic AST macros (`echo!` is one)
 - `??` gives a default for a `T?` value
+- `echo!` and `${...}` also write collections (`[1, 2]`, `["a": 1]`, `(1, a)`), and `${...}`
+  may hold strings: `"${names.join(", ")}"`
 - `a?.b` reads a member or calls a method only when `a` is not `null`
 - `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`, `<<=` and `>>=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`

@@ -2,7 +2,7 @@ use crate::builtins::position;
 use crate::numbers::{self, power, truncate, Unsigned};
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
 use crate::decimal::Decimal;
-use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP};
+use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP, TUPLE};
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -452,12 +452,13 @@ fn execute(
                 }
                 frames.push(Frame { function: index, ip: 0, slots: arguments });
             }
-            Op::NewArray(count) => {
+            Op::NewArray(count) | Op::NewTuple(count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
-                let handle = heap.allocate(ARRAY, 0);
+                let kind = if matches!(op, Op::NewTuple(_)) { TUPLE } else { ARRAY };
+                let handle = heap.allocate(kind, 0);
                 *heap.fields(handle)? = stack.split_off(stack.len() - count);
                 stack.push(Value::Object(handle));
             }
@@ -706,6 +707,16 @@ mod tests {
     }
 
     #[test]
+    fn collections_print_and_strings_go_inside_strings() {
+        let printed = output(
+            "function main() as Void var a = [(1, \"x\")]; echo! a; echo! \"${a} ${[\"k\": 2]}\"; \
+             var w = [\"a\", \"b\"]; echo! \"<${w.join(\"}\")}>\"; echo! \"${\"in ${w.join(\"-\")}\"}\"; end",
+        )
+        .unwrap();
+        assert_eq!(printed, "[(1, x)]\n[(1, x)] [k: 2]\n<a}b>\nin a-b\n");
+    }
+
+    #[test]
     fn a_variable_may_be_declared_without_a_value() {
         assert_eq!(output("function main() as Void var x as Int; x = 2; echo! x; end").unwrap(), "2\n");
         let error = output(
@@ -903,7 +914,7 @@ mod tests {
         assert!(output("var a = [1]; echo! a[1];").unwrap_err().contains("out of range"));
         assert!(output("var a = [1]; echo! a[-1];").unwrap_err().contains("out of range"));
         for bad in ["var a = [];", "var a = [1, true];", "var a = [1]; a.add(\"x\");",
-                    "var a = [1]; echo! a;"] {
+                    "var a = [function(x as Int) => x]; echo! a;"] {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
@@ -1489,7 +1500,7 @@ mod tests {
             "var p as Tuple of (Int, Int) = (1, \"a\");",
             "var p as Tuple of (Int) = (1, 2);",
             "var p = (1, null);",
-            "var p = (1, 2); echo! p;",
+            "var p = (1, function(x as Int) => x); echo! p;",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }

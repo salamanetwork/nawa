@@ -14,6 +14,8 @@ function collectionsSection() as Void
     var part = numbers[0..1];
     echo! "${part.length} ${part[0]} ${part[1]}";
     echo! numbers[0..<1].length;
+    echo! numbers;
+    echo! "${[[1], [2, 3]]} ${["a", "b"]} ${[1.5d]}";
     var shared = numbers;
     shared.add(4);
     echo! numbers.length;
@@ -33,10 +35,13 @@ function collectionsSection() as Void
     mixed.removeAt(0);
     echo! mixed.length;
 
+    echo! mixed;
+    echo! ("a", 1, [true]);
+
     var (name, age) = ("Ahmed", 40);
     var pair as Tuple of (Int, String) = (1, "a");
     var (number, text) = pair;
-    echo! "${name} ${age} ${number} ${text}";
+    echo! "${name} ${age} ${number} ${text} ${pair}";
 
     var stock as Map of (String, Int) = ["router": 3];
     stock["switch"] = 7;
@@ -51,7 +56,9 @@ function collectionsSection() as Void
     end
     echo! stock.remove("router");
     echo! stock.length;
+    echo! stock;
     var empty as Map of (Int, Int) = [:];
+    echo! empty;
     echo! empty.length;
 
     var a = new Set of String();

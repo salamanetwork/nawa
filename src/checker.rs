@@ -925,6 +925,11 @@ impl<'a> Checker<'a> {
 
     fn printable(&self, ty: &Ty) -> bool {
         match ty {
+            // A collection can be written out when what it holds can
+            Ty::Array(inner) | Ty::Optional(inner) => self.printable(inner),
+            Ty::Map(key, value) => self.printable(key) && self.printable(value),
+            Ty::Tuple(items) => items.iter().all(|t| self.printable(t)),
+            Ty::Function(..) | Ty::Void => false,
             Ty::Object(name) => {
                 self.globals.classes.get(name.as_str()).map_or(false, |c| c.def.record)
             }
@@ -951,7 +956,7 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
+                    found if found == Ty::Null
                         || !self.printable(&found) => {
                         return Err("this value cannot be printed".into());
                     }
@@ -1871,7 +1876,7 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
+                        found if found == Ty::Null
                         || !self.printable(&found) => {
                             return Err("this value cannot be used in a string".into());
                         }
