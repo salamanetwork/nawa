@@ -1003,4 +1003,40 @@ mod tests {
         assert_eq!(result.unwrap(), "true\nمرحبا\n\ntrue\nfalse\n");
         assert!(output("echo! File.read(\"a\") == null;").is_err());
     }
+
+    // The main file and the modules it can import
+    fn modules(main: &str, files: &[(&str, &str)]) -> Result<String, String> {
+        let read = |name: &str| {
+            files.iter().find(|(n, _)| *n == name)
+                .map(|(n, s)| crate::loader::SourceFile { path: n.to_string(), source: s.to_string() })
+                .ok_or_else(|| "no such file".to_string())
+        };
+        let tree = crate::loader::load("main.nw", main, &read, &mut Vec::new())?;
+        let code = compile(&tree)?;
+        let mut out = Vec::new();
+        run(&code, &[], &mut "".as_bytes(), &mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn imports_other_files() {
+        let files = [
+            ("shop/Order.nw", "import shop.Price; class Order public function total() as Int return price() * 2; end end end"),
+            ("shop/Price.nw", "import shop.Order; function price() as Int return 21; end"),
+        ];
+        let main = "import Nawa.IO; import shop.Order; import shop.Order; \
+                    function main() as Void echo! new Order().total(); end";
+        assert_eq!(modules(main, &files).unwrap(), "42\n");
+    }
+
+    #[test]
+    fn import_errors_name_the_file_line() {
+        let missing = modules("import nothing; function main() as Void end", &[]).unwrap_err();
+        assert!(missing.contains("nothing"), "{missing}");
+        let files = [("bad.nw", "function f() as Int\n return \"x\";\nend")];
+        let error = modules("import bad; function main() as Void end", &files).unwrap_err();
+        assert!(error.starts_with("line 1000002:"), "{error}");
+        let script = [("s.nw", "var x = 1;")];
+        assert!(modules("import s; function main() as Void end", &script).is_err());
+    }
 }

@@ -67,6 +67,7 @@ cargo run -- examples/classes.nw
 - `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
 - `Console.readLine()` gives a line, or `null` when the input ends
 - Files: `File.read(path)` and `File.write(path, text)`
+- Several files: `import shop.Order;` loads `shop/Order.nw`
 - Mark-and-sweep garbage collector
 
 ## Design rules
@@ -86,4 +87,4 @@ cargo run -- examples/classes.nw
 
 ## Layout
 
-`lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)
+`loader` → `lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)

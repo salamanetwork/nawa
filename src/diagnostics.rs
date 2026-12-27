@@ -1,10 +1,17 @@
 // Turns "line N: message" or "N:C: message" into a report that shows the code.
 
-pub fn render(path: &str, source: &str, error: &str) -> String {
+use crate::loader::{SourceFile, STRIDE};
+
+pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
     let plain = || format!("{path}: error: {error}\n");
     let Some((line, column, message)) = locate(error) else {
         return plain();
     };
+    // The line number says which file it is in
+    let Some(file) = files.get(line / STRIDE) else {
+        return plain();
+    };
+    let (path, source, line) = (&file.path, &file.source, line % STRIDE);
     let Some(text) = line.checked_sub(1).and_then(|i| source.lines().nth(i)) else {
         return plain();
     };
@@ -47,9 +54,13 @@ fn locate(error: &str) -> Option<(usize, Option<usize>, &str)> {
 mod tests {
     use super::*;
 
+    fn one(source: &str) -> Vec<SourceFile> {
+        vec![SourceFile { path: "a.nw".into(), source: source.into() }]
+    }
+
     #[test]
     fn underlines_the_statement() {
-        let report = render("a.nw", "x\n    var y = 1;", "line 2: boom");
+        let report = render("a.nw", &one("x\n    var y = 1;"), "line 2: boom");
         assert_eq!(
             report,
             "a.nw:2:5: error: boom\n  |\n2 |     var y = 1;\n  |     ~~~~~~~~~~\n"
@@ -58,13 +69,13 @@ mod tests {
 
     #[test]
     fn points_at_the_exact_column() {
-        let report = render("a.nw", "abc;", "1:2: bad");
+        let report = render("a.nw", &one("abc;"), "1:2: bad");
         assert_eq!(report, "a.nw:1:2: error: bad\n  |\n1 | abc;\n  |  ^\n");
     }
 
     #[test]
     fn keeps_errors_without_a_location() {
-        let report = render("a.nw", "", "there is no 'main' function");
+        let report = render("a.nw", &one(""), "there is no 'main' function");
         assert_eq!(report, "a.nw: error: there is no 'main' function\n");
     }
 }

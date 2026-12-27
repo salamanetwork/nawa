@@ -8,19 +8,29 @@ mod diagnostics;
 mod expand;
 mod heap;
 mod lexer;
+mod loader;
 mod parser;
 mod token;
 mod vm;
 
-use std::{env, fs, io, process};
+use loader::SourceFile;
+use std::{env, fs, io, path::Path, process};
 
-fn run(source: &str, args: &[String]) -> Result<(), String> {
-    let tokens = lexer::Lexer::new(source)
-        .tokenize()
-        .map_err(|e| format!("{}:{}: {}", e.line, e.column, e.message))?;
-    let tree = parser::Parser::new(tokens)
-        .parse_program()
-        .map_err(|e| format!("{}:{}: {}", e.line, e.column, e.message))?;
+fn run(
+    path: &str,
+    source: &str,
+    args: &[String],
+    files: &mut Vec<SourceFile>,
+) -> Result<(), String> {
+    // Modules are looked up next to the main file
+    let folder = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+    let read = move |name: &str| {
+        let full = folder.join(name);
+        let shown = full.display().to_string();
+        let source = fs::read_to_string(&full).map_err(|e| format!("{shown}: {e}"))?;
+        Ok(SourceFile { path: shown, source })
+    };
+    let tree = loader::load(path, source, &read, files)?;
     if let Some(statement) = tree.statements.first() {
         return Err(format!("line {}: statements must be inside a function", statement.line));
     }
@@ -43,8 +53,9 @@ fn main() {
     // Some Windows editors start the file with a BOM
     let source = source.trim_start_matches('\u{feff}');
     let args: Vec<String> = env::args().skip(2).collect();
-    if let Err(message) = run(source, &args) {
-        eprint!("{}", diagnostics::render(&path, source, &message));
+    let mut files = Vec::new();
+    if let Err(message) = run(&path, source, &args, &mut files) {
+        eprint!("{}", diagnostics::render(&path, &files, &message));
         process::exit(1);
     }
 }

@@ -1,5 +1,6 @@
 // Recursive descent parser: one function per EBNF rule.
 use crate::ast::*;
+#[cfg(test)]
 use crate::expand::expand;
 use crate::lexer::Lexer;
 use crate::token::{Keyword as K, Token, TokenKind as T};
@@ -42,7 +43,17 @@ impl Parser {
         Ok(expr)
     }
 
-    pub fn parse_program(mut self) -> Parsed<Program> {
+    /// One file that imports no other files (the tests use this)
+    #[cfg(test)]
+    pub fn parse_program(self) -> Parsed<Program> {
+        let mut program = self.parse_file()?;
+        expand(&mut program)
+            .map_err(|(line, message)| ParseError { message, line, column: 1 })?;
+        Ok(program)
+    }
+
+    /// The declarations of one file, before macros are expanded
+    pub fn parse_file(mut self) -> Parsed<Program> {
         let mut program = Program::default();
         loop {
             let import = if self.keyword(K::Import) {
@@ -80,8 +91,6 @@ impl Parser {
                 program.statements.push(self.statement()?);
             }
         }
-        expand(&mut program)
-            .map_err(|(line, message)| ParseError { message, line, column: 1 })?;
         Ok(program)
     }
 

@@ -19,6 +19,12 @@ impl Lexer {
         Lexer { chars: source.chars().collect(), pos: 0, line: 1, column: 1 }
     }
 
+    /// Starts the line numbers somewhere else (each file has its own range)
+    pub fn at_line(mut self, line: usize) -> Self {
+        self.line = line;
+        self
+    }
+
     pub fn tokenize(mut self) -> Result<Vec<Token>, LexError> {
         let mut tokens = Vec::new();
         loop {
