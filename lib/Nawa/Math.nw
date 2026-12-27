@@ -1,0 +1,11 @@
+// import Nawa.Math;
+// "Number" means Int or Float, the same one in the whole call.
+class Math
+    public
+        static native function abs(value as Number) as Number;
+        static native function min(a as Number, b as Number) as Number;
+        static native function max(a as Number, b as Number) as Number;
+        static native function sqrt(value as Float) as Float;
+        static native function approxEqual(a as Float, b as Float) as Bool;
+    end
+end

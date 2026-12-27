@@ -102,6 +102,7 @@ pub struct Function {
     pub contracts: Vec<Contract>,
     pub body: Vec<Stmt>,
     pub line: usize,
+    pub native: bool, // Written in Rust; only in the standard library
 }
 
 #[derive(Debug, Default)]
@@ -168,30 +169,6 @@ pub struct Macro {
     pub params: Vec<String>,
     pub body: Vec<Stmt>,
     pub line: usize,
-}
-
-/// "Math.abs" and the like: a function that lives under a built-in name
-pub fn namespace_call(callee: &Expr) -> Option<(&str, &str)> {
-    match callee {
-        Expr::Field(object, name) => match &**object {
-            Expr::Name(space) if space == "Math" || space == "File" => Some((space, name)),
-            Expr::Name(space) if space == "Console" && name != "writeLine" => Some((space, name)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// The built-in "Console.writeLine"
-pub fn is_console(callee: &Expr) -> bool {
-    matches!(callee, Expr::Field(object, name)
-        if name == "writeLine" && matches!(&**object, Expr::Name(n) if n == "Console"))
-}
-
-/// The built-in "Math.approxEqual"
-pub fn is_approx_equal(callee: &Expr) -> bool {
-    matches!(callee, Expr::Field(object, name)
-        if name == "approxEqual" && matches!(&**object, Expr::Name(n) if n == "Math"))
 }
 
 #[derive(Debug, Clone, PartialEq)]

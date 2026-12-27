@@ -66,6 +66,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         contracts: Vec::new(),
         body: Vec::new(),
         line: 0,
+        native: false,
     };
 
     // Give every function, constructor and method its index
@@ -473,22 +474,6 @@ impl<'a> Compiler<'a> {
     fn call(&mut self, callee: &Expr, args: &[Arg]) -> Compiled {
         let globals = self.globals;
         match callee {
-            _ if is_approx_equal(callee) => {
-                for arg in args {
-                    self.expression(&arg.value)?;
-                }
-                self.emit(Op::ApproxEqual);
-            }
-            _ if namespace_call(callee).is_some() => {
-                let (space, name) = namespace_call(callee).ok_or("not a built-in")?;
-                self.builtin(space, name, args)?;
-            }
-            _ if is_console(callee) => {
-                let value = args.first().ok_or("'writeLine' takes one value")?;
-                self.expression(&value.value)?;
-                self.emit(Op::Print);
-                self.constant(Value::Nothing); // "writeLine" is Void
-            }
             Expr::Field(object, name) if self.on_string(callee) => {
                 self.expression(object)?;
                 self.builtin("String", name, args)?;
@@ -508,7 +493,11 @@ impl<'a> Compiler<'a> {
                 let (index, f) = *globals.static_methods.get(&(class, name.as_str()))
                     .ok_or_else(|| format!("no static '{name}'"))?;
                 self.arguments(f, args)?;
-                self.emit(Op::Call(index));
+                // A native function is one instruction, so errors point here
+                match Builtin::find(class, name).filter(|_| f.native) {
+                    Some(builtin) => self.emit(Op::Builtin(builtin)),
+                    None => self.emit(Op::Call(index)),
+                };
             }
             Expr::Name(name) if matches!(name.as_str(), "Int" | "Float" | "String") => {
                 let value = args.first().ok_or("a conversion takes one value")?;

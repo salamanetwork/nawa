@@ -2,6 +2,7 @@
 use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::classes::{self, Classes, Info};
+use crate::loader::{LIBRARY, STRIDE};
 use std::{cell::Cell, cell::RefCell, collections::HashMap, fmt};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +18,8 @@ enum Ty {
     Enum(String),
     Optional(Box<Ty>), // "T?": a T or null
     Null,              // The type of "null" itself
+    Printable,         // Library only: any value that can be written out
+    Number,            // Library only: Int or Float
 }
 
 impl fmt::Display for Ty {
@@ -138,8 +141,6 @@ struct Globals<'a> {
     interfaces: HashMap<&'a str, &'a Interface>,
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
-    math: bool, // "import Nawa.Math;" was written
-    file: bool, // "import Nawa.File;" was written
     owners: RefCell<Owners>,
 }
 
@@ -171,8 +172,6 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         interfaces: HashMap::new(),
         enums: HashMap::new(),
         consts: HashMap::new(),
-        math: program.imports.iter().any(|i| i == "Nawa.Math"),
-        file: program.imports.iter().any(|i| i == "Nawa.File"),
         owners: RefCell::default(),
     };
     for f in &program.functions {
@@ -185,7 +184,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Console", "Math", "File"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -269,6 +268,11 @@ pub fn check(program: &Program) -> Result<Owners, String> {
             }
         }
         for method in &class.static_methods {
+            if method.function.native {
+                check_native(&class.name, &method.function)
+                    .map_err(|m| format!("line {}: {m}", method.function.line))?;
+                continue;
+            }
             let mut c = Checker::new(&globals, None);
             c.static_of = Some(&class.name);
             c.function(&method.function, false)
@@ -303,6 +307,16 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         }
     }
     Ok(globals.owners.into_inner())
+}
+
+// The library may declare only what builtins.rs really has
+fn check_native(class: &str, f: &Function) -> Checked {
+    if f.line / STRIDE < LIBRARY {
+        return Err("only the standard library can declare 'native'".into());
+    }
+    Builtin::find(class, &f.name)
+        .map(|_| ())
+        .ok_or_else(|| format!("there is no native '{class}.{}'", f.name))
 }
 
 fn same(expected: &Ty, found: &Ty, what: &str) -> Checked {
@@ -348,6 +362,8 @@ impl<'a> Checker<'a> {
             ("Char", None) => Ok(Ty::Char),
             ("String", None) => Ok(Ty::Str),
             ("Void", None) => Ok(Ty::Void),
+            ("Printable", None) => Ok(Ty::Printable),
+            ("Number", None) => Ok(Ty::Number),
             ("Array", Some(inner)) => Ok(Ty::Array(Box::new(self.resolve(inner)?))),
             (name, None)
                 if self.globals.classes.contains_key(name)
@@ -511,45 +527,37 @@ impl<'a> Checker<'a> {
         Ok(gives)
     }
 
-    fn namespace_function(&self, space: &str, name: &str, args: &[Arg]) -> Result<Ty, String> {
-        if space == "Math" && !self.globals.math {
-            return Err("Math needs: import Nawa.Math;".into());
+    // A call of a "native" function: like any other, plus the two library types
+    fn native_call(&self, f: &Function, args: &[Arg]) -> Result<Ty, String> {
+        let mut number: Option<Ty> = None;
+        for (param, given) in f.params.iter().zip(order_args(f, args)?) {
+            let value = given
+                .ok_or_else(|| format!("missing argument '{}' for '{}'", param.name, f.name))?;
+            let what = format!("argument '{}' of '{}'", param.name, f.name);
+            match self.resolve(&param.ty)? {
+                Ty::Printable => match self.type_of(value)? {
+                    found @ Ty::Optional(_) => {
+                        return Err(format!("{found} cannot be printed; {NULL_HINT}"));
+                    }
+                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
+                        return Err("this value cannot be printed".into());
+                    }
+                    _ => {}
+                },
+                Ty::Number => match &number {
+                    Some(first) => self.check_value(first, value, &what)?,
+                    None => match self.type_of(value)? {
+                        found @ (Ty::Int | Ty::Float) => number = Some(found),
+                        found => return Err(format!("{what}: needs a number, found {found}")),
+                    },
+                },
+                expected => self.check_value(&expected, value, &what)?,
+            }
         }
-        if space == "File" && !self.globals.file {
-            return Err("File needs: import Nawa.File;".into());
+        match self.resolve(&f.returns)? {
+            Ty::Number => number.ok_or_else(|| "internal error: no number".into()),
+            other => Ok(other),
         }
-        let full = format!("{space}.{name}");
-        Ok(match (space, name) {
-            // These work on Int or on Float, never a mix
-            ("Math", "abs" | "min" | "max") => {
-                let count = if name == "abs" { 1 } else { 2 };
-                let first = args.first().ok_or_else(|| format!("'{full}' takes {count}"))?;
-                let ty = self.type_of(&first.value)?;
-                if !matches!(ty, Ty::Int | Ty::Float) {
-                    return Err(format!("'{full}' needs an Int or a Float, found {ty}"));
-                }
-                self.takes(&full, args, &vec![ty.clone(); count])?;
-                ty
-            }
-            ("Math", "sqrt") => {
-                self.takes(&full, args, &[Ty::Float])?;
-                Ty::Float
-            }
-            // null when there is no more input
-            ("Console", "readLine") => {
-                self.takes(&full, args, &[])?;
-                Ty::Optional(Box::new(Ty::Str))
-            }
-            ("File", "read") => {
-                self.takes(&full, args, &[Ty::Str])?;
-                Ty::Optional(Box::new(Ty::Str))
-            }
-            ("File", "write") => {
-                self.takes(&full, args, &[Ty::Str, Ty::Str])?;
-                Ty::Bool
-            }
-            _ => return Err(format!("unknown function '{full}'")),
-        })
     }
 
     fn is_array_call(&self, callee: &Expr) -> bool {
@@ -782,7 +790,7 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty) -> Checked {
-        if name == "Console" || name == "Math" || name == "File" {
+        if name == "Console" {
             return Err(format!("'{name}' is a built-in name"));
         }
         if self.variables[self.scope_start..].iter().any(|v| v.name == name) {
@@ -1099,6 +1107,9 @@ impl<'a> Checker<'a> {
                         .insert(e as *const Expr, "const".into());
                     self.resolve(&field.ty)?
                 }
+                (Err(_), None) if name == "Math" || name == "File" => {
+                    return Err(format!("{name} needs: import Nawa.{name};"));
+                }
                 (Err(message), None) => return Err(message),
             },
             Expr::Match { subject, arms, otherwise } => {
@@ -1296,41 +1307,6 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Object(class.clone())
             }
-            Expr::Call(callee, args) if is_approx_equal(callee) => {
-                if !self.globals.math {
-                    return Err("Math needs: import Nawa.Math;".into());
-                }
-                if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
-                    return Err("'Math.approxEqual' takes two Float values".into());
-                }
-                for arg in args {
-                    let found = self.type_of(&arg.value)?;
-                    same(&Ty::Float, &found, "Math.approxEqual")?;
-                }
-                Ty::Bool
-            }
-            Expr::Call(callee, args) if namespace_call(callee).is_some() => {
-                let (space, name) = namespace_call(callee).ok_or("not a built-in")?;
-                self.namespace_function(space, name, args)?
-            }
-            Expr::Call(callee, args) if is_console(callee) => {
-                let [arg] = args.as_slice() else {
-                    return Err("'Console.writeLine' takes one value".into());
-                };
-                if arg.name.is_some() {
-                    return Err("'Console.writeLine' takes no named arguments".into());
-                }
-                match self.type_of(&arg.value)? {
-                    found @ Ty::Optional(_) => {
-                        return Err(format!("{found} cannot be printed; {NULL_HINT}"));
-                    }
-                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) => {
-                        return Err("this value cannot be printed".into());
-                    }
-                    _ => {}
-                }
-                Ty::Void
-            }
             Expr::Call(callee, args) if self.is_string_call(callee) => {
                 let Expr::Field(_, name) = &**callee else {
                     return Err("this cannot be called".into());
@@ -1458,6 +1434,9 @@ impl<'a> Checker<'a> {
                     }
                     _ => return Err("this cannot be called".into()),
                 };
+                if f.native {
+                    return self.native_call(f, args);
+                }
                 self.arguments(f, args)?;
                 // "resolve" reports "Self" as unknown, so it cannot be returned here
                 self.resolve(&f.returns)?

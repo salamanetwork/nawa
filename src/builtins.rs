@@ -2,7 +2,7 @@
 // The checker knows their types; here is the list and what they do.
 use crate::bytecode::Value;
 use crate::heap::{Heap, ARRAY};
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Builtin {
@@ -19,6 +19,8 @@ pub enum Builtin {
     Max,
     Sqrt,
     ReadLine, // Console
+    WriteLine,
+    ApproxEqual, // Math
     Read, // File
     Write,
     Copy, // Used by "for x in array", not by programs
@@ -44,6 +46,8 @@ impl Builtin {
             ("Console", "readLine") => ReadLine,
             ("File", "read") => Read,
             ("File", "write") => Write,
+            ("Console", "writeLine") => WriteLine,
+            ("Math", "approxEqual") => ApproxEqual,
             _ => return None,
         })
     }
@@ -59,6 +63,7 @@ impl Builtin {
         stack: &mut Vec<Value>,
         heap: &mut Heap,
         input: &mut dyn BufRead,
+        out: &mut dyn Write,
     ) -> Result<(), String> {
         use Builtin::*;
         let result = match self {
@@ -141,6 +146,15 @@ impl Builtin {
                 let path = pop_text(stack)?;
                 Value::Bool(std::fs::write(&*path, text.as_bytes()).is_ok())
             }
+            WriteLine => {
+                let value = pop(stack)?;
+                writeln!(out, "{value}").map_err(|e| e.to_string())?;
+                Value::Nothing
+            }
+            ApproxEqual => match (pop(stack)?, pop(stack)?) {
+                (Value::Float(b), Value::Float(a)) => Value::Bool(approx_equal(a, b)),
+                _ => return Err("internal error: not two Floats".into()),
+            },
             Copy => {
                 let items = heap.fields(pop_array(stack)?)?.clone();
                 let handle = heap.allocate(ARRAY, 0);
@@ -168,6 +182,17 @@ pub fn position(index: i64, length: usize) -> Result<usize, String> {
     usize::try_from(index).ok()
         .filter(|i| *i < length)
         .ok_or_else(|| format!("index {index} is out of range (length {length})"))
+}
+
+// Close enough, relative to the size of the numbers
+fn approx_equal(a: f64, b: f64) -> bool {
+    const ABSOLUTE: f64 = 1e-12; // For values near zero
+    const RELATIVE: f64 = 1e-9;
+    if a == b {
+        return true; // Also covers equal infinities
+    }
+    let difference = (a - b).abs();
+    difference.is_finite() && difference <= ABSOLUTE.max(RELATIVE * a.abs().max(b.abs()))
 }
 
 // The checker lets "sort" see one of these types at a time

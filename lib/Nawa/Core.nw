@@ -1,0 +1,8 @@
+// Always loaded. "native" functions are written in Rust (src/builtins.rs).
+class Console
+    public
+        static native function writeLine(value as Printable) as Void;
+        // null when there is no more input
+        static native function readLine() as String?;
+    end
+end

@@ -1,0 +1,4 @@
+// import Nawa.IO;
+macro echo!(value as Expr)
+    Console.writeLine(value);
+end

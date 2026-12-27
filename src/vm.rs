@@ -138,16 +138,12 @@ fn execute(
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
-                builtin.call(&mut stack, &mut heap, input)?;
+                builtin.call(&mut stack, &mut heap, input, out)?;
             }
             Op::Concat(count) => {
                 let start = stack.len() - count;
                 let text: String = stack.drain(start..).map(|v| v.to_string()).collect();
                 stack.push(Value::Str(text.into()));
-            }
-            Op::Print => {
-                let value = pop(&mut stack)?;
-                writeln!(out, "{value}").map_err(|e| e.to_string())?;
             }
             Op::Call(index) => {
                 let start = stack.len() - program.functions[index].arity;
@@ -305,17 +301,6 @@ fn execute(
     Ok(())
 }
 
-// Close enough, relative to the size of the numbers
-fn approx_equal(a: f64, b: f64) -> bool {
-    const ABSOLUTE: f64 = 1e-12; // For values near zero
-    const RELATIVE: f64 = 1e-9;
-    if a == b {
-        return true; // Also covers equal infinities
-    }
-    let difference = (a - b).abs();
-    difference.is_finite() && difference <= ABSOLUTE.max(RELATIVE * a.abs().max(b.abs()))
-}
-
 // Int(x) drops the fraction, and fails when the number does not fit
 fn truncate(v: f64) -> Result<i64, String> {
     const LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2 to the power 63
@@ -351,7 +336,6 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Rem, Float(a), Float(b)) => Ok(Float(a % b)),
         (Op::Add, Str(a), Str(b)) => Ok(Str(format!("{a}{b}").into())),
         (op, Int(a), Int(b)) => compare(op, a, b),
-        (Op::ApproxEqual, Float(a), Float(b)) => Ok(Bool(approx_equal(a, b))),
         (op, Float(a), Float(b)) => compare(op, a, b),
         (op, Char(a), Char(b)) => compare(op, a, b),
         (op, Str(a), Str(b)) => compare(op, a, b),
@@ -1038,5 +1022,14 @@ mod tests {
         assert!(error.starts_with("line 1000002:"), "{error}");
         let script = [("s.nw", "var x = 1;")];
         assert!(modules("import s; function main() as Void end", &script).is_err());
+    }
+
+    #[test]
+    fn library_rules() {
+        let native = "class C public static native function sqrt(x as Float) as Float; end end";
+        assert!(output(native).unwrap_err().contains("standard library"));
+        assert!(output("function f(x as Number) as Void end f(true);").is_err());
+        // Without the import, the name is free
+        assert_eq!(output("class Math public var n as Int = 3; end end echo! new Math().n;").unwrap(), "3\n");
     }
 }

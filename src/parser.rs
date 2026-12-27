@@ -1,7 +1,5 @@
 // Recursive descent parser: one function per EBNF rule.
 use crate::ast::*;
-#[cfg(test)]
-use crate::expand::expand;
 use crate::lexer::Lexer;
 use crate::token::{Keyword as K, Token, TokenKind as T};
 
@@ -47,7 +45,7 @@ impl Parser {
     #[cfg(test)]
     pub fn parse_program(self) -> Parsed<Program> {
         let mut program = self.parse_file()?;
-        expand(&mut program)
+        crate::loader::link(&mut program)
             .map_err(|(line, message)| ParseError { message, line, column: 1 })?;
         Ok(program)
     }
@@ -121,7 +119,7 @@ impl Parser {
             let returns = self.type_name()?;
             self.semicolon()?;
             methods.push(Function {
-                name, params, returns, contracts: Vec::new(), body: Vec::new(), line,
+                name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
             });
         }
         Ok(Interface { name, methods, line })
@@ -245,6 +243,14 @@ impl Parser {
                     continue;
                 }
                 if shared {
+                    // "static native function f(...) as T;" has no body
+                    if matches!(self.peek(0), T::Ident(word) if word == "native") {
+                        self.advance();
+                        let function = self.native_function()?;
+                        static_methods
+                            .push(Method { function, public, open: false, overrides: false });
+                        continue;
+                    }
                     if *self.peek(0) == T::Keyword(K::Function) {
                         let function = self.function()?;
                         static_methods
@@ -288,7 +294,36 @@ impl Parser {
         })
     }
 
+    fn native_function(&mut self) -> Parsed<Function> {
+        if *self.peek(0) != T::Keyword(K::Function) {
+            return Err(self.error("expected 'function'"));
+        }
+        let mut function = self.signature()?;
+        function.native = true;
+        self.semicolon()?;
+        Ok(function)
+    }
+
     fn function(&mut self) -> Parsed<Function> {
+        let mut function = self.signature()?;
+        loop {
+            let line = self.line();
+            let requires = if self.keyword(K::Requires) {
+                true
+            } else if self.keyword(K::Ensures) {
+                false
+            } else {
+                break;
+            };
+            function.contracts.push(Contract { requires, condition: self.expression()?, line });
+        }
+        function.body = self.block()?;
+        self.end()?;
+        Ok(function)
+    }
+
+    // "function name(a as T, ...) as R"
+    fn signature(&mut self) -> Parsed<Function> {
         let line = self.line();
         self.advance(); // function
         let name = self.name()?;
@@ -312,21 +347,9 @@ impl Parser {
         }
         self.expect(T::Keyword(K::As), "'as'")?;
         let returns = self.type_name()?;
-        let mut contracts = Vec::new();
-        loop {
-            let line = self.line();
-            let requires = if self.keyword(K::Requires) {
-                true
-            } else if self.keyword(K::Ensures) {
-                false
-            } else {
-                break;
-            };
-            contracts.push(Contract { requires, condition: self.expression()?, line });
-        }
-        let body = self.block()?;
-        self.end()?;
-        Ok(Function { name, params, returns, contracts, body, line })
+        Ok(Function {
+            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
+        })
     }
 
     // ---------- helpers ----------

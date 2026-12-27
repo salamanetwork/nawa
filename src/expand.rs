@@ -1,11 +1,6 @@
 // Macro expansion: works on the AST, before type checking.
 use crate::ast::*;
-use crate::lexer::Lexer;
-use crate::parser::Parser;
 use std::collections::{HashMap, HashSet};
-
-// Built in for now (the spec puts it in Nawa.IO)
-const PRELUDE: &str = "macro echo!(value as Expr) Console.writeLine(value); end";
 
 type Error = (usize, String); // Line and message
 type Expanded = Result<(), Error>;
@@ -29,19 +24,7 @@ pub fn expand(program: &mut Program) -> Expanded {
     let mut types: HashSet<String> = program.classes.iter().map(|c| c.name.clone()).collect();
     types.extend(program.enums.iter().map(|e| e.name.clone()));
     types.extend(program.consts.iter().map(|c| c.name.clone()));
-    types.insert("Console".into());
-    types.insert("Math".into());
-    types.insert("File".into());
-    if let Some(other) = program.imports.iter().find(|i| *i != "Nawa.IO" && *i != "Nawa.Math" && *i != "Nawa.File") {
-        return Err((1, format!("unknown module '{other}'")));
-    }
-
-    let prelude = Lexer::new(PRELUDE).tokenize().map_err(|e| (0, e.message))?;
-    let echo = Parser::new(prelude).parse_single_macro().map_err(|e| (0, e.message))?;
     let mut macros = HashMap::new();
-    if program.imports.iter().any(|i| i == "Nawa.IO") {
-        macros.insert(echo.name.clone(), echo);
-    }
     for m in std::mem::take(&mut program.macros) {
         let line = m.line;
         let name = m.name.clone();

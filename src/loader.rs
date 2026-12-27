@@ -7,6 +7,16 @@ use crate::parser::Parser;
 
 /// A line number holds the file too: file * STRIDE + line in that file
 pub const STRIDE: usize = 1_000_000;
+/// File numbers from here on belong to the standard library
+pub const LIBRARY: usize = 1_000;
+
+// The standard library is inside the program, so there is one file to copy
+const STANDARD: [(&str, &str); 4] = [
+    ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
+    ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
+    ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
+    ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
+];
 
 pub struct SourceFile {
     pub path: String,
@@ -33,7 +43,7 @@ pub fn load(
             continue;
         }
         seen.push(module.clone());
-        // The standard modules stay in the list for the later steps
+        // The standard modules are added by "link"
         if module.starts_with("Nawa.") {
             program.imports.push(module);
             continue;
@@ -54,9 +64,25 @@ pub fn load(
         program.consts.append(&mut part.consts);
         program.macros.append(&mut part.macros);
     }
-    crate::expand::expand(&mut program)
-        .map_err(|(line, message)| format!("{line}:1: {message}"))?;
+    link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
+}
+
+/// Adds the standard library the program asks for, then expands the macros
+pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
+    let imports = std::mem::take(&mut program.imports);
+    if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
+        return Err((1, format!("unknown module '{other}'")));
+    }
+    for (number, (name, source)) in STANDARD.iter().enumerate() {
+        if number > 0 && !imports.iter().any(|i| i == name) {
+            continue;
+        }
+        let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
+        program.classes.append(&mut part.classes);
+        program.macros.append(&mut part.macros);
+    }
+    crate::expand::expand(program)
 }
 
 fn parse(source: &str, file: usize) -> Result<Program, String> {

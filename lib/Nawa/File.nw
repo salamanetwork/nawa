@@ -1,0 +1,9 @@
+// import Nawa.File;
+class File
+    public
+        // null when the file cannot be read
+        static native function read(path as String) as String?;
+        // false when the file cannot be written
+        static native function write(path as String, text as String) as Bool;
+    end
+end

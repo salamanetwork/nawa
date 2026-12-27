@@ -88,3 +88,6 @@ cargo run -- examples/classes.nw
 ## Layout
 
 `loader` → `lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)
+
+The standard library is in `lib/`, written in Nawa. Its `native` functions are
+implemented in `src/builtins.rs`.

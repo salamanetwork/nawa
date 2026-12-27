@@ -43,14 +43,12 @@ pub enum Op {
     CheckBool,
     CheckInt,
     Concat(usize),
-    Print,
     Call(usize),
     New(usize), // Class index
     Invoke(usize, usize), // Method slot and argument count (with self)
     GetField(usize),
     SetField(usize), // Pops the value, then the object
     Dup,
-    ApproxEqual, // Math.approxEqual
     ToInt,       // Int(x): text that is not a number gives null
     ToFloat,
     ToString,
