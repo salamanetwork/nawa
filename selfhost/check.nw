@@ -1,9 +1,11 @@
-// Loads a program and runs the parts of the type checker that are written in
-// Nawa so far: the declared names and the layout of each class.
+// Loads a program and runs the type checker written in Nawa on it: writes "ok"
+// or the first mistake, then the copies of functions that its calls ask for.
 //
 //   nawa selfhost/check.nw lib/Nawa program.nw
+//   nawa selfhost/check.nw lib/Nawa program.nw declarations
 //
-// "nawa declarations program.nw" writes the same from the checker in Rust.
+// "nawa checked program.nw" writes the same from the checker in Rust, and
+// "nawa declarations program.nw" the names and class layouts only.
 import Nawa.IO;
 import Nawa.Env;
 import Loader;
@@ -11,13 +13,17 @@ import Checker;
 import Ast;
 
 function main(args as Array of String) as Void
-    if args.length != 2 then
-        Console.error("usage: nawa selfhost/check.nw <library folder> <file.nw>");
+    if args.length != 2 and args.length != 3 then
+        Console.error("usage: nawa selfhost/check.nw <library folder> <file.nw> [declarations]");
         Env.exit(2);
     end
     try
         var program = new Loader(args[0]).load(args[1]);
-        echo! declarationsReport(program);
+        if args.length == 3 then
+            echo! declarationsReport(program);
+        else
+            echo! checkReport(program);
+        end
     catch e as LoadError
         echo! "error " + e.message;
     end

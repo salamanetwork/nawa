@@ -1,0 +1,231 @@
+// Flow.nw: the questions the checker asks about a body without knowing any
+// type: what does it assign, does every path return, what does a condition
+// prove (the small functions at the top of src/checker.rs).
+import Nawa.Text;
+import Token;
+import Ast;
+import Classes;
+
+// "name" is known to be not null (no "kind"), or of the type named by "is"
+record Learned(name as String, kind as TypeRef?)
+end
+
+// The name a "Name" expression reads, or ""
+function namedBy(e as Expr) as String
+    return match e
+        case Name(name) => name;
+        else => "";
+    end;
+end
+
+function isNullValue(e as Expr) as Bool
+    return match e
+        case NullValue => true;
+        else => false;
+    end;
+end
+
+function isSelf(e as Expr) as Bool
+    return match e
+        case SelfRef => true;
+        else => false;
+    end;
+end
+
+function isSuper(e as Expr) as Bool
+    return match e
+        case SuperRef => true;
+        else => false;
+    end;
+end
+
+// What is known about variables when "condition" turns out to be "truth"
+function learnedWhen(condition as Expr, truth as Bool, found as Array of Learned)
+    match condition
+        case Unary(op, value) then
+            if op == "Not" then
+                learnedWhen(value, not truth, found);
+            end
+        case IsType(value, kind) then
+            var name = namedBy(value);
+            if truth and name != "" then
+                found.add(new Learned(name, kind));
+            end
+        case Binary(left, op, right) then
+            if (op == "NotEq" or op == "Eq") and (op == "NotEq") == truth then
+                var name = "";
+                if isNullValue(right) then
+                    name = namedBy(left);
+                else if isNullValue(left) then
+                    name = namedBy(right);
+                end
+                if name != "" then
+                    found.add(new Learned(name, null));
+                end
+            end
+            // "a and b" is true, or "a or b" is false: both sides are known
+            if (op == "And" or op == "Or") and (op == "And") == truth then
+                learnedWhen(left, truth, found);
+                learnedWhen(right, truth, found);
+            end
+        else
+    end
+end
+
+// Every variable that is given a new value somewhere inside these statements
+function assignedIn(body as Array of Stmt, found as Array of String)
+    for s in body do
+        assignedBy(s, found);
+    end
+end
+
+function assignedBy(s as Stmt, found as Array of String)
+    match s.kind
+        case Assign(target, op, value) then
+            var name = namedBy(target);
+            if name != "" then
+                found.add(name);
+            end
+        case IfChain(branches, otherwise) then
+            for one in branches do
+                assignedIn(one.body, found);
+            end
+            assignedIn(otherwise, found);
+        case WhileLoop(condition, body) then
+            assignedIn(body, found);
+        case ForRange(name, from, to, step, inclusive, body) then
+            assignedIn(body, found);
+        case ForEachIn(name, items, body) then
+            assignedIn(body, found);
+        case BlockOf(body) then
+            assignedIn(body, found);
+        case Deferred(later) then
+            assignedBy(later, found);
+        case MatchBlocks(subject, cases, otherwise) then
+            for one in cases do
+                assignedIn(one.body, found);
+            end
+            for body in otherwise do
+                assignedIn(body, found);
+            end
+        case TryCatch(body, catches) then
+            assignedIn(body, found);
+            for one in catches do
+                assignedIn(one.body, found);
+            end
+        else
+    end
+end
+
+// Does control never get past these statements? With "jumps", "break" and
+// "continue" count too (they leave the block, not the function)
+function leaves(body as Array of Stmt, jumps as Bool) as Bool
+    for s in body do
+        var yes = false;
+        match s.kind
+            case ReturnWith(value) then
+                yes = true;
+            case ThrowError(value) then
+                yes = true;
+            case BreakLoop then
+                yes = jumps;
+            case ContinueLoop then
+                yes = jumps;
+            case TryCatch(inside, catches) then
+                yes = leaves(inside, jumps);
+                for one in catches do
+                    yes = yes and leaves(one.body, jumps);
+                end
+            case IfChain(branches, otherwise) then
+                yes = leaves(otherwise, jumps);
+                for one in branches do
+                    yes = yes and leaves(one.body, jumps);
+                end
+            // The cases cover everything, or there is an "else"
+            case MatchBlocks(subject, cases, otherwise) then
+                yes = true;
+                for one in cases do
+                    yes = yes and leaves(one.body, jumps);
+                end
+                for last in otherwise do
+                    yes = yes and leaves(last, jumps);
+                end
+            else
+        end
+        if yes then
+            return true;
+        end
+    end
+    return false;
+end
+
+// A value known without running anything
+function isConstant(e as Expr) as Bool
+    match e
+        case IntValue(value) then
+            return true;
+        case FloatValue(value) then
+            return true;
+        case DecimalValue(written) then
+            return true;
+        case TextValue(value) then
+            return true;
+        case CharValue(value) then
+            return true;
+        case BoolValue(value) then
+            return true;
+        case NullValue then
+            return true;
+        case Unary(op, value) then
+            return op == "Neg" and match value
+                case IntValue(number) => true;
+                case FloatValue(number) => true;
+                case DecimalValue(number) => true;
+                else => false;
+            end;
+        case ListOf(items) then
+            for one in items do
+                if not isConstant(one) then
+                    return false;
+                end
+            end
+            return true;
+        case Member(owner, name) then
+            return namedBy(owner) != "";    // An enum value
+        else
+            return false;
+    end
+end
+
+// Call arguments in parameter order: an empty slot was not given
+function orderArgs(f as FunctionDecl, args as Array of Arg) as Array of Array of Expr throws CheckError
+    var ordered as Array of Array of Expr = [];
+    for p in f.params do
+        var slot as Array of Expr = [];
+        ordered.add(slot);
+    end
+    for position in 0..<args.length do
+        var target = position;
+        var name = args[position].name;
+        if name != "" then
+            target = -1;
+            for i in 0..<f.params.length do
+                if f.params[i].name == name then
+                    target = i;
+                    break;
+                end
+            end
+            if target < 0 then
+                throw new CheckError("'${f.name}' has no parameter '${name}'");
+            end
+        end
+        if target >= ordered.length then
+            throw new CheckError("too many arguments for '${f.name}'");
+        end
+        if ordered[target].length > 0 then
+            throw new CheckError("parameter given twice in call to '${f.name}'");
+        end
+        ordered[target] = [args[position].value];
+    end
+    return ordered;
+end

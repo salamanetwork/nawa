@@ -1,0 +1,604 @@
+// Rules.nw: the state of the checker while it reads one body, and the rules
+// that do not need an expression: what a written type means, what fits where,
+// what is in scope, what a condition has shown (part of src/checker.rs).
+//
+// Checker.nw inherits from Rules and reads the expressions and statements.
+import Nawa.Text;
+import Nawa.Set;
+import Token;
+import Ast;
+import Classes;
+import Types;
+import Ty;
+import Flow;
+
+const NULL_HINT = "it may be null: check '!= null' first (copy a field into a variable to check it)";
+const UNKNOWN = "?";    // "not known yet", of a function that returns what it returns
+const STRIDE_OF_FILE = 1000000;
+const FIRST_LIBRARY = 4000;
+
+// A method added by "extend", with its types worked out
+record Added(target as Ty, params as Array of Ty, gives as Ty, method as ExtensionMethod)
+end
+
+// A call that needs a copy of a template (Templates, later)
+record Request(node as Expr, template as String, names as Array of String,
+               types as Array of TypeRef, line as Int)
+    function describe() as String
+        var made = "request ${self.template} @${self.line}";
+        for i in 0..<self.names.length do
+            made += " ${self.names[i]}:${self.types[i].describe()}";
+        end
+        return made;
+    end
+end
+
+// What a function without "as" has been found to return, while it is read
+class Pending
+    public
+        property name as String = "";
+        property found as Ty? = null;
+
+        function Pending(name as String) as Self
+            self.name = name;
+        end
+    end
+end
+
+// What is known about the whole program
+class Globals
+    public
+        property classes as Map of (String, Info) = [:];
+        property interfaces as Map of (String, InterfaceDecl) = [:];
+        property enums as Map of (String, EnumDecl) = [:];
+        property functions as Map of (String, FunctionDecl) = [:];
+        property templates as Map of (String, FunctionDecl) = [:];
+        property consts as Map of (String, FieldDecl) = [:];
+        property decimal as Bool = true;    // False if the program has its own
+        property added as Array of Added = [];
+        property requests as Array of Request = [];
+        property inferred as Map of (String, Ty) = [:];
+        property inferring as Array of Pending = [];
+
+        function addRequest(one as Request)
+            self.requests.add(one);
+        end
+
+        function addTemplate(one as FunctionDecl)
+            self.templates[one.name] = one;
+        end
+
+        function addAdded(one as Added)
+            self.added.add(one);
+        end
+
+        function addConst(one as FieldDecl)
+            self.consts[one.name] = one;
+        end
+
+        function setInferred(name as String, found as Ty)
+            self.inferred[name] = found;
+        end
+
+        function pushInferring(name as String)
+            self.inferring.add(new Pending(name));
+        end
+
+        // The type found for the function read last, which is then done
+        function popInferring() as Ty?
+            if self.inferring.length == 0 then
+                return null;
+            end
+            var top = self.inferring.removeAt(self.inferring.length - 1);
+            return top.found;
+        end
+
+        function isClass(name as String) as Bool
+            return self.classes.has(name);
+        end
+
+        function parentOf(name as String) as String
+            var info = self.classes[name];
+            if info == null then
+                return "";
+            end
+            return info.def.parent;
+        end
+    end
+end
+
+class Variable
+    public
+        property name as String = "";
+        property ty as Ty = Ty.TVoid;
+        property narrowed as Ty? = null;    // What a check has shown it to be here
+        property constant as Bool = false;
+
+        function Variable(name as String, ty as Ty, narrowed as Ty? = null,
+                          constant as Bool = false) as Self
+            self.name = name;
+            self.ty = ty;
+            self.narrowed = narrowed;
+            self.constant = constant;
+        end
+    end
+end
+
+// A narrowed variable and what it was before, to go back to
+record Undo(index as Int, before as Ty?)
+end
+
+// What "It" stands for inside "?."
+record Receiver(ty as Ty, value as Expr)
+end
+
+// The errors a function may throw: "throws" without names means any Error
+function errorsOf(f as FunctionDecl) as Array of String
+    var none as Array of String = [];
+    if not f.mayThrow then
+        return none;
+    end
+    if f.errors.length == 0 then
+        return ["Error"];
+    end
+    return f.errors;
+end
+
+// Is "error" one of the listed classes, or a subclass of one?
+function covered(globals as Globals, error as String, list as Array of String) as Bool
+    var name = error;
+    while name != "" do
+        if list.contains(name) then
+            return true;
+        end
+        name = globals.parentOf(name);
+    end
+    return false;
+end
+
+function isLimitName(name as String) as Bool
+    return ["Bit", "Byte", "Short", "Word", "Int32", "UnsignedInteger32", "UnsignedInteger64",
+            "Float32", "AnsiCharacter", "WideCharacter", "ShortString", "AnsiString"].contains(name);
+end
+
+// "#Byte" stands for the built-in type Byte; "" for any other name
+function limitOf(written as String) as String
+    if written.startsWith("#") then
+        var name = written[1..<written.length];
+        if isLimitName(name) then
+            return name;
+        end
+    end
+    return "";
+end
+
+function hintFor(name as String) as String
+    if moreNames().has(name) then
+        return "; write: import Nawa.Types.*;";
+    end
+    return "";
+end
+
+open class Rules
+    public
+        property globals as Globals;
+        property within as Info? = null;        // Set inside a method
+        property variables as Array of Variable = [];
+        property checks as Array of Undo = [];
+        property receivers as Array of Receiver = [];
+        property scopeStart as Int = 0;
+        property returns as Ty? = null;         // Set inside a function
+        property gives as Ty? = null;           // "result", set inside "ensures"
+        property inEnsures as Bool = false;
+        property staticOf as String = "";       // Set inside a static method
+        property restricted as Bool = false;    // In the constructor of an "open" class
+        property noBody as Bool = false;        // An abstract method
+        property me as Ty? = null;              // The type of "self" inside "extend"
+        property mutating as Bool = false;      // In a "mutating" method of "extend"
+        property generics as Array of String = [];
+        property constructing as Bool = false;
+        property captured as Int = 0;           // Variables below this were copied
+        property used as Array of String = [];  // Which of them are read
+        property inLambda as Bool = false;
+        property allowed as Array of String = [];   // Errors that may leave here
+        property line as Int = 1;
+
+        function Rules(globals as Globals, within as Info?) as Self
+            self.globals = globals;
+            self.within = within;
+        end
+
+        function allow(error as String)
+            self.allowed.add(error);
+        end
+
+        function use(name as String)
+            if not self.used.contains(name) then
+                self.used.add(name);
+            end
+        end
+
+        // ------------------------------------------------ written types
+        function resolve(t as TypeRef) as Ty throws CheckError
+            if t.name == "" then
+                throw new CheckError("write the type: only a function outside a class may leave it out");
+            end
+            var ty = self.resolveBase(t);
+            if t.nullable then
+                if ty.tag() == "Void" then
+                    throw new CheckError("'Void' cannot be nullable");
+                end
+                return Ty.TOptional(ty);
+            end
+            return ty;
+        end
+
+        function resolveAll(items as Array of TypeRef) as Array of Ty throws CheckError
+            var made as Array of Ty = [];
+            for one in items do
+                made.add(self.resolve(one));
+            end
+            return made;
+        end
+
+        // The part before "?": built-in names, generic names, then the program's
+        function resolveBase(t as TypeRef) as Ty throws CheckError
+            if t.name == "function" then
+                var params = self.resolveAll(t.items);
+                if t.inner.length == 0 then
+                    throw new CheckError("a function type needs 'as'");
+                end
+                return Ty.TFunction(params, self.resolve(t.inner[0]));
+            end
+            if t.name == "Map" then
+                if t.items.length != 2 then
+                    throw new CheckError("write the key and value types: Map of (String, Int)");
+                end
+                var key = self.resolve(t.items[0]);
+                var value = self.resolve(t.items[1]);
+                if not oneOf(key, ["Int", "Str", "Char", "Bool", "Enum", "Param", "Sized"]) then
+                    throw new CheckError("${key.show()} cannot be a Map key");
+                end
+                return Ty.TMap(key, value);
+            end
+            var unknown = "unknown type '${t.name}'${hintFor(t.name)}";
+            if t.items.length > 0 then
+                if t.name != "Tuple" then
+                    throw new CheckError(unknown);
+                end
+                if t.items.length < 2 then
+                    throw new CheckError("a Tuple needs at least two types");
+                end
+                return Ty.TTuple(self.resolveAll(t.items));
+            end
+            var name = t.name;
+            if t.inner.length > 0 then
+                if name == "Array" then
+                    return Ty.TArray(self.resolve(t.inner[0]));
+                end
+                var limit = limitOf(name);
+                if limit == "" then
+                    throw new CheckError(unknown);
+                end
+                return limitType(limit);
+            end
+            if name == "Int" then
+                return Ty.TInt;
+            end
+            if limitOf(name) != "" then
+                return limitType(limitOf(name));
+            end
+            if name == "Float" then
+                return Ty.TFloat;
+            end
+            if name == "Decimal" and self.globals.decimal and not self.generics.contains("Decimal") then
+                return Ty.TDecimal;
+            end
+            if name == "Bool" then
+                return Ty.TBool;
+            end
+            if name == "Char" then
+                return Ty.TChar;
+            end
+            if name == "String" then
+                return Ty.TStr;
+            end
+            if name == "Void" then
+                return Ty.TVoid;
+            end
+            if name == "Any" then
+                return Ty.TAny;
+            end
+            if name == "List" then
+                return Ty.TList;
+            end
+            if self.generics.contains(name) then
+                return Ty.TParam(name);
+            end
+            if name == "Printable" then
+                return Ty.TPrintable;
+            end
+            if name == "Number" then
+                return Ty.TNumber;
+            end
+            if self.globals.isClass(name) or self.globals.interfaces.has(name) then
+                return Ty.TObject(name);
+            end
+            if self.globals.enums.has(name) then
+                return Ty.TEnum(name);
+            end
+            throw new CheckError(unknown);
+        end
+
+        // ------------------------------------------------ what goes where
+        function same(expected as Ty, found as Ty, what as String) as Void throws CheckError
+            if not sameTy(expected, found) then
+                throw new CheckError("${what}: expected ${expected.show()}, found ${found.show()}");
+            end
+        end
+
+        // May a value of "found" go where "expected" is wanted? The one rule of
+        // assignment, arguments and returns
+        function fits(expected as Ty, found as Ty, what as String) as Void throws CheckError
+            var mismatch = "${what}: expected ${expected.show()}, found ${found.show()}";
+            // "T?" takes null, a T, or another "T?"
+            if expected.tag() == "Optional" then
+                if found.tag() == "Null" then
+                    return;
+                end
+                if not self.accepts(expected.inner(), found.unwrapped()) then
+                    throw new CheckError(mismatch);
+                end
+                return;
+            end
+            if found.tag() == "Optional" then
+                if self.accepts(expected, found.inner()) then
+                    throw new CheckError("${mismatch}; ${NULL_HINT}");
+                end
+            end
+            if expected.tag() == "Tuple" and found.tag() == "Tuple" then
+                var wanted = expected.parts();
+                var given = found.parts();
+                if wanted.length == given.length then
+                    var all = true;
+                    for i in 0..<wanted.length do
+                        all = all and self.accepts(wanted[i], given[i]);
+                    end
+                    if all then
+                        return;
+                    end
+                end
+            end
+            if expected.tag() == "Any" and not oneOf(found, ["Void", "Null", "Optional"]) then
+                return;
+            end
+            if expected.tag() == "Object" and found.tag() == "Object" then
+                // Walk up the parents looking for the class or one of its interfaces
+                var parent = expected.name();
+                var name = found.name();
+                while name != "" do
+                    if name == parent then
+                        return;
+                    end
+                    var info = self.globals.classes[name];
+                    if info != null then
+                        if info.interfaces.contains(parent) then
+                            return;
+                        end
+                    end
+                    var face = self.globals.interfaces[name];
+                    if face != null then
+                        if face.parents.contains(parent) then
+                            return;
+                        end
+                    end
+                    name = self.globals.parentOf(name);
+                end
+            end
+            self.same(expected, found, what);
+        end
+
+        function accepts(expected as Ty, found as Ty) as Bool
+            try
+                self.fits(expected, found, "");
+                return true;
+            catch e as CheckError
+                return false;
+            end
+        end
+
+        // ------------------------------------------------ who may see what
+        function currentClass() as String
+            var info = self.within;
+            if info != null then
+                return info.def.name;
+            end
+            return self.staticOf;
+        end
+
+        function isChildOf(parent as String) as Bool
+            var name = self.currentClass();
+            while name != "" do
+                if name == parent then
+                    return true;
+                end
+                name = self.globals.parentOf(name);
+            end
+            return false;
+        end
+
+        // public, or inside the class, or a child using a protected member
+        function privateCheck(owner as ClassDecl, visible as Bool, member as String) as Void throws CheckError
+            if visible or self.currentClass() == owner.name then
+                return;
+            end
+            if owner.guarded.contains(member) then
+                if self.isChildOf(owner.name) then
+                    return;
+                end
+                throw new CheckError("'${member}' is protected in '${owner.name}': only it and its children");
+            end
+            throw new CheckError("'${member}' is private in '${owner.name}'");
+        end
+
+        function mayThrow(errors as Array of String, what as String) as Void throws CheckError
+            for e in errors do
+                if not covered(self.globals, e, self.allowed) then
+                    throw new CheckError("${what} can throw ${e}: use try ... catch e as ${e}, "
+                        + "or write 'throws ${e}' after the return type");
+                end
+            end
+        end
+
+        function isError(ty as Ty) as Void throws CheckError
+            self.fits(Ty.TObject("Error"), ty, "only an Error can be thrown");
+        end
+
+        // ------------------------------------------------ variables
+        // The place of the newest variable of this name, or -1
+        function position(name as String) as Int
+            var at = self.variables.length - 1;
+            while at >= 0 do
+                if self.variables[at].name == name then
+                    return at;
+                end
+                at -= 1;
+            end
+            return -1;
+        end
+
+        // The type a name has here, after narrowing
+        function lookup(name as String) as Ty throws CheckError
+            var at = self.position(name);
+            if at < 0 then
+                if self.globals.templates.has(name) then
+                    throw new CheckError("'${name}' takes its types from each call: call it, or "
+                        + "write its types to use it as a value");
+                end
+                throw new CheckError("'${name}' is not declared");
+            end
+            if at < self.captured then
+                self.use(name);
+            end
+            var v = self.variables[at];
+            return v.narrowed ?? v.ty;
+        end
+
+        // Is there a variable of this name? Reading it this way counts as a use
+        function hasVariable(name as String) as Bool
+            var at = self.position(name);
+            if at >= 0 and at < self.captured then
+                self.use(name);
+            end
+            return at >= 0;
+        end
+
+        function declare(name as String, ty as Ty) as Void throws CheckError
+            if name == "Console" then
+                throw new CheckError("'${name}' is a built-in name");
+            end
+            for i in self.scopeStart..<self.variables.length do
+                if self.variables[i].name == name then
+                    throw new CheckError("'${name}' is already declared in this block");
+                end
+            end
+            if ty.tag() == "Void" then
+                throw new CheckError("'${name}' cannot be Void");
+            end
+            self.variables.add(new Variable(name, ty));
+        end
+
+        // Forgets the variables declared since there were "count" of them
+        function dropTo(count as Int)
+            while self.variables.length > count do
+                self.variables.removeAt(self.variables.length - 1);
+            end
+        end
+
+        // ------------------------------------------------ narrowing
+        // Remembers what "condition" being "truth" tells us about the variables
+        function narrow(condition as Expr, truth as Bool)
+            var facts as Array of Learned = [];
+            learnedWhen(condition, truth, facts);
+            for fact in facts do
+                var at = self.position(fact.name);
+                if at < 0 then
+                    continue;
+                end
+                var v = self.variables[at];
+                var current = v.narrowed ?? v.ty;
+                var next = current;
+                var kind = fact.kind;
+                if kind == null then
+                    if current.tag() != "Optional" then
+                        continue;
+                    end
+                    next = current.inner();
+                else
+                    // Only towards a more exact type, so nothing is lost
+                    var t = self.resolvedOr(kind);
+                    if t == null then
+                        continue;
+                    end
+                    if not self.narrowsTo(current, t) then
+                        continue;
+                    end
+                    next = t;
+                end
+                self.checks.add(new Undo(at, v.narrowed));
+                v.narrowed = next;
+            end
+        end
+
+        function resolvedOr(t as TypeRef) as Ty?
+            try
+                return self.resolve(t);
+            catch e as CheckError
+                return null;
+            end
+        end
+
+        function narrowsTo(from as Ty, to as Ty) as Bool
+            var plain = from.unwrapped();
+            return plain.tag() == "Any" or self.accepts(plain, to);
+        end
+
+        // Forgets everything learned since "mark"
+        function widen(mark as Int)
+            while self.checks.length > mark do
+                var one = self.checks.removeAt(self.checks.length - 1);
+                if one.index < self.variables.length then
+                    self.variables[one.index].narrowed = one.before;
+                end
+            end
+        end
+
+        // A new value: what was known about the variable is gone for good
+        function forget(index as Int)
+            self.variables[index].narrowed = null;
+            for i in 0..<self.checks.length do
+                if self.checks[i].index == index then
+                    self.checks[i] = new Undo(index, null);
+                end
+            end
+        end
+
+        function forgetAssigned(body as Array of Stmt)
+            var names as Array of String = [];
+            assignedIn(body, names);
+            for name in names do
+                var at = self.position(name);
+                if at >= 0 then
+                    self.forget(at);
+                end
+            end
+        end
+    end
+end
+
+function limitType(limit as String) as Ty
+    if limit == "UnsignedInteger64" then
+        return Ty.TULong;
+    end
+    return Ty.TSized(limit);
+end

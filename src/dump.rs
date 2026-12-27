@@ -14,7 +14,7 @@ fn all<T>(items: &[T], one: fn(&T) -> String) -> String {
     items.iter().map(|i| format!(" {}", one(i))).collect()
 }
 
-fn kind(t: &Type) -> String {
+pub fn kind(t: &Type) -> String {
     let mut made = format!("(type {}", t.name);
     if t.nullable {
         made.push('?');

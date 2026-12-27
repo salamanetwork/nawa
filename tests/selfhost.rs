@@ -295,17 +295,28 @@ const DECLARATIONS: &[&str] = &[
 
 #[test]
 fn the_loader_written_in_nawa_builds_the_same_program() {
-    same_as_rust("link.nw", "linked", PROGRAMS);
+    same_as_rust("link.nw", "linked", &[], PROGRAMS);
 }
 
 #[test]
 fn the_checker_written_in_nawa_finds_the_same_declarations() {
-    same_as_rust("check.nw", "declarations", DECLARATIONS);
+    same_as_rust("check.nw", "declarations", &["declarations"], DECLARATIONS);
+}
+
+// The whole type checker: the same first mistake as src/checker.rs, or "ok",
+// and the same copies of functions asked for. tests/mistakes.txt holds small
+// programs with one mistake each, separated by "---" lines
+#[test]
+fn the_checker_written_in_nawa_finds_the_same_mistakes() {
+    let all = include_str!("mistakes.txt").replace("\r\n", "\n");
+    let programs: Vec<&str> = all.split("\n---\n").collect();
+    same_as_rust("check.nw", "checked", &[], &programs);
 }
 
 // Runs "selfhost/<script>" and "nawa <command>" on every program of the project
 // and on each of "programs": both must write the same
-fn same_as_rust(script: &str, command: &str, programs: &[&str]) {
+// "more" are words given to the script after the file
+fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));
     let link = root.join("selfhost").join(script);
@@ -349,10 +360,14 @@ fn same_as_rust(script: &str, command: &str, programs: &[&str]) {
     };
     for file in &files {
         let wanted = comparable(output(nawa, &[Path::new(command), file]));
-        let found = comparable(output(nawa, &[&link, &library, file]));
+        let mut words: Vec<&Path> = vec![&library, file];
+        words.extend(more.iter().map(Path::new));
+        let mut interpreted: Vec<&Path> = vec![&link];
+        interpreted.extend(&words);
+        let found = comparable(output(nawa, &interpreted));
         assert_eq!(found, wanted, "{}", file.display());
         if clang {
-            let found = comparable(output(&built, &[&library, file]));
+            let found = comparable(output(&built, &words));
             assert_eq!(found, wanted, "built: {}", file.display());
         }
     }

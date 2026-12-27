@@ -1,0 +1,340 @@
+import Nawa.IO; interface A function f() as Int return 1; end end interface B function f() as Int return 2; end end  class C implements A, B end
+---
+import Nawa.IO; var a as Array? of Int = null; echo! a.length;
+---
+import Nawa.IO; var s = "a"; s *= 2;
+---
+import Nawa.IO; var b = true; echo! match b case true when b => 1; case false => 2; end;
+---
+import Nawa.IO; import Nawa.Types.*; var u as UnsignedInteger = 1; var n as Int = u;
+---
+import Nawa.IO; var l as List = [1]; var n as Int = l[0];
+---
+import Nawa.IO; open class Animal private var name as String; end public function Animal(name as String = "x") as Self self.name = name; end open function speak() as String return "..."; end function intro() as String return self.name + ": " + self.speak(); end open function eat(n as Int = 1) as Int requires n > 0 return n; end end end class Dog inherits Animal public function Dog() as Self super("Rex"); end override function speak() as String return "Woof " + super.speak(); end override function eat(n as Int) as Int return n * 2; end end end open class A public function f() as Void end end end class B inherits A public override function f() as Void end end end
+---
+import Nawa.IO; record P(x as Int); var p = new P(1); p.x = 2;
+---
+import Nawa.IO; record P(x as Int); class C inherits P end
+---
+import Nawa.IO; class Decimal end echo! 1d;
+---
+import Nawa.IO; function f() as Int throws throw new Error("boom"); end var h = function() => f();
+---
+import Nawa.IO; echo! match 1 case 1 when 5 => 1; else => 2; end;
+---
+import Nawa.IO; var l as List = [1]; var a as Array of Int = l;
+---
+import Nawa.IO; var n = 1; echo! n is Int;
+---
+import Nawa.IO; echo! "a".size();
+---
+import Nawa.IO; class A public static function f() as Int return self.x; end end end
+---
+import Nawa.IO; echo! match 1 case 1 => 2; else => "x"; end;
+---
+import Nawa.IO; interface A function f() as Int return 1; end end interface B function f() as Int return 2; end end  interface D inherits A, B end
+---
+import Nawa.IO; echo! match 1 case 1, 1 => 1; else => 2; end;
+---
+import Nawa.IO; import Nawa.Magic;
+---
+import Nawa.IO; var x as Int = "hello";
+---
+import Nawa.IO; echo! match 1 case 1 => 2; end;
+---
+import Nawa.IO; echo! "a".contains(1);
+---
+import Nawa.IO; open class Animal private var name as String; end public function Animal(name as String = "x") as Self self.name = name; end open function speak() as String return "..."; end function intro() as String return self.name + ": " + self.speak(); end open function eat(n as Int = 1) as Int requires n > 0 return n; end end end class Dog inherits Animal public function Dog() as Self super("Rex"); end override function speak() as String return "Woof " + super.speak(); end override function eat(n as Int) as Int return n * 2; end end end open class A public function A(x as Int) as Self end end end class B inherits A public function B() as Self end end end
+---
+import Nawa.IO; struct Q(x as Int) function bump() as Void self.x = 1; end end
+---
+import Nawa.IO; var m = ["a": 1]; for x in m do end
+---
+import Nawa.IO; var b as Byte = 1.5;
+---
+import Nawa.IO; var a as Int? = 1; echo! a ?? "x";
+---
+import Nawa.IO; struct P(x as Int, y as Int); struct W(p as P);  function main() as Void var w = new W(new P(1, 2)); w.p.x = 2; end
+---
+import Nawa.IO; var f = function(x as Int) => x; echo! f();
+---
+import Nawa.IO; var s as String? = null; echo! s;
+---
+import Nawa.IO; enum C as Int define R as 1; define G as 2; end echo! match C.R case C.R => 1; end;
+---
+import Nawa.IO; var a as Int? = 1; var b as Int? = null; var c as Int = a ?? b;
+---
+import Nawa.IO; extend Int function f() as Void end end
+---
+import Nawa.IO; class H private static var count as Int = 0; static var all as Array of Int = []; end public function H() as Self H.count += 1; H.all.add(H.count); end static function total() as Int return H.count; end static function last() as Int return H.all[H.all.length - 1]; end end end var x = new H(); x.total();
+---
+import Nawa.IO; var p = (1, "a"); p[0] = 2;
+---
+import Nawa.IO; function boom() as Void throws throw new Error("x"); end  function f() as Void throws
+ defer boom(); end
+---
+import Nawa.IO; extend String function f() as Int return 1; end end extend String function f() as Int return 2; end end
+---
+import Nawa.IO; import Nawa.Decimal; echo! 1d == 1.0;
+---
+import Nawa.IO; var f = function(x as Int) => x; echo! f("a");
+---
+import Nawa.IO; var a = [function(x as Int) => x]; echo! a;
+---
+import Nawa.IO; enum Gender as String define N as "None"; define M as "Male"; end var g as Gender = "Male";
+---
+import Nawa.IO; var s as String = null;
+---
+import Nawa.IO; record Box of T(value as T); var b = new Box of (Int, Int)(1);
+---
+import Nawa.IO; var (a, b) = 5;
+---
+import Nawa.IO; echo! ~1.5;
+---
+import Nawa.IO; function f() as Int throws throw new Error("boom"); end open class A public open function m() as Void end end end class B inherits A public override function m() as Void throws end end end
+---
+import Nawa.IO; var n = 1; echo! match 1 case n => 2; else => 3; end;
+---
+import Nawa.IO; var a as Int? = 1; echo! a ?? null;
+---
+import Nawa.IO; var m = [:];
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end echo! Result.Ok(1);
+---
+import Nawa.IO; var n as Int = Int("1");
+---
+import Nawa.IO; function f(a as Int) as Int if a > 0 then return a; end end
+---
+import Nawa.IO; function f of T(a as T) as T return a; end var g = f;
+---
+import Nawa.IO; function f() as Int throws throw new Error("boom"); end interface I function m() as Void; end class C implements I public function m() as Void throws end end end
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end missing! 1;
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end function f() as Void throws Nothing end
+---
+import Nawa.IO; const x = 1; x = 2;
+---
+import Nawa.IO; record Box of T(value as T); var b as Box of Int = new Box of String("a");
+---
+import Nawa.IO; echo! 5[0..1];
+---
+import Nawa.IO; echo! 1 ?? 2;
+---
+import Nawa.IO; echo! 1 + 2.0;
+---
+import Nawa.IO; var p = (1, "a"); var i = 0; echo! p[i];
+---
+import Nawa.IO; var s as String? = null; echo! s + "a";
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end function f() as Void throws Stock throw new Other(); end
+---
+import Nawa.IO; var a = [1]; var l as List = a;
+---
+import Nawa.IO; function take(a as A) as Void end open class A public function A() as Self self.f(); end open function f() as Void end end end
+---
+import Nawa.IO; class Box of T public var item as T? = null; end end function make of T(v as T) as Box of T return new Box of T(); end  var b = make(1);
+---
+import Nawa.IO; record Box of T(value as T); function f of T() as T? return null; end echo! f();
+---
+import Nawa.IO; class C public abstract function f() as Int; end end
+---
+import Nawa.IO; extend Array of T function wipe() as Void self.removeAt(0); end end
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end macro echo!(x as Expr) end
+---
+import Nawa.IO; var v as Any = 1; echo! v is Any;
+---
+import Nawa.IO; abstract class S public abstract function area() as Int; end end  class Q inherits S end
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var r = try t();
+---
+import Nawa.IO; var a as Short = 1;
+---
+import Nawa.IO; var l as List = [1]; l.sort();
+---
+import Nawa.IO; interface ISpeak function speak(times as Int) as String; end class Cat implements ISpeak public function speak(times as Int) as String return "meow ${times}"; end end end class Dog implements ISpeak public function other() as Void end function speak(times as Int) as String return "woof ${times}"; end end end function say(s as ISpeak) as Void echo! s.speak(times = 2); end class X implements ISpeak end
+---
+import Nawa.IO; function f(s as String) as Void end var s as String? = null; f(s);
+---
+import Nawa.IO; new StringBuilder();
+---
+import Nawa.IO; import Nawa.Decimal; echo! Decimal(1.5);
+---
+import Nawa.IO; function f() as Void requires 1 end
+---
+import Nawa.IO; function String(n as Int) as Void end
+---
+import Nawa.IO; var a as Array of Int = [1]; var b as Array of Byte = a;
+---
+import Nawa.IO; var b as Byte = 256;
+---
+import Nawa.IO; enum Kind as String define In as "in"; end Kind.from();
+---
+import Nawa.IO; var s as String? = null; echo! s.length;
+---
+import Nawa.IO; var v as Any = 1; echo! v + 1;
+---
+import Nawa.IO; var x = null;
+---
+import Nawa.IO; record Box of T(value as T); var b = new Box(1);
+---
+import Nawa.IO; var a = [1]; a[0..0] = [2];
+---
+import Nawa.IO; class H private static var count as Int = 0; static var all as Array of Int = []; end public function H() as Self H.count += 1; H.all.add(H.count); end static function total() as Int return H.count; end static function last() as Int return H.all[H.all.length - 1]; end end end echo! H.count;
+---
+import Nawa.IO; var s as String? = null; var t as String = s;
+---
+import Nawa.IO; if false then
+ else
+ if true then
+ echo! 1;
+ end
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end function f() as Void throws Low take(); end
+---
+import Nawa.IO; var n as Int? = 2; n *= 2;
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end interface I function g() as Void throws Low; end class C implements I public function g() as Void throws Stock take(); end end end
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var x as Int = try t();
+---
+import Nawa.IO; extend String function length() as Int return 1; end end
+---
+import Nawa.IO; var a = [true]; a.sort();
+---
+import Nawa.IO; enum Kind as String define In as "in"; end var k as Kind = Kind.from("in");
+---
+import Nawa.IO; record Box of T(value as T); var b as Box = null;
+---
+import Nawa.IO; var s = "ab"; s[0] = 'x';
+---
+import Nawa.IO; var p as Tuple of (Int, Int) = (1, "a");
+---
+import Nawa.IO; var p as Tuple of (Int) = (1, 2);
+---
+import Nawa.IO; class C public open function f of T(v as T) as T return v; end end end
+---
+import Nawa.IO; class C public static native function sqrt(x as Float) as Float; end end
+---
+import Nawa.IO; import Nawa.Math; echo! Math.cube(2);
+---
+import Nawa.IO; var v as Any = 1; var n as Int = v;
+---
+import Nawa.IO; abstract class S public abstract function area() as Int; end end  echo! new S().area();
+---
+import Nawa.IO; var l as List = [1]; echo! l[0] + 1;
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end open class A public open function g() as Void throws Low end end end class B inherits A public override function g() as Void throws Stock end end end
+---
+import Nawa.IO; var n = 1; echo! n();
+---
+import Nawa.IO; open class Animal private var name as String; end public function Animal(name as String = "x") as Self self.name = name; end open function speak() as String return "..."; end function intro() as String return self.name + ": " + self.speak(); end open function eat(n as Int = 1) as Int requires n > 0 return n; end end end class Dog inherits Animal public function Dog() as Self super("Rex"); end override function speak() as String return "Woof " + super.speak(); end override function eat(n as Int) as Int return n * 2; end end end var d as Dog = new Animal();
+---
+import Nawa.IO; open class Stock inherits Error public function Stock() as Self super("stock"); end end end class Low inherits Stock public function Low() as Self super(); end end end class Other inherits Error public function Other() as Self super("other"); end end end function take() as Void throws Stock throw new Low(); end open class A public function A() as Self throws Stock take(); end end end class B inherits A end
+---
+import Nawa.IO; abstract class S public abstract function area() as Int; end end  class Q inherits S public override function area() as Int return super.area(); end end end
+---
+import Nawa.IO; record Box of T(value as T); function f of T(a as T) as Int return a + 1; end
+---
+import Nawa.IO; function f() as Void defer missing(); end
+---
+import Nawa.IO; record P(x as Int) function f() as Void self.x = 2; end end
+---
+import Nawa.IO; class C private var k as Int = 0; end public function f() as Void var g = function() as Void self.k = 1; end; end end end
+---
+import Nawa.IO; var v as Any = "a"; echo! v.length;
+---
+import Nawa.IO; function f(x as Number) as Void end f(true);
+---
+import Nawa.IO; enum Gender as String define N as "None"; define M as "Male"; end echo! Gender.X;
+---
+import Nawa.IO; record Box of T(value as T); function f of T(a as T) as Box of T return new Box of T(a); end var b = f(1);
+---
+import Nawa.IO; if true then else if false then
+---
+import Nawa.IO; interface A function f() as Int return self.hidden; end end class C implements A public var hidden as Int = 1; end end
+---
+import Nawa.IO; echo! Math.abs(1);
+---
+import Nawa.IO; echo! 1; var y as Bool = 2;
+---
+import Nawa.IO; var m as Map of (Float, Int) = [:];
+---
+import Nawa.IO; var a = [1, true];
+---
+import Nawa.IO; var p = (1, "a"); var (a) = p;
+---
+import Nawa.IO; var l as List = [[1]]; echo! l[0].length;
+---
+import Nawa.IO; var s as String? = null; echo! Int(s) ?? 0;
+---
+import Nawa.IO; var m = ["a": 1]; m[1] = 2;
+---
+import Nawa.IO; class C public var n as Int = 1; end end var c as C? = null; echo! c.n;
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end macro a!() echo! secret; end
+---
+import Nawa.IO; for x in 5 do end
+---
+import Nawa.IO; function f() as String return null; end
+---
+import Nawa.IO; echo! File.read("a") == null;
+---
+import Nawa.IO; var m = ["a": 1]; m["a"] += 1;
+---
+import Nawa.IO; function f() as Int throws throw new Error("boom"); end function g() as Void try echo! 1; catch e as Int end end
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var r as Result of String = try t();
+---
+import Nawa.IO; var x = nothing of Int(1);
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end macro a!() return; end
+---
+import Nawa.IO; struct P(x as Int, y as Int); struct W(p as P);  function main() as Void var a = new P(1, 2); a.z = 2; end
+---
+import Nawa.IO; var s as String? = null; echo! "${s}";
+---
+import Nawa.IO; var a = [];
+---
+import Nawa.IO; var s as String = Console.readLine();
+---
+import Nawa.IO; function f() as Int return 1.5; end
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end var x = 1; swap! x;
+---
+import Nawa.IO; class C public var v as Int = 1; var items as Array of Int = []; end end var a as C = new C(); echo! a?.v ?? 0;
+---
+import Nawa.IO; function f() as Void var a as String? = "x"; if a != null then defer echo! a.length; a = null; end end
+---
+import Nawa.IO; extend Array of T function f() as T return 1; end end
+---
+import Nawa.IO; macro swap!(a as Expr, b as Expr) var temp = a; a = b; b = temp; end macro show!(x as Expr) echo! "value: ${x}"; end macro a!() a!; end
+---
+import Nawa.IO; var m = ["a": 1, "b": "c"];
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var c as C = C.B;
+---
+import Nawa.IO; echo! Int(true);
+---
+import Nawa.IO; interface A inherits B end interface B inherits A end
+---
+import Nawa.IO; for x in [1] do end echo! x;
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var c as C = C.A; match c case A then end
+---
+import Nawa.IO; open class Animal private var name as String; end public function Animal(name as String = "x") as Self self.name = name; end open function speak() as String return "..."; end function intro() as String return self.name + ": " + self.speak(); end open function eat(n as Int = 1) as Int requires n > 0 return n; end end end class Dog inherits Animal public function Dog() as Self super("Rex"); end override function speak() as String return "Woof " + super.speak(); end override function eat(n as Int) as Int return n * 2; end end end open class A inherits A end
+---
+import Nawa.IO; var p = (1, "a"); echo! p[2];
+---
+import Nawa.IO; var f as function(Int) as Int? = null; var g as function(Int) as Int = function(x as Int) => x; g = f;
+---
+import Nawa.IO; var p = (1, null);
+---
+import Nawa.IO; var l as List = [1]; l[0] += 1;
+---
+import Nawa.IO; var v as Any = null;
+---
+import Nawa.IO; var a as Array? of Int = null; for x in a do end
+---
+import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var c as C = C.A; match c case A, B(x) then end

@@ -1,26 +1,39 @@
 // Checker.nw: finds type mistakes before anything runs (src/checker.rs).
 //
-// This is the first part of the type checker: the names the program declares
-// and the layout of its classes. Bodies of functions are not checked yet.
+// The order of work: collect every declaration (declarations), check each
+// declaration's own rules, then check the bodies (checkProgram). Body.nw reads
+// the expressions and statements, Rules.nw holds the rules they share.
+import Nawa.Text;
 import Nawa.Set;
+import Token;
 import Ast;
 import Classes;
-
-// What "declarations" finds, for the parts of the checker that follow
-class Declared
-    public
-        property classes as Map of (String, Info) = [:];
-        property interfaces as Map of (String, InterfaceDecl) = [:];
-        property enums as Map of (String, EnumDecl) = [:];
-        property functions as Map of (String, FunctionDecl) = [:];
-    end
-end
+import Types;
+import Ty;
+import Flow;
+import Rules;
+import Body;
 
 // The names of the program and the layout of its classes. Nothing inside a body
 // is looked at
-function declarations(program as ProgramTree) as Declared throws CheckError
-    var found = new Declared();
+function declarations(program as ProgramTree) as Globals throws CheckError
+    var found = new Globals();
     var functions as Map of (String, FunctionDecl) = [:];
+    for one in program.templates do
+        found.addTemplate(one);
+    end
+    // A program's own "Decimal" wins over the built-in one
+    var own = false;
+    for c in program.classes do
+        own = own or c.name == "Decimal";
+    end
+    for i in program.interfaces do
+        own = own or i.name == "Decimal";
+    end
+    for e in program.enums do
+        own = own or e.name == "Decimal";
+    end
+    found.decimal = not own;
     for f in program.functions do
         if f.name == "Int" or f.name == "Float" or f.name == "String" then
             throw new CheckError("line ${f.line}: '${f.name}' is a built-in name");
@@ -108,6 +121,375 @@ function checkEnum(e as EnumDecl) as Void throws CheckError
         names.add(name);
         values.add(value);
     end
+end
+
+// Methods added by "extend" need their types before any body may call them
+function extensions(globals as Globals, program as ProgramTree) as Void throws CheckError
+    for extension in program.extensions do
+        var c = new Checker(globals, null);
+        var names as Array of String = [];
+        if extension.target.name == "Array" then
+            names = ["T"];
+        else if extension.target.name == "Map" then
+            names = ["K", "V"];
+        end
+        c.generics = names;
+        var start = Ty.TVoid;
+        var made as Ty = start;
+        try
+            made = c.resolve(extension.target);
+        catch e as CheckError
+            throw new CheckError("line ${extension.line}: ${e.message}");
+        end
+        if not oneOf(made, ["Str", "Char", "Float", "Decimal", "List", "Array", "Map"]) then
+            throw new CheckError("line ${extension.line}: cannot extend ${made.show()}");
+        end
+        for method in extension.methods do
+            var f = method.code;
+            if f.name == "length" then
+                throw new CheckError("line ${f.line}: 'length' is already there");
+            end
+            var fixed = oneOf(made, ["Str", "Char", "Float", "Decimal"]);
+            if method.mutating and fixed then
+                throw new CheckError("line ${f.line}: a ${made.show()} never changes");
+            end
+            if f.isNative then
+                var kind = made.tag();
+                if kind == "Str" then
+                    kind = "String";
+                end
+                checkNative(kind, f);
+            end
+            // One name may not mean two things for the same value. A program's
+            // method may have the name of a library one: it wins
+            var library = f.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+            var generic = Ty.TArray(Ty.TParam("T"));
+            for a in globals.added do
+                if (a.method.code.line / STRIDE_OF_FILE >= FIRST_LIBRARY) != library then
+                    continue;
+                end
+                if a.method.code.name == f.name
+                    and (sameTy(a.target, made)
+                        or (made.tag() == "Array" and sameTy(a.target, generic))
+                        or (a.target.tag() == "Array" and sameTy(made, generic))) then
+                    throw new CheckError("line ${f.line}: '${f.name}' is already added to ${made.show()}");
+                end
+            end
+            // "function map of U": names of its own, beside those of the value
+            for g in f.generics do
+                if c.generics.contains(g) then
+                    throw new CheckError("line ${f.line}: '${g}' already names a type of ${made.show()}");
+                end
+            end
+            var all = names.copy();
+            for g in f.generics do
+                all.add(g);
+            end
+            c.generics = all;
+            var params as Array of Ty = [];
+            var nothing = Ty.TVoid;
+            var gives as Ty = nothing;
+            try
+                for p in f.params do
+                    params.add(c.resolve(p.kind));
+                end
+                gives = c.resolve(f.returns[0]);
+            catch e as CheckError
+                throw new CheckError("line ${f.line}: ${e.message}");
+            end
+            c.generics = names;
+            globals.addAdded(new Added(made, params, gives, method));
+        end
+    end
+end
+
+// "native" means: the body is Rust code in builtins.rs
+function checkNative(owner as String, f as FunctionDecl) as Void throws CheckError
+    if f.line / STRIDE_OF_FILE < FIRST_LIBRARY then
+        throw new CheckError("line ${f.line}: only the standard library can declare 'native'");
+    end
+    if not hasNative(owner, f.name) then
+        throw new CheckError("line ${f.line}: there is no native '${owner}.${f.name}'");
+    end
+end
+
+function genericNames(target as Ty) as Array of String
+    if target.tag() == "Array" and target.inner().tag() == "Param" then
+        return ["T"];
+    end
+    if target.tag() == "Map" then
+        return ["K", "V"];
+    end
+    var none as Array of String = [];
+    return none;
+end
+
+// Runs one body and puts its line before what it says
+function checkBody(c as Checker, f as FunctionDecl, constructor as Bool) as Void throws CheckError
+    try
+        c.body(f, constructor);
+    catch e as CheckError
+        throw new CheckError("line ${c.line}: ${e.message}");
+    end
+end
+
+function checkField(c as Checker, field as FieldDecl, constant as Bool) as Void throws CheckError
+    try
+        if constant then
+            c.constant(field);
+        else
+            c.fieldDefault(field);
+        end
+    catch e as CheckError
+        throw new CheckError("line ${c.line}: ${e.message}");
+    end
+end
+
+// Everything that is checked about one class
+function checkClass(globals as Globals, owner as ClassDecl) as Void throws CheckError
+    var methods as Array of MethodDecl = [];
+    for m in owner.methods do
+        methods.add(m);
+    end
+    for m in owner.staticMethods do
+        methods.add(m);
+    end
+    // "function f of U(...)": each call gets its own copy, so it is not virtual
+    for m in methods do
+        var f = m.code;
+        if f.generics.length == 0 then
+            continue;
+        end
+        var why = "";
+        if m.isOpen or m.overrides or m.isAbstract then
+            why = "cannot be 'open', 'override' or 'abstract'";
+        else if f.name == owner.name then
+            why = "is the constructor: only the class itself takes 'of' there";
+        else if f.isNative then
+            why = "cannot be 'native'";
+        else
+            continue;
+        end
+        throw new CheckError("line ${f.line}: the generic method '${f.name}' ${why}");
+    end
+    for field in owner.fields do
+        // A field default sees neither "self" nor variables
+        var c = new Checker(globals, null);
+        c.line = owner.line;
+        checkField(c, field, false);
+    end
+    var info = globals.classes[owner.name];
+    if info == null then
+        return;
+    end
+    // A call through the parent only knows the first declaration's "throws",
+    // so an override may not add errors
+    for slot in info.vtable do
+        var known = errorsOf(slot.root.code);
+        for error in errorsOf(slot.method.code) do
+            if not covered(globals, error, known) then
+                throw new CheckError("line ${slot.method.code.line}: '${slot.method.code.name}' cannot "
+                    + "throw ${error}: the method it overrides does not");
+            end
+        end
+    end
+    for name in info.interfaces do
+        var face = globals.interfaces[name];
+        if face == null then
+            continue;
+        end
+        for wanted in face.methods do
+            var at = info.slot(wanted.name);
+            if at < 0 then
+                continue;
+            end
+            var known = errorsOf(wanted);
+            for error in errorsOf(info.vtable[at].root.code) do
+                if not covered(globals, error, known) then
+                    throw new CheckError("line ${owner.line}: '${wanted.name}' cannot throw ${error}: "
+                        + "'${name}' does not declare it");
+                end
+            end
+        end
+    end
+    if owner.parent != "" and info.constructor() == null then
+        var up = globals.classes[owner.parent];
+        if up != null then
+            var constructor = up.constructor();
+            if constructor != null then
+                if constructor.code.mayThrow then
+                    throw new CheckError("line ${owner.line}: '${owner.name}' needs a constructor: "
+                        + "the one of '${owner.parent}' can throw");
+                end
+                // Without a constructor, "super()" is added for you
+                var needs = not constructor.visible;
+                for p in constructor.code.params do
+                    needs = needs or p.fallback.length == 0;
+                end
+                if needs then
+                    throw new CheckError("line ${owner.line}: '${owner.name}' needs a constructor "
+                        + "that calls super(...)");
+                end
+            end
+        end
+    end
+    for rule in owner.invariants do
+        var c = new Checker(globals, info);
+        c.line = rule.line;
+        try
+            c.same(Ty.TBool, c.typeOf(rule.condition), "invariant");
+        catch e as CheckError
+            throw new CheckError("line ${c.line}: ${e.message}");
+        end
+    end
+    for field in owner.statics do
+        var c = new Checker(globals, null);
+        c.line = owner.line;
+        var fixed = false;
+        for v in field.fallback do
+            fixed = isConstant(v);
+        end
+        if not fixed then
+            throw new CheckError("line ${owner.line}: static '${field.name}' needs a constant value");
+        end
+        checkField(c, field, field.constant);
+    end
+    for method in owner.staticMethods do
+        if method.code.isNative then
+            checkNative(owner.name, method.code);
+            continue;
+        end
+        var c = new Checker(globals, null);
+        c.staticOf = owner.name;
+        c.generics = method.code.generics;
+        checkBody(c, method.code, false);
+    end
+    for method in owner.methods do
+        var c = new Checker(globals, info);
+        var constructor = method.code.name == owner.name;
+        c.noBody = method.isAbstract;
+        c.generics = method.code.generics;
+        checkBody(c, method.code, constructor);
+    end
+end
+
+// The whole program, in the order of check_with in src/checker.rs
+function checkProgram(globals as Globals, program as ProgramTree) as Void throws CheckError
+    for field in program.consts do
+        var c = new Checker(globals, null);
+        try
+            c.constant(field);
+        catch e as CheckError
+            throw new CheckError("constant '${field.name}': ${e.message}");
+        end
+        if globals.consts.has(field.name) then
+            throw new CheckError("constant '${field.name}' is defined twice");
+        end
+        globals.addConst(field);
+    end
+    extensions(globals, program);
+    for a in globals.added do
+        var f = a.method.code;
+        if f.isNative then
+            continue;
+        end
+        var c = new Checker(globals, null);
+        c.me = a.target;
+        c.mutating = a.method.mutating;
+        var names = genericNames(a.target).copy();
+        for g in f.generics do
+            names.add(g);
+        end
+        c.generics = names;
+        checkBody(c, f, false);
+    end
+    // Now the bodies. Every function gets a Checker of its own
+    for f in program.functions do
+        var c = new Checker(globals, null);
+        c.generics = f.generics;
+        checkBody(c, f, false);
+    end
+    for owner in program.classes do
+        checkClass(globals, owner);
+    end
+    // "throws A, B" names kinds of Error
+    var all as Array of FunctionDecl = program.functions.copy();
+    for one in program.classes do
+        for m in one.methods do
+            all.add(m.code);
+        end
+        for m in one.staticMethods do
+            all.add(m.code);
+        end
+    end
+    for extension in program.extensions do
+        for m in extension.methods do
+            all.add(m.code);
+        end
+    end
+    for i in program.interfaces do
+        for m in i.methods do
+            all.add(m);
+        end
+    end
+    for f in all do
+        for error in f.errors do
+            if not covered(globals, error, ["Error"]) then
+                throw new CheckError("line ${f.line}: 'throws ${error}': '${error}' is not an Error");
+            end
+        end
+    end
+    var named = new Set of String();
+    for one in program.tests do
+        if named.contains(one.name) then
+            throw new CheckError("line ${one.line}: there is already a test \"${one.name}\"");
+        end
+        named.add(one.name);
+        var c = new Checker(globals, null);
+        checkBody(c, one, false);
+    end
+    var script = new Checker(globals, null);
+    script.allow("Error");
+    for s in program.statements do
+        try
+            script.statement(s);
+        catch e as CheckError
+            throw new CheckError("line ${script.line}: ${e.message}");
+        end
+    end
+    // The only signatures "main" may have
+    var first = globals.functions["main"];
+    if first != null then
+        var argsOk = first.params.length == 0;
+        if first.params.length == 1 then
+            var t = first.params[0].kind;
+            argsOk = t.name == "Array" and not t.nullable and t.inner.length == 1;
+            if argsOk then
+                argsOk = t.inner[0].name == "String" and not t.inner[0].nullable;
+            end
+        end
+        var gives = first.returns[0];
+        if not argsOk or gives.name != "Void" or gives.nullable then
+            throw new CheckError("line ${first.line}: main must be 'main(args as Array of String) as Void'");
+        end
+    end
+end
+
+// What "nawa checked" writes: "ok" or the first mistake, then the copies that
+// are asked for
+function checkReport(program as ProgramTree) as String
+    var globals = new Globals();
+    var made = "ok";
+    try
+        globals = declarations(program);
+        checkProgram(globals, program);
+    catch e as CheckError
+        made = "error " + e.message;
+    end
+    for r in globals.requests do
+        made += "\n" + r.describe();
+    end
+    return made;
 end
 
 // What "nawa declarations" writes: "ok" and one line for each class

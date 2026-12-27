@@ -1,0 +1,339 @@
+// Ty.nw: the checker's own idea of a type (the enum Ty of src/checker.rs).
+//
+// A TypeRef (Ast.nw) is what the program wrote; a Ty is what it means, with
+// every name looked up. "Int?" is TOptional(TInt).
+import Nawa.Text;
+import Token;
+import Ast;
+
+enum Ty
+    define TInt;
+    define TFloat;
+    define TDecimal;
+    define TULong;                      // UnsignedInteger64
+    define TSized(limit as String);     // "Byte", "Short": narrower than its base
+    define TBool;
+    define TChar;
+    define TStr;
+    define TVoid;
+    define TArray(element as Ty);
+    define TObject(owner as String);
+    define TEnum(owner as String);
+    define TOptional(held as Ty);       // "T?": a T or null
+    define TNull;                       // The type of "null" itself
+    define TPrintable;                  // Library only: anything that can be written
+    define TNumber;                     // Library only: Int or Float
+    define TParam(owner as String);     // "T": a type that is not known here
+    define TMap(keys as Ty, values as Ty);
+    define TFunction(params as Array of Ty, gives as Ty);
+    define TAny;                        // Some value; "is" tells which type
+    define TList;                       // Holds "Any?" values
+    define TTuple(items as Array of Ty);
+
+    // Which case this is
+    function tag() as String
+        return match self
+            case TInt => "Int";
+            case TFloat => "Float";
+            case TDecimal => "Decimal";
+            case TULong => "ULong";
+            case TSized(limit) => "Sized";
+            case TBool => "Bool";
+            case TChar => "Char";
+            case TStr => "Str";
+            case TVoid => "Void";
+            case TArray(element) => "Array";
+            case TObject(owner) => "Object";
+            case TEnum(owner) => "Enum";
+            case TOptional(held) => "Optional";
+            case TNull => "Null";
+            case TPrintable => "Printable";
+            case TNumber => "Number";
+            case TParam(owner) => "Param";
+            case TMap(keys, values) => "Map";
+            case TFunction(params, gives) => "Function";
+            case TAny => "Any";
+            case TList => "List";
+            case TTuple(items) => "Tuple";
+        end;
+    end
+
+    // The element of an array, or what a "T?" holds; itself for the others
+    function inner() as Ty
+        return match self
+            case TArray(element) => element;
+            case TOptional(held) => held;
+            else => self;
+        end;
+    end
+
+    // What a "T?" holds; itself for the others (an array stays an array)
+    function unwrapped() as Ty
+        return match self
+            case TOptional(held) => held;
+            else => self;
+        end;
+    end
+
+    // The name of an object, enum, generic or sized type; "" for the others
+    function name() as String
+        return match self
+            case TObject(owner) => owner;
+            case TEnum(owner) => owner;
+            case TParam(owner) => owner;
+            case TSized(limit) => limit;
+            else => "";
+        end;
+    end
+
+    // The types inside a Tuple or a Map, or the parameters of a function
+    function parts() as Array of Ty
+        var none as Array of Ty = [];
+        return match self
+            case TTuple(items) => items;
+            case TMap(keys, values) => [keys, values];
+            case TFunction(params, gives) => params;
+            else => none;
+        end;
+    end
+
+    // What a function type gives back
+    function givesBack() as Ty
+        return match self
+            case TFunction(params, gives) => gives;
+            else => self;
+        end;
+    end
+
+    // How the type is shown in messages: the way a program writes it
+    function show() as String
+        return match self
+            case TStr => "String";
+            case TULong => "UnsignedInteger64";
+            case TSized(limit) => limit;
+            case TObject(owner) => owner;
+            case TEnum(owner) => owner;
+            case TArray(element) => "Array of " + element.show();
+            case TOptional(held) => shownOptional(held);
+            case TNull => "null";
+            case TParam(owner) => owner;
+            case TMap(keys, values) => "Map of (" + keys.show() + ", " + values.show() + ")";
+            case TFunction(params, gives) => "function(" + shownList(params) + ") as " + gives.show();
+            case TTuple(items) => "Tuple of (" + shownList(items) + ")";
+            else => self.tag();
+        end;
+    end
+
+    // Like "show", but two different types never give the same text
+    function key() as String
+        return match self
+            case TSized(limit) => "#" + limit;
+            case TObject(owner) => "o " + owner;
+            case TEnum(owner) => "e " + owner;
+            case TParam(owner) => "p " + owner;
+            case TArray(element) => "[" + element.key() + "]";
+            case TOptional(held) => "?(" + held.key() + ")";
+            case TMap(keys, values) => "map(" + keys.key() + "," + values.key() + ")";
+            case TFunction(params, gives) => "fn(" + keyList(params) + ")" + gives.key();
+            case TTuple(items) => "(" + keyList(items) + ")";
+            else => self.tag();
+        end;
+    end
+end
+
+function shownOptional(held as Ty) as String
+    if held.tag() == "Array" then
+        return "Array? of " + held.inner().show();
+    end
+    return held.show() + "?";
+end
+
+function shownList(items as Array of Ty) as String
+    var parts as Array of String = [];
+    for one in items do
+        parts.add(one.show());
+    end
+    return parts.joinText(", ");
+end
+
+function keyList(items as Array of Ty) as String
+    var parts as Array of String = [];
+    for one in items do
+        parts.add(one.key());
+    end
+    return parts.joinText(",");
+end
+
+function sameTy(a as Ty, b as Ty) as Bool
+    return a.key() == b.key();
+end
+
+// Is it one of these cases? "oneOf(t, ["Int", "Float"])"
+function oneOf(t as Ty, tags as Array of String) as Bool
+    return tags.contains(t.tag());
+end
+
+// What a List holds
+function anyOrNull() as Ty
+    return Ty.TOptional(Ty.TAny);
+end
+
+// The type of a value once read from a variable of this narrow type
+function baseOf(limit as String) as Ty
+    if limit == "Float32" then
+        return Ty.TFloat;
+    end
+    if limit == "AnsiCharacter" or limit == "WideCharacter" then
+        return Ty.TChar;
+    end
+    if limit == "ShortString" or limit == "AnsiString" then
+        return Ty.TStr;
+    end
+    if limit == "UnsignedInteger64" then
+        return Ty.TULong;
+    end
+    return Ty.TInt;
+end
+
+// What reading a value of this type gives: a Byte is read as an Int
+function decay(t as Ty) as Ty
+    match t
+        case TSized(limit) then
+            return baseOf(limit);
+        case TOptional(held) then
+            return Ty.TOptional(decay(held));
+        else
+            return t;
+    end
+end
+
+function decayElements(t as Ty) as Ty
+    match t
+        case TArray(element) then
+            if element.tag() == "ULong" then
+                return Ty.TArray(Ty.TInt);
+            end
+            return Ty.TArray(decay(element));
+        else
+            return t;
+    end
+end
+
+// What the generic names stand for in a call: each "T" replaced
+function substitute(t as Ty, types as Map of (String, Ty)) as Ty
+    match t
+        case TParam(owner) then
+            return types[owner] ?? t;
+        case TArray(element) then
+            return Ty.TArray(substitute(element, types));
+        case TMap(keys, values) then
+            var key = substitute(keys, types);
+            return Ty.TMap(key, substitute(values, types));
+        case TTuple(items) then
+            return Ty.TTuple(substituteAll(items, types));
+        case TFunction(params, gives) then
+            var made = substituteAll(params, types);
+            return Ty.TFunction(made, substitute(gives, types));
+        case TOptional(held) then
+            var done = substitute(held, types);
+            if done.tag() == "Optional" then
+                return done;
+            end
+            return Ty.TOptional(done);
+        else
+            return t;
+    end
+end
+
+function substituteAll(items as Array of Ty, types as Map of (String, Ty)) as Array of Ty
+    var made as Array of Ty = [];
+    for one in items do
+        made.add(substitute(one, types));
+    end
+    return made;
+end
+
+// Is there a generic name anywhere in this type?
+function mentions(t as Ty) as Bool
+    match t
+        case TParam(owner) then
+            return true;
+        case TArray(element) then
+            return mentions(element);
+        case TOptional(held) then
+            return mentions(held);
+        case TMap(keys, values) then
+            return mentions(keys) or mentions(values);
+        case TTuple(items) then
+            return anyMentions(items);
+        case TFunction(params, gives) then
+            return anyMentions(params) or mentions(gives);
+        else
+            return false;
+    end
+end
+
+function anyMentions(items as Array of Ty) as Bool
+    for one in items do
+        if mentions(one) then
+            return true;
+        end
+    end
+    return false;
+end
+
+// Walks a parameter's type beside an argument's, to find the generic names.
+// The first type found for "T" stays
+function unify(param as Ty, found as Ty, types as Map of (String, Ty))
+    match param
+        case TParam(owner) then
+            // A generic name never stands for a type that may be null
+            if not oneOf(found, ["Optional", "Null", "Void"]) and not types.has(owner) then
+                types[owner] = found;
+            end
+        case TOptional(held) then
+            if found.tag() == "Optional" then
+                unify(held, found.inner(), types);
+            else
+                unify(held, found, types);
+            end
+        case TArray(element) then
+            if found.tag() == "Array" then
+                unify(element, found.inner(), types);
+            end
+        case TMap(keys, values) then
+            if found.tag() == "Map" then
+                unify(keys, found.parts()[0], types);
+                unify(values, found.parts()[1], types);
+            end
+        case TTuple(items) then
+            if found.tag() == "Tuple" then
+                unifyAll(items, found.parts(), types);
+            end
+        case TFunction(params, gives) then
+            if found.tag() == "Function" then
+                unifyAll(params, found.parts(), types);
+                unify(gives, found.givesBack(), types);
+            end
+        else
+    end
+end
+
+function unifyAll(params as Array of Ty, found as Array of Ty, types as Map of (String, Ty))
+    for i in 0..<params.length do
+        if i < found.length then
+            unify(params[i], found[i], types);
+        end
+    end
+end
+
+// The common type of an Int beside a Decimal or an UnsignedInteger64
+function wider(a as Ty, b as Ty) as Ty?
+    if (a.tag() == "Decimal" or a.tag() == "ULong") and b.tag() == "Int" then
+        return a;
+    end
+    if (b.tag() == "Decimal" or b.tag() == "ULong") and a.tag() == "Int" then
+        return b;
+    end
+    return null;
+end

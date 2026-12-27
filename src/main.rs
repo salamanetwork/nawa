@@ -212,6 +212,14 @@ fn declarations(path: &str) {
     }
 }
 
+// "nawa checked file.nw": the first mistake the checker finds, or "ok"
+fn checked(path: &str) {
+    match whole(path) {
+        Ok(program) => println!("{}", checker::report(&program)),
+        Err(message) => println!("error {message}"),
+    }
+}
+
 // The program in "path" with everything it imports, ready for the checker
 fn whole(path: &str) -> Result<ast::Program, String> {
     let source = read_source(path);
@@ -284,6 +292,9 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "declarations") && args.len() == 2 {
         return declarations(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "checked") && args.len() == 2 {
+        return checked(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

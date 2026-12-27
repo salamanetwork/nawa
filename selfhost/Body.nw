@@ -1,0 +1,2772 @@
+// Body.nw: the type of every expression and the rules of every statement
+// (the big "impl Checker" of src/checker.rs).
+//
+// The order of the checks is the same as in Rust, so that the first mistake
+// found, the one reported, is the same too.
+import Nawa.Text;
+import Nawa.Set;
+import Token;
+import Ast;
+import Classes;
+import Types;
+import Ty;
+import Flow;
+import Rules;
+
+// The names one case of "match" gives a value to
+record Bound(name as String, ty as Ty)
+end
+
+// An enum with data, and one of its cases
+record CasePair(base as Info, made as Info)
+end
+
+// "Result.Ok of Int" is the case "Result.Ok"
+function shortCase(name as String) as String
+    return name.split(" of ")[0];
+end
+
+function lastPart(name as String) as String
+    var parts = shortCase(name).split(".");
+    return parts[parts.length - 1];
+end
+
+// A Ty written back as a type, for what is found and not written
+function writtenType(ty as Ty) as TypeRef
+    var none as Array of TypeRef = [];
+    match ty
+        case TArray(element) then
+            return new TypeRef("Array", false, [writtenType(element)], none);
+        case TOptional(held) then
+            var t = writtenType(held);
+            return new TypeRef(t.name, true, t.inner, t.items);
+        case TMap(keys, values) then
+            var key = writtenType(keys);
+            return new TypeRef("Map", false, none, [key, writtenType(values)]);
+        case TTuple(items) then
+            return new TypeRef("Tuple", false, none, writtenAll(items));
+        case TFunction(params, gives) then
+            var written = writtenAll(params);
+            return new TypeRef("function", false, [writtenType(gives)], written);
+        else
+            return new TypeRef(ty.show(), false, none, none);
+    end
+end
+
+function writtenAll(items as Array of Ty) as Array of TypeRef
+    var made as Array of TypeRef = [];
+    for one in items do
+        made.add(writtenType(one));
+    end
+    return made;
+end
+
+// The functions of the standard library that are written in Rust
+function hasNative(owner as String, name as String) as Bool
+    var all = [
+        "String.contains", "String.split", "String.trim", "String.toUpper", "String.toLower",
+        "String.indexOf", "String.startsWith", "String.endsWith", "String.replace",
+        "String.repeat", "String.padLeft", "String.padRight", "Array.joinText",
+        "Char.isDigit", "Char.isLetter", "Char.isAlphanumeric", "Char.isWhitespace", "Char.code",
+        "Float.toFixed", "Decimal.round", "Decimal.toFixed", "Decimal.abs",
+        "Array.add", "List.add", "Array.contains", "List.contains", "Array.removeAt",
+        "List.removeAt", "Array.sort", "Map.has", "Map.remove", "Map.keys", "Map.values",
+        "Math.abs", "Math.min", "Math.max", "Math.sqrt", "Console.readLine", "Memory.collect",
+        "Memory.used", "Memory.limit", "Console.error", "Directory.list", "Directory.create",
+        "Directory.delete", "Directory.exists", "Env.get", "Env.exit", "Time.now", "Time.sleep",
+        "Scheduler.start", "Scheduler.newNumber", "Scheduler.park", "Scheduler.wake",
+        "Scheduler.pause", "File.read", "File.write", "File.append", "File.readBytes",
+        "File.writeBytes", "File.exists", "File.delete", "Process.start", "Console.writeLine",
+        "Math.approxEqual"];
+    return all.contains("${owner}.${name}");
+end
+
+// Does a literal Int fit the sized type it is stored in?
+function fitLiteral(limit as String, value as Int) as Void throws CheckError
+    var low = 0;
+    var high = 0;
+    if limit == "Bit" then
+        high = 1;
+    else if limit == "Byte" then
+        high = 255;
+    else if limit == "Short" then
+        low = -32768;
+        high = 32767;
+    else if limit == "Word" then
+        high = 65535;
+    else if limit == "Int32" then
+        low = -2147483648;
+        high = 2147483647;
+    else if limit == "UnsignedInteger32" then
+        high = 4294967295;
+    else if limit == "UnsignedInteger64" then
+        if value < 0 then
+            throw new CheckError("${value} does not fit in ${limit} (0 or more)");
+        end
+        return;
+    else
+        return;
+    end
+    if value < low or value > high then
+        throw new CheckError("${value} does not fit in ${limit} (${low} to ${high})");
+    end
+end
+
+function isNumber(t as Ty) as Bool
+    return oneOf(t, ["Int", "ULong", "Float", "Decimal"]);
+end
+
+// The written type of a lambda's parameter; an empty name when not written
+function kindOf(p as LambdaParam) as TypeRef
+    if p.kind.length > 0 then
+        return p.kind[0];
+    end
+    var none as Array of TypeRef = [];
+    return new TypeRef("", false, none, none);
+end
+
+class Checker inherits Rules
+    public
+        function Checker(globals as Globals, within as Info?) as Self
+            super(globals, within);
+        end
+
+        // ------------------------------------------------ asking about names
+        // The class or enum "object" names (and no variable does), or ""
+        function typeName(object as Expr) as String
+            var name = namedBy(object);
+            if name == "" or not (self.globals.isClass(name) or self.globals.enums.has(name)) then
+                return "";
+            end
+            if self.hasVariable(name) then
+                return "";
+            end
+            return name;
+        end
+
+        function classNamed(name as String) as Info throws CheckError
+            var info = self.globals.classes[name];
+            if info == null then
+                throw new CheckError("unknown class '${name}'${hintFor(name)}");
+            end
+            return info;
+        end
+
+        // The type, or "Void" where it cannot be worked out at all
+        function typeOrVoid(e as Expr) as Ty
+            try
+                return self.typeOf(e);
+            catch x as CheckError
+                return Ty.TVoid;
+            end
+        end
+
+        // What reading the value gives: a Byte is read as an Int
+        function typeOf(e as Expr) as Ty throws CheckError
+            return decay(self.declaredTypeOf(e));
+        end
+
+        // ------------------------------------------------ members
+        // Is this "value.name" where "name" is a property? Gives its type, or
+        // null for anything else. "writing" asks for the one that sets it
+        function property(node as Expr, writing as Bool) as Ty? throws CheckError
+            var object = node;
+            var name = "";
+            match node
+                case Member(owner, member) then
+                    object = owner;
+                    name = member;
+                else
+                    return null;
+            end
+            if self.typeName(object) != "" then
+                return null;
+            end
+            var found as Info? = null;
+            if isSelf(object) and self.me == null then
+                found = self.within;
+            else
+                var t = self.typeOrVoid(object);
+                if t.tag() == "Object" then
+                    found = self.globals.classes[t.name()];
+                end
+            end
+            if found == null then
+                return null;
+            end
+            if found.field(name) != null then
+                return null;
+            end
+            var get = "get#${name}";
+            var put = "set#${name}";
+            var getter = found.slot(get);
+            var setter = found.slot(put);
+            var any = getter;
+            if any < 0 then
+                any = setter;
+            end
+            if any < 0 then
+                return null;
+            end
+            var at = getter;
+            var wanted = get;
+            if writing then
+                at = setter;
+                wanted = put;
+            end
+            if at < 0 then
+                if writing then
+                    throw new CheckError("'${name}' of '${found.def.name}' cannot be set");
+                end
+                throw new CheckError("'${name}' of '${found.vtable[any].owner.name}' can only be set");
+            end
+            var slot = found.vtable[at];
+            if isSuper(object) then
+                throw new CheckError("write 'self' to reach a property");
+            end
+            if not slot.method.visible and self.currentClass() != slot.owner.name then
+                if slot.owner.guarded.contains(wanted) then
+                    if not self.isChildOf(slot.owner.name) then
+                        throw new CheckError("'${name}' is protected in '${slot.owner.name}'");
+                    end
+                else
+                    var what = "";
+                    if writing and getter >= 0 then
+                        what = "setting ";
+                    end
+                    throw new CheckError("${what}'${name}' is private in '${slot.owner.name}'");
+                end
+            end
+            var code = slot.root.code;
+            if writing then
+                return self.resolve(code.params[0].kind);
+            end
+            return self.resolve(code.returns[0]);
+        end
+
+        // A field changes only through "self", a static only inside its class
+        function checkOwner(object as Expr) as Void throws CheckError
+            if self.inLambda and isSelf(object) then
+                throw new CheckError("a function value cannot change 'self'");
+            end
+            var owner = self.typeName(object);
+            if not isSelf(object) and not (owner != "" and self.currentClass() == owner) then
+                throw new CheckError("only the owner can change this (use 'self', or be inside the class)");
+            end
+        end
+
+        // "Color.Red" or "Human.counter"
+        function typeMember(owner as String, name as String) as Ty throws CheckError
+            var found = self.globals.enums[owner];
+            if found != null then
+                if not found.names.contains(name) then
+                    throw new CheckError("'${owner}' has no value '${name}'");
+                end
+                return Ty.TEnum(owner);
+            end
+            var def = self.classNamed(owner).def;
+            for field in def.statics do
+                if field.name == name then
+                    self.privateCheck(def, field.visible, name);
+                    return self.resolve(field.kind);
+                end
+            end
+            throw new CheckError("'${owner}' has no static '${name}'");
+        end
+
+        // The class of "object" in "object.name"
+        function memberClass(node as Expr, object as Expr) as Info throws CheckError
+            var ty = self.typeOf(object);
+            if ty.tag() != "Object" then
+                if ty.tag() == "Optional" then
+                    throw new CheckError("${ty.show()} has no members until checked; ${NULL_HINT}");
+                end
+                throw new CheckError("${ty.show()} has no members");
+            end
+            var name = ty.name();
+            if self.globals.interfaces.has(name) then
+                var member = match node
+                    case Member(owner, field) => field;
+                    else => "this";
+                end;
+                throw new CheckError("'${name}' is an interface and has methods only, not '${member}'");
+            end
+            return self.classNamed(name);
+        end
+
+        function interfaceOf(object as Expr) as InterfaceDecl? throws CheckError
+            var ty = self.typeOf(object);
+            if ty.tag() == "Object" then
+                return self.globals.interfaces[ty.name()];
+            end
+            return null;
+        end
+
+        // ------------------------------------------------ match
+        function withBindings(names as Array of Bound) as Checker
+            var c = new Checker(self.globals, self.within);
+            var copies as Array of Variable = [];
+            for v in self.variables do
+                copies.add(new Variable(v.name, v.ty, v.narrowed, v.constant));
+            end
+            for one in names do
+                copies.add(new Variable(one.name, one.ty));
+            end
+            c.variables = copies;
+            c.scopeStart = copies.length;
+            c.receivers = self.receivers.copy();
+            c.returns = self.returns;
+            c.gives = self.gives;
+            c.inEnsures = self.inEnsures;
+            c.staticOf = self.staticOf;
+            c.restricted = self.restricted;
+            c.me = self.me;
+            c.mutating = self.mutating;
+            c.generics = self.generics.copy();
+            c.constructing = self.constructing;
+            c.captured = self.captured;
+            c.inLambda = self.inLambda;
+            c.allowed = self.allowed.copy();
+            c.line = self.line;
+            return c;
+        end
+
+        // The enum with data that a value of this type is of
+        function dataEnum(ty as Ty) as Info?
+            if ty.tag() != "Object" then
+                return null;
+            end
+            var info = self.globals.classes[ty.name()];
+            if info == null then
+                return null;
+            end
+            if info.def.cases.length == 0 then
+                return null;
+            end
+            return info;
+        end
+
+        // "Ok(value)", "Result.Ok(value)" or "Shape.Empty" against the enum
+        // matched on: the case, and what each name in it stands for
+        function casePattern(info as Info, value as Expr, names as Array of Bound) as String throws CheckError
+            var head = value;
+            var args as Array of Arg = [];
+            var called = false;
+            match value
+                case Call(callee, given) then
+                    head = callee;
+                    args = given;
+                    called = true;
+                else
+            end
+            var name = "";
+            match head
+                case Name(written) then
+                    name = written;
+                case Member(owner, member) then
+                    var o = namedBy(owner);
+                    if o != "" and (o == info.def.name or info.def.name.startsWith("${o} of ")) then
+                        name = member;
+                    end
+                else
+            end
+            if name == "" then
+                throw new CheckError("write a case of '${info.def.name}'");
+            end
+            var picked = "";
+            for one in info.def.cases do
+                if lastPart(one) == name then
+                    picked = one;
+                    break;
+                end
+            end
+            if picked == "" then
+                throw new CheckError("'${info.def.name}' has no case '${name}'");
+            end
+            var made = self.classNamed(picked);
+            if called then
+                if args.length != made.fields.length then
+                    throw new CheckError("'${name}' has ${made.fields.length} value(s)");
+                end
+                for i in 0..<args.length do
+                    var bound = namedBy(args[i].value);
+                    if args[i].name != "" or bound == "" then
+                        throw new CheckError("write a name for each value of the case, or '_'");
+                    end
+                    for n in names do
+                        if n.name == bound then
+                            throw new CheckError("'${bound}' is written twice");
+                        end
+                    end
+                    if bound != "_" then
+                        names.add(new Bound(bound, decay(self.resolve(made.fields[i].field.kind))));
+                    end
+                end
+            end
+            return picked;
+        end
+
+        // Shared by the statement and the value forms of "match": each pattern
+        // fits the subject, none repeats, and without "else" every value is
+        // covered. Gives the names each arm binds
+        function matchPatterns(subjectExpr as Expr, arms as Array of Arm, hasElse as Bool)
+                as Array of Array of Bound throws CheckError
+            var subject = self.typeOf(subjectExpr);
+            if subject.tag() == "Optional" then
+                throw new CheckError("'match' does not work on ${subject.show()}; ${NULL_HINT}");
+            end
+            var data = self.dataEnum(subject);
+            // With question patterns only, any type can be matched
+            var asked = true;
+            for arm in arms do
+                for pattern in arm.patterns do
+                    var question = match pattern
+                        case Test(q) => true;
+                        else => false;
+                    end;
+                    asked = asked and question;
+                end
+            end
+            if data == null and not asked
+                and not oneOf(subject, ["Int", "Str", "Char", "Bool", "Enum"]) then
+                throw new CheckError("'match' does not work on ${subject.show()}");
+            end
+            var seen as Array of String = [];
+            var taken as Array of String = [];      // Cases of a data enum
+            var bound as Array of Array of Bound = [];
+            for arm in arms do
+                var names as Array of Bound = [];
+                for pattern in arm.patterns do
+                    var isTest = false;
+                    var isValue = false;
+                    var value as Expr = Expr.NullValue;
+                    var high as Expr = Expr.NullValue;
+                    match pattern
+                        case Value(v) then
+                            isValue = true;
+                            value = v;
+                        case Between(low, last) then
+                            value = low;
+                            high = last;
+                        case Test(question) then
+                            isTest = true;
+                            value = question;
+                    end
+                    if isTest then
+                        // "#subject" stands for the value matched on
+                        var inner = self.withBindings([new Bound("#subject", subject)]);
+                        inner.checkValue(Ty.TBool, value, "case");
+                        continue;
+                    end
+                    if data != null then
+                        if not isValue then
+                            throw new CheckError("a range case needs an Int");
+                        end
+                        var binds as Array of Bound = [];
+                        var picked = self.casePattern(data, value, binds);
+                        if binds.length > 0 and arm.patterns.length > 1 then
+                            throw new CheckError("a case that names values stands alone");
+                        end
+                        names = binds;
+                        if taken.contains(picked) then
+                            throw new CheckError("this case is written twice");
+                        end
+                        if arm.guard.length == 0 then
+                            taken.add(picked);
+                        end
+                        continue;
+                    end
+                    if isValue then
+                        self.checkPattern(subject, value);
+                        if seen.contains(value.describe()) then
+                            throw new CheckError("this case is written twice");
+                        end
+                        // A "when" may be false, so that value is not yet covered
+                        if arm.guard.length == 0 then
+                            seen.add(value.describe());
+                        end
+                    else
+                        if not oneOf(subject, ["Int", "Char"]) then
+                            throw new CheckError("a range case needs an Int or a Char");
+                        end
+                        self.checkPattern(subject, value);
+                        self.checkPattern(subject, high);
+                    end
+                end
+                bound.add(names);
+            end
+
+            // Without "else", every possible value must have a case
+            if not hasElse then
+                if data != null then
+                    for one in data.def.cases do
+                        if not taken.contains(one) then
+                            throw new CheckError("'match' misses ${shortCase(one)} (add the case, or 'else')");
+                        end
+                    end
+                else if subject.tag() == "Bool" then
+                    if not seen.contains(Expr.BoolValue(true).describe())
+                        or not seen.contains(Expr.BoolValue(false).describe()) then
+                        throw new CheckError("'match' must cover true and false, or add 'else'");
+                    end
+                else if subject.tag() == "Enum" then
+                    var name = subject.name();
+                    var found = self.globals.enums[name];
+                    if found != null then
+                        for member in found.names do
+                            if not seen.contains(Expr.Member(Expr.Name(name), member).describe()) then
+                                throw new CheckError("'match' misses ${name}.${member} (add the case, or 'else')");
+                            end
+                        end
+                    end
+                else
+                    throw new CheckError("'match' on ${subject.show()} needs 'else'");
+                end
+            end
+            return bound;
+        end
+
+        // The type of a match used as a value: all cases agree, and a null
+        // case makes it "T?"
+        function matchType(subject as Expr, arms as Array of Arm, otherwise as Array of Expr) as Ty throws CheckError
+            var bound = self.matchPatterns(subject, arms, otherwise.length > 0);
+            // Each arm sees the names of its own pattern
+            var inside as Array of Checker = [];
+            for names in bound do
+                if names.length > 0 then
+                    inside.add(self.withBindings(names));
+                else
+                    inside.add(self);
+                end
+            end
+            for i in 0..<arms.length do
+                for guard in arms[i].guard do
+                    self.same(Ty.TBool, inside[i].typeOf(guard), "when");
+                end
+            end
+            // The first case that is not "null" gives the type; any null makes it "T?"
+            var values as Array of Expr = [];
+            for arm in arms do
+                values.add(arm.value);
+            end
+            for last in otherwise do
+                values.add(last);
+                inside.add(self);
+            end
+            var base as Ty? = null;
+            var nullable = false;
+            for i in 0..<values.length do
+                if isNullValue(values[i]) then
+                    nullable = true;
+                    continue;
+                end
+                var found = inside[i].typeOf(values[i]);
+                if found.tag() == "Optional" then
+                    nullable = true;
+                    found = found.inner();
+                end
+                if base == null then
+                    base = found;
+                end
+            end
+            if base == null then
+                throw new CheckError("'match' needs a case that is not null");
+            end
+            if base.tag() == "Void" then
+                throw new CheckError("a 'case' must give a value");
+            end
+            var made as Ty = base;
+            if nullable then
+                made = Ty.TOptional(base);
+            end
+            for i in 0..<values.length do
+                inside[i].checkValue(made, values[i], "case");
+            end
+            return made;
+        end
+
+        // "try f()" where a "Result of T" goes: f may throw, and gives a T
+        function tryValue(expected as Ty, inner as Expr) as Ty throws CheckError
+            var wanted = self.dataEnum(expected.unwrapped());
+            if wanted == null then
+                throw new CheckError("'try' gives a Result of ...: write that type");
+            end
+            if not wanted.def.name.startsWith("Result of ") then
+                throw new CheckError("'try' gives a Result of ...: write that type");
+            end
+            var ok = self.classNamed(wanted.def.cases[0]);
+            var value = decay(self.resolve(ok.fields[0].field.kind));
+            var none as Array of Bound = [];
+            var c = self.withBindings(none);
+            c.allow("Error");
+            c.checkValue(value, inner, "try");
+            for name in c.used do
+                self.use(name);
+            end
+            return Ty.TObject(wanted.def.name);
+        end
+
+        // The case that "Enum.Case" or "Enum.Case(...)" makes, if it is one.
+        // For a generic enum, "expected" says which "Enum of T" it is
+        function caseOf(e as Expr, expected as Ty?) as CasePair? throws CheckError
+            var head = match e
+                case Call(callee, args) => callee;
+                else => e;
+            end;
+            var owner = "";
+            var name = "";
+            match head
+                case Member(object, member) then
+                    owner = namedBy(object);
+                    name = member;
+                else
+            end
+            if owner == "" or self.position(owner) >= 0 then
+                return null;
+            end
+            var generic = "${owner} of ";
+            var wanted as Info? = null;
+            if expected != null then
+                wanted = self.dataEnum(expected.unwrapped());
+            end
+            if wanted != null then
+                if not (wanted.def.name == owner or wanted.def.name.startsWith(generic)) then
+                    wanted = null;
+                end
+            end
+            var base = wanted;
+            if base == null then
+                base = self.dataEnum(Ty.TObject(owner));
+            end
+            if base == null then
+                var copies = owner == "Result" and not self.globals.isClass("Result");
+                for info in self.globals.classes.values() do
+                    if info.def.cases.length > 0 and info.def.name.startsWith(generic) then
+                        copies = true;
+                    end
+                end
+                if copies then
+                    throw new CheckError("which '${owner}' is this? Write the type: var x as "
+                        + "${owner} of ... = ${owner}.${name}(...);");
+                end
+                return null;
+            end
+            for one in base.def.cases do
+                if lastPart(one) == name then
+                    return new CasePair(base, self.classNamed(one));
+                end
+            end
+            return null;    // A static method or constant of the enum
+        end
+
+        // Checks what a case is given; the value is of the enum's type
+        function makeCase(e as Expr, pair as CasePair) as Ty throws CheckError
+            var args as Array of Arg = [];
+            match e
+                case Call(callee, given) then
+                    args = given;
+                else
+            end
+            var made = pair.made;
+            var constructor = made.constructor();
+            if constructor == null then
+                throw new CheckError("internal error: a case without a constructor");
+            end
+            self.arguments(constructor.code, args);
+            return Ty.TObject(pair.base.def.name);
+        end
+
+        // ------------------------------------------------ smaller questions
+        // The type a range counts in: both ends Int, or both Char
+        function rangeType(low as Expr, high as Expr, step as Array of Expr) as Ty throws CheckError
+            var first = self.typeOf(low);
+            var start = Ty.TInt;
+            var chosen as Ty = start;
+            if first.tag() == "Char" then
+                chosen = Ty.TChar;
+            end
+            self.same(chosen, first, "range");
+            self.same(chosen, self.typeOf(high), "range");
+            for by in step do
+                self.same(Ty.TInt, self.typeOf(by), "step");
+            end
+            return chosen;
+        end
+
+        // A case is a literal, an enum value or a constant
+        function checkPattern(subject as Ty, value as Expr) as Void throws CheckError
+            var fixed = false;
+            match value
+                case IntValue(v) then
+                    fixed = true;
+                case TextValue(v) then
+                    fixed = true;
+                case CharValue(v) then
+                    fixed = true;
+                case BoolValue(v) then
+                    fixed = true;
+                case Unary(op, inner) then
+                    fixed = op == "Neg" and match inner
+                        case IntValue(n) => true;
+                        else => false;
+                    end;
+                case Member(object, member) then
+                    var owner = self.typeName(object);
+                    fixed = owner != "" and self.globals.enums.has(owner);
+                case Name(name) then
+                    fixed = not self.hasVariable(name) and self.globals.consts.has(name);
+                else
+            end
+            if not fixed then
+                throw new CheckError("a 'case' needs a fixed value");
+            end
+            self.same(subject, self.typeOf(value), "case");
+        end
+
+        function parent() as Info throws CheckError
+            var info = self.within;
+            if info == null then
+                throw new CheckError("'super' needs a parent class");
+            end
+            if info.def.parent == "" then
+                throw new CheckError("'super' needs a parent class");
+            end
+            return self.classNamed(info.def.parent);
+        end
+
+        // A child's constructor builds the parent part first, before touching "self"
+        function superCall(body as Array of Stmt) as Void throws CheckError
+            var missing = "this constructor must start with super(...)";
+            if body.length == 0 then
+                throw new CheckError(missing);
+            end
+            var args as Array of Arg = [];
+            var found = false;
+            match body[0].kind
+                case Evaluate(value) then
+                    match value
+                        case Call(callee, given) then
+                            found = isSuper(callee);
+                            args = given;
+                        else
+                    end
+                else
+            end
+            if not found then
+                throw new CheckError(missing);
+            end
+            self.line = body[0].line;
+            var up = self.parent();
+            // "self" is not ready while the arguments are computed
+            var info = self.within;
+            self.within = null;
+            var constructor = up.constructor();
+            if constructor != null then
+                if not constructor.visible then
+                    throw new CheckError("the parent constructor is private");
+                end
+                self.arguments(constructor.code, args);
+            else if args.length > 0 then
+                throw new CheckError("the parent constructor takes no arguments");
+            end
+            self.within = info;
+        end
+
+        // Checks the arguments of a function, method or constructor
+        function arguments(f as FunctionDecl, args as Array of Arg) as Void throws CheckError
+            var ordered = orderArgs(f, args);
+            for i in 0..<f.params.length do
+                var param = f.params[i];
+                if ordered[i].length > 0 then
+                    var what = "argument '${param.name}' of '${f.name}'";
+                    self.checkValue(self.resolve(param.kind), ordered[i][0], what);
+                else if param.fallback.length == 0 then
+                    throw new CheckError("missing argument '${param.name}' for '${f.name}'");
+                end
+            end
+        end
+
+        // ------------------------------------------------ functions and blocks
+        // One body: parameters become variables, contracts are checked as Bool,
+        // and every path must return if there is a return type
+        function body(f as FunctionDecl, constructor as Bool) as Void throws CheckError
+            self.line = f.line;
+            self.constructing = constructor;
+            var written = f.returns[0];
+            var start = Ty.TVoid;
+            var gives as Ty = start;
+            var unknown = false;
+            if constructor then
+                if written.name != "Self" or written.nullable then
+                    throw new CheckError("a constructor is declared 'as Self'");
+                end
+            else if written.name == "" then
+                var known = self.globals.inferred[f.name];
+                if known != null then
+                    gives = known;
+                else
+                    self.globals.pushInferring(f.name);
+                    gives = Ty.TParam(UNKNOWN);
+                    unknown = true;
+                end
+            else
+                gives = self.resolve(written);
+            end
+            // Defaults are checked first: they cannot see "self" or the parameters
+            var info = self.within;
+            self.within = null;
+            for p in f.params do
+                for value in p.fallback do
+                    self.checkValue(self.resolve(p.kind), value, "default value");
+                end
+            end
+            self.within = info;
+            for p in f.params do
+                var ty = self.resolve(p.kind);
+                self.declare(p.name, ty);
+            end
+            self.returns = gives;
+
+            for c in f.contracts do
+                if c.requiresIt then
+                    self.line = c.line;
+                    self.same(Ty.TBool, self.typeOf(c.condition), "requires");
+                end
+            end
+            // A subclass may override methods, and its fields are not ready yet
+            var skip = 0;
+            self.restricted = false;
+            if info != null then
+                self.restricted = constructor and info.def.isOpen;
+                // A case of an enum has nothing to give its enum
+                if constructor and info.def.parent != "" then
+                    if self.classNamed(info.def.parent).def.cases.length == 0 then
+                        self.superCall(f.body);
+                        skip = 1;
+                    end
+                end
+            end
+            self.allowed = errorsOf(f).copy();
+            if skip == 1 and info != null then
+                var up = self.classNamed(info.def.parent).constructor();
+                if up != null then
+                    self.mayThrow(errorsOf(up.code), "super(...)");
+                end
+            end
+            var rest as Array of Stmt = [];
+            for i in skip..<f.body.length do
+                rest.add(f.body[i]);
+            end
+            self.block(rest);
+            var none as Array of String = [];
+            self.allowed = none;
+            if unknown then
+                var found = self.globals.popInferring();
+                gives = Ty.TVoid;
+                if found != null then
+                    gives = found;
+                end
+                self.globals.setInferred(f.name, gives);
+            end
+            if gives.tag() != "Void" and not self.noBody and not leaves(f.body, false) then
+                self.line = f.line;
+                throw new CheckError("not every path in '${f.name}' returns a value");
+            end
+            self.inEnsures = true;
+            self.gives = null;
+            if gives.tag() != "Void" then
+                self.gives = gives;
+            end
+            for c in f.contracts do
+                if not c.requiresIt then
+                    self.line = c.line;
+                    self.same(Ty.TBool, self.typeOf(c.condition), "ensures");
+                end
+            end
+        end
+
+        // A block is a scope: its variables are dropped at the end
+        function block(body as Array of Stmt) as Void throws CheckError
+            var outer = self.scopeStart;
+            self.scopeStart = self.variables.length;
+            var mark = self.checks.length;
+            for number in 0..<body.length do
+                var s = body[number];
+                match s.kind
+                    case Deferred(later) then
+                        var rest as Array of Stmt = [];
+                        for i in number + 1..<body.length do
+                            rest.add(body[i]);
+                        end
+                        self.deferred(later, rest);
+                    else
+                        self.statement(s);
+                end
+            end
+            self.widen(mark);
+            self.dropTo(self.scopeStart);
+            self.scopeStart = outer;
+        end
+
+        // A block in which "name" is one more variable
+        function blockWith(name as String, ty as Ty, body as Array of Stmt) as Void throws CheckError
+            var outer = self.scopeStart;
+            var mark = self.variables.length;
+            self.scopeStart = mark;
+            self.declare(name, ty);
+            self.block(body);
+            self.dropTo(mark);
+            self.scopeStart = outer;
+        end
+
+        // The statement form of "match": each case is a block
+        function matchStatement(subject as Expr, cases as Array of CaseBlock,
+                                otherwise as Array of Array of Stmt) as Void throws CheckError
+            var arms as Array of Arm = [];
+            for one in cases do
+                arms.add(new Arm(one.patterns, one.guard, Expr.NullValue));
+            end
+            var bound = self.matchPatterns(subject, arms, otherwise.length > 0);
+            for i in 0..<cases.length do
+                var outer = self.scopeStart;
+                var mark = self.variables.length;
+                self.scopeStart = mark;
+                for one in bound[i] do
+                    self.declare(one.name, one.ty);
+                end
+                for guard in cases[i].guard do
+                    self.same(Ty.TBool, self.typeOf(guard), "when");
+                end
+                self.block(cases[i].body);
+                self.dropTo(mark);
+                self.scopeStart = outer;
+            end
+            for body in otherwise do
+                self.block(body);
+            end
+            // One of them ran, and none is known to have
+            for one in cases do
+                self.forgetAssigned(one.body);
+            end
+            for body in otherwise do
+                self.forgetAssigned(body);
+            end
+        end
+
+        // "defer" runs after "rest", or in the middle of it: what "rest" assigns
+        // is not known, and nothing may be thrown out of it
+        function deferred(later as Stmt, rest as Array of Stmt) as Void throws CheckError
+            self.line = later.line;
+            self.forgetAssigned(rest);
+            var allowed = self.allowed;
+            var none as Array of String = [];
+            self.allowed = none;
+            var mark = self.checks.length;
+            var problem = "";
+            try
+                self.statement(later);
+            catch e as CheckError
+                problem = e.message;
+            end
+            self.widen(mark);
+            self.allowed = allowed;
+            if problem != "" then
+                throw new CheckError("in 'defer': ${problem}");
+            end
+        end
+
+        // ------------------------------------------------ statements
+        function statement(s as Stmt) as Void throws CheckError
+            self.line = s.line;
+            match s.kind
+                // "var": the written type wins; without one the value's is taken
+                case VarDecl(name, kind, value) then
+                    var start = Ty.TVoid;
+                    var made as Ty = start;
+                    if kind.length > 0 then
+                        made = self.resolve(kind[0]);
+                        for v in value do
+                            self.checkValue(made, v, name);
+                        end
+                    else if value.length > 0 then
+                        made = self.declaredTypeOf(value[0]);
+                    else
+                        throw new CheckError("'${name}' needs a type or a value");
+                    end
+                    if made.tag() == "Null" then
+                        throw new CheckError("write the type: var ${name} as String? = null;");
+                    end
+                    self.declare(name, made);
+                case Unpack(names, value) then
+                    var found = self.typeOf(value);
+                    if found.tag() != "Tuple" then
+                        throw new CheckError("only a Tuple can be unpacked, not ${found.show()}");
+                    end
+                    var types = found.parts();
+                    if types.length != names.length then
+                        throw new CheckError("the Tuple has ${types.length} values, not ${names.length}");
+                    end
+                    for i in 0..<names.length do
+                        self.declare(names[i], types[i]);
+                    end
+                case ConstDecl(name, kind, value) then
+                    var start = Ty.TVoid;
+                    var made as Ty = start;
+                    if kind.length > 0 then
+                        made = self.resolve(kind[0]);
+                        self.checkValue(made, value, name);
+                    else
+                        made = self.typeOf(value);
+                    end
+                    if made.tag() == "Null" then
+                        throw new CheckError("write the type: const ${name} as String? = null;");
+                    end
+                    self.declare(name, made);
+                    self.variables[self.variables.length - 1].constant = true;
+                case Assign(target, op, value) then
+                    self.assign(target, op, value);
+                // Each branch knows its condition is true, and that the earlier
+                // ones were false. widen() undoes that knowledge afterwards
+                case IfChain(branches, otherwise) then
+                    var mark = self.checks.length;
+                    for one in branches do
+                        self.same(Ty.TBool, self.typeOf(one.condition), "condition");
+                        var inside = self.checks.length;
+                        self.narrow(one.condition, true);
+                        self.block(one.body);
+                        self.widen(inside);
+                        self.narrow(one.condition, false);
+                    end
+                    self.block(otherwise);
+                    self.widen(mark);
+                    // "if x == null then return; end": x is not null afterwards
+                    var allLeave = otherwise.length == 0;
+                    for one in branches do
+                        allLeave = allLeave and leaves(one.body, true);
+                    end
+                    if allLeave then
+                        for one in branches do
+                            self.narrow(one.condition, false);
+                        end
+                    end
+                // What the body assigns is forgotten first: on the second round
+                // the value may already have changed
+                case WhileLoop(condition, body) then
+                    self.forgetAssigned(body);
+                    self.same(Ty.TBool, self.typeOf(condition), "condition");
+                    var mark = self.checks.length;
+                    self.narrow(condition, true);
+                    self.block(body);
+                    self.widen(mark);
+                case ForRange(name, low, high, step, inclusive, body) then
+                    var element = self.rangeType(low, high, step);
+                    self.forgetAssigned(body);
+                    self.blockWith(name, element, body);
+                case ForEachIn(name, items, body) then
+                    // The array is read once, before the first round
+                    var found = self.typeOf(items);
+                    var start = Ty.TVoid;
+                    var made as Ty = start;
+                    if found.tag() == "Object" and found.name().startsWith("Channel of ") then
+                        self.askChannelLoop(items);
+                        throw new CheckError("the loop over a channel is not written out yet");
+                    else if found.tag() == "Array" then
+                        made = found.inner();
+                    else if found.tag() == "List" then
+                        made = anyOrNull();
+                    else if found.tag() == "Str" then
+                        made = Ty.TChar;
+                    else if found.tag() == "Optional" then
+                        throw new CheckError("cannot loop over ${found.show()}; ${NULL_HINT}");
+                    else
+                        throw new CheckError("cannot loop over ${found.show()}");
+                    end
+                    self.forgetAssigned(body);
+                    self.blockWith(name, made, body);
+                case AssertThat(value) then
+                    self.same(Ty.TBool, self.typeOf(value), "assert");
+                case ThrowError(value) then
+                    var found = self.typeOf(value);
+                    self.isError(found);
+                    if found.tag() != "Object" then
+                        throw new CheckError("only an Error can be thrown");
+                    end
+                    self.mayThrow([found.name()], "'throw'");
+                case TryCatch(body, catches) then
+                    self.tryStatement(body, catches);
+                case ReturnWith(value) then
+                    self.returnStatement(value);
+                case MacroCall(name, args) then
+                    throw new CheckError("internal error: macro not expanded");
+                case BlockOf(body) then
+                    self.block(body);
+                case MatchBlocks(subject, cases, otherwise) then
+                    self.matchStatement(subject, cases, otherwise);
+                case Deferred(later) then
+                    var none as Array of Stmt = [];
+                    self.deferred(later, none);
+                case Evaluate(value) then
+                    self.typeOf(value);
+                case BreakLoop then
+                case ContinueLoop then
+                case GroupAssign(fields, values) then
+                    var info = self.within;
+                    if info == null then
+                        throw new CheckError("group assignment is only for methods");
+                    end
+                    self.checkRecord(Expr.SelfRef);
+                    for i in 0..<fields.length do
+                        if i < values.length then
+                            var found = info.field(fields[i]);
+                            if found == null then
+                                throw new CheckError("no field '${fields[i]}' in '${info.def.name}'");
+                            end
+                            self.privateCheck(found.owner, found.field.visible, fields[i]);
+                            self.checkValue(self.resolve(found.field.kind), values[i], fields[i]);
+                        end
+                    end
+            end
+        end
+
+        // The classes caught are added to "allowed" while the body is checked,
+        // and taken off again for the catch blocks
+        function tryStatement(body as Array of Stmt, catches as Array of Catch) as Void throws CheckError
+            var types as Array of Ty = [];
+            for c in catches do
+                self.line = c.line;
+                var ty = self.resolve(c.kind);
+                self.isError(ty);
+                for earlier in types do
+                    if self.accepts(earlier, ty) then
+                        throw new CheckError("an earlier 'catch' already takes every ${ty.show()}");
+                    end
+                end
+                types.add(ty);
+            end
+            var outer = self.allowed.length;
+            for t in types do
+                if t.tag() == "Object" then
+                    self.allowed.add(t.name());
+                end
+            end
+            var problem = "";
+            try
+                self.block(body);
+            catch e as CheckError
+                problem = e.message;
+            end
+            while self.allowed.length > outer do
+                self.allowed.removeAt(self.allowed.length - 1);
+            end
+            if problem != "" then
+                throw new CheckError(problem);
+            end
+            // The body may have stopped half-way
+            self.forgetAssigned(body);
+            for i in 0..<catches.length do
+                self.blockWith(catches[i].name, types[i], catches[i].body);
+            end
+        end
+
+        function returnStatement(value as Array of Expr) as Void throws CheckError
+            var wanted = self.returns;
+            if wanted == null then
+                throw new CheckError("'return' outside a function");
+            end
+            var expected as Ty = wanted;
+            // The first "return" says what a function with no "as" returns
+            if expected.tag() == "Param" and expected.name() == UNKNOWN then
+                var count = self.globals.inferring.length;
+                var known as Ty? = null;
+                if count > 0 then
+                    known = self.globals.inferring[count - 1].found;
+                end
+                if known != null then
+                    expected = known;
+                else
+                    var start = Ty.TVoid;
+                    var found as Ty = start;
+                    if value.length > 0 then
+                        found = self.typeOf(value[0]);
+                    end
+                    if found.tag() == "Null" then
+                        throw new CheckError("write what the function returns: as T?");
+                    end
+                    if count > 0 then
+                        self.globals.inferring[count - 1].found = found;
+                    end
+                    expected = found;
+                end
+            end
+            if value.length > 0 then
+                if expected.tag() == "Void" then
+                    throw new CheckError("a Void function cannot return a value");
+                end
+                self.checkValue(expected, value[0], "return");
+            else
+                self.same(expected, Ty.TVoid, "return");
+            end
+        end
+
+        // Assignment has the most rules: constants, properties, structs,
+        // ownership (self only), collections, narrow types and narrowing,
+        // checked in that order
+        function assign(target as Expr, op as String, value as Expr) as Void throws CheckError
+            if self.isConstantTarget(target) then
+                throw new CheckError("a constant cannot be changed");
+            end
+            // A property: its "set" is called, and its "get" first for "+="
+            if self.property(target, true) != null then
+                if self.restricted then
+                    throw new CheckError("an 'open' constructor cannot call methods");
+                end
+                var held = self.property(target, true);
+                if held == null then
+                    throw new CheckError("no property");
+                end
+                if op == "Set" then
+                    self.checkValue(held, value, "assignment");
+                    return;
+                end
+                self.property(target, false);
+                var joins = op == "Add" and held.tag() == "Str";
+                if not isNumber(held) and not joins then
+                    throw new CheckError("this operator does not work on ${held.show()}");
+                end
+                self.checkValue(held, value, "assignment");
+                return;
+            end
+            // "p.x = 1" gives the variable "p" a copy with another "x"
+            var copied = self.structField(target);
+            var named = namedBy(target);
+            match target
+                case Member(object, member) then
+                    if copied then
+                        named = namedBy(object);
+                    end
+                else
+            end
+            if named != "" then
+                var at = self.position(named);
+                if at >= 0 then
+                    if self.variables[at].constant then
+                        throw new CheckError("a constant cannot be changed");
+                    end
+                    if at < self.captured then
+                        throw new CheckError("a function value has a copy of '${named}' and cannot change it");
+                    end
+                end
+            end
+            match target
+                case Member(object, member) then
+                    if not copied then
+                        self.checkOwner(object);
+                        self.checkRecord(object);
+                    end
+                case Index(whole, at) then
+                    self.checkMutable(whole);
+                else
+            end
+            var local = -1;
+            if namedBy(target) != "" then
+                local = self.position(namedBy(target));
+            end
+            match target
+                case Index(whole, key) then
+                    if self.typeOf(whole).tag() == "Str" then
+                        throw new CheckError("a String cannot be changed");
+                    end
+                    var map = self.typeOf(whole);
+                    if map.tag() == "Map" then
+                        if op != "Set" then
+                            throw new CheckError("a key may be missing: write m[k] = (m[k] ?? 0) + 1;");
+                        end
+                        self.checkValue(map.parts()[0], key, "key");
+                        self.checkValue(map.parts()[1], value, "assignment");
+                        return;
+                    end
+                    if self.typeOf(whole).tag() == "Tuple" then
+                        throw new CheckError("a Tuple cannot be changed");
+                    end
+                else
+            end
+            var declared = self.declaredTypeOf(target);
+            // "x = null" is checked against the declared type, not the narrowed one
+            var expected = declared;
+            if local >= 0 and op == "Set" then
+                expected = self.variables[local].ty;
+            end
+            // "b += 5" checks the result, not the 5
+            var sized = "";
+            if op != "Set" then
+                if expected.tag() == "Sized" then
+                    sized = expected.name();
+                else if expected.tag() == "ULong" then
+                    sized = "UnsignedInteger64";
+                end
+            end
+            if sized != "" then
+                var found = self.typeOf(value);
+                if not sameTy(found, baseOf(sized))
+                    and not (sized == "UnsignedInteger64" and found.tag() == "Int") then
+                    throw new CheckError("assignment: expected ${baseOf(sized).show()}, found ${found.show()}");
+                end
+            end
+            // "total += 1": an Int is exact as a Decimal
+            var counted = expected.tag() == "Decimal"
+                and ["Add", "Sub", "Mul", "Div", "Rem"].contains(op)
+                and self.typeOf(value).tag() == "Int";
+            if not counted and sized == "" then
+                self.checkValue(expected, value, "assignment");
+            end
+            if local >= 0 then
+                var narrowed = self.variables[local].narrowed;
+                if narrowed != null and op == "Set" then
+                    if not self.takes(narrowed, value) then
+                        self.forget(local);
+                    end
+                end
+            end
+            var plain = decay(declared);
+            var allowed = true;
+            if op == "Add" then
+                allowed = oneOf(plain, ["Int", "ULong", "Float", "Decimal", "Str"]);
+            else if ["Sub", "Mul", "Div", "Rem"].contains(op) then
+                allowed = isNumber(plain);
+            else if ["BitOr", "BitXor", "BitAnd", "Shl", "Shr"].contains(op) then
+                allowed = oneOf(plain, ["Int", "ULong"]);
+            else if op == "Pow" then
+                allowed = oneOf(plain, ["Int", "ULong", "Float"]);
+            end
+            if not allowed then
+                throw new CheckError("this operator does not work on ${plain.show()}");
+            end
+        end
+
+        // Would "value" go where "expected" is wanted?
+        function takes(expected as Ty, value as Expr) as Bool
+            try
+                self.checkValue(expected, value, "");
+                return true;
+            catch e as CheckError
+                return false;
+            end
+        end
+
+        // ------------------------------------------------ checking a value
+        // Like "fits", but a literal takes its element type from what is expected
+        function checkValue(expected as Ty, e as Expr, what as String) as Void throws CheckError
+            match e
+                case TryCall(inner) then
+                    self.fits(expected, self.tryValue(expected, inner), what);
+                    return;
+                else
+            end
+            var pair = self.caseOf(e, expected);
+            if pair != null then
+                self.fits(expected, self.makeCase(e, pair), what);
+                return;
+            end
+            var plain = expected.unwrapped();
+            match e
+                case Lambda(params, returns, arrow, body, own, line) then
+                    if plain.tag() == "Function" then
+                        self.fits(expected, self.lambdaType(e, plain.parts()), what);
+                        return;
+                    end
+                case ListOf(items) then
+                    if plain.tag() == "Array" then
+                        var element = plain.inner();
+                        for item in items do
+                            self.checkValue(element, item, what);
+                        end
+                        return;
+                    end
+                    // "[...]" builds a List when a List or "Any" is expected
+                    if oneOf(plain, ["List", "Any"]) then
+                        for item in items do
+                            self.checkValue(anyOrNull(), item, what);
+                        end
+                        return;
+                    end
+                case TupleOf(items) then
+                    if plain.tag() == "Tuple" then
+                        var types = plain.parts();
+                        if types.length == items.length then
+                            for i in 0..<types.length do
+                                self.checkValue(types[i], items[i], what);
+                            end
+                            return;
+                        end
+                    end
+                case MapOf(keys, values) then
+                    if plain.tag() == "Map" then
+                        var types = plain.parts();
+                        for i in 0..<keys.length do
+                            self.checkValue(types[0], keys[i], what);
+                            self.checkValue(types[1], values[i], what);
+                        end
+                        return;
+                    end
+                else
+            end
+            var found = self.typeOf(e);
+            // Storing into a sized type: the value is checked when the program runs
+            var limit = "";
+            if plain.tag() == "Sized" then
+                limit = plain.name();
+            else if plain.tag() == "ULong" and oneOf(decay(found), ["Int", "Optional"]) then
+                limit = "UnsignedInteger64";
+            end
+            if limit == "" then
+                self.fits(expected, found, what);
+                return;
+            end
+            var wide = limit == "UnsignedInteger64";
+            var exact = false;
+            if found.tag() == "Null" and expected.tag() == "Optional" then
+                exact = true;
+            else if found.tag() == "Optional" and expected.tag() == "Optional" then
+                exact = sameTy(found.inner(), baseOf(limit)) or (wide and found.inner().tag() == "Int");
+            else
+                exact = sameTy(found, baseOf(limit)) or (wide and found.tag() == "Int");
+            end
+            if not exact then
+                throw new CheckError("${what}: expected ${expected.show()}, found ${found.show()}");
+            end
+            // A wrong literal is known right away
+            match e
+                case IntValue(v) then
+                    fitLiteral(limit, v);
+                else
+            end
+        end
+
+        // The contents of another object's array cannot be changed either
+        function checkMutable(array as Expr) as Void throws CheckError
+            match array
+                case Member(object, name) then
+                    self.checkOwner(object);
+                case Index(inner, at) then
+                    self.checkMutable(inner);
+                case Safe(object, body) then
+                    var member = match body
+                        case Member(o, n) => true;
+                        else => false;
+                    end;
+                    if member then
+                        self.checkOwner(object);
+                    end
+                case SelfRef then
+                    if self.me != null and not self.mutating then
+                        throw new CheckError("'self' can only be changed in a 'mutating' method");
+                    end
+                case It then
+                    if self.receivers.length > 0 then
+                        self.checkMutable(self.receivers[self.receivers.length - 1].value);
+                    end
+                else
+            end
+        end
+
+        // Is this "p.x" where "p" is a variable holding a struct?
+        function structField(target as Expr) as Bool throws CheckError
+            var object = target;
+            var name = "";
+            match target
+                case Member(owner, member) then
+                    object = owner;
+                    name = member;
+                else
+                    return false;
+            end
+            // "self.x" follows the rules of a record
+            if isSelf(object) then
+                return false;
+            end
+            var held = self.typeOrVoid(object);
+            if held.tag() != "Object" then
+                return false;
+            end
+            var info = self.globals.classes[held.name()];
+            if info == null then
+                return false;
+            end
+            if not info.def.isStruct then
+                return false;   // "a.b.x": the struct is not in a variable of its own
+            end
+            var plain = false;
+            var at = self.position(namedBy(object));
+            if at >= 0 then
+                plain = self.variables[at].ty.tag() == "Object";
+            end
+            if not plain then
+                throw new CheckError("a field of a struct changes through a variable of type "
+                    + "'${info.def.name}': take a copy, change it, and put it back");
+            end
+            if info.field(name) == null then
+                throw new CheckError("no field '${name}' in '${info.def.name}'");
+            end
+            return true;
+        end
+
+        function checkRecord(object as Expr) as Void throws CheckError
+            var info = self.within;
+            if self.constructing or not isSelf(object) or info == null then
+                return;
+            end
+            if info.def.isRecord then
+                if info.def.isStruct then
+                    throw new CheckError("a method cannot change its struct; change a copy: var next = self;");
+                end
+                throw new CheckError("a record cannot be changed; make a new one");
+            end
+        end
+
+        // Records are written out by their fields; other objects have no text form
+        function printable(ty as Ty) as Bool
+            match ty
+                case TArray(element) then
+                    return self.printable(element);
+                case TOptional(held) then
+                    return self.printable(held);
+                case TMap(keys, values) then
+                    return self.printable(keys) and self.printable(values);
+                case TTuple(items) then
+                    for t in items do
+                        if not self.printable(t) then
+                            return false;
+                        end
+                    end
+                    return true;
+                case TFunction(params, gives) then
+                    return false;
+                case TVoid then
+                    return false;
+                case TObject(owner) then
+                    var info = self.globals.classes[owner];
+                    if info == null then
+                        return false;
+                    end
+                    return info.def.isRecord;
+                else
+                    return true;
+            end
+        end
+
+        // A call of a "native" function: like any other, plus the two library types
+        function nativeCall(f as FunctionDecl, args as Array of Arg) as Ty throws CheckError
+            var number as Ty? = null;
+            var ordered = orderArgs(f, args);
+            for i in 0..<f.params.length do
+                var param = f.params[i];
+                if ordered[i].length == 0 then
+                    throw new CheckError("missing argument '${param.name}' for '${f.name}'");
+                end
+                var value = ordered[i][0];
+                var what = "argument '${param.name}' of '${f.name}'";
+                var expected = self.resolve(param.kind);
+                if expected.tag() == "Printable" then
+                    var found = self.typeOf(value);
+                    // What "Any" holds is only known when the program runs
+                    if found.tag() == "Optional" then
+                        if found.inner().tag() != "Any" then
+                            throw new CheckError("${found.show()} cannot be printed; ${NULL_HINT}");
+                        end
+                    else if found.tag() == "Null" or not self.printable(found) then
+                        throw new CheckError("this value cannot be printed");
+                    end
+                else if expected.tag() == "Number" then
+                    if number != null then
+                        self.checkValue(number, value, what);
+                    else
+                        var found = self.typeOf(value);
+                        if not oneOf(found, ["Int", "Float"]) then
+                            throw new CheckError("${what}: needs a number, found ${found.show()}");
+                        end
+                        number = found;
+                    end
+                else
+                    self.checkValue(expected, value, what);
+                end
+            end
+            var gives = self.resolve(f.returns[0]);
+            if gives.tag() == "Number" then
+                if number == null then
+                    throw new CheckError("internal error: no number");
+                end
+                return number;
+            end
+            return gives;
+        end
+
+        // Is this a call of a function value, not of a declared function?
+        function isValueCall(callee as Expr) as Bool
+            match callee
+                case Name(name) then
+                    return self.position(name) >= 0;
+                case Member(object, name) then
+                    if isSuper(object) or self.typeName(object) != "" then
+                        return false;
+                    end
+                    var t = self.typeOrVoid(object);
+                    if t.tag() != "Object" then
+                        return false;
+                    end
+                    var info = self.globals.classes[t.name()];
+                    if info == null then
+                        return false;
+                    end
+                    return info.field(name) != null and info.slot(name) < 0;
+                case Call(c, a) then
+                    return true;
+                case Index(w, a) then
+                    return true;
+                case Slice(w, low, high, i) then
+                    return true;
+                case Lambda(params, returns, arrow, body, own, line) then
+                    return true;
+                else
+                    return false;
+            end
+        end
+
+        // ------------------------------------------------ function values
+        // A function value sees copies of the variables around it. "known" are
+        // the types the place that takes the function gives its names
+        function lambdaType(e as Expr, known as Array of Ty) as Ty throws CheckError
+            match e
+                case Lambda(params, returns, arrow, body, own, line) then
+                    return self.lambdaParts(params, returns, arrow, body, own, line, known);
+                else
+                    throw new CheckError("internal error: not a function value");
+            end
+        end
+
+        function lambdaParts(params as Array of LambdaParam, returns as Array of TypeRef,
+                             arrow as Array of Expr, body as Array of Stmt, own as String,
+                             line as Int, known as Array of Ty) as Ty throws CheckError
+            // In an "open" constructor "self" is not ready to be kept
+            var info = self.within;
+            if self.restricted then
+                info = null;
+            end
+            var c = new Checker(self.globals, info);
+            c.staticOf = self.staticOf;
+            c.me = self.me;
+            c.generics = self.generics.copy();
+            c.line = line;
+            c.inLambda = true;
+            var copies as Array of Variable = [];
+            for v in self.variables do
+                copies.add(new Variable(v.name, v.ty, v.narrowed, v.constant));
+            end
+            c.variables = copies;
+            c.captured = copies.length;
+            c.scopeStart = copies.length;
+            var types as Array of Ty = [];
+            // A local function sees itself, without capturing it
+            if own != "" then
+                var named as Array of Ty = [];
+                for p in params do
+                    named.add(c.resolve(kindOf(p)));
+                end
+                var start = Ty.TVoid;
+                var back as Ty = start;
+                if returns.length > 0 then
+                    back = c.resolve(returns[0]);
+                end
+                c.declare(own, Ty.TFunction(named, back));
+            end
+            for number in 0..<params.length do
+                var p = params[number];
+                var start = Ty.TVoid;
+                var ty as Ty = start;
+                if p.kind.length == 0 or p.kind[0].name == "" then
+                    if number >= known.length then
+                        throw new CheckError("write the type: ${p.name} as ...");
+                    end
+                    ty = known[number];
+                else
+                    ty = c.resolve(p.kind[0]);
+                end
+                c.declare(p.name, ty);
+                types.add(ty);
+            end
+            var declared as Ty? = null;
+            if returns.length > 0 then
+                declared = c.resolve(returns[0]);
+            end
+            var start = Ty.TVoid;
+            var gives as Ty = start;
+            if arrow.length > 0 then
+                var value = arrow[0];
+                if declared != null then
+                    if declared.tag() == "Void" then
+                        c.typeOf(value);
+                    else
+                        c.checkValue(declared, value, "function value");
+                        gives = declared;
+                    end
+                else
+                    var found = c.typeOf(value);
+                    if found.tag() == "Null" then
+                        throw new CheckError("write what the function returns: as T? => null");
+                    end
+                    gives = found;
+                end
+            else
+                if declared == null then
+                    throw new CheckError("a function value needs 'as'");
+                end
+                gives = declared;
+                c.returns = declared;
+                c.block(body);
+                if gives.tag() != "Void" and not leaves(body, false) then
+                    throw new CheckError("not every path in this function value returns");
+                end
+            end
+            for name in c.used do
+                self.lookup(name);  // A function value around this one needs it too
+            end
+            return Ty.TFunction(types, gives);
+        end
+
+        // What a copy with no "as" returns: its body is read now if need be
+        function returnedBy(f as FunctionDecl) as Ty throws CheckError
+            var known = self.globals.inferred[f.name];
+            if known != null then
+                return known;
+            end
+            var name = f.name.split("#")[0];
+            for one in self.globals.inferring do
+                if one.name == f.name then
+                    throw new CheckError("'${name}' calls itself: write what it returns, as ...");
+                end
+            end
+            var found = self.globals.functions[f.name];
+            if found == null then
+                throw new CheckError("no function");
+            end
+            var c = new Checker(self.globals, null);
+            c.body(found, false);
+            var made = self.globals.inferred[found.name];
+            if made == null then
+                throw new CheckError("write what '${name}' returns");
+            end
+            return made;
+        end
+
+        // ------------------------------------------------ templates and generics
+        function askChannelLoop(items as Expr)
+            for r in self.globals.requests do
+                if r.node == items then
+                    return;
+                end
+            end
+            var names as Array of String = [];
+            var types as Array of TypeRef = [];
+            self.globals.addRequest(new Request(items, "for in channel", names, types, self.line));
+        end
+
+        // The types a call gives to a template. The "error" thrown only stops
+        // the check: the copy is made and everything is checked again
+        function askCopy(e as Expr, name as String, args as Array of Arg) as Void throws CheckError
+            var f = self.globals.templates[name];
+            if f == null then
+                throw new CheckError("no such template");
+            end
+            var ordered = orderArgs(f, args);
+            var signature = new Checker(self.globals, null);
+            signature.generics = f.generics;
+            var bound as Map of (String, Ty) = [:];
+            var names as Array of String = [];
+            var types as Array of TypeRef = [];
+            for i in 0..<f.params.length do
+                var param = f.params[i];
+                if ordered[i].length == 0 then
+                    if param.fallback.length > 0 then
+                        continue;
+                    end
+                    throw new CheckError("missing argument '${param.name}' for '${name}'");
+                end
+                var value = ordered[i][0];
+                if param.kind.name == "" then
+                    var found = self.typeOf(value);
+                    if found.tag() == "Null" then
+                        throw new CheckError("'null' does not say what '${param.name}' of '${name}' is");
+                    end
+                    names.add(param.name);
+                    types.add(writtenType(found));
+                    continue;
+                end
+                var ty = signature.resolve(param.kind);
+                if mentions(ty) and not isNullValue(value) then
+                    var found = self.argumentType(value, ty, bound);
+                    unify(ty, found, bound);
+                end
+            end
+            for generic in f.generics do
+                var found = bound[generic];
+                if found == null then
+                    throw new CheckError("cannot tell what '${generic}' is in this call of '${name}'");
+                end
+                for bounded in f.bounds do
+                    var parts = bounded.split(":");
+                    if parts[0] != generic then
+                        continue;
+                    end
+                    if not self.isOne(found, parts[1]) then
+                        throw new CheckError("'${name}' needs ${generic} to be ${parts[1]}; ${found.show()} is not");
+                    end
+                end
+                names.add(generic);
+                types.add(writtenType(found));
+            end
+            var again = false;
+            for r in self.globals.requests do
+                if r.node == e then
+                    again = true;
+                end
+            end
+            if not again then
+                self.globals.addRequest(new Request(e, name, names, types, self.line));
+            end
+            throw new CheckError("the types of this call of '${name}' are not known yet");
+        end
+
+        // Is a value of type "ty" allowed where "of T as wanted" asks?
+        function isOne(ty as Ty, wanted as String) as Bool throws CheckError
+            var number = oneOf(ty, ["Int", "Float", "Decimal", "ULong", "Sized"]);
+            if wanted == "Number" then
+                return number;
+            end
+            if wanted == "Comparable" then
+                return number or oneOf(ty, ["Str", "Char"]);
+            end
+            if not self.globals.isClass(wanted) and not self.globals.interfaces.has(wanted) then
+                throw new CheckError("'${wanted}' is not 'Number', 'Comparable', a class or an interface");
+            end
+            if ty.tag() != "Object" then
+                return false;
+            end
+            var name = ty.name();
+            var found = name == wanted;
+            while name != "" do
+                var info = self.globals.classes[name];
+                if info == null then
+                    break;
+                end
+                found = found or info.def.name == wanted or info.def.interfaces.contains(wanted);
+                name = info.def.parent;
+            end
+            return found;
+        end
+
+        // The type of an argument of a generic call, given what is known so far
+        function argumentType(value as Expr, param as Ty, types as Map of (String, Ty)) as Ty throws CheckError
+            var lambda = match value
+                case Lambda(params, returns, arrow, body, own, line) => true;
+                else => false;
+            end;
+            if param.tag() == "Function" and lambda then
+                return self.lambdaType(value, substituteAll(param.parts(), types));
+            end
+            return self.typeOf(value);
+        end
+
+        // A call of "function f of T": T is read off the arguments
+        function genericCall(f as FunctionDecl, args as Array of Arg) as Ty throws CheckError
+            var signature = new Checker(self.globals, null);
+            signature.generics = f.generics;
+            var ordered = orderArgs(f, args);
+            var params as Array of Ty = [];
+            var values as Array of Expr = [];
+            var types as Map of (String, Ty) = [:];
+            for i in 0..<f.params.length do
+                var param = f.params[i];
+                var ty = signature.resolve(param.kind);
+                if ordered[i].length == 0 then
+                    throw new CheckError("missing argument '${param.name}' for '${f.name}'");
+                end
+                var value = ordered[i][0];
+                if mentions(ty) and not isNullValue(value) then
+                    var found = self.argumentType(value, ty, types);
+                    unify(ty, found, types);
+                end
+                params.add(ty);
+                values.add(value);
+            end
+            for name in f.generics do
+                if not types.has(name) then
+                    throw new CheckError("cannot tell what '${name}' is in this call of '${f.name}'");
+                end
+            end
+            for i in 0..<params.length do
+                var what = "argument '${f.params[i].name}' of '${f.name}'";
+                self.checkValue(substitute(params[i], types), values[i], what);
+            end
+            return substitute(signature.resolve(f.returns[0]), types);
+        end
+
+        // Is this "value.name(...)" on a String, an array or the like?
+        function isAddedCall(callee as Expr) as Bool
+            match callee
+                case Member(object, name) then
+                    if self.typeName(object) != "" then
+                        return false;
+                    end
+                    var t = self.typeOrVoid(object);
+                    return oneOf(t, ["Str", "Char", "Float", "Decimal", "Array", "List", "Map"]);
+                else
+                    return false;
+            end
+        end
+
+        // A call of a method that "extend" added. A program's own method wins
+        // over the library's for its code, and the library keeps seeing its own
+        function addedCall(callee as Expr, args as Array of Arg) as Ty throws CheckError
+            var object = callee;
+            var name = "";
+            match callee
+                case Member(owner, member) then
+                    object = owner;
+                    name = member;
+                else
+                    throw new CheckError("this cannot be called");
+            end
+            var receiver = self.typeOf(object);
+            var types as Map of (String, Ty) = [:];
+            if receiver.tag() == "Array" then
+                types["T"] = receiver.inner();
+            else if receiver.tag() == "Map" then
+                types["K"] = receiver.parts()[0];
+                types["V"] = receiver.parts()[1];
+            end
+            var generic = Ty.TArray(Ty.TParam("T"));
+            var here = self.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+            var chosen as Added? = null;
+            var other as Added? = null;
+            for a in self.globals.added do
+                if a.method.code.name != name then
+                    continue;
+                end
+                var matching = sameTy(a.target, receiver)
+                    // Reading methods and "sort" keep the elements as they are
+                    or (sameTy(a.target, decayElements(receiver)) and (not a.method.mutating or name == "sort"))
+                    or (sameTy(a.target, generic) and receiver.tag() == "Array")
+                    or (a.target.tag() == "Map" and receiver.tag() == "Map");
+                if not matching then
+                    continue;
+                end
+                var library = a.method.code.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+                if library == here and chosen == null then
+                    chosen = a;
+                end
+                if other == null then
+                    other = a;
+                end
+            end
+            var added = chosen ?? other;
+            if added == null then
+                throw new CheckError("${receiver.show()} has no method '${name}'");
+            end
+            if added.method.mutating then
+                self.checkMutable(object);
+            end
+            var f = added.method.code;
+            self.mayThrow(errorsOf(f), "'${name}'");
+            var ordered = orderArgs(f, args);
+            // The method's own names are read off the arguments
+            for i in 0..<added.params.length do
+                if i < ordered.length and ordered[i].length > 0 then
+                    var value = ordered[i][0];
+                    var ty = added.params[i];
+                    if mentions(ty) and not isNullValue(value) and f.generics.length > 0 then
+                        ty = substitute(ty, types);
+                        if mentions(ty) then
+                            var found = self.argumentType(value, ty, types);
+                            unify(ty, found, types);
+                        end
+                    end
+                end
+            end
+            for g in f.generics do
+                if not types.has(g) then
+                    throw new CheckError("cannot tell what '${g}' is in this call of '${f.name}'");
+                end
+            end
+            for i in 0..<added.params.length do
+                var param = f.params[i];
+                if ordered[i].length > 0 then
+                    var what = "argument '${param.name}' of '${name}'";
+                    self.checkValue(substitute(added.params[i], types), ordered[i][0], what);
+                else if param.fallback.length == 0 then
+                    throw new CheckError("missing argument '${param.name}' for '${name}'");
+                end
+            end
+            return substitute(added.gives, types);
+        end
+
+        // ------------------------------------------------ constants
+        // A constant has a single literal value and never changes
+        function constant(field as FieldDecl) as Void throws CheckError
+            var fixed = false;
+            for v in field.fallback do
+                var list = match v
+                    case ListOf(items) => true;
+                    else => false;
+                end;
+                fixed = isConstant(v) and not list;
+            end
+            if not fixed then
+                throw new CheckError("a constant needs a single fixed value");
+            end
+            self.fieldDefault(field);
+        end
+
+        function fieldDefault(field as FieldDecl) as Void throws CheckError
+            var expected = self.resolve(field.kind);
+            if expected.tag() == "Void" then
+                throw new CheckError("'${field.name}' cannot be Void");
+            end
+            for value in field.fallback do
+                self.checkValue(expected, value, field.name);
+            end
+        end
+
+        function isConstantTarget(target as Expr) as Bool
+            match target
+                case Name(name) then
+                    return not self.hasVariable(name) and self.globals.consts.has(name);
+                case Member(object, name) then
+                    var owner = self.typeName(object);
+                    var info = self.globals.classes[owner];
+                    if info == null then
+                        return false;
+                    end
+                    for f in info.def.statics do
+                        if f.constant and f.name == name then
+                            return true;
+                        end
+                    end
+                    return false;
+                else
+                    return false;
+            end
+        end
+
+        // ------------------------------------------------ expressions
+        // The type of any expression, the centre of the checker. A sized
+        // variable, field or element keeps its own type here
+        function declaredTypeOf(e as Expr) as Ty throws CheckError
+            match e
+                case Call(c, a) then
+                    var pair = self.caseOf(e, null);
+                    if pair != null then
+                        return self.makeCase(e, pair);
+                    end
+                case Member(o, n) then
+                    var pair = self.caseOf(e, null);
+                    if pair != null then
+                        return self.makeCase(e, pair);
+                    end
+                else
+            end
+            match e
+                case IntValue(v) then
+                    return Ty.TInt;
+                case FloatValue(v) then
+                    return Ty.TFloat;
+                case DecimalValue(v) then
+                    if not self.globals.decimal then
+                        throw new CheckError("'1.5d' is the built-in Decimal, but this program has its own");
+                    end
+                    return Ty.TDecimal;
+                case BoolValue(v) then
+                    return Ty.TBool;
+                case CharValue(v) then
+                    return Ty.TChar;
+                case TextValue(v) then
+                    return Ty.TStr;
+                case NullValue then
+                    return Ty.TNull;
+                case Interpolation(parts) then
+                    for part in parts do
+                        var found = self.typeOf(part);
+                        if found.tag() == "Optional" then
+                            if found.inner().tag() != "Any" then
+                                throw new CheckError("${found.show()} cannot be used in a string; ${NULL_HINT}");
+                            end
+                        else if found.tag() == "Null" or not self.printable(found) then
+                            throw new CheckError("this value cannot be used in a string");
+                        end
+                    end
+                    return Ty.TStr;
+                case Lambda(params, returns, arrow, body, own, line) then
+                    var none as Array of Ty = [];
+                    return self.lambdaType(e, none);
+                // Which task it makes depends on what the call gives
+                case Spawn(work) then
+                    // The call runs later, so it is checked as "function() => call"
+                    var params as Array of LambdaParam = [];
+                    var returns as Array of TypeRef = [];
+                    var body as Array of Stmt = [];
+                    var made = self.typeOf(Expr.Lambda(params, returns, [work], body, "", self.line));
+                    if made.tag() != "Function" then
+                        throw new CheckError("'spawn' starts a call");
+                    end
+                    self.globals.addRequest(new Request(e, "spawn", ["T"],
+                        [writtenType(made.givesBack())], self.line));
+                    throw new CheckError("the type of this task is not known yet");
+                case Name(name) then
+                    return self.nameType(name);
+                case MatchOf(subject, arms, otherwise) then
+                    return self.matchType(subject, arms, otherwise);
+                case ListOf(items) then
+                    if items.length == 0 then
+                        throw new CheckError("an empty array needs a type: var x as Array of Int = [];");
+                    end
+                    var element = self.typeOf(items[0]);
+                    if element.tag() == "Void" then
+                        throw new CheckError("an array cannot hold Void");
+                    end
+                    if element.tag() == "Null" then
+                        throw new CheckError("write the type: var x as Array of String? = [null];");
+                    end
+                    for i in 1..<items.length do
+                        self.checkValue(element, items[i], "array element");
+                    end
+                    return Ty.TArray(element);
+                case Index(array, index) then
+                    return self.indexType(array, index);
+                case Span(low, high, step, inclusive) then
+                    return Ty.TArray(self.rangeType(low, high, step));
+                case Slice(whole, low, high, inclusive) then
+                    var ty = self.typeOf(whole);
+                    self.same(Ty.TInt, self.typeOf(low), "slice");
+                    self.same(Ty.TInt, self.typeOf(high), "slice");
+                    if not oneOf(ty, ["Array", "List", "Str"]) then
+                        throw new CheckError("${ty.show()} cannot be sliced");
+                    end
+                    return ty;
+                case ResultRef then
+                    var given = self.gives;
+                    if given == null then
+                        throw new CheckError("'result' is only for 'ensures' of a non-Void function");
+                    end
+                    return given;
+                case TryCall(inner) then
+                    throw new CheckError("write the type of what 'try' gives: var r as Result of ... = try ...;");
+                case Old(inner) then
+                    return self.oldType(inner);
+                case Unary(op, inner) then
+                    var ty = self.typeOf(inner);
+                    var fine = false;
+                    if op == "Not" then
+                        fine = ty.tag() == "Bool";
+                    else if op == "Neg" then
+                        fine = oneOf(ty, ["Int", "Float", "Decimal"]);
+                    else if op == "BitNot" then
+                        fine = oneOf(ty, ["Int", "ULong"]);
+                    end
+                    if not fine then
+                        throw new CheckError("this operator does not work on ${ty.show()}");
+                    end
+                    return ty;
+                case Safe(object, body) then
+                    return self.safeType(object, body);
+                case IsType(value, kind) then
+                    var held = self.typeOf(value);
+                    if not oneOf(held.unwrapped(), ["Any", "Object"]) then
+                        throw new CheckError("'is' works on Any and on objects, not on ${held.show()}");
+                    end
+                    var target = self.resolve(kind);
+                    if not oneOf(target, ["Int", "ULong", "Float", "Decimal", "Bool", "Char", "Str",
+                                          "List", "Object"]) then
+                        throw new CheckError("'is' cannot test for ${target.show()}");
+                    end
+                    return Ty.TBool;
+                case TupleOf(items) then
+                    var types as Array of Ty = [];
+                    for item in items do
+                        var ty = self.typeOf(item);
+                        if oneOf(ty, ["Void", "Null"]) then
+                            throw new CheckError("write the Tuple's type to put null in it");
+                        end
+                        types.add(ty);
+                    end
+                    return Ty.TTuple(types);
+                case MapOf(keys, values) then
+                    if keys.length == 0 then
+                        throw new CheckError("write the type of the empty map: var m as Map of (String, Int) = [:];");
+                    end
+                    var key = self.typeOf(keys[0]);
+                    var value = self.typeOf(values[0]);
+                    if not oneOf(key, ["Int", "Str", "Char", "Bool", "Enum"]) then
+                        throw new CheckError("${key.show()} cannot be a Map key");
+                    end
+                    if oneOf(value, ["Void", "Null"]) then
+                        throw new CheckError("write the Map's type to put null in it");
+                    end
+                    var map = Ty.TMap(key, value);
+                    self.checkValue(map, e, "map");
+                    return map;
+                case It then
+                    if self.receivers.length == 0 then
+                        throw new CheckError("internal error: nothing before '?.'");
+                    end
+                    return self.receivers[self.receivers.length - 1].ty;
+                case OrElse(left, right) then
+                    return self.orElseType(left, right);
+                case Binary(left, op, right) then
+                    return self.binaryType(left, op, right);
+                case SelfRef then
+                    if self.restricted then
+                        throw new CheckError("in the constructor of an 'open' class, 'self' is only for fields "
+                            + "(no method calls, no passing it on)");
+                    end
+                    var me = self.me;
+                    if me != null then
+                        return me;
+                    end
+                    var info = self.within;
+                    if info == null then
+                        throw new CheckError("'self' is only for methods");
+                    end
+                    return Ty.TObject(info.def.name);
+                case Member(object, name) then
+                    return self.fieldType(e, object, name);
+                case NewObject(owner, args, types) then
+                    return self.newType(owner, args);
+                case Call(callee, args) then
+                    return self.callType(e, callee, args);
+                else
+                    throw new CheckError("this expression is not supported yet");
+            end
+        end
+
+        function nameType(name as String) as Ty throws CheckError
+            // A function's name used as a value
+            if self.position(name) < 0 and not self.globals.consts.has(name) then
+                var f = self.globals.functions[name];
+                if f != null then
+                    if f.generics.length > 0 or f.isNative or f.mayThrow then
+                        throw new CheckError("'${name}' cannot be used as a value");
+                    end
+                    var params as Array of Ty = [];
+                    for p in f.params do
+                        params.add(self.resolve(p.kind));
+                    end
+                    return Ty.TFunction(params, self.resolve(f.returns[0]));
+                end
+            end
+            var problem = "";
+            try
+                return self.lookup(name);
+            catch e as CheckError
+                problem = e.message;
+            end
+            var field = self.globals.consts[name];
+            if field != null then
+                return self.resolve(field.kind);
+            end
+            if name == "Math" or name == "File" then
+                throw new CheckError("${name} needs: import Nawa.${name};");
+            end
+            throw new CheckError(problem);
+        end
+
+        function indexType(array as Expr, index as Expr) as Ty throws CheckError
+            var whole = self.typeOf(array);
+            if whole.tag() == "Map" then
+                self.checkValue(whole.parts()[0], index, "key");
+                var value = whole.parts()[1];
+                // The key may be missing
+                if value.tag() == "Optional" then
+                    return value;
+                end
+                return Ty.TOptional(value);
+            end
+            self.same(Ty.TInt, self.typeOf(index), "index");
+            if whole.tag() == "Array" then
+                return whole.inner();
+            end
+            if whole.tag() == "List" then
+                return anyOrNull();
+            end
+            if whole.tag() == "Str" then
+                return Ty.TChar;
+            end
+            if whole.tag() == "Tuple" then
+                // The position decides the type, so it must be written out
+                match index
+                    case IntValue(i) then
+                        var types = whole.parts();
+                        if i < 0 or i >= types.length then
+                            throw new CheckError("this Tuple has no place ${i}");
+                        end
+                        return types[i];
+                    else
+                        throw new CheckError("a Tuple's index must be a number like 0");
+                end
+            end
+            if whole.tag() == "Optional" then
+                throw new CheckError("${whole.show()} cannot be indexed; ${NULL_HINT}");
+            end
+            throw new CheckError("${whole.show()} cannot be indexed");
+        end
+
+        function oldType(inner as Expr) as Ty throws CheckError
+            if not self.inEnsures then
+                throw new CheckError("'old' is only allowed in 'ensures'");
+            end
+            // "old" runs at entry, so later checks say nothing about it
+            var known as Array of Variable = [];
+            for v in self.variables do
+                known.add(new Variable(v.name, v.ty, v.narrowed, v.constant));
+                v.narrowed = null;
+            end
+            var start = Ty.TVoid;
+            var made as Ty = start;
+            var problem = "";
+            try
+                made = self.typeOf(inner);
+            catch e as CheckError
+                problem = e.message;
+            end
+            for i in 0..<known.length do
+                self.variables[i].narrowed = known[i].narrowed;
+            end
+            if problem != "" then
+                throw new CheckError(problem);
+            end
+            return made;
+        end
+
+        function safeType(object as Expr, body as Expr) as Ty throws CheckError
+            var found = self.typeOf(object);
+            if found.tag() != "Optional" then
+                throw new CheckError("'?.' needs a value that may be null, found ${found.show()}");
+            end
+            self.receivers.add(new Receiver(found.inner(), object));
+            var start = Ty.TVoid;
+            var made as Ty = start;
+            var problem = "";
+            try
+                made = self.typeOf(body);
+            catch e as CheckError
+                problem = e.message;
+            end
+            self.receivers.removeAt(self.receivers.length - 1);
+            if problem != "" then
+                throw new CheckError(problem);
+            end
+            if oneOf(made, ["Void", "Optional"]) then
+                return made;
+            end
+            return Ty.TOptional(made);
+        end
+
+        function orElseType(left as Expr, right as Expr) as Ty throws CheckError
+            var found = self.typeOf(left);
+            if found.tag() != "Optional" then
+                throw new CheckError("'??' needs a value that may be null, found ${found.show()}");
+            end
+            var value = found.inner();
+            if isNullValue(right) then
+                throw new CheckError("'?? null' does nothing");
+            end
+            // A literal array takes its element type from the left side
+            var list = match right
+                case ListOf(items) => true;
+                else => false;
+            end;
+            if list then
+                self.checkValue(value, right, "'??'");
+                return value;
+            end
+            var other = self.typeOf(right);
+            if other.tag() == "Optional" then
+                var made = Ty.TOptional(value);
+                self.fits(made, other, "'??'");
+                return made;
+            end
+            self.fits(value, other, "'??'");
+            return value;
+        end
+
+        // Comparisons and "and"/"or" first (the right side of those is narrowed
+        // by the left), then arithmetic, where both sides need one type
+        function binaryType(leftExpr as Expr, op as String, rightExpr as Expr) as Ty throws CheckError
+            var left = self.typeOf(leftExpr);
+            // "x != null and ...", "x == null or ...": the right side knows more
+            var mark = self.checks.length;
+            if op == "And" or op == "Or" then
+                self.narrow(leftExpr, op == "And");
+            end
+            var start = Ty.TVoid;
+            var right as Ty = start;
+            var problem = "";
+            try
+                right = self.typeOf(rightExpr);
+            catch e as CheckError
+                problem = e.message;
+            end
+            self.widen(mark);
+            if problem != "" then
+                throw new CheckError(problem);
+            end
+            if op == "Eq" or op == "NotEq" then
+                // Null can be compared with anything that may hold it, and
+                // "T?" with a T
+                var a = left.unwrapped();
+                var b = right.unwrapped();
+                var apart = ["Void", "Array", "List", "Tuple", "Map", "Function"];
+                var ok = wider(a, b) != null
+                    or (a.tag() == "Null" and b.tag() != "Void")
+                    or (b.tag() == "Null" and a.tag() != "Void")
+                    or (not oneOf(a, apart)
+                        and not oneOf(b, ["Array", "List", "Tuple", "Map", "Function"])
+                        and (self.accepts(a, b) or self.accepts(b, a)));
+                if not ok then
+                    throw new CheckError("cannot compare ${left.show()} with ${right.show()}");
+                end
+                return Ty.TBool;
+            end
+            var maybe = "";
+            if left.tag() == "Optional" then
+                maybe = left.show();
+            else if right.tag() == "Optional" then
+                maybe = right.show();
+            end
+            if maybe != "" then
+                throw new CheckError("this operator does not work on ${maybe}; ${NULL_HINT}");
+            end
+            // An Int joins a Decimal in arithmetic: nothing is lost
+            var both = wider(left, right);
+            if both != null and op != "And" and op != "Or" then
+                left = both;
+                right = both;
+            end
+            self.same(left, right, "both sides");
+            var allowed = false;
+            var yesNo = false;
+            if op == "And" or op == "Or" then
+                allowed = left.tag() == "Bool";
+                yesNo = true;
+            else if ["Less", "LessEq", "Greater", "GreaterEq"].contains(op) then
+                allowed = oneOf(left, ["Int", "ULong", "Float", "Decimal", "Char", "Str"]);
+                yesNo = true;
+            else if op == "Add" then
+                allowed = oneOf(left, ["Int", "ULong", "Float", "Decimal", "Str"]);
+            else if ["Sub", "Mul", "Div", "Rem"].contains(op) then
+                allowed = isNumber(left);
+            else if ["BitOr", "BitXor", "BitAnd", "Shl", "Shr"].contains(op) then
+                allowed = oneOf(left, ["Int", "ULong"]);
+            else if op == "Pow" then
+                allowed = oneOf(left, ["Int", "ULong", "Float"]);
+            end
+            if not allowed then
+                throw new CheckError("this operator does not work on ${left.show()}");
+            end
+            if yesNo then
+                return Ty.TBool;
+            end
+            return left;
+        end
+
+        // "object.name"
+        function fieldType(e as Expr, object as Expr, name as String) as Ty throws CheckError
+            var owner = self.typeName(object);
+            if owner != "" then
+                return self.typeMember(owner, name);
+            end
+            if self.property(e, false) != null then
+                var held = self.property(e, false);
+                if held == null then
+                    throw new CheckError("no property");
+                end
+                return held;
+            end
+            var info as Info? = null;
+            // "self.field" is always allowed, even in a restricted constructor
+            if isSelf(object) and self.me == null then
+                info = self.within;
+                if info == null then
+                    throw new CheckError("'self' is only for methods");
+                end
+            else if self.typeOf(object).tag() == "Str" then
+                if name != "length" then
+                    throw new CheckError("a String has no '${name}'");
+                end
+                return Ty.TInt;
+            else if oneOf(self.typeOf(object), ["Array", "List", "Map"]) then
+                if name != "length" then
+                    throw new CheckError("an array has no '${name}'");
+                end
+                return Ty.TInt;
+            else
+                info = self.memberClass(e, object);
+            end
+            if info == null then
+                throw new CheckError("'self' is only for methods");
+            end
+            var found = info.field(name);
+            if found == null then
+                throw new CheckError("no field '${name}' in '${info.def.name}'");
+            end
+            self.privateCheck(found.owner, found.field.visible, name);
+            return self.resolve(found.field.kind);
+        end
+
+        function newType(owner as String, args as Array of Arg) as Ty throws CheckError
+            var info = self.globals.classes[owner];
+            if info == null then
+                throw new CheckError("unknown class '${owner}'");
+            end
+            if info.def.isAbstract and not info.def.isOpen then
+                throw new CheckError("'${owner}' is a 'static class': none is ever made");
+            end
+            if info.def.isAbstract then
+                throw new CheckError("'${owner}' is abstract: make one of its children");
+            end
+            var constructor = info.constructor();
+            if constructor != null then
+                self.privateCheck(info.def, constructor.visible, owner);
+                self.arguments(constructor.code, args);
+                self.mayThrow(errorsOf(constructor.code), "'new ${owner}'");
+            else if args.length > 0 then
+                throw new CheckError("'${owner}' takes no arguments");
+            end
+            return Ty.TObject(owner);
+        end
+
+        // Every kind of call
+        function callType(e as Expr, callee as Expr, args as Array of Arg) as Ty throws CheckError
+            // "Char.from(code)": the character, or null if there is none
+            match callee
+                case Member(object, name) then
+                    if name == "from" and namedBy(object) == "Char" then
+                        if not self.hasVariable("Char") then
+                            if args.length != 1 then
+                                throw new CheckError("'Char.from' takes one value");
+                            end
+                            if args[0].name != "" then
+                                throw new CheckError("'Char.from' takes no argument names");
+                            end
+                            self.checkValue(Ty.TInt, args[0].value, "'Char.from'");
+                            return Ty.TOptional(Ty.TChar);
+                        end
+                    end
+                    // "Color.from(value)": the value if the enum has it, or null
+                    if name == "from" then
+                        var owner = self.typeName(object);
+                        var listed = self.globals.enums[owner];
+                        if owner != "" and listed != null then
+                            var base = self.resolve(listed.base);
+                            if args.length != 1 then
+                                throw new CheckError("'${owner}.from' takes one value");
+                            end
+                            if args[0].name != "" then
+                                throw new CheckError("'${owner}.from' takes no argument names");
+                            end
+                            self.checkValue(base, args[0].value, "'${owner}.from'");
+                            return Ty.TOptional(Ty.TEnum(owner));
+                        end
+                    end
+                else
+            end
+            if self.isValueCall(callee) then
+                var found = self.typeOf(callee);
+                if found.tag() == "Optional" then
+                    throw new CheckError("${found.show()} cannot be called; ${NULL_HINT}");
+                end
+                if found.tag() != "Function" then
+                    throw new CheckError("${found.show()} cannot be called");
+                end
+                var params = found.parts();
+                var named = false;
+                for a in args do
+                    named = named or a.name != "";
+                end
+                if args.length != params.length or named then
+                    throw new CheckError("this function takes ${params.length} value(s), without names");
+                end
+                for i in 0..<params.length do
+                    self.checkValue(params[i], args[i].value, "argument");
+                end
+                return found.givesBack();
+            end
+            if self.isAddedCall(callee) then
+                return self.addedCall(callee, args);
+            end
+            var written = namedBy(callee);
+            // "Byte(x)": x must fit; text that is not such a number gives null
+            if limitOf(written) != "" then
+                var limit = limitOf(written);
+                if args.length != 1 then
+                    throw new CheckError("'${limit}(...)' takes one value");
+                end
+                var held = self.typeOf(args[0].value);
+                var target = limitType(limit);
+                var number = oneOf(baseOf(limit), ["Int", "ULong", "Float"]);
+                var direct = sameTy(held, baseOf(limit))
+                    or (held.tag() == "Int" and (limit == "UnsignedInteger64" or limit == "Float32"));
+                if direct then
+                    return target;
+                end
+                if number and held.tag() == "Str" then
+                    return Ty.TOptional(target);
+                end
+                throw new CheckError("cannot convert ${held.show()} to ${limit}");
+            end
+            if written == "Int" or written == "Float" or written == "String"
+                or (written == "Decimal" and self.globals.decimal
+                    and not self.globals.functions.has("Decimal")) then
+                return self.conversion(written, args);
+            end
+            return self.plainCall(e, callee, args);
+        end
+
+        // "Int(x)", "Float(x)", "String(x)" and "Decimal(x)"
+        function conversion(target as String, args as Array of Arg) as Ty throws CheckError
+            if args.length != 1 then
+                throw new CheckError("'${target}(...)' takes one value");
+            end
+            if args[0].name != "" then
+                throw new CheckError("'${target}(...)' takes no named arguments");
+            end
+            var held = self.typeOf(args[0].value);
+            if held.tag() == "Optional" then
+                throw new CheckError("cannot convert ${held.show()}; ${NULL_HINT}");
+            end
+            var kind = held.tag();
+            if target == "Int" then
+                if ["Int", "ULong", "Float", "Decimal"].contains(kind) then
+                    return Ty.TInt;
+                end
+                if kind == "Str" then
+                    return Ty.TOptional(Ty.TInt);
+                end
+            else if target == "Float" then
+                if ["ULong", "Decimal", "Int", "Float"].contains(kind) then
+                    return Ty.TFloat;
+                end
+                if kind == "Str" then
+                    return Ty.TOptional(Ty.TFloat);
+                end
+            else if target == "String" then
+                if ["Int", "ULong", "Float", "Decimal", "Bool", "Char", "Str", "Enum"].contains(kind) then
+                    return Ty.TStr;
+                end
+            else
+                if kind == "Int" or kind == "Decimal" then
+                    return Ty.TDecimal;
+                end
+                if kind == "Str" then
+                    return Ty.TOptional(Ty.TDecimal);
+                end
+                if kind == "Float" then
+                    throw new CheckError("a Float is not exact; write 1.50d, or Decimal(\"1.50\")");
+                end
+            end
+            throw new CheckError("cannot convert ${held.show()} to ${target}");
+        end
+
+        // The ordinary calls: statics, "super", interfaces, methods and functions
+        function plainCall(e as Expr, callee as Expr, args as Array of Arg) as Ty throws CheckError
+            var f as FunctionDecl? = null;
+            match callee
+                case Name(name) then
+                    if self.globals.templates.has(name) then
+                        self.askCopy(e, name, args);
+                    end
+                    f = self.globals.functions[name];
+                    if f == null then
+                        if name == "#spread" then
+                            throw new CheckError("'..' puts items in '[...]' or for a 'params' parameter");
+                        end
+                        throw new CheckError("unknown function '${name}'");
+                    end
+                case Member(object, name) then
+                    var owner = self.typeName(object);
+                    if owner != "" then
+                        var info = self.globals.classes[owner];
+                        if info == null then
+                            throw new CheckError("'${owner}' has no methods");
+                        end
+                        var def = info.def;
+                        for m in def.staticMethods do
+                            if m.code.name == name then
+                                self.privateCheck(def, m.visible, name);
+                                f = m.code;
+                                break;
+                            end
+                        end
+                        if f == null then
+                            throw new CheckError("'${owner}' has no static '${name}'");
+                        end
+                    else if isSuper(object) then
+                        if self.restricted then
+                            throw new CheckError("an 'open' constructor cannot call methods");
+                        end
+                        var up = self.parent();
+                        var at = up.slot(name);
+                        if at < 0 then
+                            throw new CheckError("no method '${name}' in the parent");
+                        end
+                        var slot = up.vtable[at];
+                        if not slot.method.visible then
+                            throw new CheckError("'${name}' is private in the parent");
+                        end
+                        if slot.method.isAbstract then
+                            throw new CheckError("'${name}' is abstract in the parent: there is no code to run");
+                        end
+                        f = slot.root.code;
+                    else
+                        var face = self.interfaceOf(object);
+                        if face != null then
+                            for m in face.methods do
+                                if m.name == name then
+                                    f = m;
+                                    break;
+                                end
+                            end
+                            if f == null then
+                                throw new CheckError("no method '${name}' in '${face.name}'");
+                            end
+                        else
+                            var info = self.memberClass(callee, object);
+                            var at = info.slot(name);
+                            if at < 0 then
+                                throw new CheckError("no method '${name}' in '${info.def.name}'");
+                            end
+                            var slot = info.vtable[at];
+                            self.privateCheck(slot.owner, slot.method.visible, name);
+                            f = slot.root.code;
+                        end
+                    end
+                case SuperRef then
+                    throw new CheckError("super(...) must be first in a constructor");
+                else
+                    throw new CheckError("this cannot be called");
+            end
+            if f == null then
+                throw new CheckError("this cannot be called");
+            end
+            self.mayThrow(errorsOf(f), "'${f.name}'");
+            if f.generics.length > 0 then
+                return self.genericCall(f, args);
+            end
+            if f.isNative then
+                return self.nativeCall(f, args);
+            end
+            self.arguments(f, args);
+            if f.returns[0].name == "" then
+                return self.returnedBy(f);
+            end
+            return self.resolve(f.returns[0]);
+        end
+    end
+end

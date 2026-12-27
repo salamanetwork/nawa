@@ -507,6 +507,23 @@ fn declare<'a>(globals: &mut Globals<'a>, program: &'a Program) -> Result<(), St
     Ok(())
 }
 
+/// "nawa checked file.nw": one pass of the checker, and the copies it asks
+/// for. For comparing with the checker written in Nawa
+pub fn report(program: &Program) -> String {
+    let found = check_all(program);
+    let mut made = match found.result {
+        Ok(_) => String::from("ok"),
+        Err(message) => format!("error {message}"),
+    };
+    for r in found.requests {
+        made += &format!("\nrequest {} @{}", r.template, r.line);
+        for (name, ty) in &r.types {
+            made += &format!(" {name}:{}", crate::dump::kind(ty));
+        }
+    }
+    made
+}
+
 /// "nawa declarations file.nw": what "declare" finds, one line for each class.
 /// For comparing with the checker written in Nawa
 pub fn declarations(program: &Program) -> Result<String, String> {
