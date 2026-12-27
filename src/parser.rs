@@ -81,6 +81,8 @@ impl Parser {
                 program.interfaces.push(self.interface()?);
             } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open)) {
                 program.classes.push(self.class()?);
+            } else if self.word("extend") && matches!(self.peek(1), T::Ident(_)) {
+                program.extensions.push(self.extension()?);
             } else if *self.peek(0) == T::Keyword(K::Function) {
                 program.functions.push(self.function()?);
             } else if matches!(self.peek(0), T::Keyword(K::End) | T::Keyword(K::Else)) {
@@ -151,9 +153,32 @@ impl Parser {
         Ok(Macro { name, params, body, line })
     }
 
-    /// Used for the built-in macros.
-    pub fn parse_single_macro(mut self) -> Parsed<Macro> {
-        self.macro_definition()
+    // "extend", "mutating" and "native" are words only where they are expected
+    fn word(&self, expected: &str) -> bool {
+        matches!(self.peek(0), T::Ident(word) if word == expected)
+    }
+
+    fn extension(&mut self) -> Parsed<Extension> {
+        let line = self.line();
+        self.advance(); // extend
+        let target = self.type_name()?;
+        let mut methods = Vec::new();
+        while !self.keyword(K::End) {
+            let mutating = self.word("mutating");
+            if mutating {
+                self.advance();
+            }
+            let function = if self.word("native") {
+                self.advance();
+                self.native_function()?
+            } else if *self.peek(0) == T::Keyword(K::Function) {
+                self.function()?
+            } else {
+                return Err(self.error("expected 'function' or 'end'"));
+            };
+            methods.push(ExtensionMethod { function, mutating });
+        }
+        Ok(Extension { target, methods, line })
     }
 
     // const NAME [as Type] = value;
@@ -244,7 +269,7 @@ impl Parser {
                 }
                 if shared {
                     // "static native function f(...) as T;" has no body
-                    if matches!(self.peek(0), T::Ident(word) if word == "native") {
+                    if self.word("native") {
                         self.advance();
                         let function = self.native_function()?;
                         static_methods

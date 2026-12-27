@@ -61,7 +61,6 @@ pub enum Op {
     GetIndex,
     SetIndex,
     Length,
-    ArrayAdd,
     InvokeNamed(usize, usize), // Interface call: name index, argument count
     CheckInvariant,            // Runs the invariants of "self"
     Invariant,                 // Pops the result of one "invariant"

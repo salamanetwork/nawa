@@ -267,11 +267,6 @@ fn execute(
                 };
                 stack.push(Value::Int(length as i64));
             }
-            Op::ArrayAdd => {
-                let value = pop(&mut stack)?;
-                heap.fields(pop_handle(&mut stack)?)?.push(value);
-                stack.push(Value::Nothing); // "add" is Void
-            }
             Op::LoadStatic(index) => stack.push(statics[index].clone()),
             Op::StoreStatic(index) => {
                 if index >= statics.len() {
@@ -1031,5 +1026,35 @@ mod tests {
         assert!(output("function f(x as Number) as Void end f(true);").is_err());
         // Without the import, the name is free
         assert_eq!(output("class Math public var n as Int = 3; end end echo! new Math().n;").unwrap(), "3\n");
+    }
+
+    #[test]
+    fn extensions_add_methods() {
+        let source = "extend String function longerThan(n as Int = 3) as Bool return self.length > n; end end \
+            extend Array of T function first() as T? if self.length == 0 then return null; end return self[0]; end \
+              function has2(x as T) as Bool return self.contains(x) and self.length >= 2; end \
+              mutating function twice(x as T) as Void self.add(x); self.add(x); end end \
+            extend Array of Int function sum() as Int var t = 0; for x in self do t += x; end return t; end end \
+            echo! \"Nawa\".longerThan(); echo! \"Nawa\".longerThan(n = 5); \
+            var a as Array of Int = []; echo! a.first() ?? -1; a.twice(4); echo! a.sum(); \
+            echo! a.has2(4); echo! [\"x\"].first() ?? \"-\"; var b as Array? of Int = null; echo! b?.sum() == null;";
+        assert_eq!(output(source).unwrap(), "true\nfalse\n-1\n8\ntrue\nx\ntrue\n");
+    }
+
+    #[test]
+    fn extension_errors() {
+        for bad in [
+            "extend Array of T function wipe() as Void self.removeAt(0); end end",
+            "extend Array of T function wipe() as Void self[0] = self[1]; end end",
+            "extend Array of T mutating function wipe() as Void self.removeAt(0); end end \
+             class C public var a as Array of Int = [1]; end end new C().a.wipe();",
+            "extend Array of Int function add(x as Int) as Void end end",
+            "extend String function length() as Int return 1; end end",
+            "extend String function trim() as String return self; end end",
+            "extend Int function f() as Void end end",
+            "extend Array of T function f() as T return 1; end end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
     }
 }

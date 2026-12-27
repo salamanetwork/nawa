@@ -20,6 +20,7 @@ enum Ty {
     Null,              // The type of "null" itself
     Printable,         // Library only: any value that can be written out
     Number,            // Library only: Int or Float
+    Param,             // "T" inside "extend Array of T"
 }
 
 impl fmt::Display for Ty {
@@ -33,6 +34,7 @@ impl fmt::Display for Ty {
                 other => write!(f, "{other}?"),
             },
             Ty::Null => write!(f, "null"),
+            Ty::Param => write!(f, "T"),
             other => write!(f, "{other:?}"),
         }
     }
@@ -142,6 +144,28 @@ struct Globals<'a> {
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
     owners: RefCell<Owners>,
+    added: Vec<Added<'a>>,
+}
+
+// A method added by "extend", with its types worked out
+struct Added<'a> {
+    target: Ty,
+    params: Vec<Ty>,
+    returns: Ty,
+    method: &'a ExtensionMethod,
+}
+
+// The type that "T" stands for in this call
+fn substitute(ty: &Ty, element: &Ty) -> Ty {
+    match ty {
+        Ty::Param => element.clone(),
+        Ty::Array(inner) => Ty::Array(Box::new(substitute(inner, element))),
+        Ty::Optional(inner) => match substitute(inner, element) {
+            done @ Ty::Optional(_) => done,
+            other => Ty::Optional(Box::new(other)),
+        },
+        other => other.clone(),
+    }
 }
 
 struct Variable {
@@ -162,6 +186,9 @@ struct Checker<'a> {
     in_ensures: bool,
     static_of: Option<&'a str>, // Set inside a static method
     restricted: bool, // In the constructor of an "open" class
+    this: Option<Ty>,  // The type of "self" inside "extend"
+    mutating: bool,    // In a "mutating" method of "extend"
+    generic: bool,     // "T" is a type here
     line: usize,
 }
 
@@ -173,6 +200,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         enums: HashMap::new(),
         consts: HashMap::new(),
         owners: RefCell::default(),
+        added: Vec::new(),
     };
     for f in &program.functions {
         if is_conversion(&f.name) {
@@ -223,6 +251,19 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         }
     }
 
+    let added = extensions(&globals, program)?;
+    globals.added = added;
+    for a in &globals.added {
+        let f = &a.method.function;
+        if f.native {
+            continue;
+        }
+        let mut c = Checker::new(&globals, None);
+        c.this = Some(a.target.clone());
+        c.mutating = a.method.mutating;
+        c.generic = true;
+        c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
+    }
     for f in &program.functions {
         let mut c = Checker::new(&globals, None);
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
@@ -319,6 +360,49 @@ fn check_native(class: &str, f: &Function) -> Checked {
         .ok_or_else(|| format!("there is no native '{class}.{}'", f.name))
 }
 
+// Works out the types of every method that "extend" adds
+fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Added<'a>>, String> {
+    let mut added: Vec<Added<'a>> = Vec::new();
+    for extension in &program.extensions {
+        let fail = |line: usize, m: String| format!("line {line}: {m}");
+        let mut c = Checker::new(globals, None);
+        c.generic = true;
+        let target = c.resolve(&extension.target).map_err(|m| fail(extension.line, m))?;
+        if !matches!(target, Ty::Str | Ty::Array(_)) {
+            return Err(fail(extension.line, format!("cannot extend {target}")));
+        }
+        for method in &extension.methods {
+            let f = &method.function;
+            if f.name == "length" {
+                return Err(fail(f.line, "'length' is already there".into()));
+            }
+            if method.mutating && target == Ty::Str {
+                return Err(fail(f.line, "a String never changes".into()));
+            }
+            if f.native {
+                let kind = if target == Ty::Str { "String" } else { "Array" };
+                check_native(kind, f).map_err(|m| fail(f.line, m))?;
+            }
+            // One name may not mean two things for the same value
+            let clash = added.iter().any(|a| {
+                let generic = Ty::Array(Box::new(Ty::Param));
+                a.method.function.name == f.name
+                    && (a.target == target
+                        || (matches!(target, Ty::Array(_)) && a.target == generic)
+                        || (matches!(a.target, Ty::Array(_)) && target == generic))
+            });
+            if clash {
+                return Err(fail(f.line, format!("'{}' is already added to {target}", f.name)));
+            }
+            let params = f.params.iter().map(|p| c.resolve(&p.ty)).collect::<Result<_, _>>()
+                .map_err(|m| fail(f.line, m))?;
+            let returns = c.resolve(&f.returns).map_err(|m| fail(f.line, m))?;
+            added.push(Added { target: target.clone(), params, returns, method });
+        }
+    }
+    Ok(added)
+}
+
 fn same(expected: &Ty, found: &Ty, what: &str) -> Checked {
     if expected == found {
         Ok(())
@@ -340,6 +424,9 @@ impl<'a> Checker<'a> {
             result: None,
             in_ensures: false,
             restricted: false,
+            this: None,
+            mutating: false,
+            generic: false,
             static_of: None,
             line: 1,
         }
@@ -362,6 +449,7 @@ impl<'a> Checker<'a> {
             ("Char", None) => Ok(Ty::Char),
             ("String", None) => Ok(Ty::Str),
             ("Void", None) => Ok(Ty::Void),
+            ("T", None) if self.generic && !self.is_type_name("T") => Ok(Ty::Param),
             ("Printable", None) => Ok(Ty::Printable),
             ("Number", None) => Ok(Ty::Number),
             ("Array", Some(inner)) => Ok(Ty::Array(Box::new(self.resolve(inner)?))),
@@ -376,6 +464,12 @@ impl<'a> Checker<'a> {
             }
             _ => Err(format!("unknown type '{}'", t.name)),
         }
+    }
+
+    fn is_type_name(&self, name: &str) -> bool {
+        self.globals.classes.contains_key(name)
+            || self.globals.interfaces.contains_key(name)
+            || self.globals.enums.contains_key(name)
     }
 
     fn field_default(&mut self, field: &Field) -> Checked {
@@ -478,6 +572,9 @@ impl<'a> Checker<'a> {
             Expr::Safe(object, body) if matches!(**body, Expr::Field(..)) => {
                 self.check_owner(object)
             }
+            Expr::SelfRef if self.this.is_some() && !self.mutating => {
+                Err("'self' can only be changed in a 'mutating' method".into())
+            }
             Expr::It => {
                 let receiver = self.receivers.borrow().last().map(|(_, e)| e.clone());
                 receiver.map_or(Ok(()), |e| self.check_mutable(&e))
@@ -486,45 +583,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    // Tells the compiler that this "object.member" works on an array
-    fn mark_array(&self, node: &Expr) {
-        self.globals.owners.borrow_mut().insert(node as *const Expr, "Array".into());
-    }
-
     // Records that "value.name" is a built-in of this kind of value
     fn mark(&self, node: &Expr, owner: &str) {
         self.globals.owners.borrow_mut().insert(node as *const Expr, owner.into());
-    }
-
-    fn is_string_call(&self, callee: &Expr) -> bool {
-        match callee {
-            Expr::Field(object, _) => {
-                self.type_name(object).is_none() && matches!(self.type_of(object), Ok(Ty::Str))
-            }
-            _ => false,
-        }
-    }
-
-    // Plain arguments of a built-in: the right number and the right types
-    fn takes(&self, name: &str, args: &[Arg], types: &[Ty]) -> Checked {
-        if args.len() != types.len() || args.iter().any(|a| a.name.is_some()) {
-            return Err(format!("'{name}' takes {} plain argument(s)", types.len()));
-        }
-        for (arg, ty) in args.iter().zip(types) {
-            self.check_value(ty, &arg.value, name)?;
-        }
-        Ok(())
-    }
-
-    fn string_method(&self, name: &str, args: &[Arg]) -> Result<Ty, String> {
-        let (takes, gives) = match name {
-            "contains" => (vec![Ty::Str], Ty::Bool),
-            "split" => (vec![Ty::Str], Ty::Array(Box::new(Ty::Str))),
-            "trim" | "toUpper" | "toLower" => (vec![], Ty::Str),
-            _ => return Err(format!("a String has no method '{name}'")),
-        };
-        self.takes(name, args, &takes)?;
-        Ok(gives)
     }
 
     // A call of a "native" function: like any other, plus the two library types
@@ -560,13 +621,51 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn is_array_call(&self, callee: &Expr) -> bool {
+    // Is this "value.name(...)" on a String or an array?
+    fn is_added_call(&self, callee: &Expr) -> bool {
         match callee {
             Expr::Field(object, _) => {
-                **object != Expr::SelfRef && matches!(self.type_of(object), Ok(Ty::Array(_)))
+                self.type_name(object).is_none()
+                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_)))
             }
             _ => false,
         }
+    }
+
+    // A call of a method that "extend" added
+    fn added_call(&self, callee: &Expr, args: &[Arg]) -> Result<Ty, String> {
+        let Expr::Field(object, name) = callee else {
+            return Err("this cannot be called".into());
+        };
+        let receiver = self.type_of(object)?;
+        let element = match &receiver {
+            Ty::Array(element) => (**element).clone(),
+            _ => Ty::Param,
+        };
+        let generic = Ty::Array(Box::new(Ty::Param));
+        let (number, added) = self.globals.added.iter().enumerate()
+            .find(|(_, a)| {
+                a.method.function.name == *name
+                    && (a.target == receiver
+                        || (a.target == generic && matches!(receiver, Ty::Array(_))))
+            })
+            .ok_or_else(|| format!("{receiver} has no method '{name}'"))?;
+        if added.method.mutating {
+            self.check_mutable(object)?;
+        }
+        let f = &added.method.function;
+        for ((param, ty), given) in f.params.iter().zip(&added.params).zip(order_args(f, args)?) {
+            match given {
+                Some(value) => {
+                    let what = format!("argument '{}' of '{name}'", param.name);
+                    self.check_value(&substitute(ty, &element), value, &what)?;
+                }
+                None if param.default.is_some() => {}
+                None => return Err(format!("missing argument '{}' for '{name}'", param.name)),
+            }
+        }
+        self.mark(callee, &format!("added:{number}"));
+        Ok(substitute(&added.returns, &element))
     }
 
     // A constant has a literal value and never changes
@@ -1259,6 +1358,9 @@ impl<'a> Checker<'a> {
                 return Err("in the constructor of an 'open' class, 'self' is only for fields \
                             (no method calls, no passing it on)".into());
             }
+            Expr::SelfRef if self.this.is_some() => {
+                self.this.clone().ok_or("no 'self' here")?
+            }
             Expr::SelfRef => {
                 let class = self.class.ok_or("'self' is only for methods")?;
                 Ty::Object(class.def.name.clone())
@@ -1269,7 +1371,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Field(object, name) => {
                 // "self.field" is always allowed, even in a restricted constructor
-                let class = if **object == Expr::SelfRef {
+                let class = if **object == Expr::SelfRef && self.this.is_none() {
                     let class = self.class.ok_or("'self' is only for methods")?;
                     self.globals.owners.borrow_mut()
                         .insert(e as *const Expr, class.def.name.clone());
@@ -1278,13 +1380,13 @@ impl<'a> Checker<'a> {
                     if name != "length" {
                         return Err(format!("a String has no '{name}'"));
                     }
-                    self.mark(e, "String");
+                    self.mark(e, "length");
                     return Ok(Ty::Int);
                 } else if matches!(self.type_of(object)?, Ty::Array(_)) {
                     if name != "length" {
                         return Err(format!("an array has no '{name}'"));
                     }
-                    self.mark_array(e);
+                    self.mark(e, "length");
                     return Ok(Ty::Int);
                 } else {
                     self.member_class(e, object)?
@@ -1307,50 +1409,8 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Object(class.clone())
             }
-            Expr::Call(callee, args) if self.is_string_call(callee) => {
-                let Expr::Field(_, name) = &**callee else {
-                    return Err("this cannot be called".into());
-                };
-                let result = self.string_method(name, args)?;
-                debug_assert!(Builtin::find("String", name).is_some());
-                self.mark(callee, "String");
-                result
-            }
-            Expr::Call(callee, args) if self.is_array_call(callee) => {
-                let Expr::Field(object, name) = &**callee else {
-                    return Err("this cannot be called".into());
-                };
-                let Ty::Array(element) = self.type_of(object)? else {
-                    return Err("not an array".into());
-                };
-                let element = *element;
-                let result = match name.as_str() {
-                    "add" => {
-                        self.check_mutable(object)?;
-                        self.takes(name, args, std::slice::from_ref(&element))?;
-                        Ty::Void
-                    }
-                    "contains" => {
-                        self.takes(name, args, std::slice::from_ref(&element))?;
-                        Ty::Bool
-                    }
-                    "removeAt" => {
-                        self.check_mutable(object)?;
-                        self.takes(name, args, &[Ty::Int])?;
-                        element
-                    }
-                    "sort" => {
-                        self.check_mutable(object)?;
-                        if !matches!(element, Ty::Int | Ty::Float | Ty::Char | Ty::Str) {
-                            return Err(format!("cannot sort an Array of {element}"));
-                        }
-                        self.takes(name, args, &[])?;
-                        Ty::Void
-                    }
-                    _ => return Err(format!("an array has no method '{name}'")),
-                };
-                self.mark_array(callee);
-                result
+            Expr::Call(callee, args) if self.is_added_call(callee) => {
+                self.added_call(callee, args)?
             }
             Expr::Call(callee, args)
                 if matches!(&**callee, Expr::Name(n) if is_conversion(n)) =>

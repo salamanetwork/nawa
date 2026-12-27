@@ -113,6 +113,7 @@ pub struct Program {
     pub enums: Vec<Enum>,
     pub consts: Vec<Field>,
     pub imports: Vec<String>,
+    pub extensions: Vec<Extension>,
     pub macros: Vec<Macro>,
     pub statements: Vec<Stmt>, // Temporary "script mode"
 }
@@ -175,4 +176,18 @@ pub struct Macro {
 pub enum Pattern {
     Value(Expr),
     Range(Expr, Expr), // 50..99, both ends included
+}
+
+/// "extend String ... end": methods added to a built-in type
+#[derive(Debug)]
+pub struct Extension {
+    pub target: Type, // String, or Array of something
+    pub methods: Vec<ExtensionMethod>,
+    pub line: usize,
+}
+
+#[derive(Debug)]
+pub struct ExtensionMethod {
+    pub function: Function,
+    pub mutating: bool, // Changes the array it is called on
 }

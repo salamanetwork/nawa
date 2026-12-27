@@ -26,6 +26,7 @@ struct Globals<'a> {
     consts: HashMap<&'a str, &'a Expr>,
     statics: HashMap<(&'a str, &'a str), usize>, // (class, name) -> place
     static_methods: HashMap<(&'a str, &'a str), (usize, &'a Function)>,
+    added: Vec<(usize, &'a str, &'a Function)>, // "extend": index, kind, code
 }
 
 struct Local {
@@ -42,6 +43,7 @@ struct Loop {
 pub struct Compiler<'a> {
     globals: &'a Globals<'a>,
     class: Option<&'a str>,
+    extension: bool, // Compiling a method of "extend": slot 0 is "self"
     chunk: Chunk,
     locals: Vec<Local>, // Index in this list = slot in the VM
     scope_start: usize,
@@ -101,6 +103,14 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
             next += 1;
         }
     }
+    let mut added = Vec::new();
+    for extension in &program.extensions {
+        let kind = if extension.target.name == "String" { "String" } else { "Array" };
+        for m in &extension.methods {
+            added.push((next, kind, &m.function));
+            next += 1;
+        }
+    }
     let enums = program.enums.iter().map(|e| (e.name.as_str(), e)).collect();
     let consts = program.consts.iter()
         .filter_map(|c| c.default.as_ref().map(|value| (c.name.as_str(), value)))
@@ -128,7 +138,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     }
     let globals = Globals {
         functions: signatures, classes, code, empty: &empty, owners, interfaces, names,
-        enums, statics, static_methods, consts,
+        enums, statics, static_methods, consts, added,
     };
 
     // Compile in the same order as the indexes
@@ -155,6 +165,16 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
             let f = &m.function;
             functions.push(unit(&globals, f, None, false, false, &f.contracts)?);
         }
+    }
+
+    for &(_, kind, f) in &globals.added {
+        let mut c = Compiler::new(&globals, None);
+        c.extension = true;
+        c.function(f, None, false, false, &f.contracts)
+            .map_err(|m| format!("line {}: {m}", c.line))?;
+        let name = format!("{kind}.{}", f.name);
+        let arity = f.params.len() + 1;
+        functions.push(FunctionCode { name, arity, is_method: false, chunk: c.chunk });
     }
 
     // Top-level statements run first, then main (if there is one)
@@ -276,6 +296,7 @@ impl<'a> Compiler<'a> {
         Compiler {
             globals,
             class,
+            extension: false,
             chunk: Chunk::default(),
             locals: Vec::new(),
             scope_start: 0,
@@ -301,7 +322,7 @@ impl<'a> Compiler<'a> {
         let void = constructor || f.returns.name == "Void";
         self.returns_void = Some(void);
         // "self" and the parameters take the first slots, where the VM puts them
-        if class.is_some() {
+        if class.is_some() || self.extension {
             self.declare("self", true)?;
         }
         for p in &f.params {
@@ -421,25 +442,16 @@ impl<'a> Compiler<'a> {
             .and_then(|name| globals.interfaces.get(name.as_str()).copied())
     }
 
-    fn on_array(&self, node: &Expr) -> bool {
+    fn is_length(&self, node: &Expr) -> bool {
         let owner = self.globals.owners.get(&(node as *const Expr));
-        owner.map_or(false, |name| name == "Array")
+        owner.map_or(false, |name| name == "length")
     }
 
-    // Was "value.name" marked as a built-in of a String?
-    fn on_string(&self, node: &Expr) -> bool {
-        let owner = self.globals.owners.get(&(node as *const Expr));
-        owner.map_or(false, |name| name == "String")
-    }
-
-    fn builtin(&mut self, owner: &str, name: &str, args: &[Arg]) -> Compiled {
-        let builtin = Builtin::find(owner, name)
-            .ok_or_else(|| format!("internal error: no built-in '{name}'"))?;
-        for arg in args {
-            self.expression(&arg.value)?;
-        }
-        self.emit(Op::Builtin(builtin));
-        Ok(())
+    // Was "value.name(...)" a method that "extend" added?
+    fn added(&self, node: &Expr) -> Option<(usize, &'a str, &'a Function)> {
+        let owner = self.globals.owners.get(&(node as *const Expr))?;
+        let number: usize = owner.strip_prefix("added:")?.parse().ok()?;
+        self.globals.added.get(number).copied()
     }
 
     // For "Type.member": ("enum" or "static", the type's name)
@@ -474,19 +486,14 @@ impl<'a> Compiler<'a> {
     fn call(&mut self, callee: &Expr, args: &[Arg]) -> Compiled {
         let globals = self.globals;
         match callee {
-            Expr::Field(object, name) if self.on_string(callee) => {
-                self.expression(object)?;
-                self.builtin("String", name, args)?;
-            }
-            Expr::Field(object, name) if self.on_array(callee) && name != "add" => {
-                self.expression(object)?;
-                self.builtin("Array", name, args)?;
-            }
-            Expr::Field(object, _) if self.on_array(callee) => {
-                self.expression(object)?;
-                let value = args.first().ok_or("'add' takes one value")?;
-                self.expression(&value.value)?;
-                self.emit(Op::ArrayAdd);
+            Expr::Field(object, name) if self.added(callee).is_some() => {
+                let (index, kind, f) = self.added(callee).ok_or("not added")?;
+                self.expression(object)?; // Becomes "self"
+                self.arguments(f, args)?;
+                match Builtin::find(kind, name).filter(|_| f.native) {
+                    Some(builtin) => self.emit(Op::Builtin(builtin)),
+                    None => self.emit(Op::Call(index)),
+                };
             }
             Expr::Field(_, name) if self.type_member(callee).is_some() => {
                 let (_, class) = self.type_member(callee).ok_or("not a type")?;
@@ -999,7 +1006,7 @@ impl<'a> Compiler<'a> {
                     self.expression(value)?;
                 }
             }
-            Expr::Field(object, _) if self.on_array(expression) || self.on_string(expression) => {
+            Expr::Field(object, _) if self.is_length(expression) => {
                 self.expression(object)?; // Only "length"
                 self.emit(Op::Length);
             }

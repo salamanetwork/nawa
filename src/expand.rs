@@ -48,6 +48,11 @@ pub fn expand(program: &mut Program) -> Expanded {
     for f in &mut program.functions {
         expander.block(&mut f.body)?;
     }
+    for extension in &mut program.extensions {
+        for m in &mut extension.methods {
+            expander.block(&mut m.function.body)?;
+        }
+    }
     for class in &mut program.classes {
         for m in class.methods.iter_mut().chain(class.static_methods.iter_mut()) {
             expander.block(&mut m.function.body)?;

@@ -63,6 +63,7 @@ pub fn load(
         program.enums.append(&mut part.enums);
         program.consts.append(&mut part.consts);
         program.macros.append(&mut part.macros);
+        program.extensions.append(&mut part.extensions);
     }
     link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
@@ -81,6 +82,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
         program.classes.append(&mut part.classes);
         program.macros.append(&mut part.macros);
+        program.extensions.append(&mut part.extensions);
     }
     crate::expand::expand(program)
 }

@@ -11,7 +11,8 @@ pub enum Builtin {
     Trim,
     ToUpper,
     ToLower,
-    Has, // Array: "contains"
+    Add, // Array
+    Has, // "contains"
     RemoveAt,
     Sort,
     Abs, // Math
@@ -36,6 +37,7 @@ impl Builtin {
             ("String", "trim") => Trim,
             ("String", "toUpper") => ToUpper,
             ("String", "toLower") => ToLower,
+            ("Array", "add") => Add,
             ("Array", "contains") => Has,
             ("Array", "removeAt") => RemoveAt,
             ("Array", "sort") => Sort,
@@ -85,6 +87,11 @@ impl Builtin {
             Trim => Value::Str(pop_text(stack)?.trim().into()),
             ToUpper => Value::Str(pop_text(stack)?.to_uppercase().into()),
             ToLower => Value::Str(pop_text(stack)?.to_lowercase().into()),
+            Add => {
+                let value = pop(stack)?;
+                heap.fields(pop_array(stack)?)?.push(value);
+                Value::Nothing // "add" is Void
+            }
             Has => {
                 let wanted = pop(stack)?;
                 Value::Bool(heap.fields(pop_array(stack)?)?.contains(&wanted))

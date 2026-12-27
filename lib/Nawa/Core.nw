@@ -6,3 +6,32 @@ class Console
         static native function readLine() as String?;
     end
 end
+
+extend String
+    native function contains(part as String) as Bool;
+    native function split(separator as String) as Array of String;
+    native function trim() as String;
+    native function toUpper() as String;
+    native function toLower() as String;
+end
+
+// "T" is the element type of the array the method is called on
+extend Array of T
+    mutating native function add(item as T) as Void;
+    native function contains(item as T) as Bool;
+    mutating native function removeAt(index as Int) as T;
+end
+
+// Only elements with an order can be sorted
+extend Array of Int
+    mutating native function sort() as Void;
+end
+extend Array of Float
+    mutating native function sort() as Void;
+end
+extend Array of Char
+    mutating native function sort() as Void;
+end
+extend Array of String
+    mutating native function sort() as Void;
+end
