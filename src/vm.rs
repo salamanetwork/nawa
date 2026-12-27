@@ -1902,4 +1902,16 @@ mod tests {
             echo! Char.from(66) ?? '?'; echo! Char.from(-1) == null; echo! Char.from(55296) == null;";
         assert_eq!(output(source).unwrap(), "true\nfalse\ntrue\n65\nB\ntrue\ntrue\n");
     }
+
+    #[test]
+    fn string_builder_and_a_program_type_of_the_same_name() {
+        let source = "import Nawa.Text; var b = new StringBuilder(); b.add(\"a\"); b.add(5); b.addLine(null); \
+            b.add([1]); echo! b.length; echo! b.toString(); echo! b.toString().length; b.clear(); echo! b.length; \
+            for i in 0..<3000 do b.add(\"x\"); end echo! b.toString().length;";
+        assert_eq!(output(source).unwrap(), "10\na5null\n[1]\n10\n0\n3000\n");
+        let own = "import Nawa.Text; class StringBuilder public function hi() as Int return 1; end end end \
+            echo! new StringBuilder().hi();";
+        assert_eq!(output(own).unwrap(), "1\n");
+        assert!(output("new StringBuilder();").is_err());
+    }
 }

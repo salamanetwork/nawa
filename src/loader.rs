@@ -11,17 +11,21 @@ pub const STRIDE: usize = 1_000_000;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 4] = [
+const STANDARD: [(&str, &str); 5] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
     ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
+    ("Nawa.Text", include_str!("../lib/Nawa/Text.nw")),
 ];
 
 /// The module a line of the standard library is in
 pub fn library_name(line: usize) -> Option<&'static str> {
     (line / STRIDE).checked_sub(LIBRARY).and_then(|n| STANDARD.get(n)).map(|(name, _)| *name)
 }
+
+// Modules added after 0.3: a program's own type of the same name wins
+const NEWER: [&str; 1] = ["Nawa.Text"];
 
 pub struct SourceFile {
     pub path: String,
@@ -124,11 +128,19 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
     if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
         return Err((1, format!("unknown module '{other}'")));
     }
+    let own: Vec<String> = program.classes.iter().map(|c| c.name.clone())
+        .chain(program.interfaces.iter().map(|i| i.name.clone()))
+        .chain(program.enums.iter().map(|e| e.name.clone()))
+        .collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
         if number > 0 && !imports.iter().any(|i| i == name) {
             continue;
         }
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
+        // A newer module never takes a name the program already uses
+        if NEWER.contains(name) {
+            part.classes.retain(|c| !own.contains(&c.name));
+        }
         program.classes.append(&mut part.classes);
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);

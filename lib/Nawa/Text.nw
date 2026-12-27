@@ -1,0 +1,34 @@
+// import Nawa.Text;
+// Builds a long text piece by piece, much faster than "+=" on a String
+class StringBuilder
+    private
+        var parts as Array of String = [];
+    end
+
+    public
+        var length as Int = 0; // In characters; only the methods change it
+
+        function add(value as Any?) as Void
+            var text = "${value}";
+            self.parts.add(text);
+            self.length += text.length;
+        end
+
+        function addLine(value as Any?) as Void
+            self.add(value);
+            self.add("\n");
+        end
+
+        function toString() as String
+            var text = self.parts.join("");
+            // Kept joined, so asking again costs nothing
+            self.parts = [text];
+            return text;
+        end
+
+        function clear() as Void
+            self.parts = [];
+            self.length = 0;
+        end
+    end
+end
