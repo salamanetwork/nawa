@@ -10,7 +10,7 @@ pub const MAP: usize = usize::MAX - 2; // Holds key, value, key, value, ...
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
     Int(i64),
-    Str(std::rc::Rc<str>),
+    Str(crate::text::Text),
     Char(char),
     Bool(bool),
 }

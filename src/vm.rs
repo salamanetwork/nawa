@@ -503,9 +503,9 @@ fn execute(
                     let Value::Int(index) = index else {
                         return Err("internal error: not an Int".into());
                     };
-                    let found = usize::try_from(index).ok().and_then(|i| text.chars().nth(i));
+                    let found = usize::try_from(index).ok().and_then(|i| text.char_at(i));
                     stack.push(Value::Char(found.ok_or_else(|| {
-                        let length = text.chars().count();
+                        let length = text.count();
                         format!("index {index} is out of range (length {length})")
                     })?));
                     continue;
@@ -533,8 +533,8 @@ fn execute(
                 };
                 let value = match pop(&mut stack)? {
                     Value::Str(text) => {
-                        let (start, end) = slice_range(from, to, inclusive, text.chars().count())?;
-                        Value::Str(text.chars().skip(start).take(end - start).collect::<String>().into())
+                        let (start, end) = slice_range(from, to, inclusive, text.count())?;
+                        Value::Str(text.part(start, end))
                     }
                     Value::Object(handle) => {
                         let class = heap.class_of(handle)?;
@@ -566,7 +566,7 @@ fn execute(
             }
             Op::Length => {
                 let length = match pop(&mut stack)? {
-                    Value::Str(text) => text.chars().count(),
+                    Value::Str(text) => text.count(),
                     Value::Object(handle) if heap.class_of(handle)? == MAP => {
                         heap.fields(handle)?.len() / 2
                     }
@@ -1770,7 +1770,17 @@ mod tests {
     // Every "nawa" block of the guide runs, and prints what the guide says it does
     #[test]
     fn the_guide_examples_work() {
-        let guide = include_str!("../docs/GUIDE.md").replace("\r\n", "\n");
+        assert!(examples_run(include_str!("../docs/GUIDE.md")) > 15);
+    }
+
+    #[test]
+    fn the_semantics_examples_hold() {
+        assert!(examples_run(include_str!("../docs/SEMANTICS.md")) >= 8);
+    }
+
+    // Runs each program in a document and compares what the document says
+    fn examples_run(document: &str) -> usize {
+        let guide = document.replace("\r\n", "\n");
         let mut blocks = guide.split("\n```").skip(1).step_by(2)
             .map(|b| b.split_once('\n').unwrap_or((b, "")));
         let mut count = 0;
@@ -1796,7 +1806,7 @@ mod tests {
             }
             count += 1;
         }
-        assert!(count > 15);
+        count
     }
 
     const SHOP: &str = "open class Stock inherits Error public function Stock() as Self super(\"stock\"); end end end \

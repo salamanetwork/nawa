@@ -1,3 +1,4 @@
+use crate::text::Text;
 use crate::decimal::Decimal;
 use crate::limits::Limit;
 use crate::builtins::Builtin;
@@ -11,7 +12,7 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Char(char),
-    Str(Rc<str>),
+    Str(Text),
     Decimal(Rc<Decimal>),
     ULong(u64),
     Object(usize), // Handle into the heap

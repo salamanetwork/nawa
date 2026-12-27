@@ -401,7 +401,7 @@ fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-fn pop_text(stack: &mut Vec<Value>) -> Result<std::rc::Rc<str>, String> {
+fn pop_text(stack: &mut Vec<Value>) -> Result<crate::text::Text, String> {
     match pop(stack)? {
         Value::Str(text) => Ok(text),
         _ => Err("internal error: not a String".into()),
