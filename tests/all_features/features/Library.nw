@@ -1,0 +1,41 @@
+// The standard library "Nawa": paths, folders, the environment, time, numbers by chance
+import Nawa.IO;
+import Nawa.Path;
+import Nawa.Directory;
+import Nawa.Env;
+import Nawa.Time;
+import Nawa.Random;
+import Nawa.File;
+
+function librarySection() as Void
+    var file = Path.join("shop/data", "list.tar.gz");
+    echo! "${Path.name(file)} ${Path.stem(file)} ${Path.extension(file)} ${Path.parent(file)}";
+
+    var folder = "nawa-library-test";
+    echo! Directory.create(Path.join(folder, "inner"));
+    File.write(Path.join(folder, "a.txt"), "a");
+    var names = Directory.list(folder);
+    if names != null then
+        echo! names;
+    end
+    echo! Directory.exists(folder);
+    File.delete(Path.join(folder, "a.txt"));
+    echo! Directory.delete(Path.join(folder, "inner")) and Directory.delete(folder);
+    echo! Directory.exists(folder);
+
+    echo! Env.get("NAWA_NO_SUCH_VARIABLE") == null;
+    var before = Time.now();
+    Time.sleep(5);
+    echo! Time.now() - before >= 4;
+
+    var random = new Random(42);
+    var cards = [1, 2, 3, 4, 5];
+    cards.shuffle(random);
+    echo! "${cards} ${random.between(1, 6)}";
+    // These two are not run here: one writes to the error output, and
+    // Env.exit ends the program
+    if Time.now() < 0 then
+        Console.error("the clock is wrong");
+        Env.exit(1);
+    end
+end

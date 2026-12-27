@@ -55,6 +55,15 @@ pub enum Builtin {
     Collect, // Memory; the VM does the work, since it has the roots
     MemoryUsed,
     MemoryLimit,
+    ConsoleError,
+    DirList,
+    DirCreate,
+    DirDelete,
+    DirExists,
+    EnvGet,
+    EnvExit,
+    TimeNow,
+    TimeSleep,
 }
 
 impl Builtin {
@@ -98,6 +107,15 @@ impl Builtin {
             ("Memory", "collect") => Collect,
             ("Memory", "used") => MemoryUsed,
             ("Memory", "limit") => MemoryLimit,
+            ("Console", "error") => ConsoleError,
+            ("Directory", "list") => DirList,
+            ("Directory", "create") => DirCreate,
+            ("Directory", "delete") => DirDelete,
+            ("Directory", "exists") => DirExists,
+            ("Env", "get") => EnvGet,
+            ("Env", "exit") => EnvExit,
+            ("Time", "now") => TimeNow,
+            ("Time", "sleep") => TimeSleep,
             ("File", "read") => Read,
             ("File", "write") => Write,
             ("File", "append") => Append,
@@ -115,7 +133,8 @@ impl Builtin {
     /// May make a new array, so the collector has to run first
     pub fn allocates(self) -> bool {
         matches!(self, Builtin::Split | Builtin::Copy | Builtin::MapKeys | Builtin::MapValues
-            | Builtin::ReadBytes | Builtin::Run)
+            | Builtin::ReadBytes | Builtin::Run
+            | Builtin::DirList)
     }
 
     /// Takes the receiver and the arguments from the stack, leaves the result
@@ -130,6 +149,42 @@ impl Builtin {
         let result = match self {
             Collect => Value::Nothing,
             MemoryUsed => Value::Int(i64::try_from(crate::meter::used()).unwrap_or(i64::MAX)),
+            ConsoleError => {
+                let text = pop_text(stack)?;
+                out.flush().map_err(|e| e.to_string())?;
+                eprintln!("{text}");
+                Value::Nothing
+            }
+            DirList => match crate::system::list(&*pop_text(stack)?) {
+                Some(names) => {
+                    let handle = heap.allocate(ARRAY, 0);
+                    *heap.fields(handle)? =
+                        names.into_iter().map(|n| Value::Str(n.into())).collect();
+                    Value::Object(handle)
+                }
+                None => Value::Null,
+            },
+            DirCreate => Value::Bool(std::fs::create_dir_all(&*pop_text(stack)?).is_ok()),
+            DirDelete => Value::Bool(std::fs::remove_dir(&*pop_text(stack)?).is_ok()),
+            DirExists => Value::Bool(std::path::Path::new(&*pop_text(stack)?).is_dir()),
+            EnvGet => std::env::var(&*pop_text(stack)?)
+                .map_or(Value::Null, |v| Value::Str(v.into())),
+            EnvExit => {
+                let Some(Value::Int(code)) = stack.pop() else {
+                    return Err("internal error: not a code".into());
+                };
+                out.flush().map_err(|e| e.to_string())?;
+                std::process::exit(i32::try_from(code).map_err(|_| "not an exit code")?);
+            }
+            TimeNow => Value::Int(crate::system::now()),
+            TimeSleep => {
+                let Some(Value::Int(time)) = stack.pop() else {
+                    return Err("internal error: not a time".into());
+                };
+                out.flush().map_err(|e| e.to_string())?;
+                crate::system::sleep(time)?;
+                Value::Nothing
+            }
             MemoryLimit => {
                 let Some(Value::Int(bytes)) = stack.pop() else {
                     return Err("internal error: not a number of bytes".into());

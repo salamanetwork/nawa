@@ -861,6 +861,58 @@ pub extern "C" fn nawa_rt_restore_trace() {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nawa_rt_print_error(text: *const heap::Header) {
+    let _ = std::io::stdout().flush();
+    eprintln!("{}", heap::read(text));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_dir_list(path: *const heap::Header) -> *mut heap::Header {
+    let Some(names) = system::list(&path_of(path)) else {
+        return std::ptr::null_mut();
+    };
+    texts(names)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_dir_create(path: *const heap::Header) -> u8 {
+    u8::from(std::fs::create_dir_all(path_of(path)).is_ok())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_dir_delete(path: *const heap::Header) -> u8 {
+    u8::from(std::fs::remove_dir(path_of(path)).is_ok())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_dir_exists(path: *const heap::Header) -> u8 {
+    u8::from(std::path::Path::new(&path_of(path)).is_dir())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_env_get(name: *const heap::Header) -> *mut heap::Header {
+    std::env::var(path_of(name)).map_or(std::ptr::null_mut(), |v| owned(&*v))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_env_exit(code: i64, line: i64) -> ! {
+    let _ = std::io::stdout().flush();
+    let code = i32::try_from(code).map_err(|_| "not an exit code".to_string());
+    std::process::exit(or_fail(code, line))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_time_now() -> i64 {
+    system::now()
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_time_sleep(time: i64, line: i64) {
+    let _ = std::io::stdout().flush();
+    or_fail(system::sleep(time), line)
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_memory_used() -> i64 {
     i64::try_from(meter::used()).unwrap_or(i64::MAX)
 }
@@ -1033,7 +1085,10 @@ pub unsafe extern "C" fn nawa_rt_run(
     let Some((code, output, errors)) = system::run(&path_of(program), &args, timeout) else {
         return std::ptr::null_mut();
     };
-    let parts = [code.to_string(), output, errors];
+    texts(vec![code.to_string(), output, errors])
+}
+
+fn texts(parts: Vec<String>) -> *mut heap::Header {
     let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
     heap::pinned(array, || {
         for part in parts {

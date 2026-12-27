@@ -1,0 +1,40 @@
+// import Nawa.Random;
+// Numbers that look random. The same seed gives the same numbers again.
+// Not for passwords or keys.
+class Random
+    private
+        var state as Int = 1;
+    end
+
+    public
+        function Random(seed as Int) as Self
+            // 1 to 2147483646
+            var start = seed % 2147483646;
+            if start < 0 then
+                start += 2147483646;
+            end
+            self.state = start + 1;
+        end
+
+        // From "low" to "high", both included
+        function between(low as Int, high as Int) as Int
+            requires low <= high and high - low < 2147483646
+            self.state = self.state * 48271 % 2147483647;
+            return low + (self.state - 1) % (high - low + 1);
+        end
+    end
+end
+
+extend Array of T
+    // Puts the items in a random order
+    mutating function shuffle(random as Random) as Void
+        var at = self.length - 1;
+        while at > 0 do
+            var other = random.between(0, at);
+            var held = self[at];
+            self[at] = self[other];
+            self[other] = held;
+            at -= 1;
+        end
+    end
+end

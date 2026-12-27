@@ -1,0 +1,12 @@
+// import Nawa.Directory;
+class Directory
+    public
+        // The names in it, sorted; null when it cannot be read
+        static native function list(path as String) as Array? of String;
+        // Makes the parents too; true when it is there afterwards
+        static native function create(path as String) as Bool;
+        // Only an empty one
+        static native function delete(path as String) as Bool;
+        static native function exists(path as String) as Bool;
+    end
+end

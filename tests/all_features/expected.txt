@@ -244,3 +244,13 @@ pen < bag < book
 [3, 2, 9, 1]
 2
 a+b
+== Library
+list.tar.gz list.tar gz shop/data
+true
+[a.txt, inner]
+true
+true
+false
+true
+true
+[5, 4, 2, 1, 3] 2

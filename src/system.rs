@@ -40,6 +40,28 @@ fn collect(mut from: impl Read + Send + 'static, done: mpsc::Sender<()>) -> Arc<
     held
 }
 
+/// The names in a folder, sorted
+pub fn list(path: &str) -> Option<Vec<String>> {
+    let mut names = std::fs::read_dir(path).ok()?
+        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    names.sort();
+    Some(names)
+}
+
+/// Milliseconds since 1970
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+pub fn sleep(milliseconds: i64) -> Result<(), String> {
+    let time = u64::try_from(milliseconds).map_err(|_| "a time to sleep cannot be negative")?;
+    std::thread::sleep(Duration::from_millis(time));
+    Ok(())
+}
+
 /// The exit code, the output and the errors; None when it cannot be started.
 /// A program that runs longer than "timeout" milliseconds (0: no end) is
 /// stopped, and its code is -1.

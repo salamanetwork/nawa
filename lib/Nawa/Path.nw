@@ -1,0 +1,53 @@
+// import Nawa.Path;
+// Paths as text; nothing here touches the disk. "\" is read as "/" too.
+class Path
+    public
+        static function join(folder as String, name as String) as String
+            if folder == "" or name.startsWith("/") then
+                return name;
+            end
+            if folder.endsWith("/") or folder.endsWith("\\") then
+                return "${folder}${name}";
+            end
+            return "${folder}/${name}";
+        end
+
+        // The last part: "a/b.txt" gives "b.txt"
+        static function name(path as String) as String
+            var parts = path.replace("\\", "/").split("/");
+            return parts[parts.length - 1];
+        end
+
+        // Everything before the last part: "a/b.txt" gives "a"
+        static function parent(path as String) as String
+            var parts = path.replace("\\", "/").split("/");
+            if parts.length < 2 then
+                return "";
+            end
+            var before = parts[0..<parts.length - 1].join("/");
+            if before == "" then
+                return "/";
+            end
+            return before;
+        end
+
+        // "a/b.tar.gz" gives "gz"; a name such as ".profile" has none
+        static function extension(path as String) as String
+            var parts = Path.name(path).split(".");
+            if parts.length < 2 or (parts.length == 2 and parts[0] == "") then
+                return "";
+            end
+            return parts[parts.length - 1];
+        end
+
+        // The name without its extension
+        static function stem(path as String) as String
+            var name = Path.name(path);
+            if Path.extension(path) == "" then
+                return name;
+            end
+            var parts = name.split(".");
+            return parts[0..<parts.length - 1].join(".");
+        end
+    end
+end

@@ -1088,6 +1088,40 @@ not found
   بيبقى `-1`.
 - أقصى عمق للكود المتداخل حوالي 6000 مستوى.
 
+### مكتبة `Nawa`
+
+| `import` | اللي فيها |
+|---|---|
+| `Nawa.Path` | `join` `name` `stem` `extension` `parent` |
+| `Nawa.Directory` | `list` `create` `delete` (الفاضي بس) `exists` |
+| `Nawa.Env` | `get` (متغيرات البيئة) و `exit(code)` |
+| `Nawa.Time` | `now()` بالمللي ثانية و `sleep` |
+| `Nawa.Random` | `new Random(seed)` و `between(low, high)` و `array.shuffle(random)` |
+
+و `Console.error(text)` بتكتب في خرج الأخطاء من غير `import`. `Random` مش مناسب لكلمات السر.
+`Env.exit` بيقفل البرنامج فورا ومن غير ما يشغل `defer`.
+
+```nawa
+import Nawa.IO;
+import Nawa.Path;
+import Nawa.Random;
+
+function main() as Void
+    var file = Path.join("data", "names.txt");
+    echo! "${Path.stem(file)} ${Path.extension(file)}";
+
+    var random = new Random(42);
+    var cards = [1, 2, 3, 4, 5];
+    cards.shuffle(random);
+    echo! cards;
+end
+```
+
+```text
+names txt
+[5, 4, 2, 1, 3]
+```
+
 ## 19. تقسيم البرنامج على ملفات
 
 `import shop.Order;` بتحمّل الملف `shop/Order.nw`، ومكانه بيتحسب من فولدر الملف الرئيسي.

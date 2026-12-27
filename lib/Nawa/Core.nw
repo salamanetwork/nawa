@@ -4,6 +4,8 @@ class Console
         static native function writeLine(value as Printable) as Void;
         // null when there is no more input
         static native function readLine() as String?;
+        // A line for errors and warnings, apart from the output
+        static native function error(text as String) as Void;
     end
 end
 

@@ -1,0 +1,8 @@
+// import Nawa.Time;
+class Time
+    public
+        // Milliseconds since 1970-01-01 00:00 UTC
+        static native function now() as Int;
+        static native function sleep(milliseconds as Int) as Void;
+    end
+end

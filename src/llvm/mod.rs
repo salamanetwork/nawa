@@ -9,6 +9,9 @@ fn answered(name: &str) -> Option<&'static str> {
         "File.writeBytes" => "write_bytes",
         "File.exists" => "file_exists",
         "File.delete" => "delete_file",
+        "Directory.create" => "dir_create",
+        "Directory.delete" => "dir_delete",
+        "Directory.exists" => "dir_exists",
         _ => return None,
     })
 }
@@ -28,6 +31,15 @@ use std::fmt::Write;
 const DECLARATIONS: &str = "\
 declare void @nawa_rt_start()
 declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)
+declare void @nawa_rt_print_error(ptr)
+declare ptr @nawa_rt_dir_list(ptr)
+declare ptr @nawa_rt_env_get(ptr)
+declare void @nawa_rt_env_exit(i64, i64)
+declare i64 @nawa_rt_time_now()
+declare void @nawa_rt_time_sleep(i64, i64)
+declare zeroext i8 @nawa_rt_dir_create(ptr)
+declare zeroext i8 @nawa_rt_dir_delete(ptr)
+declare zeroext i8 @nawa_rt_dir_exists(ptr)
 declare i64 @nawa_rt_memory_used()
 declare void @nawa_rt_memory_limit(i64, i64)
 declare void @nawa_rt_function(i32, ptr, i64)
@@ -2038,6 +2050,27 @@ fn function(
                 (Op::RestoreTrace, _) => w.line("call void @nawa_rt_restore_trace()"),
                 (Op::Native(name, _), _) if name == "Memory.collect" => {
                     w.line("call void @nawa_rt_collect()");
+                }
+                (Op::Native(name, args), _) if name == "Console.error" => {
+                    let text = w.value(args[0]);
+                    w.line(&format!("call void @nawa_rt_print_error(ptr {text})"));
+                }
+                (Op::Native(name, args), Some(_))
+                    if matches!(name.as_str(), "Directory.list" | "Env.get") =>
+                {
+                    let function = if name == "Env.get" { "env_get" } else { "dir_list" };
+                    let given = w.value(args[0]);
+                    w.line(&format!("{r} = call ptr @nawa_rt_{function}(ptr {given})"));
+                }
+                (Op::Native(name, args), _)
+                    if matches!(name.as_str(), "Env.exit" | "Time.sleep") =>
+                {
+                    let function = if name == "Env.exit" { "env_exit" } else { "time_sleep" };
+                    let given = w.value(args[0]);
+                    w.line(&format!("call void @nawa_rt_{function}(i64 {given}, i64 {at})"));
+                }
+                (Op::Native(name, _), Some(_)) if name == "Time.now" => {
+                    w.line(&format!("{r} = call i64 @nawa_rt_time_now()"));
                 }
                 (Op::Native(name, _), Some(_)) if name == "Memory.used" => {
                     w.line(&format!("{r} = call i64 @nawa_rt_memory_used()"));
