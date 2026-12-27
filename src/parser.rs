@@ -121,10 +121,11 @@ impl Parser {
             }
             self.expect(T::Keyword(K::As), "'as'")?;
             let returns = self.type_name()?;
+            let throws = self.keyword(K::Throws);
             self.semicolon()?;
             methods.push(Function {
                 name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false,
-                generics: Vec::new(),
+                generics: Vec::new(), throws,
             });
         }
         Ok(Interface { name, methods, line })
@@ -391,7 +392,7 @@ impl Parser {
         let returns = Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() };
         let constructor = Function {
             name: name.clone(), params, returns, contracts: Vec::new(), body, line, native: false,
-            generics: Vec::new(),
+            generics: Vec::new(), throws: false,
         };
         let mut methods =
             vec![Method { function: constructor, public: true, open: false, overrides: false }];
@@ -472,8 +473,9 @@ impl Parser {
         }
         self.expect(T::Keyword(K::As), "'as'")?;
         let returns = self.type_name()?;
+        let throws = self.keyword(K::Throws);
         Ok(Function {
-            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics,
+            name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws,
         })
     }
 
@@ -533,7 +535,10 @@ impl Parser {
     // ---------- statements ----------
     fn block(&mut self) -> Parsed<Vec<Stmt>> {
         let mut body = Vec::new();
-        while !matches!(self.peek(0), T::Eof | T::Keyword(K::End) | T::Keyword(K::Else)) {
+        while !matches!(
+            self.peek(0),
+            T::Eof | T::Keyword(K::End) | T::Keyword(K::Else) | T::Keyword(K::Catch)
+        ) {
             body.push(self.statement()?);
         }
         Ok(body)
@@ -560,6 +565,13 @@ impl Parser {
             T::Keyword(K::If) => self.if_statement(),
             T::Keyword(K::While) => self.while_statement(),
             T::Keyword(K::For) => self.for_statement(),
+            T::Keyword(K::Try) => self.try_statement(),
+            T::Keyword(K::Throw) => {
+                self.advance();
+                let value = self.expression()?;
+                self.semicolon()?;
+                Ok(StmtKind::Throw(value))
+            }
             T::Keyword(K::Return) => {
                 self.advance();
                 let value = if *self.peek(0) == T::Semicolon {
@@ -682,6 +694,28 @@ impl Parser {
         let value = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
         self.semicolon()?;
         Ok(StmtKind::Var { name, ty, value })
+    }
+
+    // try ... catch e as Error ... end
+    fn try_statement(&mut self) -> Parsed<StmtKind> {
+        self.advance(); // try
+        let body = self.block()?;
+        let mut catches = Vec::new();
+        loop {
+            let line = self.line();
+            if !self.keyword(K::Catch) {
+                break;
+            }
+            let name = self.name()?;
+            self.expect(T::Keyword(K::As), "'as'")?;
+            let ty = self.type_name()?;
+            catches.push(Catch { name, ty, body: self.block()?, line });
+        }
+        if catches.is_empty() {
+            return Err(self.error("'try' needs a 'catch'"));
+        }
+        self.end()?;
+        Ok(StmtKind::Try { body, catches })
     }
 
     // var (name, age) = person;

@@ -41,6 +41,7 @@ struct Local {
 struct Loop {
     breaks: Vec<usize>,    // Jumps to patch with the loop exit
     continues: Vec<usize>, // Jumps to patch with the next iteration
+    tries: usize,          // "try" blocks already open around the loop
 }
 
 impl Globals<'_> {
@@ -76,6 +77,7 @@ pub struct Compiler<'a> {
     locals: Vec<Local>, // Index in this list = slot in the VM
     scope_start: usize,
     loops: Vec<Loop>,
+    tries: usize, // "try" blocks open here
     line: usize,
     // Set only while compiling a function
     returns_void: Option<bool>,
@@ -97,7 +99,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         body: Vec::new(),
         line: 0,
         native: false,
-        generics: Vec::new(),
+        generics: Vec::new(), throws: false,
     };
 
     // Give every function, constructor and method its index
@@ -358,6 +360,7 @@ impl<'a> Compiler<'a> {
             locals: Vec::new(),
             scope_start: 0,
             loops: Vec::new(),
+            tries: 0,
             line: 1,
             returns_void: None,
             return_slot: 0,
@@ -708,6 +711,7 @@ impl<'a> Compiler<'a> {
     fn patch(&mut self, at: usize, target: usize) {
         self.chunk.code[at] = match self.chunk.code[at] {
             Op::Jump(_) => Op::Jump(target),
+            Op::Try(_) => Op::Try(target),
             Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
             Op::JumpIfNotNull(_) => Op::JumpIfNotNull(target),
             Op::JumpIfNull(_) => Op::JumpIfNull(target),
@@ -859,7 +863,7 @@ impl<'a> Compiler<'a> {
                 let top = self.here();
                 self.expression(condition)?;
                 let exit = self.emit(Op::JumpIfFalse(0));
-                self.loops.push(Loop::default());
+                self.loops.push(Loop { tries: self.tries, ..Loop::default() });
                 self.block(body)?;
                 self.emit(Op::Jump(top));
                 self.patch(exit, self.here());
@@ -885,7 +889,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Load(end));
                 self.emit(if *inclusive { Op::LessEq } else { Op::Less });
                 let exit = self.emit(Op::JumpIfFalse(0));
-                self.loops.push(Loop::default());
+                self.loops.push(Loop { tries: self.tries, ..Loop::default() });
                 self.block(body)?;
                 let step = self.here();
                 self.emit(Op::Load(counter));
@@ -928,7 +932,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Load(index));
                 self.emit(Op::GetIndex);
                 self.emit(Op::Store(item));
-                self.loops.push(Loop::default());
+                self.loops.push(Loop { tries: self.tries, ..Loop::default() });
                 self.block(body)?;
                 let step = self.here();
                 self.emit(Op::Load(index));
@@ -942,11 +946,48 @@ impl<'a> Compiler<'a> {
                 self.locals.truncate(mark);
                 self.scope_start = outer;
             }
+            StmtKind::Throw(value) => {
+                self.expression(value)?;
+                self.emit(Op::Throw);
+            }
+            StmtKind::Try { body, catches } => {
+                let handler = self.emit(Op::Try(0));
+                self.tries += 1;
+                self.block(body)?;
+                self.tries -= 1;
+                self.emit(Op::EndTry);
+                let mut exits = vec![self.emit(Op::Jump(0))];
+                // The error is on the stack while the catches are tried
+                self.patch(handler, self.here());
+                for c in catches {
+                    self.line = c.line;
+                    self.emit(Op::Dup);
+                    let set = self.globals.set_of(&c.ty.name);
+                    self.emit(Op::Is(TypeTest::Classes(set)));
+                    let next = self.emit(Op::JumpIfFalse(0));
+                    let outer = self.scope_start;
+                    let mark = self.locals.len();
+                    self.scope_start = mark;
+                    let slot = self.declare(&c.name, false)?;
+                    self.emit(Op::Store(slot));
+                    self.block(&c.body)?;
+                    self.locals.truncate(mark);
+                    self.scope_start = outer;
+                    exits.push(self.emit(Op::Jump(0)));
+                    self.patch(next, self.here());
+                }
+                self.emit(Op::Rethrow);
+                for exit in exits {
+                    self.patch(exit, self.here());
+                }
+            }
             StmtKind::Break => {
+                self.leave_tries(self.loops.last().map_or(0, |l| l.tries));
                 let jump = self.emit(Op::Jump(0));
                 self.loops.last_mut().ok_or("'break' outside a loop")?.breaks.push(jump);
             }
             StmtKind::Continue => {
+                self.leave_tries(self.loops.last().map_or(0, |l| l.tries));
                 let jump = self.emit(Op::Jump(0));
                 self.loops.last_mut().ok_or("'continue' outside a loop")?.continues.push(jump);
             }
@@ -967,6 +1008,7 @@ impl<'a> Compiler<'a> {
                     (None, false) => return Err("'return' needs a value here".into()),
                 }
                 self.emit(Op::Store(self.return_slot));
+                self.leave_tries(0);
                 let jump = self.emit(Op::Jump(0));
                 self.returns.push(jump);
             }
@@ -993,6 +1035,13 @@ impl<'a> Compiler<'a> {
             }
         }
         Ok(())
+    }
+
+    // A jump out of "try" blocks closes them on the way
+    fn leave_tries(&mut self, keep: usize) {
+        for _ in keep..self.tries {
+            self.emit(Op::EndTry);
+        }
     }
 
     fn close_loop(&mut self, next: usize) {

@@ -59,6 +59,10 @@ pub enum Op {
     Dup2,            // Copies the top two values
     NewArray(usize), // Takes this many values from the stack
     NewList(usize),
+    Try(usize),  // Where to go if an error is thrown
+    EndTry,
+    Throw,
+    Rethrow, // No "catch" matched; the error keeps its line
     MakeClosure(usize, usize), // Function index and number of captures
     CallValue(usize),          // Calls the function below this many values
     NewMap(usize), // Takes this many key and value pairs

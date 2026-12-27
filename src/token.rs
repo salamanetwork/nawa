@@ -64,5 +64,5 @@ keywords! {
     // Reserved for future versions
     When => "when", Default => "default", Match => "match", Case => "case", Record => "record",
     Struct => "struct", Test => "test", Throws => "throws", Try => "try",
-    Catch => "catch", Async => "async", Await => "await",
+    Catch => "catch", Throw => "throw", Async => "async", Await => "await",
 }

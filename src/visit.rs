@@ -86,6 +86,15 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
                 block(v, body);
             }
             StmtKind::Unpack { value, .. } => expr(v, value),
+            StmtKind::Throw(value) => expr(v, value),
+            StmtKind::Try { body, catches } => {
+                block(v, body);
+                for c in catches {
+                    v.line(c.line);
+                    ty(v, &mut c.ty);
+                    block(v, &mut c.body);
+                }
+            }
             StmtKind::Return(value) => {
                 if let Some(value) = value {
                     expr(v, value);

@@ -42,6 +42,9 @@ fn execute(
     let mut heap = Heap::new();
     heap.shapes = program.shapes.clone();
     let mut statics: Vec<Value> = Vec::new();
+    // Open "try" blocks: frames, stack size and where to continue
+    let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
+    let mut thrown_at = 0;
     let mut frames = vec![Frame { function: program.entry, ip: 0, slots: Vec::new() }];
 
     while let Some(frame) = frames.last_mut() {
@@ -260,6 +263,30 @@ fn execute(
                 }
                 stack.push(Value::Object(handle));
             }
+            Op::Try(target) => handlers.push((frames.len(), stack.len(), target)),
+            Op::EndTry => {
+                handlers.pop();
+            }
+            Op::Throw | Op::Rethrow => {
+                if op == Op::Throw {
+                    thrown_at = *line;
+                }
+                let error = pop(&mut stack)?;
+                let Some((depth, height, target)) = handlers.pop() else {
+                    let Value::Object(handle) = error else {
+                        return Err("internal error: not an Error".into());
+                    };
+                    *line = thrown_at;
+                    let name = heap.shapes[heap.class_of(handle)?].name.clone();
+                    return Err(format!("uncaught {name}: {}", heap.fields(handle)?[0]));
+                };
+                frames.truncate(depth);
+                stack.truncate(height);
+                stack.push(error);
+                if let Some(frame) = frames.last_mut() {
+                    frame.ip = target;
+                }
+            }
             Op::MakeClosure(index, count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
@@ -355,6 +382,9 @@ fn execute(
             }
             Op::Return => {
                 frames.pop(); // The return value stays on the stack
+                while handlers.last().map_or(false, |h| h.0 > frames.len()) {
+                    handlers.pop();
+                }
             }
             Op::Require | Op::Ensure => {
                 if pop(&mut stack)? != Value::Bool(true) {
@@ -1367,5 +1397,39 @@ mod tests {
         assert!(output("var b = true; echo! match b case true when b => 1; case false => 2; end;").is_err());
         assert!(output("echo! match 1 case 1, 1 => 1; else => 2; end;").is_err());
         assert!(output("echo! match 1 case 1 when 5 => 1; else => 2; end;").is_err());
+    }
+
+    #[test]
+    fn errors_are_thrown_and_caught() {
+        let source = "class NotFound inherits Error public function NotFound(m as String) as Self super(m); end end end \
+            function find(n as Int) as Int throws if n == 0 then throw new NotFound(\"zero\"); end \
+              if n < 0 then throw new Error(\"negative\"); end return n; end \
+            function safe(n as Int) as String \
+              try return \"got ${find(n)}\"; catch e as NotFound return \"missing ${e.message}\"; \
+              catch e as Error return e.message; end end \
+            echo! safe(1); echo! safe(0); echo! safe(-1); \
+            for i in 0..4 do try try if i == 2 then continue; end if i == 3 then break; end \
+              echo! find(i); catch e as NotFound echo! \"inner\"; end \
+              catch e as Error echo! \"outer\"; end end \
+            try try echo! find(-1); catch e as NotFound end catch e as Error echo! \"passed on\"; end";
+        assert_eq!(output(source).unwrap(),
+            "got 1\nmissing zero\nnegative\ninner\n1\npassed on\n");
+    }
+
+    #[test]
+    fn errors_must_be_handled() {
+        const F: &str = "function f() as Int throws throw new Error(\"boom\"); end ";
+        for bad in [
+            "function g() as Int return f(); end",
+            "function g() as Void throw new Error(\"x\"); end",
+            "var h = f;",
+            "var h = function() => f();",
+            "function g() as Void try echo! 1; catch e as Int end end",
+            "open class A public open function m() as Void end end end class B inherits A public override function m() as Void throws end end end",
+            "interface I function m() as Void; end class C implements I public function m() as Void throws end end end",
+        ] {
+            assert!(output(&format!("{F}{bad}")).is_err(), "{bad}");
+        }
+        assert!(output(&format!("{F}echo! f();")).unwrap_err().contains("uncaught Error: boom"));
     }
 }

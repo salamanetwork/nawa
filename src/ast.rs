@@ -78,6 +78,8 @@ pub enum StmtKind {
     If { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     For { name: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
+    Throw(Expr),
+    Try { body: Vec<Stmt>, catches: Vec<Catch> },
     Unpack { names: Vec<String>, value: Expr }, // var (a, b) = tuple;
     ForEach { name: String, items: Expr, body: Vec<Stmt> }, // for x in array
     Return(Option<Expr>),
@@ -88,6 +90,14 @@ pub enum StmtKind {
     GroupAssign { fields: Vec<String>, values: Vec<Expr> },
     Expr(Expr),
     Block(Vec<Stmt>), // What a macro call expands to
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Catch {
+    pub name: String,
+    pub ty: Type,
+    pub body: Vec<Stmt>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +130,7 @@ pub struct Function {
     pub line: usize,
     pub native: bool, // Written in Rust; only in the standard library
     pub generics: Vec<String>, // "function f of T(...)"
+    pub throws: bool,          // Callers have to deal with its errors
 }
 
 #[derive(Debug, Default)]

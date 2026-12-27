@@ -50,3 +50,14 @@ extend Map of (K, V)
     native function keys() as Array of K;
     native function values() as Array of V;
 end
+
+// What "throw" throws. A program may have its own kinds: inherits Error
+open class Error
+    public
+        var message as String = "";
+
+        function Error(message as String) as Self
+            self.message = message;
+        end
+    end
+end

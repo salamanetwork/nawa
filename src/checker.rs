@@ -122,6 +122,10 @@ fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
             | StmtKind::Block(body) => {
                 assigned(body, found);
             }
+            StmtKind::Try { body, catches } => {
+                assigned(body, found);
+                catches.iter().for_each(|c| assigned(&c.body, found));
+            }
             _ => {}
         }
     }
@@ -130,7 +134,10 @@ fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
 // Like "always_returns", but "break" and "continue" also leave the block
 fn always_leaves(body: &[Stmt]) -> bool {
     body.iter().any(|s| match &s.kind {
-        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::Try { body, catches } => {
+            always_leaves(body) && catches.iter().all(|c| always_leaves(&c.body))
+        }
         StmtKind::If { branches, otherwise } => {
             branches.iter().all(|(_, b)| always_leaves(b)) && always_leaves(otherwise)
         }
@@ -141,7 +148,10 @@ fn always_leaves(body: &[Stmt]) -> bool {
 // Simple rule: a "return", or an if/else where every branch returns
 fn always_returns(body: &[Stmt]) -> bool {
     body.iter().any(|s| match &s.kind {
-        StmtKind::Return(_) => true,
+        StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        StmtKind::Try { body, catches } => {
+            always_returns(body) && catches.iter().all(|c| always_returns(&c.body))
+        }
         StmtKind::If { branches, otherwise } => {
             branches.iter().all(|(_, b)| always_returns(b)) && always_returns(otherwise)
         }
@@ -260,6 +270,8 @@ struct Checker<'a> {
     captured: usize, // Variables below this were copied into a function value
     used: RefCell<Vec<String>>, // Which of them it reads
     in_lambda: bool,
+    throws: bool,   // Errors may leave the code being checked
+    handled: usize, // How many "try" around it catch every Error
     line: usize,
 }
 
@@ -351,6 +363,27 @@ pub fn check(program: &Program) -> Result<Owners, String> {
             c.field_default(field).map_err(|m| format!("line {}: {m}", c.line))?;
         }
         let info = &globals.classes[class.name.as_str()];
+        // Whoever calls through a parent or an interface must know about errors
+        for slot in &info.vtable {
+            if slot.method.function.throws && !slot.root.function.throws {
+                return Err(format!(
+                    "line {}: '{}' cannot throw: the method it overrides does not",
+                    slot.method.function.line, slot.method.function.name
+                ));
+            }
+        }
+        for name in &info.interfaces {
+            for wanted in &globals.interfaces[*name].methods {
+                let quiet = info.slot(&wanted.name)
+                    .map_or(true, |(_, s)| !s.root.function.throws);
+                if !wanted.throws && !quiet {
+                    return Err(format!(
+                        "line {}: '{}' cannot throw: '{name}' declares it without 'throws'",
+                        class.line, wanted.name
+                    ));
+                }
+            }
+        }
         // Without a constructor, "super()" is added for you
         if let (Some(parent), None) = (&class.parent, info.constructor()) {
             let needs_args = globals.classes[parent.as_str()].constructor().map_or(false, |m| {
@@ -402,6 +435,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         }
     }
     let mut script = Checker::new(&globals, None);
+    script.throws = true;
     for s in &program.statements {
         script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
     }
@@ -523,6 +557,8 @@ impl<'a> Checker<'a> {
             captured: 0,
             used: RefCell::default(),
             in_lambda: false,
+            throws: false,
+            handled: 0,
             static_of: None,
             line: 1,
         }
@@ -794,6 +830,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn may_throw(&self, what: &str) -> Checked {
+        if self.throws || self.handled > 0 {
+            return Ok(());
+        }
+        Err(format!(
+            "{what} can throw: use try ... catch e as Error, or write 'throws' after the return type"
+        ))
+    }
+
+    fn is_error(&self, ty: &Ty) -> Checked {
+        self.fits(&Ty::Object("Error".into()), ty, "only an Error can be thrown")
+    }
+
     // Is this a call of a function value, not of a declared function?
     fn is_value_call(&self, callee: &Expr) -> bool {
         match callee {
@@ -937,6 +986,9 @@ impl<'a> Checker<'a> {
             self.check_mutable(object)?;
         }
         let f = &added.method.function;
+        if f.throws {
+            self.may_throw(&format!("'{name}'"))?;
+        }
         for ((param, ty), given) in f.params.iter().zip(&added.params).zip(order_args(f, args)?) {
             match given {
                 Some(value) => {
@@ -1305,7 +1357,14 @@ impl<'a> Checker<'a> {
             self.super_call(&f.body)?;
             skip = 1;
         }
+        self.throws = f.throws;
+        if skip == 1 && self.class.and_then(|c| c.def.parent.as_deref())
+            .map_or(false, |p| self.globals.classes[p].constructor().map_or(false, |m| m.function.throws))
+        {
+            self.may_throw("super(...)")?;
+        }
         self.block(&f.body[skip..])?;
+        self.throws = false;
         if returns != Ty::Void && !always_returns(&f.body) {
             self.line = f.line;
             return Err(format!("not every path in '{}' returns a value", f.name));
@@ -1515,6 +1574,39 @@ impl<'a> Checker<'a> {
                 self.variables.truncate(mark);
                 self.scope_start = outer;
             }
+            StmtKind::Throw(value) => {
+                let found = self.type_of(value)?;
+                self.is_error(&found)?;
+                self.may_throw("'throw'")?;
+            }
+            StmtKind::Try { body, catches } => {
+                let mut types: Vec<Ty> = Vec::new();
+                for c in catches {
+                    self.line = c.line;
+                    let ty = self.resolve(&c.ty)?;
+                    self.is_error(&ty)?;
+                    if types.iter().any(|earlier| self.fits(earlier, &ty, "").is_ok()) {
+                        return Err(format!("an earlier 'catch' already takes every {ty}"));
+                    }
+                    types.push(ty);
+                }
+                let all = usize::from(types.contains(&Ty::Object("Error".into())));
+                self.handled += all;
+                let checked = self.block(body);
+                self.handled -= all;
+                checked?;
+                // The body may have stopped half-way
+                self.forget_assigned(body);
+                for (c, ty) in catches.iter().zip(types) {
+                    let outer = self.scope_start;
+                    let mark = self.variables.len();
+                    self.scope_start = mark;
+                    self.declare(&c.name, ty)?;
+                    self.block(&c.body)?;
+                    self.variables.truncate(mark);
+                    self.scope_start = outer;
+                }
+            }
             StmtKind::Return(value) => {
                 let expected = self.returns.clone().ok_or("'return' outside a function")?;
                 match value {
@@ -1576,7 +1668,7 @@ impl<'a> Checker<'a> {
                     && self.globals.functions.contains_key(name.as_str()) =>
             {
                 let f = self.globals.functions[name.as_str()];
-                if !f.generics.is_empty() || f.native {
+                if !f.generics.is_empty() || f.native || f.throws {
                     return Err(format!("'{name}' cannot be used as a value"));
                 }
                 self.mark(e, "fn");
@@ -1851,6 +1943,9 @@ impl<'a> Checker<'a> {
                     Some(m) => {
                         self.private_check(found.def, m.public, class)?;
                         self.arguments(&m.function, args)?;
+                        if m.function.throws {
+                            self.may_throw(&format!("'new {class}'"))?;
+                        }
                     }
                     None if args.is_empty() => {}
                     None => return Err(format!("'{class}' takes no arguments")),
@@ -1961,6 +2056,9 @@ impl<'a> Checker<'a> {
                     }
                     _ => return Err("this cannot be called".into()),
                 };
+                if f.throws {
+                    self.may_throw(&format!("'{}'", f.name))?;
+                }
                 if !f.generics.is_empty() {
                     return self.generic_call(f, args);
                 }

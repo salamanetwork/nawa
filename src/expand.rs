@@ -106,6 +106,12 @@ impl Expander {
                 | StmtKind::For { body, .. }
                 | StmtKind::ForEach { body, .. }
                 | StmtKind::Block(body) => self.block(body)?,
+                StmtKind::Try { body, catches } => {
+                    self.block(body)?;
+                    for c in catches {
+                        self.block(&mut c.body)?;
+                    }
+                }
                 _ => {}
             }
         }
@@ -168,6 +174,13 @@ fn locals(body: &[Stmt], found: &mut Vec<String>) {
                 locals(body, found);
             }
             StmtKind::While { body, .. } => locals(body, found),
+            StmtKind::Try { body, catches } => {
+                locals(body, found);
+                for c in catches {
+                    found.push(c.name.clone());
+                    locals(&c.body, found);
+                }
+            }
             StmtKind::If { branches, otherwise } => {
                 branches.iter().for_each(|(_, b)| locals(b, found));
                 locals(otherwise, found);
@@ -196,6 +209,15 @@ impl Rewrite<'_> {
                     self.rename(name);
                     if let Some(v) = value {
                         self.expr(v)?;
+                    }
+                }
+                StmtKind::Throw(value) => self.expr(value)?,
+                StmtKind::Try { body, catches } => {
+                    self.block(body, loops)?;
+                    for c in catches {
+                        c.line = self.line;
+                        self.rename(&mut c.name);
+                        self.block(&mut c.body, loops)?;
                     }
                 }
                 StmtKind::Unpack { names, value } => {
