@@ -53,6 +53,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
 
+// The sources, so a built program shows errors the same way as "nawa"
 // The program's files, the main one first
 static FILES: Mutex<Vec<SourceFile>> = Mutex::new(Vec::new());
 
@@ -113,6 +114,7 @@ fn fail_at(line: i64, inner: i64, message: &str) -> ! {
     std::process::exit(1);
 }
 
+// Turns the shared code's Result into the program's error exit
 fn or_fail<T>(result: Result<T, String>, line: i64) -> T {
     result.unwrap_or_else(|message| fail(line, &message))
 }

@@ -215,6 +215,8 @@ impl Heap {
         }
     }
 
+    // Roots: what the runtime pinned, the frames of the shadow stack, and the
+    // stacks of waiting tasks. Then mark from them and free what was not marked
     fn collect(&mut self) {
         self.collections += 1;
         self.peak = self.peak.max(self.used);
@@ -264,6 +266,7 @@ impl Heap {
         self.threshold = (used * 2).max(1 << 20);
     }
 
+    // With NAWA_GC_STRESS a freed object is only poisoned, so a later use shows
     unsafe fn free(&self, object: *mut Header, stress: bool) {
         let kind = (*object).kind;
         if stress {
@@ -290,6 +293,7 @@ impl Heap {
         }
     }
 
+    // Called before an allocation, never after: the new object is not yet in any root
     // Before the new object exists, so it cannot be taken
     fn make_room(&mut self) {
         if self.stress || self.used >= self.threshold || crate::meter::over() {

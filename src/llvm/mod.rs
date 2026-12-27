@@ -173,6 +173,7 @@ fn unsupported(line: usize, what: &str) -> String {
     format!("line {line}: not supported by 'nawa build' yet: {what}")
 }
 
+// Each different text written in the program becomes one global, made once
 // The constant texts of the program
 #[derive(Default)]
 struct Texts {
@@ -237,6 +238,9 @@ impl Texts {
     }
 }
 
+// Writes the whole module. Only what can be reached from the script is written:
+// a method is added when some class that is actually created may be asked for it,
+// so this repeats until no new function turns up. Tables for virtual calls last
 /// The whole program: what the script at "entry" reaches, and "main".
 /// "files" are embedded for error reports
 pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String> {
@@ -377,6 +381,7 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     Ok(out)
 }
 
+// The LLVM type of a register; every reference is just "ptr"
 // The LLVM type of the values built so far
 fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
     match ty {
@@ -469,6 +474,7 @@ fn is_method(module: &Module, function: usize) -> bool {
     made.methods.contains(&function) || f.name == made.name
 }
 
+// The values the collector must know about
 // Whether a value of this type is in the collector's hands
 fn is_reference(ty: &Type) -> bool {
     match ty {
@@ -500,6 +506,7 @@ fn slots(ty: &Type) -> usize {
     }
 }
 
+// Writes one function: NIR instructions become lines of LLVM text
 // One function being written
 struct Writer<'a> {
     module: &'a Module,
@@ -546,6 +553,7 @@ impl Writer<'_> {
         name
     }
 
+    // A run-time check: a branch to a block that calls the runtime's error and never returns
     // Goes on only if "condition" is false; "call" ends the program
     fn check(&mut self, condition: &str, call: &str) {
         let n = self.fresh();
@@ -577,6 +585,7 @@ impl Writer<'_> {
         self.temporary(&format!("{extend} i64 {value} to i128"))
     }
 
+    // The program keeps its own call stack (numbers and lines) for error reports and "stack overflow"
     // Puts the call on the stack of calls around "text", which makes it
     fn call(&mut self, to: &str, object: Option<&str>, text: &str, line: usize) {
         let depth = self.temporary("load i64, ptr @nawa_depth");
@@ -1476,6 +1485,7 @@ impl Writer<'_> {
         }
     }
 
+    // Direct call when the target is known, through a table by the object's class otherwise
     // A call of any kind. True if an error can come back from it
     fn invoke(
         &mut self,
@@ -1716,6 +1726,8 @@ fn static_name(module: &Module, place: usize) -> String {
     }
 }
 
+// One NIR function. References are kept in a frame on the machine stack that
+// the collector walks (the "shadow stack"), because LLVM may hold them in registers
 #[allow(clippy::too_many_arguments)]
 fn function(
     module: &Module,
@@ -2247,6 +2259,7 @@ fn can_throw(module: &Module, throwing: &[bool], callee: &Callee) -> bool {
     targets(module, callee).iter().any(|f| throwing[*f])
 }
 
+// Which functions can end with an error; the others need no check after the call
 // For each function, whether a "throw" can leave it
 fn may_throw(module: &Module) -> Vec<bool> {
     let thrown_out = |end: &Option<Terminator>| {
@@ -2275,6 +2288,7 @@ fn may_throw(module: &Module) -> Vec<bool> {
     }
 }
 
+// A function value is called as f(value, args); this unpacks what was captured
 // What a function value of "f" points to: it takes what was captured out of
 // the value and calls "f"
 fn thunk(
@@ -2374,6 +2388,7 @@ fn shows_self(module: &Module, class: usize) -> bool {
     calls || parent.map_or(false, |p| shows_self(module, p))
 }
 
+// A field given a value before anyone can read it needs no "has a value" flag
 // The fields of "class" that have a value before anything can read them
 fn set_at_once(module: &Module, class: usize) -> Vec<bool> {
     let mut set = vec![false; module.classes[class].fields.len()];
