@@ -46,6 +46,7 @@ struct Context<'a> {
 
 struct Waiting<'a> {
     index: usize,
+    class: Option<(usize, bool)>, // A generic method: its class, and is it public
     f: &'a ast::Function,
     bound: Vec<(String, Type)>,
 }
@@ -588,6 +589,7 @@ impl<'a> Builder<'a> {
         fallback: usize,
         own: Option<Type>,
         bound: Vec<(String, Type)>,
+        class: Option<(usize, bool)>,
     ) -> Lowered<usize> {
         let context = self.context;
         let key = format!("{fallback} {own:?} {bound:?}");
@@ -602,7 +604,7 @@ impl<'a> Builder<'a> {
                 other => other,
             });
             let bound = bound.into_iter().map(|(n, _)| (n, Type::Any)).collect();
-            return self.copy(f, name, fallback, own, bound);
+            return self.copy(f, name, fallback, own, bound, class);
         }
         let view = views(&bound);
         let mut params: Vec<Type> = own.iter().cloned().collect();
@@ -625,19 +627,20 @@ impl<'a> Builder<'a> {
         context.extras.borrow_mut().push((extra, stub));
         // The body is lowered later: a copy may ask for the next one, and so on
         context.copies.borrow_mut().insert(key, index);
-        context.waiting.borrow_mut().push(Waiting { index, f, bound });
+        context.waiting.borrow_mut().push(Waiting { index, class, f, bound });
         Some(index)
     }
 
     fn copy_body(context: &'a Context<'a>, waiting: Waiting<'a>) {
-        let Waiting { index, f, bound } = waiting;
+        let Waiting { index, class, f, bound } = waiting;
         let (params, shown, returns, library) = {
             let stub = &context.extras.borrow()[index - context.base].1;
             let params: Vec<Type> = stub.params.iter().map(|r| stub.regs[r.0].clone()).collect();
             (params, stub.name.clone(), stub.returns.clone(), stub.library)
         };
         let made = Builder::function(
-            context, &shown, f, None, false, false, &f.contracts, &params, &returns, bound,
+            context, &shown, f, class.map(|(c, _)| c), false, class.map_or(false, |(_, public)| public),
+            &f.contracts, &params, &returns, bound,
         );
         if let Some(mut made) = made {
             made.library = library;
@@ -725,6 +728,7 @@ impl<'a> Builder<'a> {
         index: usize,
         f: &'a ast::Function,
         args: &[ast::Arg],
+        receiver: Option<(Reg, usize, bool)>, // "self", its class, is it public
     ) -> Lowered<Option<Reg>> {
         let ordered = order_args(f, args).ok()?;
         let mut bound = Vec::new();
@@ -748,9 +752,21 @@ impl<'a> Builder<'a> {
         if bound.len() != f.generics.len() {
             return None;
         }
-        let copy = self.copy(f, f.name.clone(), index, None, bound.clone())?;
-        let (params, returns) = self.signature_of(copy)?;
+        let own = receiver.map(|(_, class, _)| Type::Obj(class));
+        let name = match receiver {
+            Some((_, class, _)) => {
+                format!("{}.{}", self.context.program.classes[class].name, f.name)
+            }
+            None => f.name.clone(),
+        };
+        let class = receiver.map(|(_, class, public)| (class, public));
+        let copy = self.copy(f, name, index, own.clone(), bound.clone(), class)?;
+        let (mut params, returns) = self.signature_of(copy)?;
         let mut values = Vec::new();
+        if let Some((object, _, _)) = receiver {
+            let own = params.remove(0);
+            values.push(self.coerce(object, &own)?);
+        }
         for (place, param) in f.params.iter().enumerate() {
             let value = match given.get(&place) {
                 Some(&value) => self.coerce(value, &params[place])?,
@@ -2229,7 +2245,7 @@ impl<'a> Builder<'a> {
                 let index = program.functions.iter().position(|f| f.name == *name)?;
                 let f = &program.functions[index];
                 if !f.generics.is_empty() {
-                    return self.generic_call(index, f, args);
+                    return self.generic_call(index, f, args, None);
                 }
                 let (params, returns) = self.context.signatures[index].clone()?;
                 let args = self.arguments(f, &params, args)?;
@@ -2245,6 +2261,9 @@ impl<'a> Builder<'a> {
                     return self.native(class, f, Vec::new(), args, &[]);
                 }
                 let index = *self.context.static_methods.get(&(class, name.as_str()))?;
+                if !f.generics.is_empty() {
+                    return self.generic_call(index, f, args, None);
+                }
                 let (params, returns) = self.context.signatures[index].clone()?;
                 let args = self.arguments(f, &params, args)?;
                 Some(self.call_on(returns, Callee::Function(index), args, f.throws))
@@ -2273,6 +2292,19 @@ impl<'a> Builder<'a> {
                 let info = context.classes.get(self.mark(callee)?)?;
                 let (number, slot) = info.slot(name)?;
                 let index = context.vtables[info.index][number];
+                if !slot.method.function.generics.is_empty() {
+                    let value = if **object == Expr::Super {
+                        let own = self.resolve("self")?;
+                        self.load(own)
+                    } else {
+                        let value = self.expression(object)?;
+                        self.sure(value)
+                    };
+                    let owner = context.classes.get(slot.owner.name.as_str())?.index;
+                    let value = self.coerce(value, &Type::Obj(owner))?;
+                    let receiver = Some((value, owner, slot.method.public));
+                    return self.generic_call(index, &slot.method.function, args, receiver);
+                }
                 let (params, returns) = context.signatures[index].clone()?;
                 let f = &slot.root.function;
                 let parent_call = **object == Expr::Super;
@@ -2324,7 +2356,7 @@ impl<'a> Builder<'a> {
                 let bound = bound.into_iter().map(|(n, t)| (n.to_string(), t)).collect();
                 let index = self.context.added + number;
                 let full = format!("{kind}.{name}");
-                let copy = self.copy(f, full, index, Some(ty), bound)?;
+                let copy = self.copy(f, full, index, Some(ty), bound, None)?;
                 let (params, returns) = self.signature_of(copy)?;
                 let mut values = vec![self.coerce(receiver, &params[0])?];
                 values.extend(self.arguments(f, &params[1..], args)?);

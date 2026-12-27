@@ -266,8 +266,12 @@ fn write_code(
         // These are never called: natives, and generics as they are written
         let unused = f.name == "?"
             || program.functions.get(index).map_or(false, |g| g.native || !g.generics.is_empty())
-            || program.classes.iter().any(|c| c.static_methods.iter()
-                .any(|m| m.function.native && f.name == format!("{}.{}", c.name, m.function.name)));
+            || program.classes.iter().any(|c| {
+                c.static_methods.iter().chain(&c.methods).any(|m| {
+                    (m.function.native || !m.function.generics.is_empty())
+                        && f.name == format!("{}.{}", c.name, m.function.name)
+                })
+            });
         if !unused {
             return Err(format!("internal error: '{}' was not lowered", f.name));
         }

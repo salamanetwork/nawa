@@ -800,6 +800,23 @@ impl Parser {
         Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line })))
     }
 
+    // "of Int" or "of (String, Int)", if it is there
+    fn type_arguments(&mut self) -> Parsed<Vec<Type>> {
+        let mut of = Vec::new();
+        if self.keyword(K::Of) {
+            if self.eat(T::LParen) {
+                of.push(self.type_name()?);
+                while self.eat(T::Comma) {
+                    of.push(self.type_name()?);
+                }
+                self.expect(T::RParen, "')'")?;
+            } else {
+                of.push(self.type_name()?);
+            }
+        }
+        Ok(of)
+    }
+
     fn type_name(&mut self) -> Parsed<Type> {
         if *self.peek(0) == T::Keyword(K::Function) {
             return self.function_type();
@@ -1297,6 +1314,10 @@ impl Parser {
             T::Decimal(v) => Expr::Decimal(v),
             T::Str(v) => self.string(&v)?,
             T::Char(v) => Expr::Char(v),
+            T::Ident(v) if *self.peek(1) == T::Keyword(K::Of) => {
+                self.advance();
+                return Ok(Expr::Generic(v, self.type_arguments()?));
+            }
             T::Ident(v) => Expr::Name(v),
             T::Keyword(K::True) => Expr::Bool(true),
             T::Keyword(K::False) => Expr::Bool(false),
@@ -1316,18 +1337,7 @@ impl Parser {
             T::Keyword(K::New) => {
                 self.advance();
                 let class = self.name()?;
-                let mut of = Vec::new();
-                if self.keyword(K::Of) {
-                    if self.eat(T::LParen) {
-                        of.push(self.type_name()?);
-                        while self.eat(T::Comma) {
-                            of.push(self.type_name()?);
-                        }
-                        self.expect(T::RParen, "')'")?;
-                    } else {
-                        of.push(self.type_name()?);
-                    }
-                }
+                let of = self.type_arguments()?;
                 self.expect(T::LParen, "'('")?;
                 let args = self.arguments(T::RParen)?;
                 return Ok(Expr::New { class, args, of });

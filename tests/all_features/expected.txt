@@ -207,3 +207,8 @@ half is 4
 4
 failed: 7 is odd
 0
+== Generics
+50
+nawa!
+4
+-1

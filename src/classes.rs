@@ -159,6 +159,7 @@ fn add<'a>(
             let matches = found.map_or(false, |s| {
                 let f = &s.root.function;
                 s.method.public
+                    && f.generics.is_empty()
                     && f.returns == signature.returns
                     && f.params.len() == signature.params.len()
                     && f.params.iter().zip(&signature.params)

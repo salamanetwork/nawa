@@ -435,8 +435,22 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     for class in &program.classes {
-        if class.methods.iter().chain(&class.static_methods).any(|m| !m.function.generics.is_empty()) {
-            return Err(format!("line {}: only the class itself takes 'of', not its methods", class.line));
+        // "function f of U(...)": each call gets its own copy, so it is not virtual
+        for m in class.methods.iter().chain(&class.static_methods) {
+            let f = &m.function;
+            if f.generics.is_empty() {
+                continue;
+            }
+            let why = if m.open || m.overrides || m.abstract_ {
+                "cannot be 'open', 'override' or 'abstract'"
+            } else if f.name == class.name {
+                "is the constructor: only the class itself takes 'of' there"
+            } else if f.native {
+                "cannot be 'native'"
+            } else {
+                continue;
+            };
+            return Err(format!("line {}: the generic method '{}' {why}", f.line, f.name));
         }
         for field in &class.fields {
             // A field default sees neither "self" nor variables
@@ -521,6 +535,7 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
             }
             let mut c = Checker::new(&globals, None);
             c.static_of = Some(&class.name);
+            c.generics = method.function.generics.clone();
             c.function(&method.function, false)
                 .map_err(|m| format!("line {}: {m}", c.line))?;
         }
@@ -528,6 +543,7 @@ pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
             let mut c = Checker::new(&globals, Some(info));
             let constructor = method.function.name == class.name;
             c.no_body = method.abstract_;
+            c.generics = method.function.generics.clone();
             c.function(&method.function, constructor)
                 .map_err(|m| format!("line {}: {m}", c.line))?;
         }

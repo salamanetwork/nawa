@@ -52,7 +52,7 @@
 | 12 | خطوة في `for` | `for i in 10..1 step -1 do` | خطوة صفر خطأ |
 | 13 | المرور على `Map` بزوج | `for (k, v) in m do` | بترتيب الإضافة |
 | 14 | `throws` في أنواع الدوال | `function(Int) as Int throws E` | من غير `throws` = ما بترميش |
-| 15 | methods عامة جوه class | `function map of U(...)` | لازمة قبل رقم 16 |
+| 15 ✅ | methods عامة جوه class | `function map of U(...)` | لازمة قبل رقم 16 |
 | 16 | تحويل وتصفية | `map` `filter` `reduce` | بترجّع مصفوفة جديدة |
 | 17 | البحث | `find` `any` `all` `count` `indexOf` | `find` بترجّع `T?` |
 | 18 | ترتيب وتجميع | `insert` `reverse` `sortBy` `join` | `sortBy` ترتيبه ثابت (stable) |
@@ -88,7 +88,7 @@
 
 | # | الميزة | شكلها | القرار المقترح |
 |---|---|---|---|
-| 36 | قيود على الـ Generics | `of T is Comparable` | وكمان إنشاء `Box of T` جوه دالة عامة |
+| 36 | قيود على الـ Generics | `of T is Comparable` | إنشاء `Box of T` جوه دالة عامة ✅ (`f of Int(x)`)، والقيود لسه |
 | 37 | واجهات عامة | `interface Repo of T` | |
 | 38 ✅ | **أنواع بحالات وبيانات** | `enum Shape define Circle(r as Float); ... end` | قيم ثابتة، و`match` لازم يغطي الكل، ومعاها `Result of T` و`try` |
 | 39 ✅ | تفكيك في `match` | `case Circle(r) => ...;` | |

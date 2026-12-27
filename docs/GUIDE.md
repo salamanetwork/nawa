@@ -669,6 +669,54 @@ b
 7
 ```
 
+### methods عامة
+
+الـ method ممكن يبقى ليها أسماء أنواع خاصة بيها، غير بتاعة الـ class، ونوعها بيتعرف من
+المعاملات. وكل استدعاء بأنواع جديدة بياخد نسخته، فما ينفعش تبقى `open` أو `override`
+أو جزء من `interface`.
+
+### دوال عامة بتعمل class عام
+
+دالة بتكتب `Box of T` جواها لازم تتنادى بالنوع: `boxed of Int(5)`. ودي المترجم بيفحصها
+مع كل نوع بتتنادى بيه، فالدالة اللي محدش بيناديها ما بتتفحصش.
+
+```nawa
+import Nawa.IO;
+
+class Box of T
+    public
+        var item as T? = null;
+
+        function put(value as T) as Void
+            self.item = value;
+        end
+
+        function changed of U(change as function(T) as U, fallback as U) as U
+            var item = self.item;
+            if item == null then
+                return fallback;
+            end
+            return change(item);
+        end
+    end
+end
+
+function boxed of T(value as T) as Box of T
+    var box = new Box of T();
+    box.put(value);
+    return box;
+end
+
+function main() as Void
+    var number = boxed of Int(5);
+    echo! number.changed(function(x as Int) => "number ${x}", "nothing");
+end
+```
+
+```text
+number 5
+```
+
 ## 14. الدوال كقيم
 
 `function(x as Int) => x * 2` دالة من غير اسم، ونوعها `function(Int) as Int`.

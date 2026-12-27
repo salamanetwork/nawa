@@ -1593,7 +1593,7 @@ mod tests {
             "function f of T(a as T, b as T) as T return a; end echo! f(1, \"b\");",
             "function f of T() as T? return null; end echo! f();",
             "function f of T(a as T) as Int return a + 1; end",
-            "function f of T(a as T) as Box of T return new Box of T(a); end",
+            "function f of T(a as T) as Box of T return new Box of T(a); end var b = f(1);",
         ] {
             assert!(output(&format!("{BOX}{bad}")).is_err(), "{bad}");
         }
@@ -1841,6 +1841,32 @@ mod tests {
         refused("var x as Int = try t();", "write that type");
         refused("var r as Result of String = try t();", "expected String, found Int");
         refused("echo! Result.Ok(1);", "which 'Result' is this");
+    }
+
+    #[test]
+    fn methods_and_functions_may_be_generic() {
+        let source = "class S public var n as Int = 2; \
+            function with of U(f as function(Int) as U) as U return f(self.n); end \
+            static function twice of T(v as T) as Array of T return [v, v]; end end end \
+            echo! new S().with(function(x as Int) => x * 10); \
+            echo! new S().with(function(x as Int) => \"n${x}\"); echo! S.twice(\"a\");";
+        assert_eq!(output(source).unwrap(), "20\nn2\n[a, a]\n");
+        // A generic function that makes a generic class is told its types
+        let source = "class Box of T public var item as T? = null; end end \
+            function make of T(v as T) as Box of T var b = new Box of T(); return b; end \
+            function two of T(v as T) as Box of T return make of T(v); end \
+            echo! two of Int(1).item ?? 7;";
+        assert_eq!(output(source).unwrap(), "7\n");
+        let refused = |source: &str, why: &str| {
+            let error = output(source).unwrap_err();
+            assert!(error.contains(why), "{source}: {error}");
+        };
+        let make = "class Box of T public var item as T? = null; end end \
+            function make of T(v as T) as Box of T return new Box of T(); end ";
+        refused(&format!("{make} var b = make(1);"), "write the types: make of");
+        refused(&format!("{make} var b = make of (Int, Int)(1);"), "takes 1 type");
+        refused("var x = nothing of Int(1);", "not a generic function");
+        refused("class C public open function f of T(v as T) as T return v; end end end", "cannot be 'open'");
     }
 
     #[test]

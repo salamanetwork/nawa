@@ -11,6 +11,9 @@ struct Instances {
     templates: HashMap<String, Class>,
     done: HashSet<String>,
     queue: Vec<Class>,
+    functions: HashMap<String, Function>, // The generic ones
+    typed: HashSet<String>,               // Those that only work with their types written
+    made: Vec<Function>,
     open: Vec<String>, // Generic names of the function being walked
     line: usize,
     error: Option<(usize, String)>,
@@ -25,6 +28,9 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
         templates: HashMap::new(),
         done: HashSet::new(),
         queue: Vec::new(),
+        functions: HashMap::new(),
+        typed: HashSet::new(),
+        made: Vec::new(),
         open: Vec::new(),
         line: 1,
         error: None,
@@ -36,7 +42,18 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
         }
     }
 
-    program.classes.iter_mut().for_each(|c| visit::class(&mut found, c));
+    // A generic function that makes "Box of T" cannot share its code: each
+    // "f of Int" is a copy, and the function as written goes away
+    for f in program.functions.iter().filter(|f| !f.generics.is_empty() && !f.native) {
+        if needs_types(&found.templates, f) {
+            found.typed.insert(f.name.clone());
+        }
+        found.functions.insert(f.name.clone(), f.clone());
+    }
+    let typed = &found.typed;
+    program.functions.retain(|f| !typed.contains(&f.name));
+
+    program.classes.iter_mut().for_each(|c| found.class(c));
     for f in &mut program.functions {
         found.open = f.generics.clone();
         visit::function(&mut found, f);
@@ -53,14 +70,57 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
             visit::function(&mut found, &mut m.function);
         }
     }
-    while let Some(mut class) = found.queue.pop() {
-        visit::class(&mut found, &mut class);
-        program.classes.push(class);
+    loop {
+        if let Some(mut class) = found.queue.pop() {
+            found.class(&mut class);
+            program.classes.push(class);
+        } else if let Some(mut f) = found.made.pop() {
+            found.open.clear();
+            visit::function(&mut found, &mut f);
+            program.functions.push(f);
+        } else {
+            break;
+        }
         if found.done.len() > LIMIT {
-            return Err((found.line, "a generic class keeps making new types".into()));
+            return Err((found.line, "a generic class or function keeps making new types".into()));
         }
     }
     found.error.map_or(Ok(()), Err)
+}
+
+// Does the function write a generic class, or a call, with its own "T"?
+fn needs_types(templates: &HashMap<String, Class>, f: &Function) -> bool {
+    struct Find<'a> {
+        templates: &'a HashMap<String, Class>,
+        names: &'a [String],
+        found: bool,
+    }
+    impl Find<'_> {
+        fn mentions(&self, t: &Type) -> bool {
+            self.names.contains(&t.name)
+                || t.of.as_ref().map_or(false, |of| self.mentions(of))
+                || t.items.iter().any(|i| self.mentions(i))
+        }
+    }
+    impl Visit for Find<'_> {
+        fn ty(&mut self, t: &mut Type) {
+            if self.templates.contains_key(&t.name) && self.mentions(t) {
+                self.found = true;
+            }
+        }
+        fn expr(&mut self, e: &mut Expr) {
+            match e {
+                Expr::New { class, of, .. } if self.templates.contains_key(class.as_str()) => {
+                    self.found |= of.iter().any(|t| self.mentions(t));
+                }
+                Expr::Generic(_, of) => self.found |= of.iter().any(|t| self.mentions(t)),
+                _ => {}
+            }
+        }
+    }
+    let mut find = Find { templates, names: &f.generics, found: false };
+    visit::function(&mut find, &mut f.clone());
+    find.found
 }
 
 // Puts the given types in place of the generic names
@@ -97,8 +157,44 @@ fn written(t: &Type) -> String {
 }
 
 impl Instances {
+    // A class, knowing the generic names that its methods add
+    fn class(&mut self, class: &mut Class) {
+        self.open = class.methods.iter().chain(&class.static_methods)
+            .flat_map(|m| m.function.generics.iter().cloned())
+            .collect();
+        visit::class(self, class);
+        self.open.clear();
+    }
+
     fn fail(&mut self, message: String) {
         self.error.get_or_insert((self.line, message));
+    }
+
+    // The name of the function for "name of types", made if it is new
+    fn function(&mut self, name: &str, types: Vec<Type>) -> String {
+        let shown: Vec<String> = types.iter().map(written).collect();
+        let full = match shown.as_slice() {
+            [one] => format!("{name} of {one}"),
+            many => format!("{name} of ({})", many.join(", ")),
+        };
+        let Some(template) = self.functions.get(name) else {
+            self.fail(format!("'{name}' is not a generic function"));
+            return full;
+        };
+        if template.generics.len() != types.len() {
+            let message = format!("'{name}' takes {} type(s)", template.generics.len());
+            self.fail(message);
+            return full;
+        }
+        if self.done.len() <= LIMIT && self.done.insert(format!("function {full}")) {
+            let mut copy = template.clone();
+            let names = std::mem::take(&mut copy.generics);
+            let map = names.iter().map(String::as_str).zip(&types).collect();
+            visit::function(&mut Substitute { types: &map }, &mut copy);
+            copy.name = full.clone();
+            self.made.push(copy);
+        }
+        full
     }
 
     // The name of the class for "template of types", made if it is new
@@ -123,6 +219,13 @@ impl Instances {
         if self.done.len() <= LIMIT && self.done.insert(name.clone()) {
             let mut copy = class.clone();
             let names = std::mem::take(&mut copy.generics);
+            let again = copy.methods.iter().chain(&copy.static_methods)
+                .flat_map(|m| &m.function.generics)
+                .find(|g| names.contains(g));
+            if let Some(again) = again {
+                let message = format!("'{again}' is already a generic name of '{template}'");
+                self.fail(message);
+            }
             let map = names.iter().map(String::as_str).zip(&types).collect();
             visit::class(&mut Substitute { types: &map }, &mut copy);
             for m in &mut copy.methods {
@@ -167,6 +270,25 @@ impl Visit for Instances {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        if let Expr::Generic(name, types) = e {
+            let name = name.clone();
+            let types = std::mem::take(types);
+            if types.iter().map(written).any(|s| {
+                s.split([' ', '?', '(', ')', ',']).any(|w| self.open.iter().any(|o| o == w))
+            }) {
+                return self.fail(format!("a generic function cannot use '{name} of ...'"));
+            }
+            *e = Expr::Name(self.function(&name, types));
+            return;
+        }
+        if let Expr::Call(callee, _) = e {
+            if let Expr::Name(name) = &**callee {
+                if self.typed.contains(name) {
+                    let message = format!("write the types: {name} of ...(...)");
+                    return self.fail(message);
+                }
+            }
+        }
         let Expr::New { class, of, .. } = e else {
             return;
         };

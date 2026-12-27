@@ -1,0 +1,38 @@
+// Generic methods, and generic functions that make generic classes
+import Nawa.IO;
+
+class Holder of T
+    public
+        var item as T? = null;
+        var count as Int = 0;
+
+        function keep(value as T) as Void
+            self.item = value;
+            self.count += 1;
+        end
+
+        // "U" is what the function given to it returns
+        function changed of U(change as function(T) as U, fallback as U) as U
+            var item = self.item;
+            if item == null then
+                return fallback;
+            end
+            return change(item);
+        end
+end
+end
+
+function held of T(value as T) as Holder of T
+    var holder = new Holder of T();
+    holder.keep(value);
+    return holder;
+end
+
+function genericsSection() as Void
+    var number = held of Int(5);
+    var word = held of String("nawa");
+    echo! number.changed(function(x as Int) => x * 10, 0);
+    echo! word.changed(function(x as String) => x + "!", "");
+    echo! word.changed(function(x as String) => x.length, 0 - 1);
+    echo! new Holder of Int().changed(function(x as Int) => x, 0 - 1);
+end

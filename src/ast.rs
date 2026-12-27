@@ -31,6 +31,7 @@ pub enum Expr {
     ResultValue,
     Old(Box<Expr>),
     Try(Box<Expr>), // "try f()": the Result of a call that may throw
+    Generic(String, Vec<Type>), // "f of Int", until "generics" names the copy
     Array(Vec<Expr>),
     Match {
         subject: Box<Expr>,
