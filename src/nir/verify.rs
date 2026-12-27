@@ -363,6 +363,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 }
                 // Which classes implement an interface is not in the module
                 Some(Type::Iface(_)) if matches!(inner, Type::Obj(_)) => result.cloned(),
+                Some(wanted) if erases(inner, wanted) => result.cloned(),
                 _ => return Err(format!("cannot wrap {}", t.show(inner))),
             }
         }
@@ -373,6 +374,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 Some(ty.clone())
             }
             (Type::Opt(inner), Some(ty)) if **inner == *ty => Some(ty.clone()),
+            (other, Some(ty)) if erases(ty, other) => Some(ty.clone()),
             (other, _) => return Err(format!("cannot unwrap {}", t.show(other))),
         },
         Op::IsNull(r) => match t.of(*r)? {

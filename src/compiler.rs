@@ -355,6 +355,15 @@ fn lower_into(
         let name = extra.name.clone();
         functions.push(FunctionCode { name, arity, is_method: false, chunk: Default::default() });
     }
+    for (index, f) in module.functions.iter().enumerate() {
+        // The other stubs are never called: natives, and generics as written
+        let unused = program.functions.get(index).map_or(false, |g| g.native || !g.generics.is_empty())
+            || program.classes.iter().any(|c| c.static_methods.iter()
+                .any(|m| m.function.native && f.name == format!("{}.{}", c.name, m.function.name)));
+        if f.external && f.name != "?" && !unused {
+            return Err(format!("internal error: '{}' was not lowered", f.name));
+        }
+    }
     let tables = crate::nir::bytegen::Tables {
         classes: &module.classes,
         set: &|name| globals.set_of(name),

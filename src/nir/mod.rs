@@ -220,3 +220,18 @@ impl Function {
         self.blocks[at.0].end = Some(terminator);
     }
 }
+
+/// Is "to" the type "from" with "any" in place of some of its parts? Shared
+/// generic code sees values that way; the VM holds them the same way
+pub fn erases(from: &Type, to: &Type) -> bool {
+    let all = |a: &[Type], b: &[Type]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| erases(a, b));
+    match (from, to) {
+        _ if from == to => true,
+        (_, Type::Any) => *from != Type::Void,
+        (Type::Opt(a), Type::Opt(b)) | (Type::Array(a), Type::Array(b)) => erases(a, b),
+        (Type::Map(k, v), Type::Map(k2, v2)) => erases(k, k2) && erases(v, v2),
+        (Type::Tuple(a), Type::Tuple(b)) => all(a, b),
+        (Type::Fn(a, r), Type::Fn(b, r2)) => all(a, b) && erases(r, r2),
+        _ => false,
+    }
+}
