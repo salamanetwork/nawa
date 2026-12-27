@@ -264,10 +264,13 @@ impl Rewrite<'_> {
                     self.expr(condition)?;
                     self.block(body, loops + 1)?;
                 }
-                StmtKind::For { name, from, to, body, .. } => {
+                StmtKind::For { name, from, to, step, body, .. } => {
                     self.rename(name);
                     self.expr(from)?;
                     self.expr(to)?;
+                    if let Some(step) = step {
+                        self.expr(step)?;
+                    }
                     self.block(body, loops + 1)?;
                 }
                 StmtKind::ForEach { name, items, body } => {
@@ -346,6 +349,13 @@ impl Rewrite<'_> {
                 }
             }
             Expr::Old(x) | Expr::Try(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
+            Expr::Range(a, b, step, _) => {
+                self.expr(a)?;
+                self.expr(b)?;
+                if let Some(step) = step {
+                    self.expr(step)?;
+                }
+            }
             Expr::Slice(a, b, c, _) => {
                 self.expr(a)?;
                 self.expr(b)?;

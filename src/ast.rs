@@ -53,6 +53,8 @@ pub enum Expr {
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),
     Slice(Box<Expr>, Box<Expr>, Box<Expr>, bool), // a[from..to]; true: with "to"
+    // "[from..to step s]": a new array; true: with "to"
+    Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>, bool),
 }
 
 // A function written where a value is expected
@@ -83,7 +85,7 @@ pub enum StmtKind {
     Const { name: String, ty: Option<Type>, value: Expr },
     If { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
-    For { name: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
+    For { name: String, from: Expr, to: Expr, step: Option<Expr>, inclusive: bool, body: Vec<Stmt> },
     Throw(Expr),
     Assert(Expr),
     Try { body: Vec<Stmt>, catches: Vec<Catch> },

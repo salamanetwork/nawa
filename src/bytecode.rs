@@ -73,6 +73,7 @@ pub enum Op {
     Throw,
     Rethrow, // No "catch" matched; the error keeps its line
     Assert,   // Pops a Bool
+    Step,     // Pops a Bool: false when the step of a range is 0
     AssertEq, // "assert a == b": pops both, so a failure can show them
     MakeClosure(usize, usize), // Function index and number of captures
     CallValue(usize),          // Calls the function below this many values

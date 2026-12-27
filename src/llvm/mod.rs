@@ -1910,6 +1910,7 @@ fn function(
                         Check::Require => format!("'requires' contract failed in '{}'", f.name),
                         Check::Ensure => format!("'ensures' contract failed in '{}'", f.name),
                         Check::Assert => "assert failed".into(),
+                        Check::Step => "the step of a range cannot be 0".into(),
                         Check::Invariant => format!("'invariant' failed in '{}'", f.name),
                     };
                     let x = w.value(*condition);

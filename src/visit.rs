@@ -77,9 +77,12 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
                 expr(v, condition);
                 block(v, body);
             }
-            StmtKind::For { from, to, body, .. } => {
+            StmtKind::For { from, to, step, body, .. } => {
                 expr(v, from);
                 expr(v, to);
+                if let Some(step) = step {
+                    expr(v, step);
+                }
                 block(v, body);
             }
             StmtKind::ForEach { items, body, .. } => {
@@ -191,6 +194,13 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
         Expr::Is(a, t) => {
             expr(v, a);
             ty(v, t);
+        }
+        Expr::Range(a, b, step, _) => {
+            expr(v, a);
+            expr(v, b);
+            if let Some(step) = step {
+                expr(v, step);
+            }
         }
         Expr::Slice(a, b, c, _) => {
             expr(v, a);

@@ -1661,8 +1661,8 @@ impl<'a> Checker<'a> {
                     }
                     Pattern::Test(_) => {}
                     Pattern::Range(from, to) => {
-                        if subject != Ty::Int {
-                            return Err("a range case needs an Int".into());
+                        if !matches!(subject, Ty::Int | Ty::Char) {
+                            return Err("a range case needs an Int or a Char".into());
                         }
                         self.check_pattern(&subject, from)?;
                         self.check_pattern(&subject, to)?;
@@ -1923,6 +1923,18 @@ impl<'a> Checker<'a> {
     }
 
     // A case is a literal, an enum value or a constant
+    // The type a range counts in: both ends Int, or both Char. The step is an Int
+    fn range_type(&self, from: &Expr, to: &Expr, step: Option<&Expr>) -> Result<Ty, String> {
+        let first = self.type_of(from)?;
+        let wanted = if first == Ty::Char { Ty::Char } else { Ty::Int };
+        same(&wanted, &first, "range")?;
+        same(&wanted, &self.type_of(to)?, "range")?;
+        if let Some(step) = step {
+            same(&Ty::Int, &self.type_of(step)?, "step")?;
+        }
+        Ok(wanted)
+    }
+
     fn check_pattern(&self, subject: &Ty, value: &Expr) -> Checked {
         let fixed = match value {
             Expr::Int(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
@@ -2446,16 +2458,13 @@ impl<'a> Checker<'a> {
                 self.block(body)?;
                 self.widen(mark);
             }
-            StmtKind::For { name, from, to, body, .. } => {
-                for bound in [from, to] {
-                    let found = self.type_of(bound)?;
-                    same(&Ty::Int, &found, "range")?;
-                }
+            StmtKind::For { name, from, to, step, body, .. } => {
+                let element = self.range_type(from, to, step.as_ref())?;
                 self.forget_assigned(body);
                 let outer = self.scope_start;
                 let mark = self.variables.len();
                 self.scope_start = mark;
-                self.declare(name, Ty::Int)?;
+                self.declare(name, element)?;
                 self.block(body)?;
                 self.variables.truncate(mark);
                 self.scope_start = outer;
@@ -2693,6 +2702,9 @@ impl<'a> Checker<'a> {
                     }
                     other => return Err(format!("{other} cannot be indexed")),
                 }
+            }
+            Expr::Range(from, to, step, _) => {
+                Ty::Array(Box::new(self.range_type(from, to, step.as_deref())?))
             }
             Expr::Slice(whole, from, to, _) => {
                 let ty = self.type_of(whole)?;

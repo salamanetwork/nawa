@@ -219,6 +219,38 @@ function control()
 
     echo! "${grade(100, false)}, ${grade(47, true)}, ${grade(47, false)}";
 
+    // A range is also an array
+    echo! [1..5];                       // 5 is included
+    echo! [1..<5];                      // 5 is not
+    echo! [0, 1..3, 9];                 // among other items
+    echo! [5..1 step -1];               // counting down needs a step below 0
+    echo! "${[5..1]} is empty";         // without it there is nothing to count
+    echo! [0..20 step 5];
+    echo! ['a'..'e'];                   // characters too
+
+    for i in 10..1 step -3 do
+        echo! i;
+    end
+    for c in 'x'..'z' do
+        echo! c;
+    end
+    var letter = 'q';
+    echo! match letter
+        case 'a'..'z' => "a small letter";
+        case '0'..'9' => "a digit";
+        else => "something else";
+    end;
+
+    // ERROR: both ends are numbers, or both are characters
+    /*
+    echo! [1..'z'];
+    */
+    // ERROR (run): a step of 0 would never end
+    /*
+    var stuck = 0;
+    echo! [1..3 step stuck];
+    */
+
     // ERROR: "match" must cover every value (no "else" here)
     /*
     var word = match n

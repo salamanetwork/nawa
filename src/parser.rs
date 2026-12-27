@@ -61,6 +61,12 @@ fn plain(e: &Expr) -> bool {
 // "[a, ..b, c]" is "[a].concat(b).concat([c])"; without ".." just the array
 pub fn joined(items: Vec<Expr>) -> Expr {
     let spread = |e: &Expr| matches!(e, Expr::Call(f, _) if matches!(&**f, Expr::Name(n) if n == SPREAD));
+    // "[1..5]" alone is the range itself
+    if let [Expr::Call(f, args)] = items.as_slice() {
+        if matches!(&**f, Expr::Name(n) if n == SPREAD) && matches!(args[0].value, Expr::Range(..)) {
+            return args[0].value.clone();
+        }
+    }
     if !items.iter().any(spread) {
         return Expr::Array(items);
     }
@@ -1399,10 +1405,34 @@ impl Parser {
             return Err(self.error("expected '..', '..<' or 'do'"));
         };
         let to = self.expression()?;
+        let step = self.step()?;
         self.expect(T::Keyword(K::Do), "'do'")?;
         let body = self.block()?;
         self.end()?;
-        Ok(StmtKind::For { name, from, to, inclusive, body })
+        Ok(StmtKind::For { name, from, to, step, inclusive, body })
+    }
+
+    // "step n" after a range; "step" is a word only here
+    fn step(&mut self) -> Parsed<Option<Expr>> {
+        if !self.word("step") {
+            return Ok(None);
+        }
+        self.advance();
+        Ok(Some(self.expression()?))
+    }
+
+    // An item of "[...]": a value, "..a", or a range "1..5" that puts in all of its items
+    fn element(&mut self) -> Parsed<Expr> {
+        let spread = *self.peek(0) == T::DotDot;
+        let item = self.item()?;
+        let inclusive = *self.peek(0) == T::DotDot;
+        if spread || !(self.eat(T::DotDot) || self.eat(T::DotDotLess)) {
+            return Ok(item);
+        }
+        let to = self.expression()?;
+        let step = self.step()?.map(Box::new);
+        let range = Expr::Range(Box::new(item), Box::new(to), step, inclusive);
+        Ok(Expr::Call(Box::new(Expr::Name(SPREAD.into())), vec![Arg { name: None, value: range }]))
     }
 
     // "for key, value in map": the pairs as they are when the loop starts. It is
@@ -1427,7 +1457,7 @@ impl Parser {
         body.splice(0..0, [var(&key, at(&keys)), var(&value, at(&values))]);
         let count = Expr::Field(named(&keys), "length".into());
         let turns = StmtKind::For {
-            name: place.clone(), from: Expr::Int(0), to: count, inclusive: false, body,
+            name: place.clone(), from: Expr::Int(0), to: count, step: None, inclusive: false, body,
         };
         let all = vec![
             var(&held, map),
@@ -2066,7 +2096,7 @@ impl Parser {
                 }
                 let mut items = Vec::new();
                 if !self.eat(T::RBracket) {
-                    items.push(self.item()?);
+                    items.push(self.element()?);
                     if self.eat(T::Colon) {
                         let first = (items.remove(0), self.expression()?);
                         let mut pairs = vec![first];
@@ -2079,7 +2109,7 @@ impl Parser {
                         return Ok(Expr::Map(pairs));
                     }
                     while self.eat(T::Comma) {
-                        items.push(self.item()?);
+                        items.push(self.element()?);
                     }
                     self.expect(T::RBracket, "']'")?;
                 }

@@ -63,7 +63,7 @@ pub enum CmpOp { Eq, Ne, Lt, Le, Gt, Ge }
 pub enum UnOp { Neg, Not, BitNot }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Check { Require, Ensure, Invariant, Assert }
+pub enum Check { Require, Ensure, Invariant, Assert, Step }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Callee {

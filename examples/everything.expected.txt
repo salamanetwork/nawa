@@ -36,6 +36,21 @@ more
 6
 3
 full, passed with bonus, failed
+[1, 2, 3, 4, 5]
+[1, 2, 3, 4]
+[0, 1, 2, 3, 9]
+[5, 4, 3, 2, 1]
+[] is empty
+[0, 5, 10, 15, 20]
+[a, b, c, d, e]
+10
+7
+4
+1
+x
+y
+z
+a small letter
 
 == 5. Functions
 أهلا أحمد

@@ -300,6 +300,8 @@ pub fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
         Expr::Try(a) | Expr::Unary(_, a) | Expr::Field(a, _) | Expr::Is(a, _) => collect_old(a, found),
+        Expr::Range(a, b, step, _) => [a, b].into_iter().chain(step)
+            .for_each(|e| collect_old(e, found)),
         Expr::Slice(a, b, c, _) => [a, b, c].into_iter().for_each(|e| collect_old(e, found)),
         Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
             collect_old(a, found);

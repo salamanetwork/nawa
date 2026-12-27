@@ -400,6 +400,11 @@ fn execute(
                     return Err("assert failed".into());
                 }
             }
+            Op::Step => {
+                if pop(&mut stack)? != Value::Bool(true) {
+                    return Err("the step of a range cannot be 0".into());
+                }
+            }
             Op::AssertEq => {
                 let right = pop(&mut stack)?;
                 let left = pop(&mut stack)?;

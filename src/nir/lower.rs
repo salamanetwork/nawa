@@ -378,6 +378,21 @@ enum Place<'a> {
     Property(Reg, &'a str, &'a str), // The object, its class and the name
 }
 
+// A range being counted through: the locals that hold it
+struct Counting {
+    counter: usize, // For characters, their codes
+    end: usize,
+    step: usize,
+    inclusive: bool,
+    chars: bool,
+}
+
+struct Round {
+    head: BlockId,
+    again: BlockId, // Where "continue" goes
+    out: BlockId,   // Where "break" goes
+}
+
 struct Loop {
     out: BlockId,
     again: BlockId,
@@ -1516,9 +1531,27 @@ impl<'a> Builder<'a> {
                 self.loops.pop();
                 self.leave(Terminator::Jump(head), out);
             }
-            StmtKind::For { name, from, to, inclusive, body } => {
+            StmtKind::For { name, from, to, step, inclusive, body } => {
                 let outer = self.scope.len();
-                let start = self.expression_as(from, &Type::I64)?;
+                let start = self.expression(from)?;
+                let start = self.sure(start);
+                // A step, or a range of characters, needs the longer loop
+                if step.is_some() || self.type_of(start) == Type::Char {
+                    let line = statement.line;
+                    let range = self.range_start(start, to, step.as_ref(), *inclusive)?;
+                    let kind = if range.chars { Type::Char } else { Type::I64 };
+                    let item = self.declare(name, kind);
+                    let round = self.range_head(&range, item);
+                    self.loops.push(Loop {
+                        out: round.out, again: round.again, defers: self.defers.len(),
+                    });
+                    self.block(body)?;
+                    self.loops.pop();
+                    self.line = line;
+                    self.range_tail(&range, &round);
+                    self.scope.truncate(outer);
+                    return Some(());
+                }
                 let limit = self.expression_as(to, &Type::I64)?;
                 // A space in the name means user code can never reach it
                 let end = self.declare("for end", Type::I64);
@@ -1688,6 +1721,91 @@ impl<'a> Builder<'a> {
 
     fn mark(&self, node: &Expr) -> Option<&'a str> {
         self.context.owners.get(&(node as *const Expr)).map(String::as_str)
+    }
+
+    // The ends and the step of a range that "range_head" counts through, worked
+    // out once, before the first round. "start" is its first value, already made
+    fn range_start(&mut self, start: Reg, to: &Expr, step: Option<&Expr>, inclusive: bool)
+        -> Lowered<Counting>
+    {
+        let chars = self.type_of(start) == Type::Char;
+        let code = |lower: &mut Self, value: Reg| match chars {
+            true => lower.value(Type::I64, Op::Native("Char.code".into(), vec![value])),
+            false => value,
+        };
+        let start = code(self, start);
+        let counter = self.declare("for counter", Type::I64);
+        self.effect(Op::Store(counter, start));
+        let limit = self.expression(to)?;
+        let limit = self.sure(limit);
+        let limit = code(self, limit);
+        let end = self.declare("for end", Type::I64);
+        self.effect(Op::Store(end, limit));
+        let by = match step {
+            Some(step) => self.expression_as(step, &Type::I64)?,
+            None => self.constant(Const::Int(1)),
+        };
+        let step = self.declare("for step", Type::I64);
+        self.effect(Op::Store(step, by));
+        let now = self.load(step);
+        let zero = self.constant(Const::Int(0));
+        let moves = self.value(Type::Bool, Op::Compare(CmpOp::Ne, now, zero));
+        self.effect(Op::Check(Check::Step, moves));
+        Some(Counting { counter, end, step, inclusive, chars })
+    }
+
+    // The test of the next round, with one comparison for each direction;
+    // "item" gets the value. What follows in the block is the body
+    fn range_head(&mut self, range: &Counting, item: usize) -> Round {
+        let (head, up, down) = (self.f.block(), self.f.block(), self.f.block());
+        let (inside, again, out) = (self.f.block(), self.f.block(), self.f.block());
+        self.leave(Terminator::Jump(head), head);
+        let by = self.load(range.step);
+        let zero = self.constant(Const::Int(0));
+        let rising = self.value(Type::Bool, Op::Compare(CmpOp::Gt, by, zero));
+        self.leave(Terminator::Branch(rising, up, down), up);
+        let (below, above) = match range.inclusive {
+            true => (CmpOp::Le, CmpOp::Ge),
+            false => (CmpOp::Lt, CmpOp::Gt),
+        };
+        for (test, next) in [(below, down), (above, inside)] {
+            let now = self.load(range.counter);
+            let last = self.load(range.end);
+            let more = self.value(Type::Bool, Op::Compare(test, now, last));
+            self.leave(Terminator::Branch(more, inside, out), next);
+        }
+        let value = match range.chars {
+            true => {
+                // The codes D800 to DFFF are no characters: they are passed over
+                let (low, high, real) = (self.f.block(), self.f.block(), self.f.block());
+                let now = self.load(range.counter);
+                let first = self.constant(Const::Int(0xD800));
+                let at_least = self.value(Type::Bool, Op::Compare(CmpOp::Ge, now, first));
+                self.leave(Terminator::Branch(at_least, low, real), low);
+                let now = self.load(range.counter);
+                let last = self.constant(Const::Int(0xDFFF));
+                let at_most = self.value(Type::Bool, Op::Compare(CmpOp::Le, now, last));
+                self.leave(Terminator::Branch(at_most, high, real), high);
+                self.leave(Terminator::Jump(again), real);
+                let now = self.load(range.counter);
+                let ty = Type::Opt(Box::new(Type::Char));
+                let found = self.value(ty, Op::Native("charfrom".into(), vec![now]));
+                self.sure(found)
+            }
+            false => self.load(range.counter),
+        };
+        self.effect(Op::Store(item, value));
+        Round { head, again, out }
+    }
+
+    // After the body: one step on, and back to the test
+    fn range_tail(&mut self, range: &Counting, round: &Round) {
+        self.leave(Terminator::Jump(round.again), round.again);
+        let now = self.load(range.counter);
+        let by = self.load(range.step);
+        let next = self.value(Type::I64, Op::Binary(BinOp::Add, now, by));
+        self.effect(Op::Store(range.counter, next));
+        self.leave(Terminator::Jump(round.head), round.out);
     }
 
     fn boolean(&mut self, e: &Expr) -> Lowered<Reg> {
@@ -2163,6 +2281,25 @@ impl<'a> Builder<'a> {
                 self.load(result)
             }
             Expr::Call(callee, args) => return self.call(callee, args),
+            Expr::Range(from, to, step, inclusive) => {
+                let outer = self.scope.len();
+                let start = self.expression(from)?;
+                let start = self.sure(start);
+                let range = self.range_start(start, to, step.as_deref(), *inclusive)?;
+                let kind = if range.chars { Type::Char } else { Type::I64 };
+                let empty = self.value(Type::Array(Box::new(kind.clone())), Op::NewArray(Vec::new()));
+                let made = self.declare("for range", self.type_of(empty));
+                self.effect(Op::Store(made, empty));
+                let item = self.declare("for item", kind);
+                let round = self.range_head(&range, item);
+                let whole = self.load(made);
+                let value = self.load(item);
+                self.effect(Op::Native("Array.add".into(), vec![whole, value]));
+                self.range_tail(&range, &round);
+                let whole = self.load(made);
+                self.scope.truncate(outer);
+                whole
+            }
             Expr::Array(items) => {
                 if self.mark(e) == Some("list") {
                     self.expression_as(e, &Type::List)?

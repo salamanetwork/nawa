@@ -388,6 +388,7 @@ impl Writer<'_> {
                     Check::Ensure => Code::Ensure,
                     Check::Invariant => Code::Invariant,
                     Check::Assert => Code::Assert,
+                    Check::Step => Code::Step,
                 };
                 self.emit(code, line);
                 gives = false;
