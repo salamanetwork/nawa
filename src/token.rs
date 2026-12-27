@@ -1,5 +1,22 @@
+// token.rs: the "words" of Nawa.
+//
+// The compiler does not read a program letter by letter. First the lexer
+// (lexer.rs) cuts the text into tokens, and only then the parser (parser.rs)
+// reads the tokens. For example:
+//
+//     var x = 10;
+//
+// becomes:  Keyword(Var)  Ident("x")  Assign  Int(10)  Semicolon  Eof
+//
+// This file only says which kinds of tokens exist. Making them is lexer.rs.
+
+// One variant for every kind of token. Some variants carry a value: Int(10)
+// carries the number, Ident("x") carries the name. The others, like Plus,
+// say all there is to say by their name.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
+    // A whole number is stored as i64 (64 bits, with a sign). The sign is never
+    // part of the token: "-5" is Minus then Int(5).
     // Literals and names
     Int(i64),
     Float(f64),
@@ -8,6 +25,7 @@ pub enum TokenKind {
     Char(char),
     Ident(String),
     MacroName(String), // e.g. echo!
+    // A reserved word ("class", "if", ...). The list is at the end of this file.
     Keyword(Keyword),
 
     // Operators
@@ -21,16 +39,22 @@ pub enum TokenKind {
     Question, // String?
     Coalesce, // ??
     QuestionDot, // ?.
+    // "x |> f" means "f(x)": it lets calls be read from left to right.
     PipeTo,      // |>
 
     // Punctuation
     Comma, Semicolon, Colon, LParen, RParen, LBracket, RBracket, LBrace, RBrace,
     RawStr(String), // r"C:\new": nothing in it is read as anything else
 
+    // "End of file". The lexer adds it once, at the end. With it the parser can
+    // always look at "the next token" without checking if there is one.
     Eof,
 }
 
 impl TokenKind {
+    // Writes a token as one line of text. The lexer written in Nawa
+    // (selfhost/Lexer.nw) must produce exactly the same text, and the test
+    // tests/selfhost.rs compares the two, token by token.
     // "nawa tokens" writes this; selfhost/Lexer.nw has to write the same
     pub fn describe(&self) -> String {
         use TokenKind::*;
@@ -45,11 +69,14 @@ impl TokenKind {
             MacroName(name) => format!("MacroName {name}"),
             Keyword(crate::token::Keyword::SelfKw) => "Keyword self".into(),
             Keyword(word) => format!("Keyword {}", format!("{word:?}").to_lowercase()),
+            // All the operators and punctuation: the name of the variant is the text.
             symbol => format!("{symbol:?}"),
         }
     }
 }
 
+// A string token may hold real new lines. Printed as they are, one token would
+// take several lines, so they are written as "\n" and the like.
 // A text on one line: the new lines, the tabs and "\" are written as escapes
 fn one_line(text: &str) -> String {
     let mut made = String::new();
@@ -66,6 +93,8 @@ fn one_line(text: &str) -> String {
     made
 }
 
+// A token and where it starts in the source. Line and column are used only to
+// say where a mistake is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -73,6 +102,11 @@ pub struct Token {
     pub column: usize,
 }
 
+// A Rust macro (code that writes code). Each keyword is written only once,
+// below, as  Variant => "text". From that one list the macro makes both:
+//   1. the enum "Keyword"
+//   2. the function "Keyword::lookup", which finds the keyword of a word
+// So the two can never disagree. To add a keyword, add one entry below.
 macro_rules! keywords {
     ($($variant:ident => $text:literal),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq)]

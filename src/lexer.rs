@@ -1,5 +1,15 @@
+// lexer.rs: turns the text of a program into a list of tokens (see token.rs).
+//
+// It is a "hand written" lexer: it looks at the next one, two or three
+// characters, decides what kind of token starts there, and reads until that
+// token ends. Then it starts again, until the text is finished.
+//
+// It does not know the grammar: "var var = = ;" is fine here. Finding that it
+// makes no sense is the work of the parser.
+
 use crate::token::{Keyword, Token, TokenKind};
 
+// A mistake the lexer found, such as a string that is never closed.
 #[derive(Debug, PartialEq)]
 pub struct LexError {
     pub message: String,
@@ -7,6 +17,9 @@ pub struct LexError {
     pub column: usize,
 }
 
+// The state of the lexer. The source is kept as a list of characters, not as a
+// String, because a Rust String is bytes (UTF-8): taking "the 5th character"
+// of it would be slow, and an Arabic letter takes two bytes.
 pub struct Lexer {
     chars: Vec<char>,
     pos: usize,
@@ -19,12 +32,16 @@ impl Lexer {
         Lexer { chars: source.chars().collect(), pos: 0, line: 1, column: 1 }
     }
 
+    // Every file of a program gets its own range of line numbers (file number *
+    // STRIDE + line). So one number says both which file and which line.
     /// Starts the line numbers somewhere else (each file has its own range)
     pub fn at_line(mut self, line: usize) -> Self {
         self.line = line;
         self
     }
 
+    // The main loop: skip what means nothing, then read one token. The first one
+    // or two characters are enough to know which kind of token it is.
     pub fn tokenize(mut self) -> Result<Vec<Token>, LexError> {
         let mut tokens = Vec::new();
         loop {
@@ -32,6 +49,8 @@ impl Lexer {
             let (line, column) = (self.line, self.column);
             let kind = match self.peek(0) {
                 None => TokenKind::Eof,
+                // The order matters: r"..." must be tested before words, or "r" would be read
+                // as a name.
                 Some('r') if self.peek(1) == Some('"') => self.raw()?,
                 Some(c) if c.is_alphabetic() || c == '_' => self.word(),
                 Some(c) if c.is_ascii_digit() => self.number()?,
@@ -50,10 +69,14 @@ impl Lexer {
         }
     }
 
+    // Looks at a character without taking it. peek(0) is the next one, peek(1) the
+    // one after it. "None" means we are past the end.
     fn peek(&self, offset: usize) -> Option<char> {
         self.chars.get(self.pos + offset).copied()
     }
 
+    // Takes the next character, and keeps the line and column up to date. All
+    // reading goes through here, so the position is always right.
     fn advance(&mut self) -> Option<char> {
         let c = self.peek(0)?;
         self.pos += 1;
@@ -70,6 +93,9 @@ impl Lexer {
         LexError { message: message.into(), line: self.line, column: self.column }
     }
 
+    // "Trivia" is what the parser never needs to see: spaces, new lines,
+    // // comments and /* comments */. It loops because several may follow
+    // each other.
     // Whitespace and comments
     fn skip_trivia(&mut self) -> Result<(), LexError> {
         loop {
@@ -84,6 +110,8 @@ impl Lexer {
                     }
                 }
                 (Some('/'), Some('*')) => {
+                    // The error is made now, while the position is at the "/*", and only used if
+                    // the end is never found. So the message points at where the comment opened.
                     let start = self.error("unterminated block comment");
                     self.advance();
                     self.advance();
@@ -100,6 +128,8 @@ impl Lexer {
         }
     }
 
+    // A word starts with a letter or "_" and goes on with letters, digits or "_".
+    // "Letter" is any Unicode letter, so Arabic names work too.
     // Identifiers, keywords and macro names
     fn word(&mut self) -> TokenKind {
         let mut text = String::new();
@@ -122,6 +152,8 @@ impl Lexer {
         }
     }
 
+    // Reads digits of base 2, 10 or 16 into "text". "_" is allowed only between two
+    // digits (1_000_000) and is not kept.
     // Digits of one base; "_" may stand between two of them
     fn digits(&mut self, text: &mut String, base: u32) -> Result<(), LexError> {
         let start = text.len();
@@ -142,6 +174,8 @@ impl Lexer {
         Ok(())
     }
 
+    // Numbers: 42, 0xFF, 0b101, 2.5, 19.99d. First find the base, then the digits,
+    // then see if there is a fraction or the Decimal "d".
     fn number(&mut self) -> Result<TokenKind, LexError> {
         let mut text = String::new();
         let base = match (self.peek(0), self.peek(1)) {
@@ -161,6 +195,8 @@ impl Lexer {
                 .map_err(|_| self.error("integer is too large"));
         }
         self.digits(&mut text, 10)?;
+        // "1..3" is a range: the first "." must not be eaten as part of the number.
+        // That is why the character after the dot must be a digit.
         // A dot starts a fraction only if a digit follows, so "1..3" still works
         let is_float = self.peek(0) == Some('.')
             && self.peek(1).map_or(false, |c| c.is_ascii_digit());
@@ -169,6 +205,7 @@ impl Lexer {
             text.push('.');
             self.digits(&mut text, 10)?;
         }
+        // "5d" is a Decimal, but in "5do" the "d" belongs to the next word.
         // "d" right after the digits makes a Decimal
         let alone = !self.peek(1).map_or(false, |c| c.is_alphanumeric() || c == '_');
         if self.peek(0) == Some('d') && alone {
@@ -189,6 +226,7 @@ impl Lexer {
         }
     }
 
+    // Raw strings: what you write is what you get. Useful for Windows paths.
     // r"..." on one line, or r""" as a block: a "\" or "${" is itself
     fn raw(&mut self) -> Result<TokenKind, LexError> {
         self.advance(); // r
@@ -209,6 +247,8 @@ impl Lexer {
         }
     }
 
+    // Reads the "{41}" of "\u{41}": up to 6 hex digits, the number of a Unicode
+    // character.
     // "\u{1F600}": a character by its number
     fn code_point(&mut self) -> Result<char, LexError> {
         if self.advance() != Some('{') {
@@ -226,6 +266,8 @@ impl Lexer {
             .ok_or_else(|| self.error("there is no character with this number"))
     }
 
+    // The "\" was already taken; this reads what follows and gives the real
+    // character it stands for.
     fn escape(&mut self) -> Result<char, LexError> {
         match self.advance() {
             Some('e') => Ok('\u{1b}'),
@@ -241,6 +283,9 @@ impl Lexer {
         }
     }
 
+    // An ordinary "..." string. Inside it, "${...}" holds code. The lexer does not
+    // read that code: it copies it as it is into the string, and the parser reads
+    // it later. The lexer only has to find where the code ends.
     fn string(&mut self) -> Result<TokenKind, LexError> {
         let start = self.error("unterminated string");
         self.advance(); // opening quote
@@ -262,6 +307,9 @@ impl Lexer {
         }
     }
 
+    // Finds the "}" that closes a "${". It counts "{" and "}" (depth) because the
+    // code may have its own, and it skips over strings because a "}" inside a
+    // string does not close anything. Example:  "${ name("}") }"  
     // What is between "${" and its "}" is code: it may hold strings of its own.
     // False if the line ends first
     // "lines": whether the code may go on to the next line, as in a text block
@@ -297,6 +345,8 @@ impl Lexer {
         }
     }
 
+    // A string inside the code of a string. It may have "${" again, so this and
+    // "code_in_string" call each other (recursion).
     // A string or Char inside "${...}", kept as written: it is read again later
     fn string_in_code(&mut self, text: &mut String, quote: char) -> bool {
         loop {
@@ -323,6 +373,11 @@ impl Lexer {
         }
     }
 
+    // Multi-line strings. It works in two passes:
+    //   1. read the lines until the closing quotes; the spaces before them are
+    //      the "indent"
+    //   2. remove that indent from every line, then handle the escapes
+    // The indent is only known at the end, which is why one pass is not enough.
     // """ on a line of its own ... """: the spaces before the closing quotes
     // are taken off every line. "\r\n" counts as "\n".
     fn text_block(&mut self, raw: bool) -> Result<TokenKind, LexError> {
@@ -414,6 +469,7 @@ impl Lexer {
         Ok(TokenKind::Str(result))
     }
 
+    // 'a' or '\n': exactly one character between single quotes.
     fn character(&mut self) -> Result<TokenKind, LexError> {
         self.advance(); // opening quote
         let c = match self.advance() {
@@ -427,6 +483,9 @@ impl Lexer {
         Ok(TokenKind::Char(c))
     }
 
+    // Operators and punctuation. It looks at three characters and tries the longest
+    // match first: "**=" must win over "**", and "**" over "*". So in the list
+    // below the order is important.
     fn symbol(&mut self) -> Result<TokenKind, LexError> {
         use TokenKind::*;
         // Longest match first: 3 characters, then 2, then 1
@@ -492,6 +551,8 @@ impl Lexer {
     }
 }
 
+// Used by the parser when it splits "a ${b} c": it gives the position (in
+// bytes) of the "}" that ends the code, using the same rules as the lexer.
 // Where in "code" the "}" that ends a "${" is
 pub fn closing_brace(code: &str) -> Option<usize> {
     let mut lexer = Lexer::new(code);
@@ -502,6 +563,7 @@ pub fn closing_brace(code: &str) -> Option<usize> {
     Some(code.chars().take(before).map(char::len_utf8).sum())
 }
 
+// Small tests of the tricky cases. Run them with: cargo test
 #[cfg(test)]
 mod tests {
     use super::*;

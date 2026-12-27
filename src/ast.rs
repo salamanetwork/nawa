@@ -1,3 +1,24 @@
+// ast.rs: the shape of a program after parsing.
+//
+// AST means "Abstract Syntax Tree". The parser turns the flat list of tokens
+// into a tree that shows what belongs to what. For  a + b * 2  :
+//
+//         Binary(+)
+//         /       \
+//     Name(a)   Binary(*)
+//               /      \
+//           Name(b)   Int(2)
+//
+// Brackets, ";" and "end" are gone: the shape of the tree already says it.
+// Every later step (checker, compiler) works on these types only.
+//
+// Two main groups:
+//   Expr  an expression: something that has a value (1 + 2, f(x), "text")
+//   Stmt  a statement: something that is done (var x = 1;  if ... end)
+// "Box<Expr>" is a pointer to an Expr. Rust needs it when a type contains
+// itself, or its size would never end.
+
+// Operators with two sides (a + b).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinaryOp {
     Or, And,
@@ -6,31 +27,40 @@ pub enum BinaryOp {
     BitOr, BitXor, BitAnd, Shl, Shr, Pow,
 }
 
+// Operators with one side:  not x,  -x,  ~x.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UnaryOp { Not, Neg, BitNot }
 
+// One argument of a call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arg {
     pub name: Option<String>, // Set for named arguments: step = i
     pub value: Expr,
 }
 
+// Every kind of expression. One variant for each.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Int(i64),
     Float(f64),
     Decimal(String),
     Str(String),
+    // A string with ${...} in it: a list of pieces to join, some plain text and
+    // some code.
     Interpolation(Vec<Expr>), // "a ${b} c"
     Char(char),
     Bool(bool),
     Null,
     Name(String),
+    // "self" and "super".
     SelfRef,
     Super,
+    // "result" and "old(x)" are used inside "ensures" only: what the function
+    // returns, and what "x" was before it ran.
     ResultValue,
     Old(Box<Expr>),
     Try(Box<Expr>), // "try f()": the Result of a call that may throw
+    // The next ones are collections, choices, objects and operators.
     Generic(String, Vec<Type>), // "f of Int", until "generics" names the copy
     Array(Vec<Expr>),
     Match {
@@ -42,6 +72,8 @@ pub enum Expr {
     Unary(UnaryOp, Box<Expr>),
     Binary(Box<Expr>, BinaryOp, Box<Expr>),
     Coalesce(Box<Expr>, Box<Expr>), // a ?? b
+    // "a?.name" does "a.name" only when "a" is not null. It is kept as two parts:
+    // the value "a", and a body that uses "It" in the place of "a".
     // "a?.b": the body is a member or call on "It", which stands for a non-null "a"
     Safe(Box<Expr>, Box<Expr>),
     It,
@@ -50,6 +82,7 @@ pub enum Expr {
     Spawn(Box<Expr>),    // "spawn f(x)": holds "function() => f(x)"
     Map(Vec<(Expr, Expr)>), // ["a": 1], or [:] when empty
     Is(Box<Expr>, Type), // value is Int
+    // object.name  (first the object, then the member's name).
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),
@@ -58,6 +91,7 @@ pub enum Expr {
     Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>, bool),
 }
 
+// A function without a name, used as a value.
 // A function written where a value is expected
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lambda {
@@ -69,6 +103,7 @@ pub struct Lambda {
     pub name: Option<String>,  // Of a local function that calls itself
 }
 
+// A type as it is written in the code, before anything checks that it exists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Type {
     pub name: String,
@@ -77,15 +112,22 @@ pub struct Type {
     pub items: Vec<Type>,      // Tuple of (String, Int)
 }
 
+// "=" and the short forms "+=", "-=", ...   Set is the plain "=".
 #[derive(Debug, Clone, PartialEq)]
 pub enum AssignOp { Set, Add, Sub, Mul, Div, Rem, BitOr, BitXor, BitAnd, Shl, Shr, Pow }
 
+// Every kind of statement.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
+    // var x as Int = 1;    The type or the value may be left out, not both.
     Var { name: String, ty: Option<Type>, value: Option<Expr> },
     Const { name: String, ty: Option<Type>, value: Expr },
+    // if a ... else if b ... else ... end
+    // "branches" holds each (condition, statements); "otherwise" is the "else".
     If { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
+    // for i in from..to step s    "inclusive" is true for ".." (the end counts)
+    // and false for "..<".
     For { name: String, from: Expr, to: Expr, step: Option<Expr>, inclusive: bool, body: Vec<Stmt> },
     Throw(Expr),
     Assert(Expr),
@@ -96,8 +138,10 @@ pub enum StmtKind {
     Break,
     Continue,
     MacroCall { name: String, args: Vec<Arg> },
+    // x = v;   self.n += 1;   list[0] = v;
     Assign { target: Expr, op: AssignOp, value: Expr },
     GroupAssign { fields: Vec<String>, values: Vec<Expr> },
+    // An expression used as a statement, mostly a call:  print(x);
     Expr(Expr),
     Match { subject: Expr, arms: Vec<(Arm, Vec<Stmt>)>, otherwise: Option<Vec<Stmt>> },
     Block(Vec<Stmt>), // What a macro call expands to
@@ -112,6 +156,7 @@ pub struct Catch {
     pub line: usize,
 }
 
+// A statement with its line, so errors can say where they are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stmt {
     pub line: usize,
@@ -126,6 +171,8 @@ pub struct Param {
     pub rest: bool, // "params": takes all the arguments that are left
 }
 
+// "requires" (checked when the function starts), "ensures" (when it returns)
+// and "invariant" (of a class).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Contract {
     pub requires: bool, // false => ensures
@@ -133,6 +180,7 @@ pub struct Contract {
     pub line: usize,
 }
 
+// A function or a method.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
@@ -148,6 +196,7 @@ pub struct Function {
     pub bounds: Vec<(String, String)>, // "of T as Comparable"
 }
 
+// The whole program: all the files and the library parts it uses, together.
 #[derive(Debug, Default, Clone)]
 pub struct Program {
     pub templates: Vec<Function>, // Copied for the types of each call
@@ -166,6 +215,7 @@ pub struct Program {
     pub aliases: Vec<(String, Type, usize)>, // type Name = Type; and its line
 }
 
+// A field of a class, a static, or a "const".
 #[derive(Debug, Clone)]
 pub struct Field {
     pub constant: bool,
@@ -184,6 +234,7 @@ pub struct Method {
     pub abstract_: bool, // No body: every child class that can be made has one
 }
 
+// A class. Records and structs are classes too, with a flag.
 #[derive(Debug, Clone)]
 pub struct Class {
     pub generics: Vec<String>, // "class Box of T"
@@ -221,6 +272,7 @@ pub struct Enum {
     pub line: usize,
 }
 
+// "macro name!(a, b) ... end": its body is copied to where it is called.
 #[derive(Debug, Clone)]
 pub struct Macro {
     pub name: String, // With the "!"
@@ -229,6 +281,7 @@ pub struct Macro {
     pub line: usize,
 }
 
+// What a "case" of "match" asks about the value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Value(Expr),
