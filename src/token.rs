@@ -20,7 +20,7 @@ pub enum TokenKind {
     QuestionDot, // ?.
 
     // Punctuation
-    Comma, Semicolon, LParen, RParen, LBracket, RBracket,
+    Comma, Semicolon, Colon, LParen, RParen, LBracket, RBracket,
 
     Eof,
 }

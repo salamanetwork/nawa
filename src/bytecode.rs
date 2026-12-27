@@ -59,6 +59,7 @@ pub enum Op {
     Dup2,            // Copies the top two values
     NewArray(usize), // Takes this many values from the stack
     NewList(usize),
+    NewMap(usize), // Takes this many key and value pairs
     Args,            // The command-line arguments as an array
     GetIndex,
     SetIndex,

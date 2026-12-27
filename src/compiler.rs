@@ -134,6 +134,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         let kind = match extension.target.name.as_str() {
             "String" => "String",
             "List" => "List",
+            "Map" => "Map",
             _ => "Array",
         };
         for m in &extension.methods {
@@ -328,6 +329,10 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
                 collect_old(value, found);
             }
         }
+        Expr::Map(pairs) => pairs.iter().for_each(|(k, v)| {
+            collect_old(k, found);
+            collect_old(v, found);
+        }),
         Expr::Interpolation(items) | Expr::Array(items) | Expr::Tuple(items) => items.iter().for_each(|i| collect_old(i, found)),
         _ => {}
     }
@@ -1009,6 +1014,13 @@ impl<'a> Compiler<'a> {
                 self.patch(skip, self.here());
             }
             Expr::It => {}
+            Expr::Map(pairs) => {
+                for (key, value) in pairs {
+                    self.expression(key)?;
+                    self.expression(value)?;
+                }
+                self.emit(Op::NewMap(pairs.len()));
+            }
             // A tuple runs as an array that the checker never lets change
             Expr::Tuple(items) => {
                 for item in items {

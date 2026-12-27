@@ -4,6 +4,25 @@ use crate::bytecode::Value;
 // Arrays live in the same heap as objects, so the GC handles both
 pub const ARRAY: usize = usize::MAX;
 pub const LIST: usize = usize::MAX - 1;
+pub const MAP: usize = usize::MAX - 2; // Holds key, value, key, value, ...
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Int(i64),
+    Str(std::rc::Rc<str>),
+    Char(char),
+    Bool(bool),
+}
+
+fn key_of(value: &Value) -> Result<Key, String> {
+    match value {
+        Value::Int(v) => Ok(Key::Int(*v)),
+        Value::Str(v) => Ok(Key::Str(v.clone())),
+        Value::Char(v) => Ok(Key::Char(*v)),
+        Value::Bool(v) => Ok(Key::Bool(*v)),
+        _ => Err("internal error: not a Map key".into()),
+    }
+}
 
 // What a class looks like when it is printed or compared
 #[derive(Debug, Clone, Default)]
@@ -15,6 +34,8 @@ pub struct Shape {
 
 pub struct Heap {
     pub shapes: Vec<Shape>, // One per class
+    // For every map: where each key's pair is
+    maps: std::collections::HashMap<usize, std::collections::HashMap<Key, usize>>,
     objects: Vec<Option<(usize, Vec<Value>)>>, // Class index and fields
     free: Vec<usize>,                 // Empty places that can be reused
     threshold: usize,                 // Collect when this many are alive
@@ -22,7 +43,7 @@ pub struct Heap {
 
 impl Heap {
     pub fn new() -> Self {
-        Heap { shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
+        Heap { maps: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
     }
 
     pub fn live(&self) -> usize {
@@ -63,6 +84,41 @@ impl Heap {
             .ok_or_else(|| "internal error: dead object".to_string())
     }
 
+    pub fn map_get(&mut self, map: usize, key: &Value) -> Result<Option<Value>, String> {
+        let place = self.maps.get(&map).and_then(|m| m.get(&key_of(key).ok()?)).copied();
+        Ok(match place {
+            Some(place) => Some(self.fields(map)?[place * 2 + 1].clone()),
+            None => None,
+        })
+    }
+
+    pub fn map_set(&mut self, map: usize, key: Value, value: Value) -> Result<(), String> {
+        let wanted = key_of(&key)?;
+        let next = self.fields(map)?.len() / 2;
+        let place = *self.maps.entry(map).or_default().entry(wanted).or_insert(next);
+        let fields = self.fields(map)?;
+        if place == next {
+            fields.extend([key, value]);
+        } else {
+            fields[place * 2 + 1] = value;
+        }
+        Ok(())
+    }
+
+    /// Keeps the other keys in the order they were added
+    pub fn map_remove(&mut self, map: usize, key: &Value) -> Result<bool, String> {
+        let wanted = key_of(key)?;
+        let Some(index) = self.maps.get_mut(&map) else {
+            return Ok(false);
+        };
+        let Some(place) = index.remove(&wanted) else {
+            return Ok(false);
+        };
+        index.values_mut().filter(|p| **p > place).for_each(|p| *p -= 1);
+        self.fields(map)?.drain(place * 2..place * 2 + 2);
+        Ok(true)
+    }
+
     fn object(&self, handle: usize) -> Option<&(usize, Vec<Value>)> {
         self.objects.get(handle).and_then(|o| o.as_ref())
     }
@@ -87,6 +143,21 @@ impl Heap {
         let Some((class, fields)) = self.object(*handle) else {
             return text.push_str("<object>");
         };
+        if *class == MAP {
+            text.push('[');
+            for (i, pair) in fields.chunks(2).enumerate() {
+                if i > 0 {
+                    text.push_str(", ");
+                }
+                self.write(&pair[0], depth + 1, text);
+                text.push_str(": ");
+                self.write(&pair[1], depth + 1, text);
+            }
+            if fields.is_empty() {
+                text.push(':');
+            }
+            return text.push(']');
+        }
         let (open, close) = match *class {
             ARRAY | LIST => ("[".to_string(), "]"),
             class => match self.shapes.get(class) {
@@ -148,6 +219,7 @@ impl Heap {
         for (handle, object) in self.objects.iter_mut().enumerate() {
             if !marked[handle] && object.is_some() {
                 *object = None;
+                self.maps.remove(&handle);
                 self.free.push(handle);
             }
         }

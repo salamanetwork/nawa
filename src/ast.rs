@@ -42,6 +42,7 @@ pub enum Expr {
     Safe(Box<Expr>, Box<Expr>),
     It,
     Tuple(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>), // ["a": 1], or [:] when empty
     Is(Box<Expr>, Type), // value is Int
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),

@@ -1,6 +1,6 @@
 use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
-use crate::heap::{Heap, ARRAY, LIST};
+use crate::heap::{Heap, ARRAY, LIST, MAP};
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -20,12 +20,6 @@ fn pop_handle(stack: &mut Vec<Value>) -> Result<usize, String> {
     }
 }
 
-fn pop_int(stack: &mut Vec<Value>) -> Result<i64, String> {
-    match pop(stack)? {
-        Value::Int(v) => Ok(v),
-        _ => Err("internal error: not an Int".into()),
-    }
-}
 
 pub fn run(
     program: &Bytecode,
@@ -254,6 +248,18 @@ fn execute(
                 *heap.fields(handle)? = stack.split_off(stack.len() - count);
                 stack.push(Value::Object(handle));
             }
+            Op::NewMap(count) => {
+                if heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                let handle = heap.allocate(MAP, 0);
+                let mut pairs = stack.split_off(stack.len() - count * 2).into_iter();
+                while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
+                    heap.map_set(handle, key, value)?;
+                }
+                stack.push(Value::Object(handle));
+            }
             Op::NewArray(count) => {
                 if heap.is_full() {
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
@@ -274,20 +280,40 @@ fn execute(
                 stack.extend_from_within(start..);
             }
             Op::GetIndex => {
-                let index = pop_int(&mut stack)?;
-                let items = heap.fields(pop_handle(&mut stack)?)?;
-                stack.push(items[position(index, items.len())?].clone());
+                let index = pop(&mut stack)?;
+                let handle = pop_handle(&mut stack)?;
+                let value = if heap.class_of(handle)? == MAP {
+                    heap.map_get(handle, &index)?.unwrap_or(Value::Null)
+                } else {
+                    let Value::Int(index) = index else {
+                        return Err("internal error: not an Int".into());
+                    };
+                    let items = heap.fields(handle)?;
+                    items[position(index, items.len())?].clone()
+                };
+                stack.push(value);
             }
             Op::SetIndex => {
                 let value = pop(&mut stack)?;
-                let index = pop_int(&mut stack)?;
-                let items = heap.fields(pop_handle(&mut stack)?)?;
-                let at = position(index, items.len())?;
-                items[at] = value;
+                let index = pop(&mut stack)?;
+                let handle = pop_handle(&mut stack)?;
+                if heap.class_of(handle)? == MAP {
+                    heap.map_set(handle, index, value)?;
+                } else {
+                    let Value::Int(index) = index else {
+                        return Err("internal error: not an Int".into());
+                    };
+                    let items = heap.fields(handle)?;
+                    let at = position(index, items.len())?;
+                    items[at] = value;
+                }
             }
             Op::Length => {
                 let length = match pop(&mut stack)? {
                     Value::Str(text) => text.chars().count(),
+                    Value::Object(handle) if heap.class_of(handle)? == MAP => {
+                        heap.fields(handle)?.len() / 2
+                    }
                     Value::Object(handle) => heap.fields(handle)?.len(),
                     _ => return Err("internal error: nothing to measure".into()),
                 };
@@ -339,7 +365,7 @@ fn truncate(v: f64) -> Result<i64, String> {
 
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
-    use Value::{Bool, Char, Float, Int, Str};
+    use Value::{Char, Float, Int, Str};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
@@ -1201,5 +1227,33 @@ mod tests {
         }
         let broken = "record P(x as Int) invariant self.x > 0 end var p = new P(0);";
         assert!(output(broken).unwrap_err().contains("invariant"));
+    }
+
+    #[test]
+    fn maps_hold_keys_and_values() {
+        let source = "var ages as Map of (String, Int) = [:]; ages[\"a\"] = 1; ages[\"b\"] = 2; ages[\"c\"] = 3; \
+            ages[\"a\"] = 10; echo! ages[\"a\"] ?? 0; echo! ages[\"z\"] ?? -1; echo! ages.has(\"b\"); \
+            echo! ages.remove(\"b\"); echo! ages.remove(\"b\"); echo! ages.length; \
+            for k in ages.keys() do echo! \"${k}=${ages[k] ?? 0}\"; end \
+            var m = [1: \"one\", 2: \"two\"]; var any as Any = m; echo! any; \
+            for i in 0..300 do var t = [i: [i]]; if t.values().length != 1 then echo! \"bad\"; end end";
+        assert_eq!(output(source).unwrap(),
+            "10\n-1\ntrue\ntrue\nfalse\n2\na=10\nc=3\n[1: one, 2: two]\n");
+    }
+
+    #[test]
+    fn map_errors() {
+        for bad in [
+            "var m = [\"a\": 1]; var n as Int = m[\"a\"];",
+            "var m = [\"a\": 1]; m[1] = 2;",
+            "var m = [\"a\": 1]; m[\"a\"] += 1;",
+            "var m = [:];",
+            "var m as Map of (Float, Int) = [:];",
+            "var m = [\"a\": 1, \"b\": \"c\"];",
+            "var m = [\"a\": 1]; for x in m do end",
+            "class C public var m as Map of (Int, Int) = [:]; end end var c = new C(); c.m[1] = 1;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
     }
 }

@@ -577,8 +577,7 @@ impl Parser {
         let mut items = Vec::new();
         let of = if !self.keyword(K::Of) {
             None
-        } else if name == "Tuple" {
-            self.expect(T::LParen, "'('")?;
+        } else if self.eat(T::LParen) {
             items.push(self.type_name()?);
             while self.eat(T::Comma) {
                 items.push(self.type_name()?);
@@ -956,9 +955,24 @@ impl Parser {
             }
             T::LBracket => {
                 self.advance();
+                if self.eat(T::Colon) {
+                    self.expect(T::RBracket, "']'")?;
+                    return Ok(Expr::Map(Vec::new()));
+                }
                 let mut items = Vec::new();
                 if !self.eat(T::RBracket) {
                     items.push(self.expression()?);
+                    if self.eat(T::Colon) {
+                        let first = (items.remove(0), self.expression()?);
+                        let mut pairs = vec![first];
+                        while self.eat(T::Comma) {
+                            let key = self.expression()?;
+                            self.expect(T::Colon, "':'")?;
+                            pairs.push((key, self.expression()?));
+                        }
+                        self.expect(T::RBracket, "']'")?;
+                        return Ok(Expr::Map(pairs));
+                    }
                     while self.eat(T::Comma) {
                         items.push(self.expression()?);
                     }

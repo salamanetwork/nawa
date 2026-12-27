@@ -20,7 +20,8 @@ enum Ty {
     Null,              // The type of "null" itself
     Printable,         // Library only: any value that can be written out
     Number,            // Library only: Int or Float
-    Param,             // "T" inside "extend Array of T"
+    Param(String),     // "T": a type that is not known here
+    Map(Box<Ty>, Box<Ty>),
     Any,               // Some value; "is" tells which type it has
     List,              // Holds "Any?" values
     Tuple(Vec<Ty>),    // Fixed size, each place has its own type
@@ -37,7 +38,8 @@ impl fmt::Display for Ty {
                 other => write!(f, "{other}?"),
             },
             Ty::Null => write!(f, "null"),
-            Ty::Param => write!(f, "T"),
+            Ty::Param(name) => write!(f, "{name}"),
+            Ty::Map(key, value) => write!(f, "Map of ({key}, {value})"),
             Ty::Tuple(items) => {
                 let items: Vec<String> = items.iter().map(Ty::to_string).collect();
                 write!(f, "Tuple of ({})", items.join(", "))
@@ -171,12 +173,15 @@ fn any_or_null() -> Ty {
     Ty::Optional(Box::new(Ty::Any))
 }
 
-// The type that "T" stands for in this call
-fn substitute(ty: &Ty, element: &Ty) -> Ty {
+// What the generic names stand for in this call
+fn substitute(ty: &Ty, types: &HashMap<String, Ty>) -> Ty {
+    let inner = |t: &Ty| Box::new(substitute(t, types));
     match ty {
-        Ty::Param => element.clone(),
-        Ty::Array(inner) => Ty::Array(Box::new(substitute(inner, element))),
-        Ty::Optional(inner) => match substitute(inner, element) {
+        Ty::Param(name) => types.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Ty::Array(element) => Ty::Array(inner(element)),
+        Ty::Map(key, value) => Ty::Map(inner(key), inner(value)),
+        Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| substitute(i, types)).collect()),
+        Ty::Optional(t) => match substitute(t, types) {
             done @ Ty::Optional(_) => done,
             other => Ty::Optional(Box::new(other)),
         },
@@ -204,7 +209,7 @@ struct Checker<'a> {
     restricted: bool, // In the constructor of an "open" class
     this: Option<Ty>,  // The type of "self" inside "extend"
     mutating: bool,    // In a "mutating" method of "extend"
-    generic: bool,     // "T" is a type here
+    generics: Vec<String>, // Names like "T" that are types here
     constructing: bool, // Where a record's fields get their value
     line: usize,
 }
@@ -229,7 +234,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List", "Tuple"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List", "Tuple", "Map"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -278,7 +283,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         let mut c = Checker::new(&globals, None);
         c.this = Some(a.target.clone());
         c.mutating = a.method.mutating;
-        c.generic = true;
+        c.generics = generic_names(&a.target);
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
     for f in &program.functions {
@@ -377,15 +382,27 @@ fn check_native(class: &str, f: &Function) -> Checked {
         .ok_or_else(|| format!("there is no native '{class}.{}'", f.name))
 }
 
+fn generic_names(target: &Ty) -> Vec<String> {
+    match target {
+        Ty::Array(element) if matches!(**element, Ty::Param(_)) => vec!["T".into()],
+        Ty::Map(..) => vec!["K".into(), "V".into()],
+        _ => Vec::new(),
+    }
+}
+
 // Works out the types of every method that "extend" adds
 fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Added<'a>>, String> {
     let mut added: Vec<Added<'a>> = Vec::new();
     for extension in &program.extensions {
         let fail = |line: usize, m: String| format!("line {line}: {m}");
         let mut c = Checker::new(globals, None);
-        c.generic = true;
+        c.generics = match extension.target.name.as_str() {
+            "Array" => vec!["T".into()],
+            "Map" => vec!["K".into(), "V".into()],
+            _ => Vec::new(),
+        };
         let target = c.resolve(&extension.target).map_err(|m| fail(extension.line, m))?;
-        if !matches!(target, Ty::Str | Ty::List | Ty::Array(_)) {
+        if !matches!(target, Ty::Str | Ty::List | Ty::Array(_) | Ty::Map(..)) {
             return Err(fail(extension.line, format!("cannot extend {target}")));
         }
         for method in &extension.methods {
@@ -400,13 +417,14 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
                 let kind = match target {
                     Ty::Str => "String",
                     Ty::List => "List",
+                    Ty::Map(..) => "Map",
                     _ => "Array",
                 };
                 check_native(kind, f).map_err(|m| fail(f.line, m))?;
             }
             // One name may not mean two things for the same value
             let clash = added.iter().any(|a| {
-                let generic = Ty::Array(Box::new(Ty::Param));
+                let generic = Ty::Array(Box::new(Ty::Param("T".into())));
                 a.method.function.name == f.name
                     && (a.target == target
                         || (matches!(target, Ty::Array(_)) && a.target == generic)
@@ -447,7 +465,7 @@ impl<'a> Checker<'a> {
             restricted: false,
             this: None,
             mutating: false,
-            generic: false,
+            generics: Vec::new(),
             constructing: false,
             static_of: None,
             line: 1,
@@ -464,7 +482,20 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_base(&self, t: &Type) -> Result<Ty, String> {
+        if t.name == "Map" {
+            let [key, value] = t.items.as_slice() else {
+                return Err("write the key and value types: Map of (String, Int)".into());
+            };
+            let (key, value) = (self.resolve(key)?, self.resolve(value)?);
+            if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_) | Ty::Param(_)) {
+                return Err(format!("{key} cannot be a Map key"));
+            }
+            return Ok(Ty::Map(Box::new(key), Box::new(value)));
+        }
         if !t.items.is_empty() {
+            if t.name != "Tuple" {
+                return Err(format!("unknown type '{}'", t.name));
+            }
             if t.items.len() < 2 {
                 return Err("a Tuple needs at least two types".into());
             }
@@ -480,7 +511,9 @@ impl<'a> Checker<'a> {
             ("Void", None) => Ok(Ty::Void),
             ("Any", None) => Ok(Ty::Any),
             ("List", None) => Ok(Ty::List),
-            ("T", None) if self.generic && !self.is_type_name("T") => Ok(Ty::Param),
+            (name, None) if self.generics.iter().any(|g| g == name) => {
+                Ok(Ty::Param(name.to_string()))
+            }
             ("Printable", None) => Ok(Ty::Printable),
             ("Number", None) => Ok(Ty::Number),
             ("Array", Some(inner)) => Ok(Ty::Array(Box::new(self.resolve(inner)?))),
@@ -609,6 +642,13 @@ impl<'a> Checker<'a> {
                 return Ok(());
             }
         }
+        if let (Ty::Map(key, value), Expr::Map(pairs)) = (plain, e) {
+            for (k, v) in pairs {
+                self.check_value(key, k, what)?;
+                self.check_value(value, v, what)?;
+            }
+            return Ok(());
+        }
         // "[...]" builds a List when a List or "Any" is expected
         if let (Ty::List | Ty::Any, Expr::Array(items)) = (plain, e) {
             for item in items {
@@ -677,7 +717,7 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                    found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
                         || !self.printable(&found) => {
                         return Err("this value cannot be printed".into());
                     }
@@ -704,7 +744,7 @@ impl<'a> Checker<'a> {
         match callee {
             Expr::Field(object, _) => {
                 self.type_name(object).is_none()
-                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_) | Ty::List))
+                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_) | Ty::List | Ty::Map(..)))
             }
             _ => false,
         }
@@ -716,16 +756,24 @@ impl<'a> Checker<'a> {
             return Err("this cannot be called".into());
         };
         let receiver = self.type_of(object)?;
-        let element = match &receiver {
-            Ty::Array(element) => (**element).clone(),
-            _ => Ty::Param,
-        };
-        let generic = Ty::Array(Box::new(Ty::Param));
+        let mut types = HashMap::new();
+        match &receiver {
+            Ty::Array(element) => {
+                types.insert("T".to_string(), (**element).clone());
+            }
+            Ty::Map(key, value) => {
+                types.insert("K".to_string(), (**key).clone());
+                types.insert("V".to_string(), (**value).clone());
+            }
+            _ => {}
+        }
+        let generic = Ty::Array(Box::new(Ty::Param("T".into())));
         let (number, added) = self.globals.added.iter().enumerate()
             .find(|(_, a)| {
                 a.method.function.name == *name
                     && (a.target == receiver
-                        || (a.target == generic && matches!(receiver, Ty::Array(_))))
+                        || (a.target == generic && matches!(receiver, Ty::Array(_)))
+                        || matches!((&a.target, &receiver), (Ty::Map(..), Ty::Map(..))))
             })
             .ok_or_else(|| format!("{receiver} has no method '{name}'"))?;
         if added.method.mutating {
@@ -736,14 +784,14 @@ impl<'a> Checker<'a> {
             match given {
                 Some(value) => {
                     let what = format!("argument '{}' of '{name}'", param.name);
-                    self.check_value(&substitute(ty, &element), value, &what)?;
+                    self.check_value(&substitute(ty, &types), value, &what)?;
                 }
                 None if param.default.is_some() => {}
                 None => return Err(format!("missing argument '{}' for '{name}'", param.name)),
             }
         }
         self.mark(callee, &format!("added:{number}"));
-        Ok(substitute(&added.returns, &element))
+        Ok(substitute(&added.returns, &types))
     }
 
     // A constant has a literal value and never changes
@@ -1186,7 +1234,14 @@ impl<'a> Checker<'a> {
                     Expr::Name(name) => self.position(name),
                     _ => None,
                 };
-                if let Expr::Index(whole, _) = target {
+                if let Expr::Index(whole, key) = target {
+                    if let Ty::Map(wanted, held) = self.type_of(whole)? {
+                        if *op != AssignOp::Set {
+                            return Err("a key may be missing: write m[k] = (m[k] ?? 0) + 1;".into());
+                        }
+                        self.check_value(&wanted, key, "key")?;
+                        return self.check_value(&held, value, "assignment");
+                    }
                     if matches!(self.type_of(whole)?, Ty::Tuple(_)) {
                         return Err("a Tuple cannot be changed".into());
                     }
@@ -1323,7 +1378,7 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                        found if matches!(found, Ty::Void | Ty::Null | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
                         || !self.printable(&found) => {
                             return Err("this value cannot be used in a string".into());
                         }
@@ -1363,9 +1418,18 @@ impl<'a> Checker<'a> {
                 Ty::Array(Box::new(element))
             }
             Expr::Index(array, index) => {
+                let whole = self.type_of(array)?;
+                if let Ty::Map(key, value) = &whole {
+                    self.check_value(key, index, "key")?;
+                    // The key may be missing
+                    return Ok(match &**value {
+                        done @ Ty::Optional(_) => done.clone(),
+                        other => Ty::Optional(Box::new(other.clone())),
+                    });
+                }
                 let found = self.type_of(index)?;
                 same(&Ty::Int, &found, "index")?;
-                match self.type_of(array)? {
+                match whole {
                     Ty::Array(element) => *element,
                     Ty::List => any_or_null(),
                     Ty::Tuple(types) => match &**index {
@@ -1447,6 +1511,22 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Tuple(types)
             }
+            Expr::Map(pairs) => {
+                let Some((first_key, first_value)) = pairs.first() else {
+                    return Err("write the type of the empty map: var m as Map of (String, Int) = [:];"
+                        .into());
+                };
+                let (key, value) = (self.type_of(first_key)?, self.type_of(first_value)?);
+                if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
+                    return Err(format!("{key} cannot be a Map key"));
+                }
+                if matches!(value, Ty::Void | Ty::Null) {
+                    return Err("write the Map's type to put null in it".into());
+                }
+                let map = Ty::Map(Box::new(key), Box::new(value));
+                self.check_value(&map, e, "map")?;
+                map
+            }
             Expr::It => self.receivers.borrow().last().map(|(ty, _)| ty.clone())
                 .ok_or("internal error: nothing before '?.'")?,
             Expr::Coalesce(left, right) => {
@@ -1496,8 +1576,8 @@ impl<'a> Checker<'a> {
                     let (a, b) = (plain(&left), plain(&right));
                     let ok = a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
-                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_))
-                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
+                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..))
                             && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
                     if !ok {
                         return Err(format!("cannot compare {left} with {right}"));
@@ -1552,7 +1632,7 @@ impl<'a> Checker<'a> {
                     }
                     self.mark(e, "length");
                     return Ok(Ty::Int);
-                } else if matches!(self.type_of(object)?, Ty::Array(_) | Ty::List) {
+                } else if matches!(self.type_of(object)?, Ty::Array(_) | Ty::List | Ty::Map(..)) {
                     if name != "length" {
                         return Err(format!("an array has no '{name}'"));
                     }

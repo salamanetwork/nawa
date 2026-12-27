@@ -42,3 +42,11 @@ extend List
     native function contains(item as Any?) as Bool;
     mutating native function removeAt(index as Int) as Any?;
 end
+
+// "m[key]" gives null when the key is missing
+extend Map of (K, V)
+    native function has(key as K) as Bool;
+    mutating native function remove(key as K) as Bool;
+    native function keys() as Array of K;
+    native function values() as Array of V;
+end

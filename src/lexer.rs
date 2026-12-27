@@ -213,6 +213,7 @@ impl Lexer {
             (Some('.'), _, _) => (Dot, 1),
             (Some(','), _, _) => (Comma, 1),
             (Some(';'), _, _) => (Semicolon, 1),
+            (Some(':'), _, _) => (Colon, 1),
             (Some('?'), Some('?'), _) => (Coalesce, 2),
             (Some('?'), Some('.'), _) => (QuestionDot, 2),
             (Some('?'), _, _) => (Question, 1),

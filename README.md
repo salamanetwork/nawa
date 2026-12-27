@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- `Map of (K, V)`: `["a": 1]`; `m[key]` is `null` when missing
 - `record Point(x as Int, y as Int);`: fields set once, `==` and printing by value
 - `Tuple` groups values: `var (name, age) = ("Ahmed", 40);`
 - `List` holds values of different types, nested as deep as needed

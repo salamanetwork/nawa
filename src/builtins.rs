@@ -24,6 +24,10 @@ pub enum Builtin {
     ApproxEqual, // Math
     Read, // File
     Write,
+    MapHas,
+    MapRemove,
+    MapKeys,
+    MapValues,
     Copy, // Used by "for x in array", not by programs
 }
 
@@ -41,6 +45,10 @@ impl Builtin {
             ("Array" | "List", "contains") => Has,
             ("Array" | "List", "removeAt") => RemoveAt,
             ("Array", "sort") => Sort,
+            ("Map", "has") => MapHas,
+            ("Map", "remove") => MapRemove,
+            ("Map", "keys") => MapKeys,
+            ("Map", "values") => MapValues,
             ("Math", "abs") => Abs,
             ("Math", "min") => Min,
             ("Math", "max") => Max,
@@ -56,7 +64,7 @@ impl Builtin {
 
     /// May make a new array, so the collector has to run first
     pub fn allocates(self) -> bool {
-        matches!(self, Builtin::Split | Builtin::Copy)
+        matches!(self, Builtin::Split | Builtin::Copy | Builtin::MapKeys | Builtin::MapValues)
     }
 
     /// Takes the receiver and the arguments from the stack, leaves the result
@@ -163,6 +171,22 @@ impl Builtin {
                 (Value::Float(b), Value::Float(a)) => Value::Bool(approx_equal(a, b)),
                 _ => return Err("internal error: not two Floats".into()),
             },
+            MapHas => {
+                let key = pop(stack)?;
+                Value::Bool(heap.map_get(pop_array(stack)?, &key)?.is_some())
+            }
+            MapRemove => {
+                let key = pop(stack)?;
+                Value::Bool(heap.map_remove(pop_array(stack)?, &key)?)
+            }
+            MapKeys | MapValues => {
+                let first = usize::from(self == MapValues);
+                let items: Vec<Value> = heap.fields(pop_array(stack)?)?
+                    .iter().skip(first).step_by(2).cloned().collect();
+                let handle = heap.allocate(ARRAY, 0);
+                *heap.fields(handle)? = items;
+                Value::Object(handle)
+            }
             Copy => {
                 let items = heap.fields(pop_array(stack)?)?.clone();
                 let handle = heap.allocate(ARRAY, 0);

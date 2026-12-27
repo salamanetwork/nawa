@@ -272,6 +272,12 @@ impl Rewrite<'_> {
                     self.expr(value)?;
                 }
             }
+            Expr::Map(pairs) => {
+                for (key, value) in pairs {
+                    self.expr(key)?;
+                    self.expr(value)?;
+                }
+            }
             Expr::Array(items) | Expr::Interpolation(items) | Expr::Tuple(items) => {
                 for item in items {
                     self.expr(item)?;
