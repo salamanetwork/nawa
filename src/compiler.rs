@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::builtins::Builtin;
 use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, Value};
 use crate::checker::{check, order_args, Owners};
 use crate::classes::{self, Classes, Info};
@@ -424,6 +425,22 @@ impl<'a> Compiler<'a> {
         owner.map_or(false, |name| name == "Array")
     }
 
+    // Was "value.name" marked as a built-in of a String?
+    fn on_string(&self, node: &Expr) -> bool {
+        let owner = self.globals.owners.get(&(node as *const Expr));
+        owner.map_or(false, |name| name == "String")
+    }
+
+    fn builtin(&mut self, owner: &str, name: &str, args: &[Arg]) -> Compiled {
+        let builtin = Builtin::find(owner, name)
+            .ok_or_else(|| format!("internal error: no built-in '{name}'"))?;
+        for arg in args {
+            self.expression(&arg.value)?;
+        }
+        self.emit(Op::Builtin(builtin));
+        Ok(())
+    }
+
     // For "Type.member": ("enum" or "static", the type's name)
     fn type_member(&self, node: &Expr) -> Option<(&'a str, &'a str)> {
         let globals = self.globals;
@@ -467,6 +484,10 @@ impl<'a> Compiler<'a> {
                 self.expression(&value.value)?;
                 self.emit(Op::Print);
                 self.constant(Value::Nothing); // "writeLine" is Void
+            }
+            Expr::Field(object, name) if self.on_string(callee) => {
+                self.expression(object)?;
+                self.builtin("String", name, args)?;
             }
             Expr::Field(object, _) if self.on_array(callee) => {
                 self.expression(object)?;
@@ -979,7 +1000,7 @@ impl<'a> Compiler<'a> {
                     self.expression(value)?;
                 }
             }
-            Expr::Field(object, _) if self.on_array(expression) => {
+            Expr::Field(object, _) if self.on_array(expression) || self.on_string(expression) => {
                 self.expression(object)?; // Only "length"
                 self.emit(Op::Length);
             }

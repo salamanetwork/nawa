@@ -1,3 +1,4 @@
+use crate::builtins::Builtin;
 use std::{collections::HashMap, fmt, rc::Rc};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +54,7 @@ pub enum Op {
     ToInt,       // Int(x): text that is not a number gives null
     ToFloat,
     ToString,
+    Builtin(Builtin), // A method or function from builtins.rs
     LoadStatic(usize),
     StoreStatic(usize),
     Dup2,            // Copies the top two values

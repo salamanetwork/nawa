@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
 - Mark-and-sweep garbage collector
 
 ## Design rules
@@ -81,4 +82,4 @@ cargo run -- examples/classes.nw
 
 ## Layout
 
-`lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`)
+`lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)

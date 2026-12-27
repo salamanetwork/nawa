@@ -1,5 +1,5 @@
 use crate::bytecode::{Bytecode, Op, Value};
-use crate::heap::Heap;
+use crate::heap::{Heap, ARRAY};
 use std::io::Write;
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -11,9 +11,6 @@ struct Frame {
     ip: usize,
     slots: Vec<Value>,
 }
-
-// Arrays live in the same heap as objects, so the GC handles both
-const ARRAY: usize = usize::MAX;
 
 fn pop_handle(stack: &mut Vec<Value>) -> Result<usize, String> {
     match pop(stack)? {
@@ -133,6 +130,14 @@ fn execute(
             Op::ToString => {
                 let text = pop(&mut stack)?.to_string();
                 stack.push(Value::Str(text.into()));
+            }
+            Op::Builtin(builtin) => {
+                // Collect while the arguments are still on the stack
+                if builtin.allocates() && heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                builtin.call(&mut stack, &mut heap)?;
             }
             Op::Concat(count) => {
                 let start = stack.len() - count;
@@ -258,7 +263,11 @@ fn execute(
                 items[at] = value;
             }
             Op::Length => {
-                let length = heap.fields(pop_handle(&mut stack)?)?.len();
+                let length = match pop(&mut stack)? {
+                    Value::Str(text) => text.chars().count(),
+                    Value::Object(handle) => heap.fields(handle)?.len(),
+                    _ => return Err("internal error: nothing to measure".into()),
+                };
                 stack.push(Value::Int(length as i64));
             }
             Op::ArrayAdd => {
@@ -902,5 +911,26 @@ mod tests {
         let bad = format!("{class} function theirs() as Void self.other?.items?.add(9); end end end");
         let error = output(&bad).unwrap_err();
         assert!(error.contains("only the owner"), "{error}");
+    }
+
+    #[test]
+    fn string_methods() {
+        let source = "var s = \"  Nawa lang \"; var t = s.trim(); echo! t.length; \
+            echo! t.contains(\"wa\"); echo! t.toUpper() + t.toLower(); \
+            for part in t.split(\" \") do echo! part; end \
+            echo! \"نواة\".length; var n as String? = null; echo! n?.trim() ?? \"-\";";
+        assert_eq!(output(source).unwrap(), "9\ntrue\nNAWA LANGnawa lang\nNawa\nlang\n4\n-\n");
+    }
+
+    #[test]
+    fn string_method_errors() {
+        for bad in [
+            "echo! \"a\".size();",
+            "echo! \"a\".contains(1);",
+            "echo! \"a\".split(\"\").length;",
+            "var s as String? = null; echo! s.length;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
     }
 }

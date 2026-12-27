@@ -1,6 +1,9 @@
 // Objects live here and are referred to by handles. Mark-and-sweep GC.
 use crate::bytecode::Value;
 
+// Arrays live in the same heap as objects, so the GC handles both
+pub const ARRAY: usize = usize::MAX;
+
 pub struct Heap {
     objects: Vec<Option<(usize, Vec<Value>)>>, // Class index and fields
     free: Vec<usize>,                 // Empty places that can be reused

@@ -1,5 +1,6 @@
 // Static type checker: runs on the AST before any bytecode is generated.
 use crate::ast::*;
+use crate::builtins::Builtin;
 use crate::classes::{self, Classes, Info};
 use std::{cell::Cell, cell::RefCell, collections::HashMap, fmt};
 
@@ -470,6 +471,42 @@ impl<'a> Checker<'a> {
     // Tells the compiler that this "object.member" works on an array
     fn mark_array(&self, node: &Expr) {
         self.globals.owners.borrow_mut().insert(node as *const Expr, "Array".into());
+    }
+
+    // Records that "value.name" is a built-in of this kind of value
+    fn mark(&self, node: &Expr, owner: &str) {
+        self.globals.owners.borrow_mut().insert(node as *const Expr, owner.into());
+    }
+
+    fn is_string_call(&self, callee: &Expr) -> bool {
+        match callee {
+            Expr::Field(object, _) => {
+                self.type_name(object).is_none() && matches!(self.type_of(object), Ok(Ty::Str))
+            }
+            _ => false,
+        }
+    }
+
+    // Plain arguments of a built-in: the right number and the right types
+    fn takes(&self, name: &str, args: &[Arg], types: &[Ty]) -> Checked {
+        if args.len() != types.len() || args.iter().any(|a| a.name.is_some()) {
+            return Err(format!("'{name}' takes {} plain argument(s)", types.len()));
+        }
+        for (arg, ty) in args.iter().zip(types) {
+            self.check_value(ty, &arg.value, name)?;
+        }
+        Ok(())
+    }
+
+    fn string_method(&self, name: &str, args: &[Arg]) -> Result<Ty, String> {
+        let (takes, gives) = match name {
+            "contains" => (vec![Ty::Str], Ty::Bool),
+            "split" => (vec![Ty::Str], Ty::Array(Box::new(Ty::Str))),
+            "trim" | "toUpper" | "toLower" => (vec![], Ty::Str),
+            _ => return Err(format!("a String has no method '{name}'")),
+        };
+        self.takes(name, args, &takes)?;
+        Ok(gives)
     }
 
     fn is_array_call(&self, callee: &Expr) -> bool {
@@ -1183,6 +1220,12 @@ impl<'a> Checker<'a> {
                     self.globals.owners.borrow_mut()
                         .insert(e as *const Expr, class.def.name.clone());
                     class
+                } else if matches!(self.type_of(object)?, Ty::Str) {
+                    if name != "length" {
+                        return Err(format!("a String has no '{name}'"));
+                    }
+                    self.mark(e, "String");
+                    return Ok(Ty::Int);
                 } else if matches!(self.type_of(object)?, Ty::Array(_)) {
                     if name != "length" {
                         return Err(format!("an array has no '{name}'"));
@@ -1240,6 +1283,15 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
                 Ty::Void
+            }
+            Expr::Call(callee, args) if self.is_string_call(callee) => {
+                let Expr::Field(_, name) = &**callee else {
+                    return Err("this cannot be called".into());
+                };
+                let result = self.string_method(name, args)?;
+                debug_assert!(Builtin::find("String", name).is_some());
+                self.mark(callee, "String");
+                result
             }
             Expr::Call(callee, args) if self.is_array_call(callee) => {
                 let Expr::Field(object, name) = &**callee else {
