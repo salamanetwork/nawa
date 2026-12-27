@@ -1,0 +1,17 @@
+import Nawa.IO;
+import Nawa.Text;
+import Nawa.Decimal;
+
+function main(args as Array of String) as Void
+    var s = "a,b,c";
+    echo! s[2..<5];
+    echo! s.split(",").join("+");
+    for c in "xy" do
+        echo! c;
+    end
+    var builder = new StringBuilder();
+    builder.addLine(0x10 ** 2);
+    builder.add(12.30d * 2d);
+    echo! builder.toString();
+    echo! -0.05d / 3d;
+end

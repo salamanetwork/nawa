@@ -26,7 +26,9 @@
 19. [تقسيم البرنامج على ملفات](#19-تقسيم-البرنامج-على-ملفات)
 20. [الاختبارات](#20-الاختبارات)
 21. [الأوامر](#21-الأوامر)
-22. [حدود اللغة حاليًا](#22-حدود-اللغة-حاليا)
+22. [النصوص](#22-النصوص)
+23. [الأرقام و Decimal](#23-الأرقام-و-decimal)
+24. [حدود اللغة حاليًا](#24-حدود-اللغة-حاليا)
 
 ## 1. البداية
 
@@ -657,6 +659,8 @@ end
 | `Nawa.IO` | `echo!` |
 | `Nawa.Math` | `abs` `min` `max` `sqrt` `approxEqual` |
 | `Nawa.File` | `File.read` `File.write` |
+| `Nawa.Text` | `StringBuilder` |
+| `Nawa.Decimal` | `Decimal` |
 | من غير استيراد | `Console.writeLine` `Console.readLine`، ودوال النصوص والمجموعات |
 
 النصوص: `length` `contains` `split` `trim` `toUpper` `toLower`.
@@ -724,7 +728,162 @@ end
 
 ومن غير تثبيت: `cargo run -- file.nw`.
 
-## 22. حدود اللغة حاليا
+## 22. النصوص
+
+`s[i]` بيرجّع حرف (`Char`)، و`s[a..b]` نص جديد (`..<` من غير الأخير)، وتنفع مع المصفوفات كمان.
+النص ما بيتعدلش، والعدّ بالحروف مش البايتات.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var name = "Nawa لغة";
+    echo! name[0];
+    echo! name[0..<4];
+    echo! ["a", "b", "c", "d"][1..2].join(",");
+    for c in "ab" do
+        echo! c.code();
+    end
+    echo! name.indexOf("لغة") ?? -1;
+    echo! name.replace("Nawa", "نوا");
+    echo! "7".padLeft(3, '0');
+    echo! "-".repeat(5);
+    echo! 3.14159.toFixed(2);
+    echo! ["a", "b"].join(", ");
+    echo! '5'.isDigit();
+    echo! Char.from(65) ?? '?';
+end
+```
+
+```text
+N
+Nawa
+b,c
+97
+98
+5
+نوا لغة
+007
+-----
+3.14
+a, b
+true
+A
+```
+
+الدوال كمان: `startsWith` `endsWith` `padRight` `isLetter`.
+
+### نص متعدد السطور
+
+المسافات المشتركة في أول السطور بتتشال.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var text = """
+        أول سطر
+          تاني سطر
+        """;
+    echo! text;
+end
+```
+
+```text
+أول سطر
+  تاني سطر
+```
+
+### StringBuilder
+
+لما تبني نص كبير حتة حتة، ده أسرع بكتير من `+=`.
+
+```nawa
+import Nawa.IO;
+import Nawa.Text;
+
+function main(args as Array of String) as Void
+    var builder = new StringBuilder();
+    for i in 1..3 do
+        builder.add(i);
+        builder.add(";");
+    end
+    echo! builder.toString();
+    echo! builder.length;
+end
+```
+
+```text
+1;2;3;
+6
+```
+
+## 23. الأرقام و Decimal
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    echo! 1_000_000;
+    echo! 0xFF;
+    echo! 0b1010;
+    echo! 2 ** 10;
+    echo! (6 & 3) | (1 << 4);
+    echo! 5 ^ 1;
+    echo! ~0;
+end
+```
+
+```text
+1000000
+255
+10
+1024
+18
+4
+-1
+```
+
+### Decimal للفلوس
+
+`Float` تقريبي، فما ينفعش للحسابات المالية. `Decimal` دقيق، ورقمه بيتكتب بـ `d` في الآخر.
+
+```nawa
+import Nawa.IO;
+import Nawa.Decimal;
+
+function main(args as Array of String) as Void
+    echo! 0.1 + 0.2;
+    echo! 0.1d + 0.2d;
+    var price = 19.99d;
+    echo! price * 3d;
+    echo! 10.00d / 4d;
+    echo! 1d / 3d;
+    echo! 2.675d.round(2);
+    echo! 5d.toFixed(2);
+    var typed = Decimal("12.50") ?? 0d;
+    echo! typed + Decimal(1);
+end
+```
+
+```text
+0.30000000000000004
+0.3
+59.97
+2.50
+0.3333333333333333
+2.68
+5.00
+13.50
+```
+
+- ما بيتخلطش مع `Int` أو `Float`: `price * 3` خطأ، اكتب `price * 3d`.
+- `+ - *` دقيقة. القسمة لحد 16 خانة، ونص المسافة بيروح للزوجي.
+- `round` و`toFixed` بيقرّبوا النص بعيد عن الصفر، ومن 0 لـ 28 خانة.
+- لحد حوالي 38 رقم، وبعدها خطأ `Decimal overflow` بدل نتيجة غلط.
+- `Decimal(1.5)` خطأ عن قصد، لأن الـ `Float` نفسه مش دقيق.
+
+## 24. حدود اللغة حاليا
 
 - المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
 - الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.

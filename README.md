@@ -80,7 +80,12 @@ cargo run -- examples/inventory.nw
 - `Any` holds any value; `value is Int` tests it and narrows the variable
 - `extend String`, `extend List` and `extend Array of T` add methods; `mutating` ones may
   change the array
-- Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
+- Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`, `indexOf`, `replace`,
+  `startsWith`, `endsWith`, `repeat`, `padLeft`, `padRight`, `join`; `s[i]`, `for c in s`,
+  `"""` multi-line strings; `import Nawa.Text;` for `StringBuilder`
+- Slices of strings and arrays: `a[1..3]`, `a[0..<2]`
+- Numbers: `1_000_000`, `0xFF`, `0b1010`, `**`, `& | ^ ~ << >>`
+- `import Nawa.Decimal;` for exact decimals: `19.99d * 3d`
 - Arrays: `add`, `contains`, `removeAt`, `sort`
 - `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
 - `Console.readLine()` gives a line, or `null` when the input ends
