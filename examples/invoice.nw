@@ -1,0 +1,86 @@
+// A small invoice: Decimal for money, StringBuilder for the printout
+import Nawa.IO;
+import Nawa.Decimal;
+import Nawa.Text;
+
+record Line(name as String, price as Decimal, quantity as Int);
+
+class Invoice
+    invariant self.total >= 0d
+
+    private
+        var lines as Array of Line = [];
+        var total as Decimal = 0d;
+    end
+
+    public
+        function add(line as Line) as Void
+            requires line.price > 0
+            requires line.quantity > 0
+            ensures self.total == old(self.total) + line.price * line.quantity
+
+            self.lines.add(line);
+            self.total += line.price * line.quantity;
+        end
+
+        function print(taxRate as Decimal) as String
+            requires taxRate >= 0d
+
+            var out = new StringBuilder();
+            var rule = "-".repeat(36);
+            out.addLine("Item".padRight(14) + "Qty".padLeft(6) + "Amount".padLeft(16));
+            out.addLine(rule);
+            for line in self.lines do
+                var amount = line.price * line.quantity;
+                out.addLine(line.name.padRight(14)
+                    + String(line.quantity).padLeft(6)
+                    + amount.toFixed(2).padLeft(16));
+            end
+            out.addLine(rule);
+
+            var tax = (self.total * taxRate).round(2);
+            out.addLine("Total".padRight(20) + self.total.toFixed(2).padLeft(16));
+            out.addLine("Tax".padRight(20) + tax.toFixed(2).padLeft(16));
+            out.addLine("Due".padRight(20) + (self.total + tax).toFixed(2).padLeft(16));
+            return out.toString();
+        end
+    end
+end
+
+// "name,price,quantity" gives a Line, or null if the text is not one
+function parse(text as String) as Line?
+    var parts = text.split(",");
+    if parts.length != 3 then
+        return null;
+    end
+    var price = Decimal(parts[1]);
+    var quantity = Int(parts[2].trim());
+    if price == null or quantity == null then
+        return null;
+    end
+    if price <= 0 or quantity <= 0 then
+        return null;
+    end
+    return new Line(parts[0].trim(), price, quantity);
+end
+
+function main(args as Array of String) as Void
+    var input = """
+        Switch, 149.99, 2
+        Patch cable, 3.50, 24
+        Router, 320, 1
+        Broken line
+        """;
+
+    var invoice = new Invoice();
+    for row in input.split("\n") do
+        var line = parse(row);
+        if line != null then
+            invoice.add(line);
+        else
+            echo! "skipped: ${row}";
+        end
+    end
+
+    echo! invoice.print(0.05d);
+end
