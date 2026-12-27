@@ -60,6 +60,7 @@ cargo run -- examples/classes.nw
 - `??` gives a default for a `T?` value
 - `a?.b` reads a member or calls a method only when `a` is not `null`
 - `+=`, `-=`, `*=`, `/=` and `%=`
+- `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - Mark-and-sweep garbage collector
 
 ## Design rules

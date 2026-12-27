@@ -170,6 +170,9 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         owners: RefCell::default(),
     };
     for f in &program.functions {
+        if is_conversion(&f.name) {
+            return Err(format!("line {}: '{}' is a built-in name", f.line, f.name));
+        }
         if globals.functions.insert(f.name.as_str(), f).is_some() {
             return Err(format!("line {}: '{}' is defined twice", f.line, f.name));
         }
@@ -1238,6 +1241,34 @@ impl<'a> Checker<'a> {
                 self.mark_array(callee);
                 Ty::Void
             }
+            Expr::Call(callee, args)
+                if matches!(&**callee, Expr::Name(n) if is_conversion(n)) =>
+            {
+                let Expr::Name(target) = &**callee else {
+                    return Err("this cannot be called".into());
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(format!("'{target}(...)' takes one value"));
+                };
+                if arg.name.is_some() {
+                    return Err(format!("'{target}(...)' takes no named arguments"));
+                }
+                let from = self.type_of(&arg.value)?;
+                if let Ty::Optional(_) = from {
+                    return Err(format!("cannot convert {from}; {NULL_HINT}"));
+                }
+                match (target.as_str(), from) {
+                    ("Int", Ty::Int | Ty::Float) => Ty::Int,
+                    // Text may not hold a number, so the result can be null
+                    ("Int", Ty::Str) => Ty::Optional(Box::new(Ty::Int)),
+                    ("Float", Ty::Int | Ty::Float) => Ty::Float,
+                    ("Float", Ty::Str) => Ty::Optional(Box::new(Ty::Float)),
+                    ("String", Ty::Int | Ty::Float | Ty::Bool | Ty::Char | Ty::Str | Ty::Enum(_)) => {
+                        Ty::Str
+                    }
+                    (_, from) => return Err(format!("cannot convert {from} to {target}")),
+                }
+            }
             Expr::Call(callee, args) => {
                 let f: &Function = match &**callee {
                     Expr::Name(name) => self.globals.functions.get(name.as_str()).copied()
@@ -1299,6 +1330,11 @@ impl<'a> Checker<'a> {
             _ => return Err("this expression is not supported yet".into()),
         })
     }
+}
+
+// "Int(x)", "Float(x)" and "String(x)"
+fn is_conversion(name: &str) -> bool {
+    matches!(name, "Int" | "Float" | "String")
 }
 
 fn is_constant(e: &Expr) -> bool {

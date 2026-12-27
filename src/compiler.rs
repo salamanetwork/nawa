@@ -481,6 +481,15 @@ impl<'a> Compiler<'a> {
                 self.arguments(f, args)?;
                 self.emit(Op::Call(index));
             }
+            Expr::Name(name) if matches!(name.as_str(), "Int" | "Float" | "String") => {
+                let value = args.first().ok_or("a conversion takes one value")?;
+                self.expression(&value.value)?;
+                self.emit(match name.as_str() {
+                    "Int" => Op::ToInt,
+                    "Float" => Op::ToFloat,
+                    _ => Op::ToString,
+                });
+            }
             Expr::Name(name) => {
                 let (index, f) = *globals.functions.get(name.as_str())
                     .ok_or_else(|| format!("unknown function '{name}'"))?;

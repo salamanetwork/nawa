@@ -50,6 +50,9 @@ pub enum Op {
     SetField(usize), // Pops the value, then the object
     Dup,
     ApproxEqual, // Math.approxEqual
+    ToInt,       // Int(x): text that is not a number gives null
+    ToFloat,
+    ToString,
     LoadStatic(usize),
     StoreStatic(usize),
     Dup2,            // Copies the top two values

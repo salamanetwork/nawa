@@ -112,6 +112,28 @@ fn execute(
                 Value::Float(v) => stack.push(Value::Float(-v)),
                 _ => return Err("'-' needs a number".into()),
             },
+            Op::ToInt => {
+                let value = match pop(&mut stack)? {
+                    Value::Float(v) => Value::Int(truncate(v)?),
+                    Value::Str(s) => s.trim().parse().map_or(Value::Null, Value::Int),
+                    v => v,
+                };
+                stack.push(value);
+            }
+            Op::ToFloat => {
+                let value = match pop(&mut stack)? {
+                    Value::Int(v) => Value::Float(v as f64),
+                    // "inf" and "nan" do not count as numbers here
+                    Value::Str(s) => s.trim().parse().ok().filter(|v: &f64| v.is_finite())
+                        .map_or(Value::Null, Value::Float),
+                    v => v,
+                };
+                stack.push(value);
+            }
+            Op::ToString => {
+                let text = pop(&mut stack)?.to_string();
+                stack.push(Value::Str(text.into()));
+            }
             Op::Concat(count) => {
                 let start = stack.len() - count;
                 let text: String = stack.drain(start..).map(|v| v.to_string()).collect();
@@ -282,6 +304,16 @@ fn approx_equal(a: f64, b: f64) -> bool {
     }
     let difference = (a - b).abs();
     difference.is_finite() && difference <= ABSOLUTE.max(RELATIVE * a.abs().max(b.abs()))
+}
+
+// Int(x) drops the fraction, and fails when the number does not fit
+fn truncate(v: f64) -> Result<i64, String> {
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2 to the power 63
+    if v >= -LIMIT && v < LIMIT {
+        Ok(v as i64)
+    } else {
+        Err(format!("'{v:?}' does not fit in an Int"))
+    }
 }
 
 // No implicit conversion: both sides must have the same type
@@ -812,6 +844,27 @@ mod tests {
             "var n as Int? = 2; n *= 2;",
             "var n = 2; n /= 0;",
             "const N = 2; N *= 2;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn conversions() {
+        let source = "echo! Int(3.9); echo! Int(-3.9); echo! Int(\" 42 \") ?? 0; \
+            echo! Int(\"abc\") ?? -1; echo! Float(2); echo! Float(\"2.5\") ?? 0.0; \
+            echo! Float(\"nan\") == null; echo! String(7) + String(true) + String('x');";
+        assert_eq!(output(source).unwrap(), "3\n-3\n42\n-1\n2.0\n2.5\ntrue\n7truex\n");
+    }
+
+    #[test]
+    fn conversion_errors() {
+        for bad in [
+            "var n as Int = Int(\"1\");",
+            "echo! Int(true);",
+            "var s as String? = null; echo! Int(s) ?? 0;",
+            "echo! Int(10000000000000000000.0);",
+            "function String(n as Int) as Void end",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }
