@@ -94,6 +94,7 @@ fn calls_fields_and_errors_are_checked() {
         parent: None,
         record: false,
         invariants: false,
+        interfaces: Vec::new(),
     });
     let mut risky = Function::new("risky", &[], Type::I64);
     let value = risky.value(BlockId(0), Type::I64, Op::Const(Const::Int(1)), 1);

@@ -148,19 +148,47 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     let mut out = String::from(DECLARATIONS);
     let mut texts = Texts::default();
     let mut written = vec![false; module.functions.len()];
-    let mut classes = Vec::new();
+    let mut found = Found::default();
     let mut waiting = vec![entry];
-    while let Some(index) = waiting.pop() {
-        if !std::mem::replace(&mut written[index], true) {
-            let f = &module.functions[index];
-            function(module, &mut classes, &mut out, f, index, &mut waiting, &mut texts)?;
+    while !waiting.is_empty() {
+        while let Some(index) = waiting.pop() {
+            if !std::mem::replace(&mut written[index], true) {
+                let f = &module.functions[index];
+                function(module, &mut found, &mut out, f, index, &mut waiting, &mut texts)?;
+            }
         }
+        // The methods that the classes made so far may be asked for
+        for call in &found.calls {
+            waiting.extend(
+                found.classes.iter()
+                    .filter_map(|c| target(module, call, *c))
+                    .filter(|f| !written[*f]),
+            );
+        }
+    }
+    let count = module.classes.len();
+    for (number, call) in found.calls.iter().enumerate() {
+        let targets: Vec<Option<usize>> = (0..count)
+            .map(|c| found.classes.contains(&c).then(|| target(module, call, c)).flatten())
+            .collect();
+        let functions: Vec<String> = targets.iter()
+            .map(|t| t.map_or("ptr null".into(), |f| format!("ptr @nawa_f{f}")))
+            .collect();
+        let ids: Vec<String> = targets.iter().map(|t| format!("i32 {}", t.unwrap_or(0))).collect();
+        let _ = writeln!(
+            out,
+            "@nawa_t{number} = internal constant [{count} x ptr] [{}]\n\
+             @nawa_i{number} = internal constant [{count} x i32] [{}]",
+            functions.join(", "),
+            ids.join(", "),
+        );
     }
     let _ = write!(
         out,
         "\n@nawa_depth = internal global i64 1\n\
          @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
-         @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n",
+         @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n\
+         @nawa_selves = internal global [{DEPTH} x ptr] zeroinitializer\n",
     );
     // The statics. Those that are references are the oldest frame of roots
     let references = module.statics.iter().filter(|(_, ty)| is_reference(ty)).count();
@@ -196,9 +224,9 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines)\n",
     );
     out.push_str("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
-    classes.sort_unstable();
-    classes.dedup();
-    for number in &classes {
+    found.classes.sort_unstable();
+    found.classes.dedup();
+    for number in &found.classes {
         let class = &module.classes[*number];
         let (name, length) = texts.add(&class.name);
         let record = u8::from(class.record);
@@ -241,7 +269,7 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
         Type::Str => Ok("ptr"),
         Type::Dec => Err(unsupported(line, "Decimal")),
         Type::Obj(_) => Ok("ptr"),
-        Type::Iface(_) => Err(unsupported(line, "interfaces")),
+        Type::Iface(_) => Ok("ptr"),
         Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::List => {
             Err(unsupported(line, "collections"))
         }
@@ -259,10 +287,75 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
     }
 }
 
+// A call whose function depends on the class of the object
+#[derive(Debug, Clone, PartialEq)]
+enum Dispatch {
+    Slot(usize, usize), // The topmost parent of the hierarchy, and the method's slot
+    Named(String),      // A method of an interface
+    Invariant,
+}
+
+// What the whole program has to know, found while its functions are written
+#[derive(Default)]
+struct Found {
+    classes: Vec<usize>, // Those that are made
+    calls: Vec<Dispatch>, // Each has a table with a place for every class
+}
+
+fn root(module: &Module, mut class: usize) -> usize {
+    while let Some(parent) = module.classes[class].parent {
+        class = parent;
+    }
+    class
+}
+
+// Whether "class" is "of" or inherits from it
+fn inherits(module: &Module, mut class: usize, of: usize) -> bool {
+    loop {
+        match module.classes[class].parent {
+            _ if class == of => return true,
+            Some(parent) => class = parent,
+            None => return false,
+        }
+    }
+}
+
+// The function that checks the invariants of "class"
+fn invariant_of(module: &Module, class: usize) -> Option<usize> {
+    let own = Type::Obj(class);
+    let name = &module.classes[class].name;
+    module.functions.iter().position(|f| {
+        f.name == *name && f.returns == Type::Void && f.params.len() == 1 && f.regs[0] == own
+    })
+}
+
+// What an object of "class" runs for this call
+fn target(module: &Module, call: &Dispatch, class: usize) -> Option<usize> {
+    let made = &module.classes[class];
+    match call {
+        Dispatch::Slot(top, slot) if root(module, class) == *top => made.methods.get(*slot).copied(),
+        Dispatch::Slot(..) => None,
+        Dispatch::Named(name) => made.methods.iter().copied()
+            .find(|m| module.functions[*m].name.rsplit('.').next() == Some(name)),
+        Dispatch::Invariant if made.invariants => invariant_of(module, class),
+        Dispatch::Invariant => None,
+    }
+}
+
+// Whether "function" runs on an object, as the VM sees it
+fn is_method(module: &Module, function: usize) -> bool {
+    let f = &module.functions[function];
+    let Some(Type::Obj(class)) = f.params.first().map(|p| &f.regs[p.0]) else {
+        return false;
+    };
+    let made = &module.classes[*class];
+    made.methods.contains(&function) || f.name == made.name
+}
+
 // Whether a value of this type is in the collector's hands
 fn is_reference(ty: &Type) -> bool {
     match ty {
-        Type::Str | Type::Obj(_) => true,
+        Type::Str | Type::Obj(_) | Type::Iface(_) => true,
         Type::Opt(inner) => is_reference(inner),
         _ => false,
     }
@@ -292,7 +385,7 @@ fn slots(ty: &Type) -> usize {
 // One function being written
 struct Writer<'a> {
     module: &'a Module,
-    classes: &'a mut Vec<usize>, // Those that are made: the runtime is told
+    found: &'a mut Found,
     out: &'a mut String,
     texts: &'a mut Texts,
     f: &'a Function,
@@ -361,7 +454,7 @@ impl Writer<'_> {
     }
 
     // Puts the call on the stack of calls around "text", which makes it
-    fn call(&mut self, to: usize, text: &str, line: usize) {
+    fn call(&mut self, to: &str, object: Option<&str>, text: &str, line: usize) {
         let depth = self.temporary("load i64, ptr @nawa_depth");
         let full = self.temporary(&format!("icmp sge i64 {depth}, {DEPTH}"));
         self.fail_if(&full, "stack overflow", line);
@@ -370,6 +463,12 @@ impl Writer<'_> {
         self.line(&format!("store i64 {line}, ptr {at}"));
         let id = self.temporary(&format!("getelementptr i32, ptr @nawa_ids, i64 {depth}"));
         self.line(&format!("store i32 {to}, ptr {id}"));
+        // Whose method it is: invariants are not checked on calls from inside
+        if self.module.classes.iter().any(|c| c.invariants) {
+            let at = self.temporary(&format!("getelementptr ptr, ptr @nawa_selves, i64 {depth}"));
+            let object = object.unwrap_or("null");
+            self.line(&format!("store ptr {object}, ptr {at}"));
+        }
         let inside = self.temporary(&format!("add i64 {depth}, 1"));
         self.line(&format!("store i64 {inside}, ptr @nawa_depth"));
         self.line(text);
@@ -834,28 +933,104 @@ impl Writer<'_> {
         Ok(())
     }
 
+    // The number of the class of an object, after its header
+    fn class_of(&mut self, object: &str) -> String {
+        let at = self.temporary(&format!("getelementptr i8, ptr {object}, i64 4"));
+        self.temporary(&format!("load i32, ptr {at}"))
+    }
+
+    // The function and its number, from the table of "call"
+    fn look_up(&mut self, call: Dispatch, object: Reg) -> (String, String) {
+        let number = match self.found.calls.iter().position(|c| *c == call) {
+            Some(number) => number,
+            None => {
+                self.found.calls.push(call);
+                self.found.calls.len() - 1
+            }
+        };
+        let object = self.value(object);
+        let class = self.class_of(&object);
+        let at = self.temporary(&format!("getelementptr ptr, ptr @nawa_t{number}, i32 {class}"));
+        let function = self.temporary(&format!("load ptr, ptr {at}"));
+        let at = self.temporary(&format!("getelementptr i32, ptr @nawa_i{number}, i32 {class}"));
+        let id = self.temporary(&format!("load i32, ptr {at}"));
+        (function, id)
+    }
+
+    // "value is T" for a class or an interface; null is neither
+    fn is(&mut self, result: Reg, value: Reg, of: &Type, line: usize) -> Built<()> {
+        let module = self.module;
+        if !matches!(self.ty(value), Type::Obj(_) | Type::Iface(_) | Type::Opt(_)) {
+            return Err(unsupported(line, "'is' on this value"));
+        }
+        if llvm_type(self.ty(value), line)? != "ptr" {
+            return Err(unsupported(line, "'is' on this value"));
+        }
+        let classes: Vec<usize> = match of {
+            Type::Obj(of) => (0..module.classes.len()).filter(|c| inherits(module, *c, *of)).collect(),
+            Type::Iface(name) => (0..module.classes.len())
+                .filter(|c| module.classes[*c].interfaces.contains(name))
+                .collect(),
+            _ => return Err(unsupported(line, "'is' with this type")),
+        };
+        let object = self.value(value);
+        let n = self.fresh();
+        let null = self.temporary(&format!("icmp eq ptr {object}, null"));
+        self.line(&format!("br i1 {null}, label %none{n}, label %some{n}"));
+        let _ = writeln!(self.out, "some{n}:");
+        let class = self.class_of(&object);
+        let mut found = "false".to_string();
+        for c in classes {
+            let same = self.temporary(&format!("icmp eq i32 {class}, {c}"));
+            found = self.temporary(&format!("or i1 {found}, {same}"));
+        }
+        self.line(&format!("br label %end{n}"));
+        let _ = writeln!(self.out, "none{n}:");
+        self.line(&format!("br label %end{n}"));
+        let _ = writeln!(self.out, "end{n}:");
+        self.line(&format!(
+            "%r{} = phi i1 [ {found}, %some{n} ], [ false, %none{n} ]",
+            result.0
+        ));
+        Ok(())
+    }
+
+    // Runs the invariants of "self", unless the caller is its own method
+    fn check_invariant(&mut self, line: usize) {
+        if !self.module.classes.iter().any(|c| c.invariants) {
+            return;
+        }
+        let n = self.fresh();
+        let object = self.temporary("load ptr, ptr %l0");
+        let depth = self.temporary("load i64, ptr @nawa_depth");
+        let caller = self.temporary(&format!("sub i64 {depth}, 2"));
+        let at = self.temporary(&format!("getelementptr ptr, ptr @nawa_selves, i64 {caller}"));
+        let caller = self.temporary(&format!("load ptr, ptr {at}"));
+        let inside = self.temporary(&format!("icmp eq ptr {caller}, {object}"));
+        self.line(&format!("br i1 {inside}, label %done{n}, label %check{n}"));
+        let _ = writeln!(self.out, "check{n}:");
+        let (function, id) = self.look_up(Dispatch::Invariant, self.f.params[0]);
+        let has = self.temporary(&format!("icmp eq ptr {function}, null"));
+        self.line(&format!("br i1 {has}, label %done{n}, label %run{n}"));
+        let _ = writeln!(self.out, "run{n}:");
+        let call = format!("call void {function}(ptr {object})");
+        self.call(&id, Some(&object), &call, line);
+        self.line(&format!("br label %done{n}"));
+        let _ = writeln!(self.out, "done{n}:");
+    }
+
     fn new_object(&mut self, result: Reg, class: usize, line: usize) -> Built<()> {
         let module = self.module;
         let made = &module.classes[class];
-        if made.invariants {
-            return Err(unsupported(line, "'invariant'"));
-        }
-        if in_a_family(module, class) {
-            return Err(unsupported(line, "inheritance"));
-        }
         for (_, ty) in &made.fields {
             llvm_type(ty, line)?;
         }
         // Reading a field that has no value yet is an error in the VM, which
         // a built program cannot see: the constructor must set all of them first
-        let own = Type::Obj(class);
-        let constructor = module.functions.iter().find(|f| {
-            f.name == made.name && f.returns == own && f.params.first().map(|p| &f.regs[p.0]) == Some(&own)
-        });
-        if !constructor.map_or(false, |f| set_at_once(module, class, f).iter().all(|set| *set)) {
+        if !set_at_once(module, class).iter().all(|set| *set) {
             return Err(unsupported(line, "a field that gets its value later"));
         }
-        self.classes.push(class);
+        self.found.classes.push(class);
         self.line(&format!("%r{} = call ptr @nawa_rt_new(i32 {class})", result.0));
         Ok(())
     }
@@ -992,7 +1167,7 @@ fn static_name(module: &Module, place: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 fn function(
     module: &Module,
-    classes: &mut Vec<usize>,
+    found: &mut Found,
     out: &mut String,
     f: &Function,
     index: usize,
@@ -1014,7 +1189,7 @@ fn function(
         .join(", ");
     let mut w = Writer {
         module,
-        classes,
+        found,
         out,
         texts,
         f,
@@ -1190,7 +1365,7 @@ fn function(
                         Check::Require => format!("'requires' contract failed in '{}'", f.name),
                         Check::Ensure => format!("'ensures' contract failed in '{}'", f.name),
                         Check::Assert => "assert failed".into(),
-                        Check::Invariant => return Err(unsupported(at, "class")),
+                        Check::Invariant => format!("'invariant' failed in '{}'", f.name),
                     };
                     let x = w.value(*condition);
                     let failed = w.temporary(&format!("xor i1 {x}, true"));
@@ -1203,7 +1378,7 @@ fn function(
                 (Op::New(class), Some(to)) => w.new_object(to, *class, at)?,
                 (Op::GetField(object, field), Some(to)) => w.get_field(to, *object, *field, at)?,
                 (Op::SetField(object, field, value), _) => w.set_field(*object, *field, *value, at)?,
-                (Op::CheckInvariant, _) => {} // Classes with one are refused at "new"
+                (Op::CheckInvariant, _) => w.check_invariant(at),
                 (Op::LoadStatic(place), Some(_)) => {
                     let ty = llvm_type(&module.statics[*place].1, at)?;
                     let from = static_name(module, *place);
@@ -1236,15 +1411,6 @@ fn function(
                 }
                 (Op::Native(name, args), Some(to)) => w.native(to, name, args, at)?,
                 (Op::Call(callee, args), result) => {
-                    let to = match callee {
-                        Callee::Function(to) => *to,
-                        // With no inheritance, the method is known here
-                        Callee::Virtual(class, slot) if !in_a_family(module, *class) => {
-                            module.classes[*class].methods[*slot]
-                        }
-                        Callee::Virtual(..) => return Err(unsupported(at, "inheritance")),
-                        _ => return Err(unsupported(at, &what(&inst.op))),
-                    };
                     let mut given = Vec::new();
                     for arg in args {
                         let ty = llvm_type(&f.regs[arg.0], at)?;
@@ -1252,16 +1418,40 @@ fn function(
                         given.push(format!("{ty} {}", w.value(*arg)));
                     }
                     let given = given.join(", ");
+                    // The function, and its number for the stack of calls
+                    let (to, id, method) = match callee {
+                        Callee::Function(to) => {
+                            waiting.push(*to);
+                            (format!("@nawa_f{to}"), to.to_string(), is_method(module, *to))
+                        }
+                        // With no inheritance, the method is known here
+                        Callee::Virtual(class, slot) if !in_a_family(module, *class) => {
+                            let to = module.classes[*class].methods[*slot];
+                            waiting.push(to);
+                            (format!("@nawa_f{to}"), to.to_string(), true)
+                        }
+                        Callee::Virtual(class, slot) => {
+                            let call = Dispatch::Slot(root(module, *class), *slot);
+                            let (to, id) = w.look_up(call, args[0]);
+                            (to, id, true)
+                        }
+                        Callee::Interface(name) => {
+                            let (to, id) = w.look_up(Dispatch::Named(name.clone()), args[0]);
+                            (to, id, true)
+                        }
+                        Callee::Value(_) => return Err(unsupported(at, "function values")),
+                    };
                     let call = match result {
                         Some(to_register) => {
                             let ty = llvm_type(&f.regs[to_register.0], at)?;
-                            format!("{r} = call {ty} @nawa_f{to}({given})")
+                            format!("{r} = call {ty} {to}({given})")
                         }
-                        None => format!("call void @nawa_f{to}({given})"),
+                        None => format!("call void {to}({given})"),
                     };
-                    w.call(to, &call, at);
-                    waiting.push(to);
+                    let object = method.then(|| w.value(args[0]));
+                    w.call(&id, object.as_deref(), &call, at);
                 }
+                (Op::Is(value, of), Some(to)) => w.is(to, *value, of, at)?,
                 (other, _) => return Err(unsupported(at, &what(other))),
             }
             // A reference just made goes to its place in the frame
@@ -1303,17 +1493,79 @@ fn in_a_family(module: &Module, class: usize) -> bool {
         || module.classes.iter().any(|c| c.parent == Some(class))
 }
 
-// The fields of "class" that "constructor" may leave without a value
-fn set_at_once(module: &Module, class: usize, constructor: &Function) -> Vec<bool> {
+// The constructor of "class"
+fn constructor_of(module: &Module, class: usize) -> Option<&Function> {
+    let own = Type::Obj(class);
+    let name = &module.classes[class].name;
+    module.functions.iter().find(|f| {
+        f.name == *name && f.returns == own && f.params.first().map(|p| &f.regs[p.0]) == Some(&own)
+    })
+}
+
+// The registers that hold "self" of this constructor, as itself or as a parent
+fn holding_self(constructor: &Function) -> HashSet<Reg> {
+    let mut holding = HashSet::new();
+    for inst in constructor.blocks.iter().flat_map(|b| &b.code) {
+        let holds = match &inst.op {
+            Op::Load(0) => true,
+            Op::Wrap(r) | Op::Unwrap(r) => holding.contains(r),
+            _ => false,
+        };
+        if holds {
+            holding.extend(inst.result);
+        }
+    }
+    holding
+}
+
+// Whether a constructor, or a parent's, gives the object to anything else
+fn shows_self(module: &Module, class: usize) -> bool {
+    let Some(constructor) = constructor_of(module, class) else {
+        return true;
+    };
+    let parent = module.classes[class].parent;
+    let holding = holding_self(constructor);
+    let calls = constructor.blocks.iter().flat_map(|b| &b.code).any(|inst| match &inst.op {
+        Op::Call(Callee::Function(to), args) if parent.and_then(|p| constructor_of(module, p))
+            .map_or(false, |p| std::ptr::eq(p, &module.functions[*to])) => {
+            args.iter().skip(1).any(|a| holding.contains(a))
+        }
+        Op::Call(_, args) | Op::Native(_, args) => args.iter().any(|a| holding.contains(a)),
+        _ => false,
+    });
+    calls || parent.map_or(false, |p| shows_self(module, p))
+}
+
+// The fields of "class" that have a value before anything can read them
+fn set_at_once(module: &Module, class: usize) -> Vec<bool> {
     let mut set = vec![false; module.classes[class].fields.len()];
-    let mut loaded = HashSet::new(); // Registers that hold "self"
+    let Some(constructor) = constructor_of(module, class) else {
+        return set;
+    };
+    let holding = holding_self(constructor);
+    let parent = module.classes[class].parent;
     for inst in constructor.blocks.first().iter().flat_map(|b| &b.code) {
         match &inst.op {
-            Op::Load(0) => loaded.extend(inst.result),
-            Op::SetField(object, field, _) if loaded.contains(object) => set[*field] = true,
+            Op::SetField(object, field, _) if holding.contains(object) => set[*field] = true,
+            // The parent's constructor sets the parent's fields
+            Op::Call(Callee::Function(to), args) if args.first().map_or(false, |a| holding.contains(a)) => {
+                let own = parent.and_then(|p| Some((p, constructor_of(module, p)?)));
+                match own {
+                    Some((p, f)) if std::ptr::eq(f, &module.functions[*to]) => {
+                        // A method the parent calls may be one that reads ours
+                        if shows_self(module, p) {
+                            break;
+                        }
+                        for (at, has) in set_at_once(module, p).into_iter().enumerate() {
+                            set[at] |= has;
+                        }
+                    }
+                    _ => break,
+                }
+            }
             // Anything else done with the object may read it
-            Op::GetField(object, field) if loaded.contains(object) && !set[*field] => break,
-            Op::Call(_, args) if args.iter().any(|a| loaded.contains(a)) => break,
+            Op::GetField(object, field) if holding.contains(object) && !set[*field] => break,
+            Op::Call(_, args) if args.iter().any(|a| holding.contains(a)) => break,
             _ => {}
         }
     }

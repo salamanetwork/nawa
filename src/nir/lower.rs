@@ -291,6 +291,7 @@ pub fn program(
                 .and_then(|p| program.classes.iter().position(|c| c.name == *p)),
             record: def.record,
             invariants: !info.invariants.is_empty(),
+            interfaces: info.interfaces.iter().map(|i| i.to_string()).collect(),
         });
     }
     for (class, field) in &context.statics {
@@ -403,7 +404,7 @@ impl Context<'_> {
         let classes = self.program.classes.iter()
             .map(|c| Class {
                 name: c.name.clone(), fields: Vec::new(), methods: Vec::new(), parent: None,
-                record: c.record, invariants: false,
+                record: c.record, invariants: false, interfaces: Vec::new(),
             })
             .collect();
         Module { classes, ..Module::default() }

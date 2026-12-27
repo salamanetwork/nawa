@@ -161,6 +161,7 @@ pub struct Class {
     pub parent: Option<usize>,
     pub record: bool,        // Compared and printed by value
     pub invariants: bool,    // Its own or a parent's
+    pub interfaces: Vec<String>, // Including the parent's
 }
 
 #[derive(Debug, Clone, Default)]

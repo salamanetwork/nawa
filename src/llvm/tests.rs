@@ -652,8 +652,6 @@ end
 #[test]
 fn classes_not_built_yet_are_refused() {
     let cases = [
-        ("open class A end class B inherits A end function main() as Void var b = new B(); end", "inheritance"),
-        ("class A invariant self.n > 0 public var n as Int = 1; end end function main() as Void var a = new A(); end", "'invariant'"),
         ("class A public var n as Int; function A() as Self if true then self.n = 1; end end end end \
           function main() as Void var a = new A(); end", "a field that gets its value later"),
     ];
@@ -661,4 +659,91 @@ fn classes_not_built_yet_are_refused() {
         let error = ir(&format!("{IMPORTS}{source}")).unwrap_err();
         assert!(error.contains(what), "{error}");
     }
+}
+
+#[test]
+fn inheritance_interfaces_invariants_and_enums() {
+    same_program("family", r#"
+enum Color as String
+  define Red as "red";
+  define Green as "green";
+end
+interface Speaker
+  function speak() as String;
+end
+open class Animal implements Speaker
+  invariant self.legs >= 0
+  public
+    var legs as Int = 4;
+    open function speak() as String return "..."; end
+    function twice() as String return self.speak() + self.speak(); end
+    function lose(n as Int) as Void
+      self.put(self.legs - n);
+    end
+    function put(n as Int) as Void
+      self.legs = n;
+    end
+  end
+end
+class Dog inherits Animal
+  private
+    var name as String = "rex";
+  end
+  public
+    override function speak() as String return "woof " + self.name; end
+    function fetch() as String return "stick"; end
+  end
+end
+class Robot implements Speaker
+  public
+    function speak() as String return "beep"; end
+  end
+end
+
+function say(s as Speaker) as String return s.speak(); end
+
+function main() as Void
+  var all as Array of Speaker;
+  var a as Animal = new Dog();
+  var plain = new Animal();
+  var none as Animal? = null;
+  for s in 0..<3 do
+    echo! "${say(a)} ${say(plain)} ${say(new Robot())}";
+  end
+  echo! a.twice();
+  echo! "${a is Dog} ${plain is Dog} ${a is Speaker}";
+  if a is Dog then echo! a.fetch(); end
+  var again as Animal = plain;
+  echo! "${again == plain} ${a == plain}";
+  var c = Color.Green;
+  echo! c;
+  echo! "${c == Color.Red} ${Color.from("red") ?? Color.Green} ${Color.from("x") == null}";
+  echo! match c case Color.Red => "r"; case Color.Green => "g"; end;
+  a.lose(1);
+  echo! a.legs;
+  a.lose(9);
+end
+"#.replace("  var all as Array of Speaker;\n", "").as_str());
+}
+
+#[test]
+fn a_child_of_a_record_like_class_is_printed_and_checked() {
+    let report = same_program("broken", r#"
+open class Tank
+  invariant self.level <= 10
+  public
+    var level as Int = 0;
+    function fill(n as Int) as Void self.level += n; end
+  end
+end
+class Small inherits Tank
+  invariant self.level <= 5
+end
+function main() as Void
+  var t as Tank = new Small();
+  t.fill(4);
+  t.fill(4);
+end
+"#);
+    assert!(report.contains("invariant"), "{report}");
 }

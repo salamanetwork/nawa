@@ -206,6 +206,10 @@ pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), Str
         }
     }
     for class in &program.classes {
+        let checks = format!("{}.invariant", class.name);
+        for f in module.functions.iter_mut().filter(|f| f.name == checks) {
+            f.name = class.name.clone();
+        }
         for m in &class.static_methods {
             let full = format!("{}.{}", class.name, m.function.name);
             for f in module.functions.iter_mut().filter(|f| f.name == full) {
