@@ -6,6 +6,7 @@
 use crate::text::Text;
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// The start of every object
 #[repr(C)]
@@ -18,6 +19,10 @@ pub struct Header {
 
 const TEXT: u8 = 1;
 const OBJECT: u8 = 2; // Of a class or a record
+pub const ARRAY: u8 = 3;
+pub const MAP: u8 = 4;
+pub const TUPLE: u8 = 5;
+const BOXED: u8 = 6; // A number, Bool or Char where "Any" goes
 const HEAP: u8 = 0;
 const PERMANENT: u8 = 1; // A text written in the program
 
@@ -25,6 +30,29 @@ const PERMANENT: u8 = 1; // A text written in the program
 struct TextObject {
     header: Header,
     text: Text,
+}
+
+/// Arrays, maps, tuples and boxed values. Every value takes two words: its
+/// bits, and whether it is there (not null)
+#[repr(C)]
+struct ItemsObject {
+    header: Header,
+    codes: Vec<Kind>, // Array: the element's. Map: key, value. Tuple: each one's
+    data: Vec<u64>,
+    index: HashMap<Key, usize>, // Map: the place of each key's pair
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub enum Key {
+    Bits(u64),
+    Text(String),
+}
+
+/// A value as the program hands it over
+#[derive(Clone, Copy)]
+pub struct Value {
+    pub bits: u64,
+    pub present: bool,
 }
 
 /// Its "slots" of 8 bytes each follow it, all zero at first
@@ -115,6 +143,7 @@ pub struct Frame {
 
 struct Heap {
     roots: *const *const Frame, // The program's pointer to the newest frame
+    pinned: Vec<*mut Header>,   // Roots the runtime itself holds while working
     classes: Vec<Class>,        // By the compiler's numbers
     objects: Vec<*mut Header>,
     used: usize,      // Bytes
@@ -126,6 +155,7 @@ struct Heap {
 thread_local! {
     static THE_HEAP: RefCell<Heap> = RefCell::new(Heap {
         roots: std::ptr::null(),
+        pinned: Vec::new(),
         classes: Vec::new(),
         objects: Vec::new(),
         used: 0,
@@ -144,6 +174,8 @@ impl Heap {
         unsafe {
             if (*object).kind == TEXT {
                 size(&(*object.cast::<TextObject>()).text)
+            } else if (*object).kind >= ARRAY {
+                64 + (*object.cast::<ItemsObject>()).data.len() * 8
             } else {
                 let class = (*object.cast::<ObjectHeader>()).class as usize;
                 16 + self.classes[class].slots() * 8
@@ -153,7 +185,7 @@ impl Heap {
 
     fn collect(&mut self) {
         self.collections += 1;
-        let mut pending: Vec<*mut Header> = Vec::new();
+        let mut pending: Vec<*mut Header> = self.pinned.clone();
         let mut frame = if self.roots.is_null() { std::ptr::null() } else { unsafe { *self.roots } };
         while !frame.is_null() {
             unsafe {
@@ -180,6 +212,13 @@ impl Heap {
                     let class = (*object.cast::<ObjectHeader>()).class as usize;
                     let slots = slots(object);
                     pending.extend(self.classes[class].references().map(|i| *slots.add(i) as *mut Header));
+                } else if (*object).kind >= ARRAY {
+                    let items = &*object.cast::<ItemsObject>();
+                    for (i, pair) in items.data.chunks(2).enumerate() {
+                        if items.code(i) == Kind::Reference && pair[1] != 0 {
+                            pending.push(pair[0] as *mut Header);
+                        }
+                    }
                 }
             }
         }
@@ -208,8 +247,15 @@ impl Heap {
                 let class = (*object.cast::<ObjectHeader>()).class as usize;
                 std::ptr::write_bytes(slots(object), 0xAB, self.classes[class].slots());
             }
+            if kind >= ARRAY {
+                let items = &mut *object.cast::<ItemsObject>();
+                items.data = Vec::new();
+                items.index = HashMap::new();
+            }
         } else if kind == TEXT {
             drop(Box::from_raw(object.cast::<TextObject>()));
+        } else if kind >= ARRAY {
+            drop(Box::from_raw(object.cast::<ItemsObject>()));
         } else {
             let class = (*object.cast::<ObjectHeader>()).class as usize;
             dealloc(object.cast(), layout(self.classes[class].slots()));
@@ -253,6 +299,16 @@ impl Heap {
         object.cast()
     }
 
+    fn new_items(&mut self, kind: u8, codes: Vec<Kind>) -> *mut Header {
+        self.make_room();
+        self.used += 64;
+        let header = Header { kind, marked: 0, space: HEAP, dead: 0 };
+        let object = ItemsObject { header, codes, data: Vec::new(), index: HashMap::new() };
+        let object = Box::into_raw(Box::new(object)).cast::<Header>();
+        self.objects.push(object);
+        object
+    }
+
     /// The text of a value, as the VM's "show" writes it
     fn write(&self, object: *const Header, depth: usize, text: &mut String) {
         if object.is_null() {
@@ -265,6 +321,9 @@ impl Heap {
             // A value may hold itself, so the depth is limited
             if depth >= 8 {
                 return text.push_str("...");
+            }
+            if (*object).kind >= ARRAY {
+                return self.write_items(items(object), depth, text);
             }
             let class = &self.classes[class_of(object)];
             if !class.record {
@@ -292,6 +351,26 @@ impl Heap {
             }
             text.push(')');
         }
+    }
+
+    fn write_items(&self, items: &ItemsObject, depth: usize, text: &mut String) {
+        let kind = items.header.kind;
+        if kind == BOXED {
+            return self.write_value(items.code(0), items.data[0], depth, text);
+        }
+        text.push(if kind == TUPLE { '(' } else { '[' });
+        for (i, pair) in items.data.chunks(2).enumerate() {
+            if i > 0 {
+                // A map's values follow their keys
+                text.push_str(if kind == MAP && i % 2 == 1 { ": " } else { ", " });
+            }
+            let code = if pair[1] == 0 { Kind::Null } else { items.code(i) };
+            self.write_value(code, pair[0], depth + 1, text);
+        }
+        if kind == MAP && items.data.is_empty() {
+            text.push(':');
+        }
+        text.push(if kind == TUPLE { ')' } else { ']' });
     }
 
     fn write_value(&self, kind: Kind, bits: u64, depth: usize, text: &mut String) {
@@ -328,6 +407,21 @@ impl Heap {
                     }
                     continue;
                 }
+                if (*a).kind >= ARRAY {
+                    // Boxed values are what is in them; the rest, themselves
+                    if (*a).kind != BOXED || (*b).kind != BOXED {
+                        return false;
+                    }
+                    let (x, y) = (items(a), items(b));
+                    let same = x.codes == y.codes && same_bits(x.codes[0], x.data[0], y.data[0]);
+                    if !same {
+                        return false;
+                    }
+                    continue;
+                }
+                if (*b).kind != OBJECT {
+                    return false;
+                }
                 let number = class_of(a);
                 let class = &self.classes[number];
                 if number != class_of(b) || !class.record {
@@ -350,11 +444,7 @@ impl Heap {
                             pending.push((x as *const Header, y as *const Header));
                             true
                         }
-                        Kind::Float => f64::from_bits(x) == f64::from_bits(y),
-                        // Only the low bytes of a slot are written for these
-                        Kind::Bool => x as u8 == y as u8,
-                        Kind::Char => x as u32 == y as u32,
-                        _ => x == y,
+                        kind => same_bits(kind, x, y),
                     };
                     if !same {
                         return false;
@@ -365,6 +455,51 @@ impl Heap {
         }
         true
     }
+}
+
+// Only the low bytes of a slot are written for a Bool and a Char
+fn same_bits(kind: Kind, x: u64, y: u64) -> bool {
+    match kind {
+        Kind::Float => f64::from_bits(x) == f64::from_bits(y),
+        Kind::Bool => x as u8 == y as u8,
+        Kind::Char => x as u32 == y as u32,
+        _ => x == y,
+    }
+}
+
+impl ItemsObject {
+    fn code(&self, i: usize) -> Kind {
+        match self.header.kind {
+            MAP => self.codes[i % 2],
+            TUPLE => self.codes[i],
+            _ => self.codes[0],
+        }
+    }
+
+    fn value(&self, i: usize) -> Value {
+        Value { bits: self.data[i * 2], present: self.data[i * 2 + 1] != 0 }
+    }
+
+    fn key(&self, value: Value) -> Key {
+        if self.codes[0] == Kind::Reference {
+            Key::Text(unsafe { read(value.bits as *const Header) }.to_string())
+        } else {
+            Key::Bits(value.bits)
+        }
+    }
+}
+
+unsafe fn items<'a>(object: *const Header) -> &'a ItemsObject {
+    if object.is_null() || (*object).kind < ARRAY || (*object).dead != 0 {
+        broken();
+    }
+    &*object.cast::<ItemsObject>()
+}
+
+// The same, to change it
+unsafe fn items_mut<'a>(object: *mut Header) -> &'a mut ItemsObject {
+    items(object);
+    &mut *object.cast::<ItemsObject>()
 }
 
 unsafe fn class_of(object: *const Header) -> usize {
@@ -431,6 +566,163 @@ pub fn show(kind: Kind, bits: u64) -> String {
 
 pub fn equals(a: *const Header, b: *const Header) -> bool {
     THE_HEAP.with(|heap| heap.borrow().equals(a, b))
+}
+
+/// An empty array, map, tuple or boxed value
+pub fn new_items(kind: u8, codes: Vec<Kind>) -> *mut Header {
+    THE_HEAP.with(|heap| heap.borrow_mut().new_items(kind, codes))
+}
+
+pub fn boxed(code: Kind, bits: u64) -> *mut Header {
+    let object = new_items(BOXED, vec![code]);
+    unsafe { items_mut(object).data = vec![bits, 1] };
+    object
+}
+
+/// Keeps "object" alive while the runtime makes other things
+pub fn pinned<T>(object: *mut Header, work: impl FnOnce() -> T) -> T {
+    THE_HEAP.with(|heap| heap.borrow_mut().pinned.push(object));
+    let done = work();
+    THE_HEAP.with(|heap| heap.borrow_mut().pinned.pop());
+    done
+}
+
+fn grown(bytes: usize) {
+    THE_HEAP.with(|heap| heap.borrow_mut().used += bytes);
+}
+
+// The functions below are safe to call with an array, map or tuple of the
+// program: they check what they are given.
+
+pub fn length(object: *const Header) -> usize {
+    let items = unsafe { items(object) };
+    items.data.len() / if items.header.kind == MAP { 4 } else { 2 }
+}
+
+pub fn push(array: *mut Header, value: Value) {
+    let items = unsafe { items_mut(array) };
+    items.data.extend([value.bits, u64::from(value.present)]);
+    grown(16);
+}
+
+/// A tuple's next item, of its own type
+pub fn extend_tuple(tuple: *mut Header, code: Kind, value: Value) {
+    unsafe { items_mut(tuple) }.codes.push(code);
+    push(tuple, value);
+}
+
+pub fn get(object: *const Header, at: usize) -> Value {
+    unsafe { items(object) }.value(at)
+}
+
+pub fn set(object: *mut Header, at: usize, value: Value) {
+    let items = unsafe { items_mut(object) };
+    items.data[at * 2] = value.bits;
+    items.data[at * 2 + 1] = u64::from(value.present);
+}
+
+pub fn remove_at(array: *mut Header, at: usize) -> Value {
+    let items = unsafe { items_mut(array) };
+    let value = items.value(at);
+    items.data.drain(at * 2..at * 2 + 2);
+    value
+}
+
+pub fn contains(array: *const Header, wanted: Value) -> bool {
+    let items = unsafe { items(array) };
+    let code = items.codes.first().copied().unwrap_or(Kind::Null);
+    (0..items.data.len() / 2).any(|i| {
+        let item = items.value(i);
+        item.present == wanted.present
+            && (!item.present
+                || if code == Kind::Reference {
+                    equals(item.bits as *const Header, wanted.bits as *const Header)
+                } else {
+                    same_bits(code, item.bits, wanted.bits)
+                })
+    })
+}
+
+pub fn sort(array: *mut Header) {
+    let items = unsafe { items_mut(array) };
+    let code = items.codes[0];
+    let mut pairs: Vec<[u64; 2]> = items.data.chunks(2).map(|p| [p[0], p[1]]).collect();
+    pairs.sort_by(|a, b| {
+        let (x, y) = (a[0], b[0]);
+        match code {
+            Kind::Int => (x as i64).cmp(&(y as i64)),
+            Kind::Float => f64::from_bits(x).total_cmp(&f64::from_bits(y)),
+            Kind::Char => (x as u32).cmp(&(y as u32)),
+            Kind::Reference => unsafe {
+                read(x as *const Header).cmp(read(y as *const Header))
+            },
+            _ => x.cmp(&y),
+        }
+    });
+    items.data = pairs.concat();
+}
+
+/// A new array or map with the same codes and these words
+fn with_data(kind: u8, codes: Vec<Kind>, data: Vec<u64>) -> *mut Header {
+    grown(data.len() * 8);
+    let made = new_items(kind, codes);
+    unsafe { items_mut(made).data = data };
+    made
+}
+
+/// The elements from "start" up to "end". "array" must be in the roots
+pub fn part(array: *const Header, start: usize, end: usize) -> *mut Header {
+    let items = unsafe { items(array) };
+    with_data(ARRAY, items.codes.clone(), items.data[start * 2..end * 2].to_vec())
+}
+
+/// The keys (0) or values (1) of a map, which must be in the roots
+pub fn map_items(map: *const Header, which: usize) -> *mut Header {
+    let items = unsafe { items(map) };
+    let data = items.data.chunks(4).flat_map(|p| [p[which * 2], p[which * 2 + 1]]).collect();
+    with_data(ARRAY, vec![items.codes[which]], data)
+}
+
+fn place(map: *const Header, key: u64) -> Option<usize> {
+    let items = unsafe { items(map) };
+    items.index.get(&items.key(Value { bits: key, present: true })).copied()
+}
+
+pub fn map_get(map: *const Header, key: u64) -> Value {
+    match place(map, key) {
+        Some(at) => get(map, at * 2 + 1),
+        None => Value { bits: 0, present: false },
+    }
+}
+
+pub fn map_has(map: *const Header, key: u64) -> bool {
+    place(map, key).is_some()
+}
+
+pub fn map_set(map: *mut Header, key: u64, value: Value) {
+    match place(map, key) {
+        Some(at) => set(map, at * 2 + 1, value),
+        None => {
+            let items = unsafe { items_mut(map) };
+            let wanted = items.key(Value { bits: key, present: true });
+            let next = items.data.len() / 4;
+            items.index.insert(wanted, next);
+            items.data.extend([key, 1, value.bits, u64::from(value.present)]);
+            grown(64);
+        }
+    }
+}
+
+/// Keeps the other keys in the order they were added
+pub fn map_remove(map: *mut Header, key: u64) -> bool {
+    let items = unsafe { items_mut(map) };
+    let wanted = items.key(Value { bits: key, present: true });
+    let Some(at) = items.index.remove(&wanted) else {
+        return false;
+    };
+    items.index.values_mut().filter(|p| **p > at).for_each(|p| *p -= 1);
+    items.data.drain(at * 4..at * 4 + 4);
+    true
 }
 
 /// For NAWA_GC_STATS: collections done, and objects not yet freed

@@ -532,3 +532,184 @@ pub unsafe extern "C" fn nawa_rt_parse(which: u32, value: *const heap::Header, t
     *to = bits.unwrap_or(0);
     u8::from(bits.is_some())
 }
+
+// --- Arrays, maps, tuples and boxed values ---
+
+// A value comes as its bits and whether it is there, and goes back the same
+// way into two words of the program's
+fn value(bits: u64, present: u32) -> heap::Value {
+    heap::Value { bits, present: present != 0 }
+}
+
+unsafe fn give(to: *mut u64, value: heap::Value) {
+    *to = value.bits;
+    *to.add(1) = u64::from(value.present);
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_array(code: u32) -> *mut heap::Header {
+    heap::new_items(heap::ARRAY, vec![heap::Kind::of(code)])
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_map(key: u32, value: u32) -> *mut heap::Header {
+    heap::new_items(heap::MAP, vec![heap::Kind::of(key), heap::Kind::of(value)])
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_tuple() -> *mut heap::Header {
+    heap::new_items(heap::TUPLE, Vec::new())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_tuple_add(tuple: *mut heap::Header, code: u32, bits: u64, present: u32) {
+    heap::extend_tuple(tuple, heap::Kind::of(code), value(bits, present))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_push(array: *mut heap::Header, bits: u64, present: u32) {
+    heap::push(array, value(bits, present))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_len(object: *const heap::Header) -> i64 {
+    heap::length(object) as i64
+}
+
+// The place of an element, or the VM's error
+fn position(array: *const heap::Header, index: i64, line: i64) -> usize {
+    or_fail(text_ops::position(index, heap::length(array)), line)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_get(
+    array: *const heap::Header,
+    index: i64,
+    line: i64,
+    to: *mut u64,
+) {
+    give(to, heap::get(array, position(array, index, line)))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_set(
+    array: *mut heap::Header,
+    index: i64,
+    bits: u64,
+    present: u32,
+    line: i64,
+) {
+    heap::set(array, position(array, index, line), value(bits, present))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_remove_at(
+    array: *mut heap::Header,
+    index: i64,
+    line: i64,
+    to: *mut u64,
+) {
+    give(to, heap::remove_at(array, position(array, index, line)))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_contains(array: *const heap::Header, bits: u64, present: u32) -> u8 {
+    u8::from(heap::contains(array, value(bits, present)))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_sort(array: *mut heap::Header) {
+    heap::sort(array)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_copy(array: *const heap::Header) -> *mut heap::Header {
+    heap::part(array, 0, heap::length(array))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_part(
+    array: *const heap::Header,
+    from: i64,
+    to: i64,
+    inclusive: u32,
+    line: i64,
+) -> *mut heap::Header {
+    let range = text_ops::slice_range(from, to, inclusive != 0, heap::length(array));
+    let (start, end) = or_fail(range, line);
+    heap::part(array, start, end)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_join(
+    array: *const heap::Header,
+    separator: *const heap::Header,
+    line: i64,
+) -> *mut heap::Header {
+    let separator = heap::read(separator);
+    let mut whole = String::new();
+    for i in 0..heap::length(array) {
+        if i > 0 {
+            whole.push_str(separator);
+        }
+        whole.push_str(heap::read(heap::get(array, i).bits as *const heap::Header));
+        or_fail(text_ops::room(whole.len()), line);
+    }
+    owned(whole)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_split(
+    whole: *const heap::Header,
+    separator: *const heap::Header,
+    line: i64,
+) -> *mut heap::Header {
+    let separator = heap::read(separator);
+    if separator.is_empty() {
+        fail(line, "'split' needs a separator");
+    }
+    let whole = heap::read(whole);
+    let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
+    // Each part may start a collection: the array has to stay
+    heap::pinned(array, || {
+        for part in whole.split(&**separator) {
+            let part = owned(part);
+            heap::push(array, value(part as u64, 1));
+        }
+    });
+    array
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_map_get(map: *const heap::Header, key: u64, to: *mut u64) {
+    give(to, heap::map_get(map, key))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_map_set(map: *mut heap::Header, key: u64, bits: u64, present: u32) {
+    heap::map_set(map, key, value(bits, present))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_map_has(map: *const heap::Header, key: u64) -> u8 {
+    u8::from(heap::map_has(map, key))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_map_remove(map: *mut heap::Header, key: u64) -> u8 {
+    u8::from(heap::map_remove(map, key))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_map_items(map: *const heap::Header, which: u32) -> *mut heap::Header {
+    heap::map_items(map, which as usize)
+}
+
+/// A value going into "Any": null stays null
+#[no_mangle]
+pub extern "C" fn nawa_rt_box(code: u32, bits: u64) -> *mut heap::Header {
+    match heap::Kind::of(code) {
+        heap::Kind::Null => std::ptr::null_mut(),
+        code => heap::boxed(code, bits),
+    }
+}

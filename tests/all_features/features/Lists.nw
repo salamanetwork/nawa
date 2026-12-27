@@ -1,0 +1,13 @@
+// List: values of any type together
+import Nawa.IO;
+
+function listsSection() as Void
+    var mixed as List = [1, "two", [3, true]];
+    mixed.add(null);
+    var hasTwo = mixed.contains("two");
+    echo! "${mixed.length} ${hasTwo}";
+    mixed.removeAt(0);
+    echo! mixed.length;
+
+    echo! mixed;
+end

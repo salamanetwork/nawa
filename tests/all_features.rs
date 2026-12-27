@@ -7,7 +7,10 @@ use std::process::{Command, Output, Stdio};
 
 // The sections "nawa build" can make. Add a section here when it starts to
 // build: the test fails until this list matches what really happens
-const BUILT: &[&str] = &["Basics", "Calls", "Classes", "Control", "Nulls", "Records", "Strings"];
+const BUILT: &[&str] = &[
+    "Basics", "Calls", "Classes", "Control", "Nulls", "Objects", "Printing", "Records", "Strings",
+    "Texts",
+];
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all_features")

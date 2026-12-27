@@ -375,7 +375,8 @@ fn errors_are_reported_as_by_the_vm() {
 
 #[test]
 fn what_is_not_built_yet_is_refused_with_its_line() {
-    let source = "import Nawa.IO;\nfunction main() as Void\n  var s = [1];\nend";
+    let source =
+        "import Nawa.IO;\nfunction main() as Void\n  var s = function(x as Int) => x;\nend";
     let error = ir(source).unwrap_err();
     assert!(error.starts_with("line 3: not supported by 'nawa build' yet: "), "{error}");
 }
@@ -746,4 +747,149 @@ function main() as Void
 end
 "#);
     assert!(report.contains("invariant"), "{report}");
+}
+
+#[test]
+fn arrays_maps_and_tuples() {
+    same_program(
+        "collections",
+        r#"
+record Point(x as Int, y as Int);
+function main() as Void
+  var a = [3, 1, 2];
+  a.add(5);
+  a.sort();
+  var last = a.removeAt(3);
+  var shared = a;
+  shared.add(4);
+  echo! "${a} ${last} ${a.length} ${a.contains(2)} ${a[0..1]} ${a[0..<1]}";
+  a[0] = 9;
+  for n in a do
+    a.add(n); // "for" walks a copy
+  end
+  echo! a;
+  echo! "${[[1], [2, 3]]} ${[true, false]} ${['b', 'a']} ${[2.5, 0.0 - 1.0]}";
+  var points = [new Point(1, 2)];
+  echo! "${points} ${points.contains(new Point(1, 2))} ${points.contains(new Point(2, 1))}";
+  var maybe as Array of Int? = [1, null, 3];
+  echo! "${maybe} ${maybe.contains(null)} ${maybe[1] == null} ${maybe[2] ?? 0}";
+  var names as Array of String? = ["a", null];
+  echo! names;
+  var stock as Map of (String, Int) = ["router": 3, "switch": 7];
+  stock["cable"] = 1;
+  stock["router"] = 4;
+  echo! "${stock} ${stock["router"] ?? 0} ${stock["x"] == null} ${stock.has("cable")}";
+  echo! "${stock.remove("router")} ${stock.remove("router")} ${stock.keys()} ${stock.values()}";
+  stock["router"] = 1;
+  echo! "${stock} ${stock["cable"] ?? 0} ${stock.length}";
+  var flags as Map of (Char, Bool) = ['x': true];
+  var none as Map of (Int, Int) = [:];
+  var empty as Array of String = [];
+  echo! "${flags} ${none} ${empty} ${none.length + empty.length}";
+  var (name, age) = ("Ahmed", 40);
+  var pair = ("x", 2, [true]);
+  var (s, n, l) = pair;
+  echo! "${name} ${age} ${pair} ${s} ${n} ${l}";
+  var parts = "a,b,,c".split(",");
+  echo! "${parts} ${parts.join("-")} ${"".split(",")}";
+  echo! a;
+  echo! stock;
+  echo! pair;
+end
+"#,
+    );
+}
+
+#[test]
+fn sets_and_string_builders() {
+    same_program(
+        "sets",
+        r#"
+import Nawa.Text;
+function main() as Void
+  var a = new Set of String();
+  a.add("router");
+  a.add("switch");
+  var b = new Set of String();
+  b.add("switch");
+  b.add("cable");
+  echo! "${a.add("router")} ${a.length} ${a.items()} ${a.contains("switch")}";
+  echo! "${a.except(b).items()} ${a.intersect(b).items()} ${a.union(b).items()}";
+  var numbers = new Set of Int();
+  for i in 0..<50 do
+    numbers.add(i % 7);
+  end
+  echo! numbers.items();
+  var builder = new StringBuilder();
+  for i in 1..3 do
+    builder.add(i);
+    builder.add(2.5);
+    builder.add('x');
+    builder.add(true);
+    builder.add(null);
+    var one = [i];
+    builder.add(one);
+    builder.addLine(";");
+  end
+  echo! builder.toString();
+end
+"#,
+    );
+}
+
+#[test]
+fn collection_errors_match_the_vm() {
+    for (name, body) in [
+        ("index", "var a = [1, 2];\n  echo! a[2];"),
+        ("negative", "var a = [1, 2];\n  a[0 - 1] = 5;"),
+        ("removeat", "var a = [1];\n  a.removeAt(3);"),
+        ("slice", "var a = [1];\n  echo! a[0..3];"),
+        ("split", "echo! \"a\".split(\"\");"),
+    ] {
+        let report = same_program(name, &format!("function main() as Void\n  {body}\nend\n"));
+        assert!(!report.is_empty(), "{name}");
+    }
+}
+
+// Every kind of reference inside every collection, while the collector runs
+// at each allocation
+#[test]
+fn collections_keep_what_they_hold() {
+    same_program(
+        "held",
+        r#"
+record Item(name as String, tags as Array of String);
+class Node
+  public
+    var next as Node? = null;
+    var friends as Array of Node = [];
+    function loop() as Void
+      self.friends.add(self);
+      self.next = self;
+    end
+  end
+end
+function main() as Void
+  var items as Map of (String, Item) = [:];
+  var rows as Array of Array of String = [];
+  for i in 0..<200 do
+    var tags = ["t${i}", "u${i}"];
+    items["k${i % 20}"] = new Item("item ${i}", tags);
+    rows.add("a${i},b${i}".split(","));
+    if i % 3 == 0 then
+      rows.removeAt(0);
+    end
+    var n = new Node();
+    n.loop();
+  end
+  var seven = items["k7"];
+  echo! "${items.length} ${rows.length} ${rows[0]}";
+  if seven != null then echo! seven; end
+  echo! "${items.keys().join(" ")}";
+  var t = ("s" + "1", [("s" + "2", 3)]);
+  var x = "s" + "3";
+  echo! "${t} ${x}";
+end
+"#,
+    );
 }

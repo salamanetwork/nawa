@@ -1,4 +1,4 @@
-// Array, List, Tuple, Map and Set
+// Array, Tuple, Map and Set
 import Nawa.IO;
 
 function collectionsSection() as Void
@@ -28,14 +28,6 @@ function collectionsSection() as Void
     var joined = words.join("-");
     echo! "${floats[0]} ${floats[1]} ${letters[0]}${letters[1]} ${joined}";
 
-    var mixed as List = [1, "two", [3, true]];
-    mixed.add(null);
-    var hasTwo = mixed.contains("two");
-    echo! "${mixed.length} ${hasTwo}";
-    mixed.removeAt(0);
-    echo! mixed.length;
-
-    echo! mixed;
     echo! ("a", 1, [true]);
 
     var (name, age) = ("Ahmed", 40);

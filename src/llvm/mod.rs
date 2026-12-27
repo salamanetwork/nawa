@@ -58,6 +58,27 @@ declare void @nawa_rt_print_text(ptr, i64)
 declare void @nawa_rt_class(i32, ptr, i64, i32)
 declare void @nawa_rt_field(i32, ptr, i64, i32, i32)
 declare ptr @nawa_rt_new(i32)
+declare ptr @nawa_rt_array(i32)
+declare ptr @nawa_rt_map(i32, i32)
+declare ptr @nawa_rt_tuple()
+declare void @nawa_rt_tuple_add(ptr, i32, i64, i32)
+declare void @nawa_rt_push(ptr, i64, i32)
+declare i64 @nawa_rt_len(ptr)
+declare void @nawa_rt_get(ptr, i64, i64, ptr)
+declare void @nawa_rt_set(ptr, i64, i64, i32, i64)
+declare void @nawa_rt_remove_at(ptr, i64, i64, ptr)
+declare zeroext i8 @nawa_rt_contains(ptr, i64, i32)
+declare void @nawa_rt_sort(ptr)
+declare ptr @nawa_rt_copy(ptr)
+declare ptr @nawa_rt_part(ptr, i64, i64, i32, i64)
+declare ptr @nawa_rt_join(ptr, ptr, i64)
+declare ptr @nawa_rt_split(ptr, ptr, i64)
+declare void @nawa_rt_map_get(ptr, i64, ptr)
+declare void @nawa_rt_map_set(ptr, i64, i64, i32)
+declare zeroext i8 @nawa_rt_map_has(ptr, i64)
+declare zeroext i8 @nawa_rt_map_remove(ptr, i64)
+declare ptr @nawa_rt_map_items(ptr, i32)
+declare ptr @nawa_rt_box(i32, i64)
 declare zeroext i8 @nawa_rt_equals(ptr, ptr)
 declare ptr @nawa_rt_show(ptr)
 declare i64 @nawa_rt_index_of(ptr, ptr)
@@ -270,9 +291,8 @@ fn llvm_type(ty: &Type, line: usize) -> Built<&'static str> {
         Type::Dec => Err(unsupported(line, "Decimal")),
         Type::Obj(_) => Ok("ptr"),
         Type::Iface(_) => Ok("ptr"),
-        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::List => {
-            Err(unsupported(line, "collections"))
-        }
+        Type::Array(_) | Type::Map(..) | Type::Tuple(_) | Type::Any => Ok("ptr"),
+        Type::List => Err(unsupported(line, "List")),
         // A reference is null itself; a number gets a flag beside it
         Type::Opt(inner) => match llvm_type(inner, line)? {
             "ptr" => Ok("ptr"),
@@ -355,7 +375,8 @@ fn is_method(module: &Module, function: usize) -> bool {
 // Whether a value of this type is in the collector's hands
 fn is_reference(ty: &Type) -> bool {
     match ty {
-        Type::Str | Type::Obj(_) | Type::Iface(_) => true,
+        Type::Str | Type::Obj(_) | Type::Iface(_) | Type::Any => true,
+        Type::Array(_) | Type::Map(..) | Type::Tuple(_) => true,
         Type::Opt(inner) => is_reference(inner),
         _ => false,
     }
@@ -611,7 +632,7 @@ impl Writer<'_> {
                 return Ok(());
             }
             Type::Char => format!("nawa_rt_text_char(i32 {x})"),
-            Type::Obj(_) => format!("nawa_rt_show(ptr {x})"),
+            ref other if is_reference(other) => format!("nawa_rt_show(ptr {x})"),
             Type::U64 if self.ints.contains(&from) => format!("nawa_rt_text_i64(i64 {x})"),
             Type::U64 => format!("nawa_rt_text_u64(i64 {x})"),
             Type::F64 => format!("nawa_rt_text_f64(double {x})"),
@@ -1095,17 +1116,222 @@ impl Writer<'_> {
         Ok(())
     }
 
+    // A value as the runtime takes it into a collection: its bits and whether
+    // it is there
+    fn pass(&mut self, r: Reg, line: usize) -> Built<(String, String)> {
+        self.plain(r, line)?;
+        let (code, bits) = self.shown(r, line)?;
+        let present = if code.starts_with('%') {
+            let there = self.temporary(&format!("icmp ne i32 {code}, 6"));
+            self.temporary(&format!("zext i1 {there} to i32"))
+        } else {
+            "1".into()
+        };
+        Ok((bits, present))
+    }
+
+    // Makes "result" from what the runtime put in %out
+    fn take(&mut self, result: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let ty = self.ty(result).clone();
+        let whole = llvm_type(&ty, line)?;
+        let bits = self.temporary("load i64, ptr %out");
+        let bare = |w: &mut Self, inner: &str, to: &str| match inner {
+            "ptr" => w.line(&format!("{to} = inttoptr i64 {bits} to ptr")),
+            "double" => w.line(&format!("{to} = bitcast i64 {bits} to double")),
+            "i64" => w.line(&format!("{to} = add i64 {bits}, 0")),
+            narrow => w.line(&format!("{to} = trunc i64 {bits} to {narrow}")),
+        };
+        match &ty {
+            Type::Opt(inner) if !is_reference(inner) => {
+                let inner = llvm_type(inner, line)?;
+                let there = self.temporary("getelementptr i64, ptr %out, i64 1");
+                let there = self.temporary(&format!("load i64, ptr {there}"));
+                let flag = self.temporary(&format!("icmp ne i64 {there}, 0"));
+                let value = format!("%t{}", self.fresh());
+                bare(self, inner, &value);
+                // Null holds zero, so two nulls compare as equal
+                let zero = if inner == "double" { "0.0" } else { "0" };
+                let value = self.temporary(&format!(
+                    "select i1 {flag}, {inner} {value}, {inner} {zero}"
+                ));
+                let half = self.temporary(&format!(
+                    "insertvalue {whole} zeroinitializer, i1 {flag}, 0"
+                ));
+                self.line(&format!(
+                    "{r} = insertvalue {whole} {half}, {inner} {value}, 1"
+                ));
+            }
+            // A missing reference has no bits: it is null already
+            _ => bare(self, whole, &r),
+        }
+        Ok(())
+    }
+
+    // What the runtime calls the type of the elements
+    fn code(&self, ty: &Type, line: usize) -> Built<u32> {
+        llvm_type(ty, line)?;
+        Ok(kind(ty))
+    }
+
+    fn new_array(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
+        let Type::Array(of) = self.ty(result).clone() else {
+            return Err(unsupported(line, "this collection"));
+        };
+        let code = self.code(&of, line)?;
+        let r = format!("%r{}", result.0);
+        self.line(&format!("{r} = call ptr @nawa_rt_array(i32 {code})"));
+        for item in items {
+            let (bits, present) = self.pass(*item, line)?;
+            self.line(&format!(
+                "call void @nawa_rt_push(ptr {r}, i64 {bits}, i32 {present})"
+            ));
+        }
+        Ok(())
+    }
+
+    fn new_map(&mut self, result: Reg, pairs: &[(Reg, Reg)], line: usize) -> Built<()> {
+        let Type::Map(key, value) = self.ty(result).clone() else {
+            return Err(unsupported(line, "this collection"));
+        };
+        let (key, value) = (self.code(&key, line)?, self.code(&value, line)?);
+        let r = format!("%r{}", result.0);
+        self.line(&format!(
+            "{r} = call ptr @nawa_rt_map(i32 {key}, i32 {value})"
+        ));
+        for (key, value) in pairs {
+            let (key, _) = self.pass(*key, line)?;
+            let (bits, present) = self.pass(*value, line)?;
+            self.line(&format!(
+                "call void @nawa_rt_map_set(ptr {r}, i64 {key}, i64 {bits}, i32 {present})"
+            ));
+        }
+        Ok(())
+    }
+
+    fn new_tuple(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        self.line(&format!("{r} = call ptr @nawa_rt_tuple()"));
+        for item in items {
+            let ty = self.ty(*item).clone();
+            let code = self.code(&ty, line)?;
+            let (bits, present) = self.pass(*item, line)?;
+            self.line(&format!(
+                "call void @nawa_rt_tuple_add(ptr {r}, i32 {code}, i64 {bits}, i32 {present})"
+            ));
+        }
+        Ok(())
+    }
+
+    fn set_index(&mut self, value: Reg, index: Reg, item: Reg, line: usize) -> Built<()> {
+        let x = self.value(value);
+        match self.ty(value).clone() {
+            Type::Array(_) => {
+                let i = self.value(index);
+                let (bits, present) = self.pass(item, line)?;
+                self.line(&format!(
+                    "call void @nawa_rt_set(ptr {x}, i64 {i}, i64 {bits}, i32 {present}, i64 {line})"
+                ));
+            }
+            Type::Map(..) => {
+                let (key, _) = self.pass(index, line)?;
+                let (bits, present) = self.pass(item, line)?;
+                self.line(&format!(
+                    "call void @nawa_rt_map_set(ptr {x}, i64 {key}, i64 {bits}, i32 {present})"
+                ));
+            }
+            _ => return Err(unsupported(line, "this collection")),
+        }
+        Ok(())
+    }
+
+    // A method of an array or a map, "for" copying one, and "split"
+    fn collection(
+        &mut self,
+        result: Option<Reg>,
+        name: &str,
+        args: &[Reg],
+        line: usize,
+    ) -> Built<()> {
+        let r = result.map_or(String::new(), |r| format!("%r{}", r.0));
+        let first = self.value(args[0]);
+        match name {
+            "Array.add" => {
+                let (bits, present) = self.pass(args[1], line)?;
+                self.line(&format!(
+                    "call void @nawa_rt_push(ptr {first}, i64 {bits}, i32 {present})"
+                ));
+            }
+            "Array.contains" => {
+                let (bits, present) = self.pass(args[1], line)?;
+                let found = self.temporary(&format!(
+                    "call zeroext i8 @nawa_rt_contains(ptr {first}, i64 {bits}, i32 {present})"
+                ));
+                self.line(&format!("{r} = icmp ne i8 {found}, 0"));
+            }
+            "Array.removeAt" => {
+                let i = self.value(args[1]);
+                self.line(&format!(
+                    "call void @nawa_rt_remove_at(ptr {first}, i64 {i}, i64 {line}, ptr %out)"
+                ));
+                if let Some(result) = result {
+                    self.take(result, line)?;
+                }
+            }
+            "Array.sort" => self.line(&format!("call void @nawa_rt_sort(ptr {first})")),
+            "Array.join" => {
+                let by = self.value(args[1]);
+                self.line(&format!(
+                    "{r} = call ptr @nawa_rt_join(ptr {first}, ptr {by}, i64 {line})"
+                ));
+            }
+            "String.split" => {
+                let by = self.value(args[1]);
+                self.line(&format!(
+                    "{r} = call ptr @nawa_rt_split(ptr {first}, ptr {by}, i64 {line})"
+                ));
+            }
+            "copy" => self.line(&format!("{r} = call ptr @nawa_rt_copy(ptr {first})")),
+            "Map.has" | "Map.remove" => {
+                let (key, _) = self.pass(args[1], line)?;
+                let what = &name[4..];
+                let found = self.temporary(&format!(
+                    "call zeroext i8 @nawa_rt_map_{what}(ptr {first}, i64 {key})"
+                ));
+                if result.is_some() {
+                    self.line(&format!("{r} = icmp ne i8 {found}, 0"));
+                }
+            }
+            "Map.keys" | "Map.values" => {
+                let which = u8::from(name == "Map.values");
+                self.line(&format!(
+                    "{r} = call ptr @nawa_rt_map_items(ptr {first}, i32 {which})"
+                ));
+            }
+            _ => return Err(unsupported(line, &format!("'{name}'"))),
+        }
+        Ok(())
+    }
+
     // Into "T?" and out of it
     fn wrap(&mut self, result: Reg, from: Reg, line: usize) -> Built<()> {
         let r = format!("%r{}", result.0);
         let ty = llvm_type(self.ty(result), line)?;
         self.plain(from, line)?;
         let x = self.value(from);
+        let inner = llvm_type(self.ty(from), line)?;
         if ty == "ptr" {
-            self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+            if inner == "ptr" {
+                self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
+            } else {
+                // Into "Any": a number is put in a box
+                let (code, bits) = self.shown(from, line)?;
+                self.line(&format!(
+                    "{r} = call ptr @nawa_rt_box(i32 {code}, i64 {bits})"
+                ));
+            }
             return Ok(());
         }
-        let inner = llvm_type(self.ty(from), line)?;
         let half = self.temporary(&format!("insertvalue {ty} zeroinitializer, i1 true, 0"));
         self.line(&format!("{r} = insertvalue {ty} {half}, {inner} {x}, 1"));
         Ok(())
@@ -1116,6 +1342,9 @@ impl Writer<'_> {
         let ty = llvm_type(self.ty(from), line)?;
         let x = self.value(from);
         if ty == "ptr" {
+            if llvm_type(self.ty(result), line)? != "ptr" {
+                return Err(unsupported(line, "taking a value out of 'Any'"));
+            }
             self.line(&format!("{r} = select i1 true, ptr {x}, ptr null"));
         } else {
             self.line(&format!("{r} = extractvalue {ty} {x}, 1"));
@@ -1127,7 +1356,7 @@ impl Writer<'_> {
         let x = self.value(value);
         let (kind, argument) = match self.ty(value) {
             Type::Str => ("text", format!("ptr {x}")),
-            Type::Obj(_) => {
+            other if is_reference(other) => {
                 let shown = self.temporary(&format!("call ptr @nawa_rt_show(ptr {x})"));
                 ("text", format!("ptr {shown}"))
             }
@@ -1269,6 +1498,8 @@ fn function(
         }
         w.line("store ptr %frame, ptr @nawa_roots");
     }
+    // Where the runtime gives back a value of a collection
+    w.line("%out = alloca [2 x i64]");
     // Where "Int(s)" and the like write their number
     if f.blocks.iter().flat_map(|b| &b.code).any(|i| matches!(i.op, Op::Convert(r) if f.regs[r.0] == Type::Str)) {
         w.line("%parsed = alloca i64");
@@ -1393,6 +1624,58 @@ fn function(
                 }
                 (Op::Wrap(value), Some(to)) => w.wrap(to, *value, at)?,
                 (Op::Unwrap(value), Some(to)) => w.unwrap(to, *value, at)?,
+                (Op::NewArray(items), Some(to)) => w.new_array(to, items, at)?,
+                (Op::NewMap(pairs), Some(to)) => w.new_map(to, pairs, at)?,
+                (Op::NewTuple(items), Some(to)) => w.new_tuple(to, items, at)?,
+                (Op::TupleGet(tuple, position), Some(to)) => {
+                    let x = w.value(*tuple);
+                    w.line(&format!(
+                        "call void @nawa_rt_get(ptr {x}, i64 {position}, i64 {at}, ptr %out)"
+                    ));
+                    w.take(to, at)?;
+                }
+                (Op::Index(value, index), Some(to))
+                    if matches!(f.regs[value.0], Type::Array(_)) =>
+                {
+                    let (x, i) = (w.value(*value), w.value(*index));
+                    w.line(&format!(
+                        "call void @nawa_rt_get(ptr {x}, i64 {i}, i64 {at}, ptr %out)"
+                    ));
+                    w.take(to, at)?;
+                }
+                (Op::Index(value, key), Some(to)) if matches!(f.regs[value.0], Type::Map(..)) => {
+                    let x = w.value(*value);
+                    let (key, _) = w.pass(*key, at)?;
+                    w.line(&format!(
+                        "call void @nawa_rt_map_get(ptr {x}, i64 {key}, ptr %out)"
+                    ));
+                    w.take(to, at)?;
+                }
+                (Op::SetIndex(value, index, item), _) => w.set_index(*value, *index, *item, at)?,
+                (Op::Len(value), Some(_))
+                    if matches!(f.regs[value.0], Type::Array(_) | Type::Map(..)) =>
+                {
+                    let x = w.value(*value);
+                    w.line(&format!("{r} = call i64 @nawa_rt_len(ptr {x})"));
+                }
+                (Op::Slice(value, from, to, inclusive), Some(_))
+                    if matches!(f.regs[value.0], Type::Array(_)) =>
+                {
+                    let (x, from, to) = (w.value(*value), w.value(*from), w.value(*to));
+                    let inclusive = u8::from(*inclusive);
+                    w.line(&format!(
+                        "{r} = call ptr @nawa_rt_part(ptr {x}, i64 {from}, i64 {to}, \
+                         i32 {inclusive}, i64 {at})"
+                    ));
+                }
+                (Op::Native(name, args), result)
+                    if name.starts_with("Array.")
+                        || name.starts_with("Map.")
+                        || name == "copy"
+                        || name == "String.split" =>
+                {
+                    w.collection(result, name, args, at)?;
+                }
                 (Op::Len(value), Some(_)) if f.regs[value.0] == Type::Str => {
                     let x = w.value(*value);
                     w.line(&format!("{r} = call i64 @nawa_rt_length(ptr {x})"));

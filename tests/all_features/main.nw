@@ -9,6 +9,7 @@ import features.Nulls;
 import features.Classes;
 import features.Objects;
 import features.Collections;
+import features.Lists;
 import features.AnyValues;
 import features.Errors;
 import features.Extensions;
@@ -42,6 +43,8 @@ function main(args as Array of String) as Void
     objectsSection();
     title("Collections");
     collectionsSection();
+    title("Lists");
+    listsSection();
     title("AnyValues");
     anySection();
     title("Errors");

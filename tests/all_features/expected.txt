@@ -74,9 +74,6 @@ true false 3
 [[1], [2, 3]] [a, b] [1.5]
 4
 1.5 2.5 ab a-b
-4 true
-3
-[two, [3, true], null]
 (a, 1, [true])
 Ahmed 40 1 a (1, a)
 3 0 true 2
@@ -94,6 +91,10 @@ switch
 router,switch,cable
 true true 1
 0
+== Lists
+4 true
+3
+[two, [3, true], null]
 == AnyValues
 number 5
 text of 4
