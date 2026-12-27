@@ -1,10 +1,17 @@
 // From the checked tree to NIR. A function that uses something not handled
 // here yet stays "external", and the old compiler's code runs for it.
-use super::*;
+use super::{print, *};
 use crate::ast::{self, AssignOp, BinaryOp, Expr, Stmt, StmtKind, UnaryOp};
 use crate::checker::{order_args, Narrows, Owners};
 use crate::classes::{self, Classes};
+use std::cell::RefCell;
 use std::collections::HashMap;
+
+/// A function the VM does not have: a function value, or a copy of a generic
+pub struct Extra {
+    pub name: String,            // As the VM names it
+    pub fallback: Option<usize>, // Shared code that can stand in for it
+}
 
 // "Not handled yet"
 type Lowered<T> = Option<T>;
@@ -22,12 +29,30 @@ struct Context<'a> {
     vtables: Vec<Vec<usize>>,             // By class
     statics: Vec<(&'a str, &'a ast::Field)>, // By place
     static_methods: HashMap<(&'a str, &'a str), usize>,
+    added: usize, // The index of the first method that "extend" adds
+    base: usize,  // The index of the first function made here
+    extras: RefCell<Vec<(Extra, Function)>>,
+    copies: RefCell<HashMap<String, usize>>, // What has been copied already
+    waiting: RefCell<Vec<Waiting<'a>>>,      // Copies whose body is still to do
 }
+
+struct Waiting<'a> {
+    index: usize,
+    f: &'a ast::Function,
+    own: Option<Type>, // The type of "self"
+    bound: Vec<(String, Type)>,
+}
+
+// More than this is a generic function that keeps making new types
+const COPIES: usize = 200;
 
 // The type a name stands for, if it is handled. "bound" gives "T", "K", "V"
 fn resolve(program: &ast::Program, t: &ast::Type, bound: &[(&str, Type)]) -> Lowered<Type> {
     let each = |t: &ast::Type| resolve(program, t, bound);
-    let base = if let Some(of) = &t.of {
+    let base = if t.name == "function" {
+        let params = t.items.iter().map(each).collect::<Lowered<_>>()?;
+        Type::Fn(params, Box::new(each(t.of.as_ref()?)?))
+    } else if let Some(of) = &t.of {
         match t.name.as_str() {
             "Array" => Type::Array(Box::new(each(of)?)),
             _ => return None,
@@ -86,6 +111,47 @@ fn plain(t: &Type) -> &Type {
     }
 }
 
+// Does the written type speak of "T"?
+fn mentions(t: &ast::Type, generics: &[String]) -> bool {
+    generics.contains(&t.name)
+        || t.of.as_ref().map_or(false, |of| mentions(of, generics))
+        || t.items.iter().any(|i| mentions(i, generics))
+}
+
+// Finds what "T" is by holding the written type against a value's type
+fn unify(t: &ast::Type, found: &Type, generics: &[String], bound: &mut Vec<(String, Type)>) {
+    let found = if t.nullable { plain(found) } else { found };
+    if generics.contains(&t.name) {
+        if !bound.iter().any(|(n, _)| *n == t.name) {
+            bound.push((t.name.clone(), found.clone()));
+        }
+        return;
+    }
+    match (found, &t.of) {
+        (Type::Array(item), Some(of)) => unify(of, item, generics, bound),
+        (Type::Map(k, v), _) if t.name == "Map" && t.items.len() == 2 => {
+            unify(&t.items[0], k, generics, bound);
+            unify(&t.items[1], v, generics, bound);
+        }
+        (Type::Tuple(items), _) => {
+            for (t, item) in t.items.iter().zip(items) {
+                unify(t, item, generics, bound);
+            }
+        }
+        (Type::Fn(params, returns), Some(of)) => {
+            for (t, param) in t.items.iter().zip(params) {
+                unify(t, param, generics, bound);
+            }
+            unify(of, returns, generics, bound);
+        }
+        _ => {}
+    }
+}
+
+fn views(bound: &[(String, Type)]) -> Vec<(&str, Type)> {
+    bound.iter().map(|(n, t)| (n.as_str(), t.clone())).collect()
+}
+
 fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<Signature> {
     if !f.generics.is_empty() || f.native {
         return None;
@@ -104,7 +170,12 @@ enum Unit<'a> {
 }
 
 /// One NIR function for each that the VM has, in the same order
-pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Result<Module, String> {
+pub fn program(
+    program: &ast::Program,
+    owners: &Owners,
+    narrows: &Narrows,
+    base: usize, // Where new functions go in the VM; 0: right after the others
+) -> Result<(Module, Vec<Extra>), String> {
     let classes = classes::build(program)?;
     let empty = Box::leak(Box::new(ast::Function {
         name: String::new(),
@@ -171,9 +242,14 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
     let (units, signatures): (Vec<_>, Vec<_>) = units.into_iter()
         .map(|(name, sig, unit)| ((name, unit), sig))
         .unzip();
+    let added = signatures.len();
+    // The extension methods have their indexes next, then the rest of the VM's
+    let extended: usize = program.extensions.iter().map(|x| x.methods.len()).sum();
+    let base = base.max(added + extended);
     let context = Context {
         program, classes, owners, narrows, signatures, constructors, invariants, vtables,
-        statics, static_methods,
+        statics, static_methods, added, base,
+        extras: Default::default(), copies: Default::default(), waiting: Default::default(),
     };
 
     let mut module = Module::default();
@@ -218,7 +294,27 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
             stub
         }));
     }
-    Ok(module)
+    loop {
+        let next = context.waiting.borrow_mut().pop();
+        match next {
+            Some(waiting) => Builder::copy_body(&context, waiting),
+            None => break,
+        }
+    }
+    let made = context.extras.take();
+    let mut extras = Vec::new();
+    if !made.is_empty() {
+        while module.functions.len() < context.base {
+            let mut stub = Function::new("?", &[], Type::Void);
+            stub.external = true;
+            module.functions.push(stub);
+        }
+        for (extra, f) in made {
+            extras.push(extra);
+            module.functions.push(f);
+        }
+    }
+    Ok((module, extras))
 }
 
 // What an assignment writes to
@@ -249,6 +345,7 @@ struct Builder<'a> {
     class: Option<usize>,                   // Of a method or constructor
     it: Option<usize>,                      // What "?." stands for
     handler: Option<BlockId>,               // Catches what is thrown here
+    bound: Vec<(String, Type)>,             // What "T" is in this copy
 }
 
 impl<'a> Builder<'a> {
@@ -383,7 +480,213 @@ impl<'a> Builder<'a> {
             class: None,
             it: None,
             handler: None,
+            bound: Vec::new(),
         }
+    }
+
+    // The type written here, in this copy
+    fn written(&self, t: &ast::Type) -> Lowered<Type> {
+        resolve(self.context.program, t, &views(&self.bound))
+    }
+
+    // The signature of a function, whether it is one the VM has or a new one
+    fn signature_of(&self, index: usize) -> Lowered<Signature> {
+        match index.checked_sub(self.context.base) {
+            Some(place) => {
+                let extras = self.context.extras.borrow();
+                let f = &extras.get(place)?.1;
+                let params = f.params.iter().map(|r| f.regs[r.0].clone()).collect();
+                Some((params, f.returns.clone()))
+            }
+            None => self.context.signatures.get(index)?.clone(),
+        }
+    }
+
+    // A copy of a generic function or extension method for the types "bound"
+    // says. "own" is the type of "self". Gives its index
+    fn copy(
+        &mut self,
+        f: &'a ast::Function,
+        name: String,
+        fallback: usize,
+        own: Option<Type>,
+        bound: Vec<(String, Type)>,
+    ) -> Lowered<usize> {
+        let context = self.context;
+        let key = format!("{fallback} {own:?} {bound:?}");
+        if let Some(&index) = context.copies.borrow().get(&key) {
+            return Some(index);
+        }
+        if context.extras.borrow().len() >= COPIES {
+            return None;
+        }
+        let view = views(&bound);
+        let mut params: Vec<Type> = own.iter().cloned().collect();
+        for p in &f.params {
+            params.push(resolve(context.program, &p.ty, &view)?);
+        }
+        let returns = resolve(context.program, &f.returns, &view)?;
+        let types: Vec<String> = bound.iter()
+            .map(|(_, t)| print::ty(&Module::default(), t))
+            .collect();
+        let shown = match types.join(", ") {
+            t if t.is_empty() => name.clone(),
+            t => format!("{name}<{t}>"),
+        };
+        let mut stub = Function::new(&shown, &params, returns.clone());
+        stub.external = true;
+        stub.library = f.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
+        let index = context.base + context.extras.borrow().len();
+        let extra = Extra { name, fallback: Some(fallback) };
+        context.extras.borrow_mut().push((extra, stub));
+        // The body is lowered later: a copy may ask for the next one, and so on
+        context.copies.borrow_mut().insert(key, index);
+        context.waiting.borrow_mut().push(Waiting { index, f, own, bound });
+        Some(index)
+    }
+
+    fn copy_body(context: &'a Context<'a>, waiting: Waiting<'a>) {
+        let Waiting { index, f, own, bound } = waiting;
+        let (params, shown, returns, library) = {
+            let stub = &context.extras.borrow()[index - context.base].1;
+            let params: Vec<Type> = stub.params.iter().map(|r| stub.regs[r.0].clone()).collect();
+            (params, stub.name.clone(), stub.returns.clone(), stub.library)
+        };
+        let mut b = Builder::new(context, Function::new(&shown, &params, returns.clone()), f.line);
+        b.bound = bound;
+        let names: Vec<&str> = own.iter().map(|_| "self")
+            .chain(f.params.iter().map(|p| p.name.as_str()))
+            .collect();
+        for (number, (name, ty)) in names.iter().zip(&params).enumerate() {
+            let local = b.declare(name, ty.clone());
+            b.effect(Op::Store(local, Reg(number)));
+        }
+        if let Some(mut made) = b.body(f, &returns) {
+            made.library = library;
+            context.extras.borrow_mut()[index - context.base].1 = made;
+        }
+    }
+
+    // The statements of a function without contracts
+    fn body(mut self, f: &ast::Function, returns: &Type) -> Lowered<Function> {
+        if !f.contracts.is_empty() {
+            return None;
+        }
+        self.block(&f.body)?;
+        self.end(match returns {
+            Type::Void => Terminator::Return(None),
+            _ => Terminator::MissingReturn,
+        });
+        prune(&mut self.f);
+        Some(self.f)
+    }
+
+    // "f(x)" where "f of T": the arguments say what "T" is
+    fn generic_call(
+        &mut self,
+        index: usize,
+        f: &'a ast::Function,
+        args: &[ast::Arg],
+    ) -> Lowered<Option<Reg>> {
+        let ordered = order_args(f, args).ok()?;
+        let mut bound = Vec::new();
+        let mut given: HashMap<usize, Reg> = HashMap::new();
+        for arg in args {
+            let place = ordered.iter()
+                .position(|o| o.map_or(false, |value| std::ptr::eq(value, &arg.value)))?;
+            let written = &f.params[place].ty;
+            let value = if mentions(written, &f.generics) {
+                let value = self.expression(&arg.value)?;
+                unify(written, &self.type_of(value), &f.generics, &mut bound);
+                value
+            } else {
+                let wanted = self.written(written)?;
+                self.expression_as(&arg.value, &wanted)?
+            };
+            given.insert(place, value);
+        }
+        // In the order "of" names them
+        bound.sort_by_key(|(n, _)| f.generics.iter().position(|g| g == n));
+        if bound.len() != f.generics.len() {
+            return None;
+        }
+        let copy = self.copy(f, f.name.clone(), index, None, bound.clone())?;
+        let (params, returns) = self.signature_of(copy)?;
+        let mut values = Vec::new();
+        for (place, param) in f.params.iter().enumerate() {
+            let value = match given.get(&place) {
+                Some(&value) => self.coerce(value, &params[place])?,
+                None => {
+                    let hidden = std::mem::take(&mut self.scope);
+                    let value = self.expression_as(param.default.as_ref()?, &params[place]);
+                    self.scope = hidden;
+                    value?
+                }
+            };
+            values.push(value);
+        }
+        Some(self.call_on(returns, Callee::Function(copy), values, f.throws))
+    }
+
+    // "function(x as Int) => x * factor": the code takes what it captures first
+    fn lambda(&mut self, node: &Expr, lambda: &ast::Lambda) -> Lowered<Reg> {
+        let context = self.context;
+        let used = self.mark(node)?.strip_prefix("captures:")?;
+        let mut names: Vec<&str> = used.split(',').filter(|n| !n.is_empty()).collect();
+        if self.class.is_some() && self.resolve("self").is_some() {
+            names.retain(|n| *n != "self");
+            names.insert(0, "self");
+        }
+        let mut captured = Vec::new();
+        for name in &names {
+            let local = self.resolve(name)?;
+            captured.push(self.load(local));
+        }
+        let mut params: Vec<Type> = captured.iter().map(|r| self.type_of(*r)).collect();
+        for p in &lambda.params {
+            params.push(self.written(&p.ty)?);
+        }
+        names.extend(lambda.params.iter().map(|p| p.name.as_str()));
+        let declared = match &lambda.returns {
+            Some(t) => Some(self.written(t)?),
+            None => None,
+        };
+        let shown = format!("function value at line {}", lambda.line % crate::loader::STRIDE);
+        let start = declared.clone().unwrap_or(Type::Void);
+        let mut b = Builder::new(context, Function::new(&shown, &params, start), lambda.line);
+        b.class = self.class;
+        b.bound = self.bound.clone();
+        for (number, (name, ty)) in names.iter().zip(&params).enumerate() {
+            let local = b.declare(name, ty.clone());
+            b.effect(Op::Store(local, Reg(number)));
+        }
+        if let Some(value) = &lambda.arrow {
+            let result = match &declared {
+                Some(Type::Void) => {
+                    b.any(value)?;
+                    None
+                }
+                Some(wanted) => Some(b.expression_as(value, wanted)?),
+                None => Some(b.expression(value)?),
+            };
+            if let (None, Some(r)) = (&declared, result) {
+                b.f.returns = b.type_of(r);
+            }
+            b.end(Terminator::Return(result));
+        } else {
+            b.block(&lambda.body)?;
+            b.end(match declared? {
+                Type::Void => Terminator::Return(None),
+                _ => Terminator::MissingReturn,
+            });
+        }
+        prune(&mut b.f);
+        b.f.library = lambda.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
+        let returns = b.f.returns.clone();
+        let index = context.base + context.extras.borrow().len();
+        context.extras.borrow_mut().push((Extra { name: shown, fallback: None }, b.f));
+        let ty = Type::Fn(params[captured.len()..].to_vec(), Box::new(returns));
+        Some(self.value(ty, Op::Closure(index, captured)))
     }
 
     // The type every error has
@@ -912,7 +1215,7 @@ impl<'a> Builder<'a> {
                 let error = self.value(ty, Op::Caught);
                 for c in catches {
                     self.line = c.line;
-                    let wanted = simple(self.context.program, &c.ty)?;
+                    let wanted = self.written(&c.ty)?;
                     let holds = self.value(Type::Bool, Op::Is(error, wanted.clone()));
                     let (inside, next) = (self.f.block(), self.f.block());
                     self.leave(Terminator::Branch(holds, inside, next), inside);
@@ -946,7 +1249,7 @@ impl<'a> Builder<'a> {
 
     fn define(&mut self, name: &str, ty: Option<&ast::Type>, value: &Expr) -> Lowered<()> {
         let wanted = match ty {
-            Some(t) => Some(simple(self.context.program, t)?),
+            Some(t) => Some(self.written(t)?),
             None => None,
         };
         // The value is lowered first: the name is not in it yet
@@ -963,7 +1266,10 @@ impl<'a> Builder<'a> {
     fn fit(&mut self, node: &Expr, value: Reg) -> Reg {
         match self.context.narrows.get(&(node as *const Expr)) {
             Some(&limit) => {
-                let ty = self.type_of(value);
+                let ty = match limit {
+                    Limit::UInt64 => Type::U64,
+                    _ => self.type_of(value),
+                };
                 self.value(ty, Op::Fit(limit, value))
             }
             None => value,
@@ -1112,8 +1418,16 @@ impl<'a> Builder<'a> {
                 }
                 self.value(Type::Str, Op::Concat(texts))
             }
+            Expr::Lambda(lambda) => self.lambda(e, lambda)?,
             Expr::Name(name) => match (self.resolve(name), self.mark(e)) {
-                (_, Some("fn")) => return None,
+                // A top-level function used as a value
+                (_, Some("fn")) => {
+                    let index = self.context.program.functions.iter()
+                        .position(|f| f.name == *name)?;
+                    let (params, returns) = self.signature_of(index)?;
+                    let ty = Type::Fn(params, Box::new(returns));
+                    self.value(ty, Op::Closure(index, Vec::new()))
+                }
                 (Some(local), _) => {
                     let value = self.load(local);
                     self.narrowed(e, value)?
@@ -1243,6 +1557,57 @@ impl<'a> Builder<'a> {
                     }
                     self.value(ty, Op::Binary(op, a, b))
                 }
+            }
+            // A call of a function value
+            Expr::Call(callee, args) if self.mark(e) == Some("value") => {
+                let function = self.expression(callee)?;
+                let function = self.sure(function);
+                let Type::Fn(params, returns) = self.type_of(function) else {
+                    return None;
+                };
+                if params.len() != args.len() {
+                    return None;
+                }
+                let mut values = Vec::new();
+                for (arg, param) in args.iter().zip(&params) {
+                    values.push(self.expression_as(&arg.value, param)?);
+                }
+                return Some(self.give(*returns, Op::Call(Callee::Value(function), values)));
+            }
+            // "Byte(x)": the value, checked to be in the range
+            Expr::Call(callee, args) if self.mark(callee) == Some("limit") => {
+                let value = self.expression(&args.first()?.value)?;
+                let value = self.sure(value);
+                self.fit(callee, value)
+            }
+            Expr::Call(callee, args) if self.mark(callee) == Some("charfrom") => {
+                let code = self.expression_as(&args.first()?.value, &Type::I64)?;
+                let ty = Type::Opt(Box::new(Type::Char));
+                self.value(ty, Op::Native("charfrom".into(), vec![code]))
+            }
+            // "Color.from(value)": the value itself if a member has it, or null
+            Expr::Call(callee, args) if self.mark(callee).map_or(false, |m| m.starts_with("from:")) => {
+                let owner = self.mark(callee)?.strip_prefix("from:")?;
+                let program = self.context.program;
+                let listed = program.enums.iter().find(|x| x.name == owner)?;
+                let base = simple(program, &listed.base)?;
+                let value = self.expression_as(&args.first()?.value, &base)?;
+                let ty = Type::Opt(Box::new(base.clone()));
+                let result = self.f.local("from", ty.clone());
+                let (found, done) = (self.f.block(), self.f.block());
+                for (_, member) in &listed.members {
+                    let member = self.expression_as(member, &base)?;
+                    let same = self.value(Type::Bool, Op::Compare(CmpOp::Eq, value, member));
+                    let next = self.f.block();
+                    self.leave(Terminator::Branch(same, found, next), next);
+                }
+                let nothing = self.constant(Const::Null(base));
+                self.effect(Op::Store(result, nothing));
+                self.leave(Terminator::Jump(done), found);
+                let kept = self.coerce(value, &ty)?;
+                self.effect(Op::Store(result, kept));
+                self.leave(Terminator::Jump(done), done);
+                self.load(result)
             }
             Expr::Call(callee, args) => return self.call(callee, args),
             Expr::Array(items) => {
@@ -1471,6 +1836,9 @@ impl<'a> Builder<'a> {
                 }
                 let index = program.functions.iter().position(|f| f.name == *name)?;
                 let f = &program.functions[index];
+                if !f.generics.is_empty() {
+                    return self.generic_call(index, f, args);
+                }
                 let (params, returns) = self.context.signatures[index].clone()?;
                 let args = self.arguments(f, &params, args)?;
                 Some(self.call_on(returns, Callee::Function(index), args, f.throws))
@@ -1556,8 +1924,18 @@ impl<'a> Builder<'a> {
                     kind @ ("String" | "List" | "Char" | "Float" | "Decimal" | "Map") => kind,
                     _ => "Array",
                 };
-                crate::builtins::Builtin::find(kind, name).filter(|_| f.native)?;
-                self.native(kind, f, vec![receiver], args, &bound)
+                if f.native {
+                    crate::builtins::Builtin::find(kind, name)?;
+                    return self.native(kind, f, vec![receiver], args, &bound);
+                }
+                let bound = bound.into_iter().map(|(n, t)| (n.to_string(), t)).collect();
+                let index = self.context.added + number;
+                let full = format!("{kind}.{name}");
+                let copy = self.copy(f, full, index, Some(ty), bound)?;
+                let (params, returns) = self.signature_of(copy)?;
+                let mut values = vec![receiver];
+                values.extend(self.arguments(f, &params[1..], args)?);
+                Some(self.call_on(returns, Callee::Function(copy), values, f.throws))
             }
             _ => None,
         }

@@ -324,11 +324,13 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 Limit::Float32 => Type::F64,
                 Limit::AnsiChar | Limit::WideChar => Type::Char,
                 Limit::ShortString | Limit::AnsiString => Type::Str,
+                // An Int that is not negative becomes one
+                Limit::UInt64 if t.of(*r)? == &Type::I64 => Type::I64,
                 Limit::UInt64 => Type::U64,
                 _ => Type::I64,
             };
             t.want(*r, &wanted)?;
-            Some(wanted)
+            Some(if *limit == Limit::UInt64 { Type::U64 } else { wanted })
         }
         Op::Convert(r) => {
             t.of(*r)?;

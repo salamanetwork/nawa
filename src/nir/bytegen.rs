@@ -10,6 +10,8 @@ use std::collections::HashMap;
 fn operands(op: &Op) -> Result<Vec<Reg>, String> {
     Ok(match op {
         Op::Caught | Op::CheckInvariant => Vec::new(),
+        Op::Closure(_, list) => list.clone(),
+        Op::Call(Callee::Value(f), list) => [vec![*f], list.clone()].concat(),
         Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
         Op::StoreStatic(_, r) | Op::GetField(r, _) => vec![*r],
         Op::SetField(o, _, v) => vec![*o, *v],
@@ -274,6 +276,9 @@ impl Writer<'_> {
                 self.emit(Code::Concat(list.len()), line);
             }
             Op::Call(callee, args) => self.call(callee, args.len(), line)?,
+            Op::Closure(index, captures) => {
+                self.emit(Code::MakeClosure(*index, captures.len()), line);
+            }
             // The VM leaves the error where this can take it
             Op::Caught => {}
             Op::CheckInvariant => {
@@ -346,6 +351,8 @@ impl Writer<'_> {
             Op::Native(name, _) => {
                 let builtin = if name == "copy" {
                     Some(Builtin::Copy)
+                } else if name == "charfrom" {
+                    Some(Builtin::CharFrom)
                 } else {
                     name.split_once('.').and_then(|(class, name)| Builtin::find(class, name))
                 };

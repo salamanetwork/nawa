@@ -224,20 +224,6 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
         functions.push(FunctionCode { name, arity, is_method: false, chunk: c.chunk });
     }
 
-    if nir {
-        let module = lowered(&globals, program)?;
-        let tables = crate::nir::bytegen::Tables {
-            classes: &module.classes,
-            set: &|name| globals.set_of(name),
-            method: &|name| globals.names.iter().position(|n| *n == name),
-        };
-        for (index, f) in module.functions.iter().enumerate() {
-            if !f.external {
-                functions[index].chunk = crate::nir::bytegen::chunk(f, &tables)?;
-            }
-        }
-    }
-
     // Top-level statements run first, then main (if there is one)
     let mut script = Compiler::new(&globals, None);
     let statics = set_statics(&mut script, program)?;
@@ -291,6 +277,9 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
             name: "script".into(), arity: 0, is_method: false, chunk: start.chunk,
         });
     }
+    if nir {
+        lower_into(&globals, program, &mut functions)?;
+    }
     let field_counts = program.classes.iter()
         .map(|c| globals.classes[c.name.as_str()].fields.len())
         .collect();
@@ -327,22 +316,53 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
 /// The NIR of the program's own functions, as "nawa ir" shows it
 pub fn nir_text(program: &Program) -> Result<String, String> {
     let (owners, narrows) = check(program)?;
-    let module = checked_nir(program, &owners, &narrows)?;
+    let (module, _) = checked_nir(program, &owners, &narrows, 0)?;
     Ok(crate::nir::print::module(&module))
 }
 
-fn lowered(globals: &Globals, program: &Program) -> Result<crate::nir::Module, String> {
-    checked_nir(program, &globals.owners, &globals.narrows)
+// Replaces the code of what can be lowered, and adds what NIR makes new:
+// function values and a copy of a generic function for each type
+fn lower_into(
+    globals: &Globals,
+    program: &Program,
+    functions: &mut Vec<FunctionCode>,
+) -> Result<(), String> {
+    let base = functions.len();
+    let (module, extras) = checked_nir(program, &globals.owners, &globals.narrows, base)?;
+    for extra in &extras {
+        let arity = module.functions[functions.len()].params.len();
+        let name = extra.name.clone();
+        functions.push(FunctionCode { name, arity, is_method: false, chunk: Default::default() });
+    }
+    let tables = crate::nir::bytegen::Tables {
+        classes: &module.classes,
+        set: &|name| globals.set_of(name),
+        method: &|name| globals.names.iter().position(|n| *n == name),
+    };
+    for (index, f) in module.functions.iter().enumerate() {
+        if !f.external {
+            functions[index].chunk = crate::nir::bytegen::chunk(f, &tables)?;
+        }
+    }
+    // A copy that could not be lowered runs the code all copies can share
+    for (place, extra) in extras.iter().enumerate() {
+        if module.functions[base + place].external {
+            let old = extra.fallback.ok_or("internal error: a function value without code")?;
+            functions[base + place].chunk = functions[old].chunk.clone();
+        }
+    }
+    Ok(())
 }
 
 fn checked_nir(
     program: &Program,
     owners: &Owners,
     narrows: &Narrows,
-) -> Result<crate::nir::Module, String> {
-    let module = crate::nir::lower::program(program, owners, narrows)?;
+    base: usize,
+) -> Result<(crate::nir::Module, Vec<crate::nir::lower::Extra>), String> {
+    let (module, extras) = crate::nir::lower::program(program, owners, narrows, base)?;
     crate::nir::verify::module(&module).map_err(|e| format!("internal error: bad NIR {e}"))?;
-    Ok(module)
+    Ok((module, extras))
 }
 
 // Static values are set before anything runs

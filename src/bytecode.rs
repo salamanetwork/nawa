@@ -93,7 +93,7 @@ pub enum Op {
     MissingReturn, // Reached the end of a non-Void function
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Chunk {
     pub code: Vec<Op>,
     pub lines: Vec<usize>, // lines[i] is the source line of code[i]

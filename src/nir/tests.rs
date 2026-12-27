@@ -576,3 +576,160 @@ fn errors_and_invariants_go_through_nir() {
         assert!(error.is_err(), "{body}");
     }
 }
+
+#[test]
+fn function_values_and_generics_go_through_nir() {
+    let source = "
+        extend Array of T
+            function firstOr(other as T) as T
+                if self.length == 0 then return other; end
+                return self[0];
+            end
+            function count(wanted as T) as Int
+                var n = 0;
+                for x in self do
+                    if x == wanted then n += 1; end
+                end
+                return n;
+            end
+        end
+        extend String
+            function twice() as String
+                return self + self;
+            end
+        end
+        function last of T(items as Array of T) as T
+            return items[items.length - 1];
+        end
+        function pairUp of (A, B)(a as A, b as B) as String
+            return \"${1}\";
+        end
+        function depth of T(value as T, n as Int) as Int
+            if n == 0 then return 0; end
+            return depth(value, n - 1) + 1;
+        end
+        function apply(f as function(Int) as Int, n as Int) as Int
+            return f(n);
+        end
+        function double(n as Int) as Int
+            return n * 2;
+        end
+        function adder(by as Int) as function(Int) as Int
+            return function(x as Int) => x + by;
+        end
+        function main() as Void
+            var numbers = [3, 1, 3];
+            var words = [\"a\", \"b\"];
+            var none as Array of Int = [];
+            echo! last(numbers) + numbers.firstOr(0) + none.firstOr(7);
+            echo! last(words) + words.firstOr(\"z\").twice();
+            echo! numbers.count(3) + words.count(\"b\");
+            echo! depth(true, 3) + depth(\"s\", 2);
+            echo! apply(double, 5);
+            echo! apply(adder(10), 5);
+            var factor = 3;
+            var times = function(x as Int) => x * factor;
+            factor = 100;
+            echo! times(4) + apply(times, 1);
+            var log = function(text as String) as Void
+                var line = \"> \" + text;
+                echo! line;
+            end;
+            log(\"done\");
+            var bad = function(x as Int) => x / 0;
+            echo! apply(bad, 1);
+        end";
+    let source = source.replace("pairUp of (A, B)(a as A, b as B)", "unused(a as Int, b as Int)");
+    let error = run_both(&source).unwrap_err();
+    assert!(error.contains("division by zero"), "{error}");
+    let text = crate::compiler::nir_text(&parsed(&source)).unwrap();
+    for name in ["apply", "double", "adder", "main", "last<i64>", "last<str>", "depth<bool>",
+                 "Array.firstOr<i64>", "Array.count<str>", "String.twice"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+}
+
+#[test]
+fn conversions_go_through_nir() {
+    let source = "import Nawa.Types.*;
+        enum Color as String
+            define Red as \"r\";
+            define Green as \"g\";
+        end
+        function pick(text as String) as String
+            return match Color.from(text) == null
+                case true => \"none\";
+                case false => \"some\";
+            end;
+        end
+        function main() as Void
+            echo! pick(\"g\");
+            echo! pick(\"z\");
+            var n = 200;
+            var b as Byte = Byte(n);
+            var big as UnsignedInteger64 = 5;
+            echo! b + 1;
+            echo! big;
+            var c = Char.from(65);
+            if c != null then echo! c; end
+            echo! Byte(n + n);
+        end";
+    let error = run_both(source).unwrap_err();
+    assert!(error.contains("Byte"), "{error}");
+    let text = crate::compiler::nir_text(&parsed(source)).unwrap();
+    for name in ["pick", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+}
+
+#[test]
+fn copies_and_function_values_in_hard_places() {
+    let source = "
+        class Counter
+            private
+                var step as Int = 0;
+            end
+            public
+                function Counter(step as Int) as Self
+                    self.step = step;
+                end
+                function stepper() as function(Int) as Int
+                    return function(n as Int) => n + self.step;
+                end
+            end
+        end
+        extend Array of T
+            function firstWhere(wanted as function(T) as Bool) as T?
+                for x in self do
+                    if wanted(x) then return x; end
+                end
+                return null;
+            end
+            function has(value as T) as Bool
+                return self.firstWhere(function(x as T) => x == value) != null;
+            end
+        end
+        function nest of T(value as T, n as Int) as Int
+            if n == 0 then return 0; end
+            return nest([value], n - 1) + 1;
+        end
+        function check of T(value as T) as T throws Error
+            throw new Error(\"no ${value}\");
+        end
+        function main() as Void
+            var c = new Counter(5);
+            var s = c.stepper();
+            echo! s(1);
+            echo! [1, 2].has(2);
+            echo! [\"a\"].has(\"b\");
+            echo! nest(1, 300);
+            var outer = function(a as Int) => function(b as Int) => a * b;
+            echo! outer(6)(7);
+            try
+                echo! check(3);
+            catch e as Error
+                echo! e.message;
+            end
+        end";
+    run_both(source).unwrap();
+}
