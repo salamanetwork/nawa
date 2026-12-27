@@ -118,23 +118,52 @@ impl Lexer {
         }
     }
 
-    fn digits(&mut self, text: &mut String) {
-        while let Some(c) = self.peek(0).filter(|c| c.is_ascii_digit()) {
-            text.push(c);
+    // Digits of one base; "_" may stand between two of them
+    fn digits(&mut self, text: &mut String, base: u32) -> Result<(), LexError> {
+        let start = text.len();
+        while let Some(c) = self.peek(0).filter(|c| c.is_digit(base) || *c == '_') {
+            if c == '_' {
+                let next_is_digit = self.peek(1).map_or(false, |n| n.is_digit(base));
+                if text.len() == start || !next_is_digit {
+                    return Err(self.error("'_' goes between two digits"));
+                }
+            } else {
+                text.push(c);
+            }
             self.advance();
         }
+        if text.len() == start {
+            return Err(self.error("a digit is missing"));
+        }
+        Ok(())
     }
 
     fn number(&mut self) -> Result<TokenKind, LexError> {
         let mut text = String::new();
-        self.digits(&mut text);
+        let base = match (self.peek(0), self.peek(1)) {
+            (Some('0'), Some('x')) => 16,
+            (Some('0'), Some('b')) => 2,
+            _ => 10,
+        };
+        if base != 10 {
+            self.advance();
+            self.advance();
+            self.digits(&mut text, base)?;
+            if self.peek(0).map_or(false, |c| c.is_alphanumeric()) {
+                return Err(self.error("this is not a digit of the number"));
+            }
+            return i64::from_str_radix(&text, base)
+                .map(TokenKind::Int)
+                .map_err(|_| self.error("integer is too large"));
+        }
+        self.digits(&mut text, 10)?;
         // A dot starts a fraction only if a digit follows, so "1..3" still works
         let is_float = self.peek(0) == Some('.')
             && self.peek(1).map_or(false, |c| c.is_ascii_digit());
         if is_float {
             self.advance();
             text.push('.');
-            self.digits(&mut text);
+            self.digits(&mut text, 10)?;
             text.parse()
                 .map(TokenKind::Float)
                 .map_err(|_| self.error("invalid float"))
@@ -252,6 +281,15 @@ mod tests {
     fn macro_name_and_not_equal() {
         assert_eq!(kinds("echo!")[0], MacroName("echo!".into()));
         assert_eq!(kinds("a!=b")[1], NotEq);
+    }
+
+    #[test]
+    fn numbers_in_other_forms() {
+        assert_eq!(kinds("1_000_000 0xFF 0b1010"), vec![Int(1_000_000), Int(255), Int(10), Eof]);
+        assert_eq!(kinds("1_000.5"), vec![Float(1000.5), Eof]);
+        for bad in ["1__0", "1_", "0x_1", "0x", "0b12", "0xFFFFFFFFFFFFFFFF", "0x1G"] {
+            assert!(Lexer::new(bad).tokenize().is_err(), "{bad}");
+        }
     }
 
     #[test]
