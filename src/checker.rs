@@ -464,6 +464,7 @@ fn check_with<'a>(
             return Err(format!("line {}: '{}' is defined twice", f.line, f.name));
         }
     }
+    // Classes, interfaces and enums share one set of names
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
         let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List", "Tuple", "Map"];
@@ -477,6 +478,7 @@ fn check_with<'a>(
             fields.chain(class.methods.iter().map(|m| &m.function.name)).collect();
         names.extend(class.statics.iter().map(|f| &f.name));
         names.extend(class.static_methods.iter().map(|m| &m.function.name));
+        // Sorted, so two equal names are next to each other
         names.sort();
         if names.windows(2).any(|w| w[0] == w[1]) {
             return Err(format!("line {}: duplicate member in '{}'", class.line, class.name));
@@ -496,6 +498,7 @@ fn check_with<'a>(
         check_enum(e).map_err(|m| format!("line {}: {m}", e.line))?;
         globals.enums.insert(e.name.as_str(), e);
     }
+    // classes.rs works out inheritance, field order and the virtual table
     globals.classes = classes::build(program)?;
     for field in &program.consts {
         let mut c = Checker::new(&globals, None);
@@ -505,6 +508,7 @@ fn check_with<'a>(
         }
     }
 
+    // Methods added by "extend" need their types before any body that may call them
     let added = extensions(&globals, program)?;
     globals.added = added;
     for a in &globals.added {
@@ -519,6 +523,7 @@ fn check_with<'a>(
         c.generics.extend(f.generics.iter().cloned());
         c.function(f, false).map_err(|m| format!("line {}: {m}", c.line))?;
     }
+    // Now the bodies. Every function gets a Checker of its own
     for f in &program.functions {
         let mut c = Checker::new(globals, None);
         c.generics = f.generics.clone();
@@ -552,6 +557,8 @@ fn check_with<'a>(
             c.field_default(field).map_err(|m| format!("line {}: {m}", c.line))?;
         }
         let info = &globals.classes[class.name.as_str()];
+        // A slot is one virtual method: "root" declared it first. A call through the
+        // parent only knows the root's "throws", so an override may not add errors
         // Whoever calls through a parent or an interface must know about errors
         for slot in &info.vtable {
             let known = errors_of(&slot.root.function);
@@ -667,6 +674,7 @@ fn check_with<'a>(
     for s in &program.statements {
         script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
     }
+    // The only signatures "main" may have
     if let Some(main) = globals.functions.get("main") {
         let args_ok = match main.params.as_slice() {
             [] => true,
@@ -687,6 +695,7 @@ fn check_with<'a>(
     Ok((globals.owners.take(), globals.narrows.take()))
 }
 
+// "native" means: the body is Rust code in builtins.rs
 // The library may declare only what builtins.rs really has
 fn check_native(class: &str, f: &Function) -> Checked {
     if f.line / STRIDE < LIBRARY {
@@ -804,6 +813,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Written type to Ty, and "?" wraps it in Optional
     fn resolve(&self, t: &Type) -> Result<Ty, String> {
         if t.name.is_empty() {
             return Err("write the type: only a function outside a class may leave it out".into());
@@ -816,6 +826,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // The part before "?": built-in names, generic names, then the program's own
     fn resolve_base(&self, t: &Type) -> Result<Ty, String> {
         if t.name == "function" {
             let params = t.items.iter().map(|i| self.resolve(i)).collect::<Result<_, _>>()?;
@@ -891,6 +902,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // Also records the class for the compiler, which has no types of its own
     // The type of "object.name"; also records the object's class
     fn member_class(&self, node: &Expr, object: &Expr) -> Result<&'a Info<'a>, String> {
         let ty = self.type_of(object)?;
@@ -912,6 +924,7 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown class '{name}'{}", crate::types::hint(name)))
     }
 
+    // public, or inside the class, or a child using a protected member
     fn private_check(&self, owner: &Class, public: bool, member: &str) -> Checked {
         if public || self.current_class() == Some(owner.name.as_str()) {
             Ok(())
@@ -924,6 +937,9 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // May a value of "found" go where "expected" is wanted? The one rule of
+    // assignment, arguments and returns. "expected: T, found: T?" is the null
+    // safety error, and gets the hint
     // A child object can go wherever its parent is expected
     fn fits(&self, expected: &Ty, found: &Ty, what: &str) -> Checked {
         // "T?" takes null, a T, or another "T?"
@@ -951,6 +967,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         if let (Ty::Object(parent), Ty::Object(child)) = (expected, found) {
+            // Walk up the parents looking for the class or one of its interfaces
             let mut current = Some(child.as_str());
             while let Some(name) = current {
                 let info = self.globals.classes.get(name);
@@ -978,6 +995,8 @@ impl<'a> Checker<'a> {
         })
     }
 
+    // Checking top-down: "[]", "null", lambdas and enum cases have no full type of
+    // their own, so what is expected is passed into them
     // Like "fits", but a literal takes its element type from what is expected
     fn check_value(&self, expected: &Ty, e: &Expr, what: &str) -> Checked {
         if let Expr::Try(inner) = e {
@@ -1074,6 +1093,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // A struct is a value: a field may only be changed through the variable that holds it
     // Is this "p.x" where "p" is a variable holding a struct? Marks it if so
     fn struct_field(&self, target: &Expr) -> Result<bool, String> {
         let Expr::Field(object, name) = target else {
@@ -1120,6 +1140,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // Records are written out by their fields; other objects have no text form
     fn printable(&self, ty: &Ty) -> bool {
         match ty {
             // A collection can be written out when what it holds can
@@ -1134,6 +1155,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // The note for the compiler about what a node turned out to be
     // Records that "value.name" is a built-in of this kind of value
     fn mark(&self, node: &Expr, owner: &str) {
         self.globals.owners.borrow_mut().insert(node as *const Expr, owner.into());
@@ -1175,6 +1197,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Errors are checked: each one must be caught or declared by the function
     fn may_throw(&self, errors: &[String], what: &str) -> Checked {
         let missing = errors.iter()
             .find(|e| !covered(&self.globals.classes, e, &self.allowed));
@@ -1215,6 +1238,9 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // A new Checker for the body, which starts with copies of the outer variables.
+    // Those below "captured" are the outer ones; the ones it reads are recorded so
+    // the compiler knows what to copy into the function value
     // A function value sees copies of the variables around it
     // "known" are the types the place that takes the function gives its names
     fn lambda_type(&self, node: &Expr, lambda: &Lambda, known: Option<&[Ty]>) -> Result<Ty, String> {
@@ -1286,6 +1312,7 @@ impl<'a> Checker<'a> {
         Ok(Ty::Function(params, Box::new(returns)))
     }
 
+    // "inferring" is the chain being worked out; meeting a name again is recursion
     // What a copy with no "as" returns: its body is read now if need be
     fn returned_by(&self, f: &Function) -> Result<Ty, String> {
         if let Some(known) = self.globals.inferred.borrow().get(&f.name) {
@@ -1305,6 +1332,7 @@ impl<'a> Checker<'a> {
         found.ok_or_else(|| format!("write what '{name}' returns"))
     }
 
+    // The request for templates.rs (see that file)
     // The types a call gives to a template. The "error" returned only stops
     // the check: the copy is made and everything is checked again
     fn ask_copy(&self, callee: &Expr, name: &str, args: &[Arg]) -> Result<String, String> {
@@ -1362,6 +1390,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // The meaning of a constraint "T as Comparable"
     // Is a value of type "ty" allowed where "of T as wanted" asks?
     fn is_one(&self, ty: &Ty, wanted: &str) -> Result<bool, String> {
         let number = matches!(ty, Ty::Int | Ty::Float | Ty::Decimal | Ty::ULong | Ty::Sized(_));
@@ -1397,6 +1426,8 @@ impl<'a> Checker<'a> {
         self.type_of(value)
     }
 
+    // One piece of code serves all types: T is found from the arguments, checked,
+    // and put into the result type
     // A call of "function f of T": T is read off the arguments
     fn generic_call(&self, f: &Function, args: &[Arg]) -> Result<Ty, String> {
         let mut signature = Checker::new(self.globals, None);
@@ -1437,6 +1468,8 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Picks the "extend" method for this receiver. A program's own method wins over
+    // the library's for its code, and the library keeps seeing its own
     // A call of a method that "extend" added
     fn added_call(&self, callee: &Expr, args: &[Arg]) -> Result<Ty, String> {
         let Expr::Field(object, name) = callee else {
@@ -1504,6 +1537,7 @@ impl<'a> Checker<'a> {
         Ok(substitute(&added.returns, &types))
     }
 
+    // Arrays are not constants: their items could still be changed
     // A constant has a literal value and never changes
     fn constant(&mut self, field: &Field) -> Checked {
         let fixed = field.default.as_ref()
