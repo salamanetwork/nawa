@@ -11,6 +11,7 @@ mod generics;
 mod heap;
 mod lexer;
 mod limits;
+mod nir;
 mod text;
 mod types;
 mod loader;
