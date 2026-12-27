@@ -1,0 +1,26 @@
+// Loops, branches and calls
+import Nawa.IO;
+
+function isPrime(n as Int) as Bool
+    if n < 2 then
+        return false;
+    end
+    var d = 2;
+    while d * d <= n do
+        if n % d == 0 then
+            return false;
+        end
+        d += 1;
+    end
+    return true;
+end
+
+function main() as Void
+    var count = 0;
+    for n in 1..3000000 do
+        if isPrime(n) then
+            count += 1;
+        end
+    end
+    echo! count;
+end

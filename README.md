@@ -73,11 +73,11 @@ cargo run -- examples/inventory.nw
 - `test "name" ... end` with `assert`, run by `nawa test file.nw`
 - `tests/all_features/` is one program that uses every feature; `cargo test` compares its
   output, so a new feature is added there too
-- `nawa build file.nw [-o name]` makes a program of its own through LLVM (needs clang from
-  LLVM 23.1; `NAWA_CLANG` names another one). It is new: so far it builds a `main` with
-  numbers, `Bool`, their operators, `echo!`, conditions, loops, `match` and functions with
-  their call stack; contracts and sized types come next
-  (see `docs/LLVM.md`). Errors show the source line; `--no-source` leaves the source out
+- `nawa build file.nw [-o name]` makes a program of its own through LLVM, many times faster
+  than the VM (needs clang from LLVM 23.1; `NAWA_CLANG` names another one). So far it builds
+  numbers (also the sized types), `Bool`, `echo!`, conditions, loops, `match`, functions and
+  contracts; text values, collections and classes come next (see `docs/LLVM.md`). Errors
+  show the source line; `--no-source` leaves the source out
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws StockError, OtherError` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`

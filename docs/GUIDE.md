@@ -743,6 +743,7 @@ end
 |---|---|
 | `nawa file.nw [args]` | يشغّل البرنامج |
 | `nawa test file.nw` | يشغّل الاختبارات |
+| `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 
 ومن غير تثبيت: `cargo run -- file.nw`.

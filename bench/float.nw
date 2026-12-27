@@ -1,0 +1,14 @@
+// Float arithmetic
+import Nawa.IO;
+
+function main() as Void
+    var sum = 0.0;
+    var sign = 1.0;
+    var k = 0;
+    while k < 100000000 do
+        sum += sign / Float(2 * k + 1);
+        sign = -sign;
+        k += 1;
+    end
+    echo! sum * 4.0;
+end
