@@ -58,6 +58,7 @@ pub fn load(
         }
         wanted.append(&mut part.imports);
         program.functions.append(&mut part.functions);
+        program.tests.append(&mut part.tests);
         program.classes.append(&mut part.classes);
         program.interfaces.append(&mut part.interfaces);
         program.enums.append(&mut part.enums);

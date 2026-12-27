@@ -434,6 +434,14 @@ pub fn check(program: &Program) -> Result<Owners, String> {
                 .map_err(|m| format!("line {}: {m}", c.line))?;
         }
     }
+    let mut named = std::collections::HashSet::new();
+    for test in &program.tests {
+        if !named.insert(&test.name) {
+            return Err(format!("line {}: there is already a test \"{}\"", test.line, test.name));
+        }
+        let mut c = Checker::new(&globals, None);
+        c.function(test, false).map_err(|m| format!("line {}: {m}", c.line))?;
+    }
     let mut script = Checker::new(&globals, None);
     script.throws = true;
     for s in &program.statements {
@@ -1573,6 +1581,10 @@ impl<'a> Checker<'a> {
                 self.block(body)?;
                 self.variables.truncate(mark);
                 self.scope_start = outer;
+            }
+            StmtKind::Assert(value) => {
+                let found = self.type_of(value)?;
+                same(&Ty::Bool, &found, "assert")?;
             }
             StmtKind::Throw(value) => {
                 let found = self.type_of(value)?;

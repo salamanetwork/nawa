@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- `test "name" ... end` with `assert`, run by `nawa test file.nw`
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`

@@ -79,6 +79,7 @@ pub enum StmtKind {
     While { condition: Expr, body: Vec<Stmt> },
     For { name: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
     Throw(Expr),
+    Assert(Expr),
     Try { body: Vec<Stmt>, catches: Vec<Catch> },
     Unpack { names: Vec<String>, value: Expr }, // var (a, b) = tuple;
     ForEach { name: String, items: Expr, body: Vec<Stmt> }, // for x in array
@@ -144,6 +145,7 @@ pub struct Program {
     pub extensions: Vec<Extension>,
     pub macros: Vec<Macro>,
     pub statements: Vec<Stmt>, // Temporary "script mode"
+    pub tests: Vec<Function>,  // test "name" ... end
 }
 
 #[derive(Debug, Clone)]

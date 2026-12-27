@@ -83,6 +83,8 @@ impl Parser {
                 program.classes.push(self.record()?);
             } else if matches!(self.peek(0), T::Keyword(K::Class) | T::Keyword(K::Open)) {
                 program.classes.push(self.class()?);
+            } else if *self.peek(0) == T::Keyword(K::Test) {
+                program.tests.push(self.test_block()?);
             } else if self.word("extend") && matches!(self.peek(1), T::Ident(_)) {
                 program.extensions.push(self.extension()?);
             } else if *self.peek(0) == T::Keyword(K::Function) {
@@ -419,6 +421,23 @@ impl Parser {
         })
     }
 
+    // test "adding works" ... end
+    fn test_block(&mut self) -> Parsed<Function> {
+        let line = self.line();
+        self.advance(); // test
+        let T::Str(name) = self.peek(0).clone() else {
+            return Err(self.error("expected the test's name in quotes"));
+        };
+        self.advance();
+        let body = self.block()?;
+        self.end()?;
+        let returns = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
+        Ok(Function {
+            name, params: Vec::new(), returns, contracts: Vec::new(), body, line, native: false,
+            generics: Vec::new(), throws: true,
+        })
+    }
+
     fn native_function(&mut self) -> Parsed<Function> {
         if *self.peek(0) != T::Keyword(K::Function) {
             return Err(self.error("expected 'function'"));
@@ -566,6 +585,12 @@ impl Parser {
             T::Keyword(K::While) => self.while_statement(),
             T::Keyword(K::For) => self.for_statement(),
             T::Keyword(K::Try) => self.try_statement(),
+            T::Keyword(K::Assert) => {
+                self.advance();
+                let value = self.expression()?;
+                self.semicolon()?;
+                Ok(StmtKind::Assert(value))
+            }
             T::Keyword(K::Throw) => {
                 self.advance();
                 let value = self.expression()?;

@@ -216,17 +216,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
 
     // Top-level statements run first, then main (if there is one)
     let mut script = Compiler::new(&globals, None);
-    // Static values are set before anything runs
-    for def in &program.classes {
-        for field in &def.statics {
-            if let Some(value) = &field.default {
-                script.line = def.line;
-                script.expression(value).map_err(|m| format!("line {}: {m}", def.line))?;
-                let place = globals.statics[&(def.name.as_str(), field.name.as_str())];
-                script.emit(Op::StoreStatic(place));
-            }
-        }
-    }
+    set_statics(&mut script, program)?;
     for s in &program.statements {
         script.statement(s).map_err(|m| format!("line {}: {m}", script.line))?;
     }
@@ -242,7 +232,26 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     functions.push(FunctionCode {
         name: "script".into(), arity: 0, is_method: false, chunk: script.chunk,
     });
+    let mut bodies = Vec::new();
+    for test in &program.tests {
+        bodies.push(unit(&globals, test, None, false, false, &[])?);
+    }
     functions.append(&mut globals.lambdas.borrow_mut());
+    let mut tests = Vec::new();
+    for (test, mut body) in program.tests.iter().zip(bodies) {
+        body.name = format!("test \"{}\"", test.name);
+        let index = functions.len();
+        functions.push(body);
+        let mut start = Compiler::new(&globals, None);
+        set_statics(&mut start, program)?;
+        start.line = test.line;
+        start.emit(Op::Call(index));
+        start.emit(Op::Pop);
+        tests.push((test.name.clone(), functions.len()));
+        functions.push(FunctionCode {
+            name: "script".into(), arity: 0, is_method: false, chunk: start.chunk,
+        });
+    }
     let field_counts = program.classes.iter()
         .map(|c| globals.classes[c.name.as_str()].fields.len())
         .collect();
@@ -273,7 +282,23 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
             record: c.record,
         })
         .collect();
-    Ok(Bytecode { shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
+    Ok(Bytecode { tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
+}
+
+// Static values are set before anything runs
+fn set_statics(script: &mut Compiler, program: &Program) -> Compiled {
+    let globals = script.globals;
+    for def in &program.classes {
+        for field in &def.statics {
+            if let Some(value) = &field.default {
+                script.line = def.line;
+                script.expression(value).map_err(|m| format!("line {}: {m}", def.line))?;
+                let place = globals.statics[&(def.name.as_str(), field.name.as_str())];
+                script.emit(Op::StoreStatic(place));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn unit<'a>(
@@ -946,6 +971,17 @@ impl<'a> Compiler<'a> {
                 self.locals.truncate(mark);
                 self.scope_start = outer;
             }
+            StmtKind::Assert(value) => match value {
+                Expr::Binary(left, BinaryOp::Eq, right) => {
+                    self.expression(left)?;
+                    self.expression(right)?;
+                    self.emit(Op::AssertEq);
+                }
+                _ => {
+                    self.expression(value)?;
+                    self.emit(Op::Assert);
+                }
+            },
             StmtKind::Throw(value) => {
                 self.expression(value)?;
                 self.emit(Op::Throw);

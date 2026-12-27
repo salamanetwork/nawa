@@ -28,11 +28,24 @@ pub fn run(
     out: &mut impl Write,
 ) -> Result<(), String> {
     let mut line = 0;
-    execute(program, args, input, out, &mut line).map_err(|message| format!("line {line}: {message}"))
+    execute(program, program.entry, args, input, out, &mut line).map_err(|message| format!("line {line}: {message}"))
+}
+
+/// Runs one "test" block, with fresh memory
+pub fn run_test(
+    program: &Bytecode,
+    entry: usize,
+    input: &mut dyn BufRead,
+    out: &mut impl Write,
+) -> Result<(), String> {
+    let mut line = 0;
+    execute(program, entry, &[], input, out, &mut line)
+        .map_err(|message| format!("line {line}: {message}"))
 }
 
 fn execute(
     program: &Bytecode,
+    entry: usize,
     args: &[String],
     input: &mut dyn BufRead,
     out: &mut impl Write,
@@ -45,7 +58,7 @@ fn execute(
     // Open "try" blocks: frames, stack size and where to continue
     let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
     let mut thrown_at = 0;
-    let mut frames = vec![Frame { function: program.entry, ip: 0, slots: Vec::new() }];
+    let mut frames = vec![Frame { function: entry, ip: 0, slots: Vec::new() }];
 
     while let Some(frame) = frames.last_mut() {
         let function = &program.functions[frame.function];
@@ -262,6 +275,19 @@ fn execute(
                     heap.map_set(handle, key, value)?;
                 }
                 stack.push(Value::Object(handle));
+            }
+            Op::Assert => {
+                if pop(&mut stack)? != Value::Bool(true) {
+                    return Err("assert failed".into());
+                }
+            }
+            Op::AssertEq => {
+                let right = pop(&mut stack)?;
+                let left = pop(&mut stack)?;
+                if !heap.equals(&left, &right) {
+                    let (left, right) = (heap.show(&left), heap.show(&right));
+                    return Err(format!("assert failed: left is {left}, right is {right}"));
+                }
             }
             Op::Try(target) => handlers.push((frames.len(), stack.len(), target)),
             Op::EndTry => {
@@ -1431,5 +1457,21 @@ mod tests {
             assert!(output(&format!("{F}{bad}")).is_err(), "{bad}");
         }
         assert!(output(&format!("{F}echo! f();")).unwrap_err().contains("uncaught Error: boom"));
+    }
+
+    #[test]
+    fn test_blocks_pass_and_fail() {
+        let source = "class C public static var n as Int = 2; static function set() as Void C.n = 5; end end end \
+            test \"good\" assert C.n == 2; assert C.n > 1; C.set(); end \
+            test \"fresh\" assert C.n == 2; end \
+            test \"bad\" assert 1 + 1 == 3; end";
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let tree = Parser::new(tokens).parse_program().unwrap();
+        let code = compile(&tree).unwrap();
+        let results: Vec<Result<(), String>> = code.tests.iter()
+            .map(|(_, entry)| run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new()))
+            .collect();
+        assert!(results[0].is_ok() && results[1].is_ok());
+        assert!(results[2].clone().unwrap_err().contains("left is 2, right is 3"));
     }
 }

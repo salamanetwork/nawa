@@ -47,6 +47,7 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
     }
     program.consts.iter_mut().for_each(|c| visit::field(&mut found, c));
     visit::block(&mut found, &mut program.statements);
+    program.tests.iter_mut().for_each(|f| visit::function(&mut found, f));
     for extension in &mut program.extensions {
         for m in &mut extension.methods {
             visit::function(&mut found, &mut m.function);

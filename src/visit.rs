@@ -86,7 +86,7 @@ pub fn block(v: &mut dyn Visit, body: &mut [Stmt]) {
                 block(v, body);
             }
             StmtKind::Unpack { value, .. } => expr(v, value),
-            StmtKind::Throw(value) => expr(v, value),
+            StmtKind::Throw(value) | StmtKind::Assert(value) => expr(v, value),
             StmtKind::Try { body, catches } => {
                 block(v, body);
                 for c in catches {

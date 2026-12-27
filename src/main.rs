@@ -18,12 +18,8 @@ mod vm;
 use loader::SourceFile;
 use std::{env, fs, io, path::Path, process};
 
-fn run(
-    path: &str,
-    source: &str,
-    args: &[String],
-    files: &mut Vec<SourceFile>,
-) -> Result<(), String> {
+// Reads the program and the files it imports
+fn load(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<ast::Program, String> {
     // Modules are looked up next to the main file
     let folder = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
     let read = move |name: &str| {
@@ -36,6 +32,16 @@ fn run(
     if let Some(statement) = tree.statements.first() {
         return Err(format!("line {}: statements must be inside a function", statement.line));
     }
+    Ok(tree)
+}
+
+fn run(
+    path: &str,
+    source: &str,
+    args: &[String],
+    files: &mut Vec<SourceFile>,
+) -> Result<(), String> {
+    let tree = load(path, source, files)?;
     if !tree.functions.iter().any(|f| f.name == "main") {
         return Err("there is no 'main' function".into());
     }
@@ -43,21 +49,57 @@ fn run(
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
-fn main() {
-    let Some(path) = env::args().nth(1) else {
-        eprintln!("usage: nawa <file.nw> [arguments]");
-        process::exit(2);
-    };
-    let source = fs::read_to_string(&path).unwrap_or_else(|e| {
+// "nawa test file.nw": runs every "test" block. True if all of them pass.
+fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, String> {
+    let code = compiler::compile(&load(path, source, files)?)?;
+    let mut failed = 0;
+    for (name, entry) in &code.tests {
+        match vm::run_test(&code, *entry, &mut io::stdin().lock(), &mut io::stdout()) {
+            Ok(()) => println!("ok    {name}"),
+            Err(message) => {
+                failed += 1;
+                println!("FAIL  {name}");
+                print!("{}", diagnostics::render(path, files, &message));
+            }
+        }
+    }
+    println!("{} passed, {failed} failed", code.tests.len() - failed);
+    Ok(failed == 0)
+}
+
+fn read_source(path: &str) -> String {
+    let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
         process::exit(1);
     });
     // Some Windows editors start the file with a BOM
-    let source = source.trim_start_matches('\u{feff}');
-    let args: Vec<String> = env::args().skip(2).collect();
+    source.trim_start_matches('\u{feff}').to_string()
+}
+
+fn main() {
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    let testing = args.first().map_or(false, |a| a == "test");
+    if testing {
+        args.remove(0);
+    }
+    if args.is_empty() {
+        eprintln!("usage: nawa <file.nw> [arguments]\n       nawa test <file.nw>");
+        process::exit(2);
+    }
+    let path = args.remove(0);
+    let source = read_source(&path);
     let mut files = Vec::new();
-    if let Err(message) = run(&path, source, &args, &mut files) {
-        eprint!("{}", diagnostics::render(&path, &files, &message));
-        process::exit(1);
+    let result = if testing {
+        test(&path, &source, &mut files)
+    } else {
+        run(&path, &source, &args, &mut files).map(|()| true)
+    };
+    match result {
+        Ok(true) => {}
+        Ok(false) => process::exit(1),
+        Err(message) => {
+            eprint!("{}", diagnostics::render(&path, &files, &message));
+            process::exit(1);
+        }
     }
 }

@@ -63,6 +63,8 @@ pub enum Op {
     EndTry,
     Throw,
     Rethrow, // No "catch" matched; the error keeps its line
+    Assert,   // Pops a Bool
+    AssertEq, // "assert a == b": pops both, so a failure can show them
     MakeClosure(usize, usize), // Function index and number of captures
     CallValue(usize),          // Calls the function below this many values
     NewMap(usize), // Takes this many key and value pairs
@@ -102,6 +104,7 @@ pub struct Bytecode {
     pub named: Vec<HashMap<usize, usize>>, // Per class: name index -> function
     pub invariants: Vec<Option<usize>>,    // Per class: the checking function
     pub entry: usize,
+    pub tests: Vec<(String, usize)>, // Name and where running it starts
     pub shapes: Vec<crate::heap::Shape>, // One per class
     pub class_sets: Vec<Vec<bool>>, // Which classes count as one type
 }

@@ -46,6 +46,9 @@ pub fn expand(program: &mut Program) -> Expanded {
     }
 
     expander.block(&mut program.statements)?;
+    for test in &mut program.tests {
+        expander.block(&mut test.body)?;
+    }
     for f in &mut program.functions {
         expander.block(&mut f.body)?;
     }
@@ -62,6 +65,7 @@ pub fn expand(program: &mut Program) -> Expanded {
     // Macro calls inside function values
     let mut inner = InLambdas { expander, error: None };
     visit::block(&mut inner, &mut program.statements);
+    program.tests.iter_mut().for_each(|f| visit::function(&mut inner, f));
     program.functions.iter_mut().for_each(|f| visit::function(&mut inner, f));
     program.classes.iter_mut().for_each(|c| visit::class(&mut inner, c));
     for extension in &mut program.extensions {
@@ -211,7 +215,7 @@ impl Rewrite<'_> {
                         self.expr(v)?;
                     }
                 }
-                StmtKind::Throw(value) => self.expr(value)?,
+                StmtKind::Throw(value) | StmtKind::Assert(value) => self.expr(value)?,
                 StmtKind::Try { body, catches } => {
                     self.block(body, loops)?;
                     for c in catches {
