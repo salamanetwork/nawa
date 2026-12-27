@@ -28,7 +28,7 @@ const STANDARD: [(&str, &str); 11] = [
 
 /// The module a line of the standard library is in
 pub fn library_name(line: usize) -> Option<&'static str> {
-    (line / STRIDE).checked_sub(LIBRARY).and_then(|n| STANDARD.get(n)).map(|(name, _)| *name)
+    (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
