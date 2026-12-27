@@ -194,6 +194,11 @@ fn execute(
             Op::Pop => {
                 pop(&mut stack)?;
             }
+            Op::Raise(depth) => {
+                let at = stack.len().checked_sub(depth + 1).ok_or("internal error: empty stack")?;
+                let value = stack.remove(at);
+                stack.push(value);
+            }
             Op::Jump(target) => frame.ip = target,
             Op::JumpIfFalse(target) => match pop(&mut stack)? {
                 Value::Bool(false) => frame.ip = target,
@@ -2144,5 +2149,16 @@ mod tests {
             "true\nfalse\n2\ntrue\n3\n2\n3\n1\n1\n0\n1\n");
         let own = "class Set public var v as Int = 4; end end echo! new Set().v;";
         assert_eq!(output(own).unwrap(), "4\n");
+    }
+
+    #[test]
+    fn named_arguments_run_as_written() {
+        let source = "function say(n as Int) as Int echo! n; return n; end \
+            function three(a as Int, b as Int = say(20), c as Int = 30) as Void echo! \"${a} ${b} ${c}\"; end \
+            three(c = say(3), a = say(1)); three(c = say(3), b = say(2), a = say(1)); three(say(1), c = say(3)); \
+            class P public var t as String = \"\"; function P(x as String, y as String) as Self self.t = x + y; end end end \
+            echo! new P(y = \"b\", x = \"a\").t;";
+        assert_eq!(output(source).unwrap(),
+            "3\n1\n20\n1 20 3\n3\n2\n1\n1 2 3\n1\n3\n20\n1 20 3\nab\n");
     }
 }

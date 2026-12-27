@@ -41,6 +41,7 @@ pub enum Op {
     Load(usize),
     Store(usize),
     Pop,
+    Raise(usize), // Moves the value this far below the top to the top
     Add, Sub, Mul, Div, Rem, Neg, Not,
     BitOr, BitXor, BitAnd, Shl, Shr, Pow, BitNot,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,

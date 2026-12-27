@@ -678,13 +678,32 @@ impl<'a> Compiler<'a> {
     }
 
     fn arguments(&mut self, f: &Function, args: &[Arg]) -> Compiled {
-        // Named arguments are evaluated in parameter order
         let ordered = order_args(f, args)?;
-        for (param, given) in f.params.iter().zip(ordered) {
-            match (given, &param.default) {
-                (Some(value), _) => self.expression(value)?,
-                (None, Some(default)) => self.isolated(default)?,
-                (None, None) => return Err(format!("missing argument '{}'", param.name)),
+        // Which parameter each value on the stack is for
+        let mut pushed = Vec::new();
+        // The arguments are evaluated as written, then any defaults
+        for arg in args {
+            let place = ordered.iter()
+                .position(|given| given.map_or(false, |value| std::ptr::eq(value, &arg.value)))
+                .ok_or("internal error: lost argument")?;
+            self.expression(&arg.value)?;
+            pushed.push(place);
+        }
+        for (place, (param, given)) in f.params.iter().zip(&ordered).enumerate() {
+            if given.is_none() {
+                let default = param.default.as_ref()
+                    .ok_or_else(|| format!("missing argument '{}'", param.name))?;
+                self.isolated(default)?;
+                pushed.push(place);
+            }
+        }
+        // Then put into the order the function takes them in
+        if pushed.windows(2).any(|pair| pair[0] > pair[1]) {
+            for place in 0..pushed.len() {
+                let at = pushed.iter().position(|p| *p == place).ok_or("internal error: order")?;
+                self.emit(Op::Raise(pushed.len() - 1 - at));
+                let moved = pushed.remove(at);
+                pushed.push(moved);
             }
         }
         Ok(())
