@@ -167,6 +167,11 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
             expr(v, a);
             ty(v, t);
         }
+        Expr::Slice(a, b, c, _) => {
+            expr(v, a);
+            expr(v, b);
+            expr(v, c);
+        }
         Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
             expr(v, a);
             expr(v, b);

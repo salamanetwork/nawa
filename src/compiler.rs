@@ -366,6 +366,7 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
         Expr::Unary(_, a) | Expr::Field(a, _) | Expr::Is(a, _) => collect_old(a, found),
+        Expr::Slice(a, b, c, _) => [a, b, c].into_iter().for_each(|e| collect_old(e, found)),
         Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
             collect_old(a, found);
             collect_old(b, found);
@@ -1348,6 +1349,12 @@ impl<'a> Compiler<'a> {
                 self.expression(array)?;
                 self.expression(index)?;
                 self.emit(Op::GetIndex);
+            }
+            Expr::Slice(whole, from, to, inclusive) => {
+                self.expression(whole)?;
+                self.expression(from)?;
+                self.expression(to)?;
+                self.emit(Op::Slice(*inclusive));
             }
             Expr::Field(_, name) if self.type_member(expression).is_some() => {
                 let (kind, owner) = self.type_member(expression).ok_or("not a type")?;

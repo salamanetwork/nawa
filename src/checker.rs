@@ -924,7 +924,7 @@ impl<'a> Checker<'a> {
                 self.globals.classes.get(class.as_str())
                     .map_or(false, |i| i.field(name).is_some() && i.slot(name).is_none())
             }
-            Expr::Call(..) | Expr::Index(..) | Expr::Lambda(_) => true,
+            Expr::Call(..) | Expr::Index(..) | Expr::Slice(..) | Expr::Lambda(_) => true,
             _ => false,
         }
     }
@@ -1820,6 +1820,17 @@ impl<'a> Checker<'a> {
                         return Err(format!("{other} cannot be indexed; {NULL_HINT}"));
                     }
                     other => return Err(format!("{other} cannot be indexed")),
+                }
+            }
+            Expr::Slice(whole, from, to, _) => {
+                let ty = self.type_of(whole)?;
+                for end in [from, to] {
+                    let found = self.type_of(end)?;
+                    same(&Ty::Int, &found, "slice")?;
+                }
+                match ty {
+                    Ty::Array(_) | Ty::List | Ty::Str => ty,
+                    other => return Err(format!("{other} cannot be sliced")),
                 }
             }
             Expr::ResultValue => self.result.clone()

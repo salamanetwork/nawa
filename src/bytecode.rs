@@ -71,6 +71,7 @@ pub enum Op {
     NewMap(usize), // Takes this many key and value pairs
     Args,            // The command-line arguments as an array
     GetIndex,
+    Slice(bool), // Takes a value and two ends; true: the last one is included
     SetIndex,
     Length,
     InvokeNamed(usize, usize), // Interface call: name index, argument count

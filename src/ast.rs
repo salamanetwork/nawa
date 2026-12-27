@@ -49,6 +49,7 @@ pub enum Expr {
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),
+    Slice(Box<Expr>, Box<Expr>, Box<Expr>, bool), // a[from..to]; true: with "to"
 }
 
 // A function written where a value is expected

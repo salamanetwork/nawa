@@ -500,6 +500,33 @@ fn execute(
                 };
                 stack.push(value);
             }
+            Op::Slice(inclusive) => {
+                // The operands stay on the stack while the collector runs
+                if heap.is_full() {
+                    let locals = frames.iter().flat_map(|f| f.slots.iter());
+                    heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+                }
+                let (Value::Int(to), Value::Int(from)) = (pop(&mut stack)?, pop(&mut stack)?) else {
+                    return Err("internal error: not an Int".into());
+                };
+                let value = match pop(&mut stack)? {
+                    Value::Str(text) => {
+                        let (start, end) = slice_range(from, to, inclusive, text.chars().count())?;
+                        Value::Str(text.chars().skip(start).take(end - start).collect::<String>().into())
+                    }
+                    Value::Object(handle) => {
+                        let class = heap.class_of(handle)?;
+                        let items = heap.fields(handle)?;
+                        let (start, end) = slice_range(from, to, inclusive, items.len())?;
+                        let part = items[start..end].to_vec();
+                        let copy = heap.allocate(class, 0);
+                        *heap.fields(copy)? = part;
+                        Value::Object(copy)
+                    }
+                    _ => return Err("internal error: nothing to slice".into()),
+                };
+                stack.push(value);
+            }
             Op::SetIndex => {
                 let value = pop(&mut stack)?;
                 let index = pop(&mut stack)?;
@@ -606,6 +633,20 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (op, Char(a), Char(b)) => compare(op, a, b),
         (op, Str(a), Str(b)) => compare(op, a, b),
         (op, a, b) => Err(format!("cannot apply {op:?} to '{a}' and '{b}'")),
+    }
+}
+
+// The places a slice covers, the end not included
+fn slice_range(from: i64, to: i64, inclusive: bool, length: usize) -> Result<(usize, usize), String> {
+    let end = if inclusive { to.checked_add(1) } else { Some(to) };
+    let start = usize::try_from(from).ok().filter(|s| *s <= length);
+    let end = end.and_then(|e| usize::try_from(e).ok()).filter(|e| *e <= length);
+    match (start, end) {
+        (Some(start), Some(end)) if start <= end => Ok((start, end)),
+        _ => {
+            let dots = if inclusive { ".." } else { "..<" };
+            Err(format!("slice {from}{dots}{to} is out of range (length {length})"))
+        }
     }
 }
 
@@ -1818,6 +1859,19 @@ mod tests {
             for c in \"\" do echo! c; end echo! s[1] == 'و';";
         assert_eq!(output(source).unwrap(), "ن\n!\nن\nو\nى\n!\ntrue\n");
         for bad in ["echo! \"ab\"[2];", "echo! \"ab\"[-1];", "var s = \"ab\"; s[0] = 'x';"] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn slices_are_copies() {
+        let source = "var a = [1, 2, 3, 4]; var b = a[1..2]; b.add(9); echo! b.length; echo! b[0]; echo! a.length; \
+            echo! a[0..<0].length; echo! a[4..<4].length; echo! a[0..3].length; echo! \"Nawa\"[1..3]; echo! \"نوى\"[0..<2]; \
+            var l as List = [1, \"a\"]; echo! l[1..1].length; \
+            var keep as Array of Array of Int = []; for i in 0..3000 do keep.add([i, i + 1][0..1]); end echo! keep[3000][1];";
+        assert_eq!(output(source).unwrap(), "3\n2\n4\n0\n0\n4\nawa\nنو\n1\n3001\n");
+        for bad in ["echo! [1, 2][0..2].length;", "echo! [1, 2][-1..0].length;", "echo! [1, 2][2..0].length;",
+                    "echo! \"ab\"[3..<3];", "var a = [1]; a[0..0] = [2];", "echo! 5[0..1];"] {
             assert!(output(bad).is_err(), "{bad}");
         }
     }

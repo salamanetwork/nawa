@@ -1065,8 +1065,15 @@ impl Parser {
                 expr = Expr::Call(Box::new(expr), args);
             } else if self.eat(T::LBracket) {
                 let index = self.expression()?;
-                self.expect(T::RBracket, "']'")?;
-                expr = Expr::Index(Box::new(expr), Box::new(index));
+                let inclusive = *self.peek(0) == T::DotDot;
+                if self.eat(T::DotDot) || self.eat(T::DotDotLess) {
+                    let end = self.expression()?;
+                    self.expect(T::RBracket, "']'")?;
+                    expr = Expr::Slice(Box::new(expr), Box::new(index), Box::new(end), inclusive);
+                } else {
+                    self.expect(T::RBracket, "']'")?;
+                    expr = Expr::Index(Box::new(expr), Box::new(index));
+                }
             } else {
                 return Ok(expr);
             }

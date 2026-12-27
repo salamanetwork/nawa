@@ -305,6 +305,11 @@ impl Rewrite<'_> {
                 }
             }
             Expr::Old(x) | Expr::Unary(_, x) | Expr::Field(x, _) | Expr::Is(x, _) => self.expr(x)?,
+            Expr::Slice(a, b, c, _) => {
+                self.expr(a)?;
+                self.expr(b)?;
+                self.expr(c)?;
+            }
             Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) | Expr::Safe(a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
