@@ -1355,4 +1355,17 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn match_with_lists_and_guards() {
+        let source = "function name(n as Int, vip as Bool) as String return match n \
+              case 1, 3, 5 when vip => \"vip odd\"; case 1, 3, 5 => \"odd\"; \
+              case 0, 10..20, 30 => \"range\"; else => \"other\"; end; end \
+            echo! name(3, true); echo! name(5, false); echo! name(0, false); echo! name(15, false); \
+            echo! name(30, false); echo! name(7, true);";
+        assert_eq!(output(source).unwrap(), "vip odd\nodd\nrange\nrange\nrange\nother\n");
+        assert!(output("var b = true; echo! match b case true when b => 1; case false => 2; end;").is_err());
+        assert!(output("echo! match 1 case 1, 1 => 1; else => 2; end;").is_err());
+        assert!(output("echo! match 1 case 1 when 5 => 1; else => 2; end;").is_err());
+    }
 }

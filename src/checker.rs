@@ -1027,7 +1027,7 @@ impl<'a> Checker<'a> {
     fn match_type(
         &self,
         subject: &Expr,
-        arms: &[(Pattern, Expr)],
+        arms: &[Arm],
         otherwise: Option<&Expr>,
     ) -> Result<Ty, String> {
         let subject = self.type_of(subject)?;
@@ -1038,21 +1038,30 @@ impl<'a> Checker<'a> {
             return Err(format!("'match' does not work on {subject}"));
         }
         let mut seen: Vec<&Expr> = Vec::new();
-        for (pattern, _) in arms {
-            match pattern {
-                Pattern::Value(value) => {
-                    self.check_pattern(&subject, value)?;
-                    if seen.contains(&value) {
-                        return Err("this case is written twice".into());
+        for arm in arms {
+            if let Some(guard) = &arm.guard {
+                let found = self.type_of(guard)?;
+                same(&Ty::Bool, &found, "when")?;
+            }
+            for pattern in &arm.patterns {
+                match pattern {
+                    Pattern::Value(value) => {
+                        self.check_pattern(&subject, value)?;
+                        if seen.contains(&value) {
+                            return Err("this case is written twice".into());
+                        }
+                        // A "when" may be false, so that value is not yet covered
+                        if arm.guard.is_none() {
+                            seen.push(value);
+                        }
                     }
-                    seen.push(value);
-                }
-                Pattern::Range(from, to) => {
-                    if subject != Ty::Int {
-                        return Err("a range case needs an Int".into());
+                    Pattern::Range(from, to) => {
+                        if subject != Ty::Int {
+                            return Err("a range case needs an Int".into());
+                        }
+                        self.check_pattern(&subject, from)?;
+                        self.check_pattern(&subject, to)?;
                     }
-                    self.check_pattern(&subject, from)?;
-                    self.check_pattern(&subject, to)?;
                 }
             }
         }
@@ -1081,7 +1090,7 @@ impl<'a> Checker<'a> {
         }
 
         // The first case that is not "null" gives the type; any null makes it "T?"
-        let values: Vec<&Expr> = arms.iter().map(|(_, value)| value).chain(otherwise).collect();
+        let values: Vec<&Expr> = arms.iter().map(|arm| &arm.value).chain(otherwise).collect();
         let mut base = None;
         let mut nullable = false;
         for value in &values {

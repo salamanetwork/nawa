@@ -119,15 +119,20 @@ pub fn expr(v: &mut dyn Visit, e: &mut Expr) {
         }
         Expr::Match { subject, arms, otherwise } => {
             expr(v, subject);
-            for (pattern, value) in arms {
-                match pattern {
-                    Pattern::Value(a) => expr(v, a),
-                    Pattern::Range(a, b) => {
-                        expr(v, a);
-                        expr(v, b);
+            for arm in arms {
+                for pattern in &mut arm.patterns {
+                    match pattern {
+                        Pattern::Value(a) => expr(v, a),
+                        Pattern::Range(a, b) => {
+                            expr(v, a);
+                            expr(v, b);
+                        }
                     }
                 }
-                expr(v, value);
+                if let Some(guard) = &mut arm.guard {
+                    expr(v, guard);
+                }
+                expr(v, &mut arm.value);
             }
             if let Some(value) = otherwise {
                 expr(v, value);

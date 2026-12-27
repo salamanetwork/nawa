@@ -31,7 +31,7 @@ pub enum Expr {
     Array(Vec<Expr>),
     Match {
         subject: Box<Expr>,
-        arms: Vec<(Pattern, Expr)>,
+        arms: Vec<Arm>,
         otherwise: Option<Box<Expr>>,
     },
     New { class: String, args: Vec<Arg>, of: Vec<Type> },
@@ -195,6 +195,14 @@ pub struct Macro {
 pub enum Pattern {
     Value(Expr),
     Range(Expr, Expr), // 50..99, both ends included
+}
+
+/// "case 1, 2 when ready => value;"
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arm {
+    pub patterns: Vec<Pattern>,
+    pub guard: Option<Expr>,
+    pub value: Expr,
 }
 
 /// "extend String ... end": methods added to a built-in type

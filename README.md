@@ -62,6 +62,7 @@ cargo run -- examples/classes.nw
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
+- `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`
 - Generics: `class Stack of T`, `new Stack of Int()`, `function first of T(...)`
 - `Map of (K, V)`: `["a": 1]`; `m[key]` is `null` when missing

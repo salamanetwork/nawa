@@ -974,14 +974,21 @@ impl Parser {
         let subject = Box::new(self.expression()?);
         let mut arms = Vec::new();
         while self.keyword(K::Case) {
-            let first = self.expression()?;
-            let pattern = if self.eat(T::DotDot) {
-                Pattern::Range(first, self.expression()?)
-            } else {
-                Pattern::Value(first)
-            };
+            let mut patterns = Vec::new();
+            loop {
+                let first = self.expression()?;
+                patterns.push(if self.eat(T::DotDot) {
+                    Pattern::Range(first, self.expression()?)
+                } else {
+                    Pattern::Value(first)
+                });
+                if !self.eat(T::Comma) {
+                    break;
+                }
+            }
+            let guard = if self.keyword(K::When) { Some(self.expression()?) } else { None };
             self.expect(T::FatArrow, "'=>'")?;
-            arms.push((pattern, self.expression()?));
+            arms.push(Arm { patterns, guard, value: self.expression()? });
             self.semicolon()?;
         }
         if arms.is_empty() {

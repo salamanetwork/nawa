@@ -329,7 +329,12 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
         Expr::New { args, .. } => args.iter().for_each(|a| collect_old(&a.value, found)),
         Expr::Match { subject, arms, otherwise } => {
             collect_old(subject, found);
-            arms.iter().for_each(|(_, value)| collect_old(value, found));
+            arms.iter().for_each(|arm| {
+                collect_old(&arm.value, found);
+                if let Some(guard) = &arm.guard {
+                    collect_old(guard, found);
+                }
+            });
             if let Some(value) = otherwise {
                 collect_old(value, found);
             }
@@ -1129,22 +1134,40 @@ impl<'a> Compiler<'a> {
                 // The subject stays on the stack until a case matches
                 self.expression(subject)?;
                 let mut exits = Vec::new();
-                for (pattern, value) in arms {
-                    let tests = match pattern {
-                        Pattern::Value(v) => vec![(v, Op::Eq)],
-                        Pattern::Range(a, b) => vec![(a, Op::GreaterEq), (b, Op::LessEq)],
-                    };
-                    let mut failed = Vec::new();
-                    for (bound, test) in tests {
-                        self.emit(Op::Dup);
-                        self.expression(bound)?;
-                        self.emit(test);
-                        failed.push(self.emit(Op::JumpIfFalse(0)));
+                for arm in arms {
+                    // Each value that fits jumps to the arm; the rest fall through
+                    let mut matched = Vec::new();
+                    for pattern in &arm.patterns {
+                        let tests = match pattern {
+                            Pattern::Value(v) => vec![(v, Op::Eq)],
+                            Pattern::Range(a, b) => vec![(a, Op::GreaterEq), (b, Op::LessEq)],
+                        };
+                        let mut failed = Vec::new();
+                        for (bound, test) in tests {
+                            self.emit(Op::Dup);
+                            self.expression(bound)?;
+                            self.emit(test);
+                            failed.push(self.emit(Op::JumpIfFalse(0)));
+                        }
+                        matched.push(self.emit(Op::Jump(0)));
+                        for jump in failed {
+                            self.patch(jump, self.here());
+                        }
+                    }
+                    let next = self.emit(Op::Jump(0));
+                    for jump in matched {
+                        self.patch(jump, self.here());
+                    }
+                    let mut refused = None;
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard)?;
+                        refused = Some(self.emit(Op::JumpIfFalse(0)));
                     }
                     self.emit(Op::Pop);
-                    self.expression(value)?;
+                    self.expression(&arm.value)?;
                     exits.push(self.emit(Op::Jump(0)));
-                    for jump in failed {
+                    self.patch(next, self.here());
+                    if let Some(jump) = refused {
                         self.patch(jump, self.here());
                     }
                 }
