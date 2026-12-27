@@ -725,6 +725,47 @@ impl<'a> Compiler<'a> {
                 self.locals.truncate(mark);
                 self.scope_start = outer;
             }
+            StmtKind::ForEach { name, items, body } => {
+                let outer = self.scope_start;
+                let mark = self.locals.len();
+                self.scope_start = mark;
+
+                self.expression(items)?;
+                let array = self.declare("for array", true)?;
+                self.emit(Op::Store(array));
+                // Elements added inside the loop are not visited
+                let end = self.declare("for end", true)?;
+                self.emit(Op::Load(array));
+                self.emit(Op::Length);
+                self.emit(Op::Store(end));
+                let index = self.declare("for index", true)?;
+                self.constant(Value::Int(0));
+                self.emit(Op::Store(index));
+                let item = self.declare(name, false)?;
+
+                let top = self.here();
+                self.emit(Op::Load(index));
+                self.emit(Op::Load(end));
+                self.emit(Op::Less);
+                let exit = self.emit(Op::JumpIfFalse(0));
+                self.emit(Op::Load(array));
+                self.emit(Op::Load(index));
+                self.emit(Op::GetIndex);
+                self.emit(Op::Store(item));
+                self.loops.push(Loop::default());
+                self.block(body)?;
+                let step = self.here();
+                self.emit(Op::Load(index));
+                self.constant(Value::Int(1));
+                self.emit(Op::Add);
+                self.emit(Op::Store(index));
+                self.emit(Op::Jump(top));
+                self.patch(exit, self.here());
+                self.close_loop(step);
+
+                self.locals.truncate(mark);
+                self.scope_start = outer;
+            }
             StmtKind::Break => {
                 let jump = self.emit(Op::Jump(0));
                 self.loops.last_mut().ok_or("'break' outside a loop")?.breaks.push(jump);

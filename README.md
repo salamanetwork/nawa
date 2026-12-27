@@ -61,6 +61,7 @@ cargo run -- examples/classes.nw
 - `a?.b` reads a member or calls a method only when `a` is not `null`
 - `+=`, `-=`, `*=`, `/=` and `%=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
+- `for item in array`
 - Mark-and-sweep garbage collector
 
 ## Design rules

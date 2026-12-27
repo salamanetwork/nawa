@@ -869,4 +869,26 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn loops_over_arrays() {
+        let source = "var a as Array of Int = [1, 2, 3]; var sum = 0; \
+            for x in a do if x == 2 then continue; end a.add(x); sum += x; end \
+            echo! sum; echo! a.length; \
+            for s in [\"a\", \"b\"] do for t in [\"c\"] do echo! s + t; end end \
+            var e as Array of Int = []; for x in e do echo! x; end";
+        assert_eq!(output(source).unwrap(), "4\n5\nac\nbc\n");
+    }
+
+    #[test]
+    fn loop_over_array_errors() {
+        for bad in [
+            "for x in 5 do end",
+            "var a as Array? of Int = null; for x in a do end",
+            "for x in [1] do end echo! x;",
+            "var s as String? = \"a\"; if s != null then for x in [1, 2] do echo! s; s = null; end end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
 }

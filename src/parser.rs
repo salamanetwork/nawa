@@ -510,12 +510,18 @@ impl Parser {
         let name = self.name()?;
         self.expect(T::Keyword(K::In), "'in'")?;
         let from = self.expression()?;
+        // Without ".." it is a loop over the elements of an array
+        if self.keyword(K::Do) {
+            let body = self.block()?;
+            self.end()?;
+            return Ok(StmtKind::ForEach { name, items: from, body });
+        }
         let inclusive = if self.eat(T::DotDot) {
             true
         } else if self.eat(T::DotDotLess) {
             false
         } else {
-            return Err(self.error("expected '..' or '..<'"));
+            return Err(self.error("expected '..', '..<' or 'do'"));
         };
         let to = self.expression()?;
         self.expect(T::Keyword(K::Do), "'do'")?;

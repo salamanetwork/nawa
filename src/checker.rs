@@ -92,7 +92,10 @@ fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
                 }
                 assigned(otherwise, found);
             }
-            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::Block(body) => {
+            StmtKind::While { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::ForEach { body, .. }
+            | StmtKind::Block(body) => {
                 assigned(body, found);
             }
             _ => {}
@@ -936,6 +939,24 @@ impl<'a> Checker<'a> {
                 let mark = self.variables.len();
                 self.scope_start = mark;
                 self.declare(name, Ty::Int)?;
+                self.block(body)?;
+                self.variables.truncate(mark);
+                self.scope_start = outer;
+            }
+            StmtKind::ForEach { name, items, body } => {
+                // The array is read once, before the first round
+                let element = match self.type_of(items)? {
+                    Ty::Array(element) => *element,
+                    other @ Ty::Optional(_) => {
+                        return Err(format!("cannot loop over {other}; {NULL_HINT}"));
+                    }
+                    other => return Err(format!("cannot loop over {other}")),
+                };
+                self.forget_assigned(body);
+                let outer = self.scope_start;
+                let mark = self.variables.len();
+                self.scope_start = mark;
+                self.declare(name, element)?;
                 self.block(body)?;
                 self.variables.truncate(mark);
                 self.scope_start = outer;

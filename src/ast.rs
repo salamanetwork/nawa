@@ -63,6 +63,7 @@ pub enum StmtKind {
     If { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     For { name: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
+    ForEach { name: String, items: Expr, body: Vec<Stmt> }, // for x in array
     Return(Option<Expr>),
     Break,
     Continue,
