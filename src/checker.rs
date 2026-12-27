@@ -568,7 +568,9 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
                 check_native(kind, f).map_err(|m| fail(f.line, m))?;
             }
             // One name may not mean two things for the same value
-            let clash = added.iter().any(|a| {
+            // A program's method may have the name of a library one: it wins
+            let library = |line: usize| line / STRIDE >= LIBRARY;
+            let clash = added.iter().filter(|a| library(a.method.function.line) == library(f.line)).any(|a| {
                 let generic = Ty::Array(Box::new(Ty::Param("T".into())));
                 a.method.function.name == f.name
                     && (a.target == target
@@ -1039,13 +1041,16 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         let generic = Ty::Array(Box::new(Ty::Param("T".into())));
+        // The library keeps seeing its own methods
+        let here = self.line / STRIDE >= LIBRARY;
         let (number, added) = self.globals.added.iter().enumerate()
-            .find(|(_, a)| {
+            .filter(|(_, a)| {
                 a.method.function.name == *name
                     && (a.target == receiver
                         || (a.target == generic && matches!(receiver, Ty::Array(_)))
                         || matches!((&a.target, &receiver), (Ty::Map(..), Ty::Map(..))))
             })
+            .min_by_key(|(_, a)| (a.method.function.line / STRIDE >= LIBRARY) != here)
             .ok_or_else(|| format!("{receiver} has no method '{name}'"))?;
         if added.method.mutating {
             self.check_mutable(object)?;

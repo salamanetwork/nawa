@@ -1289,9 +1289,7 @@ mod tests {
             "extend Array of T function wipe() as Void self[0] = self[1]; end end",
             "extend Array of T mutating function wipe() as Void self.removeAt(0); end end \
              class C public var a as Array of Int = [1]; end end new C().a.wipe();",
-            "extend Array of Int function add(x as Int) as Void end end",
             "extend String function length() as Int return 1; end end",
-            "extend String function trim() as String return self; end end",
             "extend Int function f() as Void end end",
             "extend Array of T function f() as T return 1; end end",
         ] {
@@ -1745,5 +1743,16 @@ mod tests {
             count += 1;
         }
         assert!(count > 10);
+    }
+
+    #[test]
+    fn a_program_method_wins_over_the_library_one() {
+        let source = "extend String function trim() as String return \"mine\"; end end \
+            extend Array of Int function add(item as Int) as String return \"my add\"; end end \
+            echo! \" a \".trim(); echo! [1].add(2); var t = [\"x\"]; t.add(\"y\"); echo! t.length;";
+        assert_eq!(output(source).unwrap(), "mine\nmy add\n2\n");
+        let twice = "extend String function f() as Int return 1; end end \
+            extend String function f() as Int return 2; end end ";
+        assert!(output(twice).unwrap_err().contains("already added"));
     }
 }
