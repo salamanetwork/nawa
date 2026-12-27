@@ -3,6 +3,33 @@
 use crate::loader::{SourceFile, STRIDE};
 
 pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
+    let (error, calls) = error.split_once("\n\u{1}").unwrap_or((error, ""));
+    render_error(path, files, error) + &render_calls(files, calls)
+}
+
+// "at name (file:line)", shown when more than one function was running
+fn render_calls(files: &[SourceFile], calls: &str) -> String {
+    let calls: Vec<(&str, usize)> = calls.split("\n\u{1}")
+        .filter_map(|c| c.split_once('\u{1}'))
+        .filter_map(|(name, line)| Some((name, line.parse().ok()?)))
+        .collect();
+    if calls.len() < 2 {
+        return String::new();
+    }
+    let mut text = String::new();
+    for (name, line) in calls.iter().take(10) {
+        // Lines in the standard library are not the user's to read
+        let place = files.get(line / STRIDE)
+            .map_or("standard library".into(), |f| format!("{}:{}", f.path, line % STRIDE));
+        text.push_str(&format!("  at {name} ({place})\n"));
+    }
+    if calls.len() > 10 {
+        text.push_str(&format!("  ... and {} more\n", calls.len() - 10));
+    }
+    text
+}
+
+fn render_error(path: &str, files: &[SourceFile], error: &str) -> String {
     let plain = || format!("{path}: error: {error}\n");
     let Some((line, column, message)) = locate(error) else {
         return plain();
@@ -71,6 +98,13 @@ mod tests {
     fn points_at_the_exact_column() {
         let report = render("a.nw", &one("abc;"), "1:2: bad");
         assert_eq!(report, "a.nw:1:2: error: bad\n  |\n1 | abc;\n  |  ^\n");
+    }
+
+    #[test]
+    fn lists_the_calls() {
+        let error = "line 2: boom\n\u{1}f\u{1}2\n\u{1}main\u{1}1";
+        let report = render("a.nw", &one("a\nb"), error);
+        assert!(report.ends_with("  at f (a.nw:2)\n  at main (a.nw:1)\n"), "{report}");
     }
 
     #[test]

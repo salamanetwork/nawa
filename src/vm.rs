@@ -27,8 +27,7 @@ pub fn run(
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    let mut line = 0;
-    execute(program, program.entry, args, input, out, &mut line).map_err(|message| format!("line {line}: {message}"))
+    execute_traced(program, program.entry, args, input, out)
 }
 
 /// Runs one "test" block, with fresh memory
@@ -38,14 +37,36 @@ pub fn run_test(
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
+    execute_traced(program, entry, &[], input, out)
+}
+
+// An error is "line N: message", then one "\u{1}name\u{1}line" for each call
+// that led there, the innermost first. diagnostics.rs shows them.
+fn execute_traced(
+    program: &Bytecode,
+    entry: usize,
+    args: &[String],
+    input: &mut dyn BufRead,
+    out: &mut impl Write,
+) -> Result<(), String> {
     let mut line = 0;
-    execute(program, entry, &[], input, out, &mut line)
-        .map_err(|message| format!("line {line}: {message}"))
+    let mut frames = vec![Frame { function: entry, ip: 0, slots: Vec::new() }];
+    execute(program, &mut frames, args, input, out, &mut line).map_err(|message| {
+        let mut report = format!("line {line}: {message}");
+        for frame in frames.iter().rev() {
+            let function = &program.functions[frame.function];
+            let at = frame.ip.checked_sub(1).and_then(|i| function.chunk.lines.get(i));
+            if let (Some(at), false) = (at, function.name == "script") {
+                report.push_str(&format!("\n\u{1}{}\u{1}{at}", function.name));
+            }
+        }
+        report
+    })
 }
 
 fn execute(
     program: &Bytecode,
-    entry: usize,
+    frames: &mut Vec<Frame>,
     args: &[String],
     input: &mut dyn BufRead,
     out: &mut impl Write,
@@ -58,7 +79,6 @@ fn execute(
     // Open "try" blocks: frames, stack size and where to continue
     let mut handlers: Vec<(usize, usize, usize)> = Vec::new();
     let mut thrown_at = 0;
-    let mut frames = vec![Frame { function: entry, ip: 0, slots: Vec::new() }];
 
     while let Some(frame) = frames.last_mut() {
         let function = &program.functions[frame.function];
