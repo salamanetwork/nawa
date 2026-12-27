@@ -10,12 +10,14 @@ static USED: AtomicU64 = AtomicU64::new(0);
 static LIMIT: AtomicU64 = AtomicU64::new(DEFAULT);
 static OVER: AtomicBool = AtomicBool::new(false);
 
+// An allocation never fails here; it raises a flag that the VM looks at between instructions
 fn took(bytes: usize) {
     if USED.fetch_add(bytes as u64, Relaxed) + bytes as u64 > LIMIT.load(Relaxed) {
         OVER.store(true, Relaxed);
     }
 }
 
+// Replaces the allocator of the whole process (see "global_allocator" in main.rs)
 pub struct Meter;
 
 unsafe impl GlobalAlloc for Meter {

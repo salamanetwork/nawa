@@ -14,6 +14,7 @@ struct Found {
     shared: HashSet<String>,    // Given a value by a function value inside
 }
 
+// First walk: who declares what, and which names a function value assigns
 impl Visit for Found {
     fn stmt(&mut self, s: &mut Stmt) {
         match &mut s.kind {
@@ -94,6 +95,7 @@ fn boxed(name: &str) -> String {
     format!("{name}#")
 }
 
+// Second walk: every use of a shared variable goes through its box
 impl Visit for Share {
     fn expr(&mut self, e: &mut Expr) {
         let Expr::Name(name) = e else { return };
@@ -118,6 +120,7 @@ impl Visit for Share {
     }
 }
 
+// A name declared in several ways is left alone: boxing it could change another variable
 pub fn function(f: &mut Function) {
     let mut found = Found::default();
     visit::block(&mut found, &mut f.body);

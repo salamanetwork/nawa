@@ -34,6 +34,8 @@ pub struct Shape {
     pub record: bool,
 }
 
+// An object is a number (handle) into "objects". Freed places are reused. The
+// threshold doubles with what survives, so collecting stays a small part of the time
 pub struct Heap {
     pub shapes: Vec<Shape>, // One per class
     // For every map: where each key's pair is
@@ -94,6 +96,7 @@ impl Heap {
             .ok_or_else(|| "internal error: dead object".to_string())
     }
 
+    // A removed map pair leaves a hole, so removing is fast; this packs the pairs again
     fn close_holes(&mut self, map: usize) -> Result<(), String> {
         if self.holes.remove(&map).is_none() {
             return Ok(());
@@ -169,6 +172,7 @@ impl Heap {
         Ok(true)
     }
 
+    // For the REPL
     /// After the program is compiled again, classes and functions may have
     /// new numbers
     pub fn renumber(&mut self, class: impl Fn(usize) -> usize, function: impl Fn(usize) -> usize) {
@@ -248,6 +252,7 @@ impl Heap {
         text.push_str(close);
     }
 
+    // A list of pairs still to compare instead of recursion: long chains of records are fine
     /// "==": records are equal when their fields are, other objects when
     /// they are the same object
     pub fn equals(&self, a: &Value, b: &Value) -> bool {
@@ -271,6 +276,7 @@ impl Heap {
         true
     }
 
+    // Mark everything reachable from the roots, then free the rest. Cycles need nothing special
     pub fn collect<'a>(&mut self, roots: impl Iterator<Item = &'a Value>) {
         // Mark: everything reachable from the roots (cycles are fine)
         let mut marked = vec![false; self.objects.len()];

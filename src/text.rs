@@ -4,6 +4,7 @@ use std::cell::OnceCell;
 use std::ops::Deref;
 use std::rc::Rc;
 
+// Strings never change, so the positions are computed at most once
 #[derive(Debug)]
 struct Inner {
     bytes: Box<str>,

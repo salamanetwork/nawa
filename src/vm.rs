@@ -1,3 +1,11 @@
+// vm.rs: runs the bytecode.
+//
+// A loop reads the next instruction of the top frame and does it. A frame is one
+// call: which function, where in it (ip), and its variables (slots). Values being
+// worked on are on one shared stack. A Nawa call does not call a Rust function,
+// it only pushes a frame, so deep recursion cannot crash the VM and a whole task
+// can be put aside and resumed.
+
 use crate::text_ops::{self, position, slice_range};
 use crate::numbers::{self, power, truncate, Unsigned};
 use crate::bytecode::{Bytecode, Op, TypeTest, Value};
@@ -11,6 +19,7 @@ fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
     stack.pop().ok_or_else(|| "internal error: empty stack".to_string())
 }
 
+// One call that has not returned yet
 struct Frame {
     function: usize,
     ip: usize,
@@ -57,6 +66,8 @@ fn fresh(
     execute_traced(program, &mut frames, &mut heap, &mut statics, args, input, out)
 }
 
+// The REPL compiles everything typed so far each time, then skips what already
+// ran; numbers may differ between compilations, so things are matched by name
 /// What a REPL keeps from one input to the next
 #[derive(Default)]
 pub struct Session {
@@ -152,10 +163,12 @@ fn execute_traced(
     })
 }
 
+// Function and place of every frame, for the stack trace
 fn positions(frames: &[Frame]) -> Vec<(usize, usize)> {
     frames.iter().map(|f| (f.function, f.ip)).collect()
 }
 
+// Everything that belongs to one task
 // A task that is not running: what the loop below keeps of the running one
 struct Fiber {
     main: bool, // The script itself
@@ -167,6 +180,7 @@ struct Fiber {
     held: Vec<(usize, Vec<(usize, usize)>)>,
 }
 
+// The collector must also see the values of tasks that are waiting
 // What the waiting tasks still use
 fn roots(tasks: &Tasks<Fiber>) -> impl Iterator<Item = &Value> {
     tasks.waiting().flat_map(|fiber| {
@@ -186,6 +200,7 @@ fn user_line(program: &Bytecode, frames: &[Frame]) -> Option<usize> {
     })
 }
 
+// The loop itself
 fn execute(
     program: &Bytecode,
     frames: &mut Vec<Frame>,
@@ -200,6 +215,7 @@ fn execute(
     let mut tasks = Tasks::default();
     let mut main = true;
     let result = (|| -> Result<(), String> {
+    // State for errors: where thrown, and the open "try" blocks
     let mut origin = Vec::new(); // The calls at the last "throw"
     let mut stack: Vec<Value> = Vec::new();
     // Open "try" blocks: frames, stack size and where to continue
@@ -421,6 +437,7 @@ fn execute(
                 let text: String = stack.drain(start..).map(|v| heap.show(&v)).collect();
                 stack.push(Value::Str(text.into()));
             }
+            // The arguments are already on the stack; they become the first slots of the new frame
             Op::Call(index) => {
                 let start = stack.len() - program.functions[index].arity;
                 let arguments = stack.split_off(start);
@@ -429,6 +446,7 @@ fn execute(
                 }
                 frames.push(Frame { function: index, ip: 0, slots: arguments });
             }
+            // A new object. Collection happens only at points like this, where every live value can be found
             Op::New(class) => {
                 if heap.is_full() {
                     // Roots: the stack and the variables of every frame
@@ -451,6 +469,7 @@ fn execute(
                     _ => return Err("internal error: not an object".into()),
                 }
             }
+            // Virtual call: the slot number is fixed, the function in it depends on the object
             Op::Invoke(slot, count) => {
                 // The object's real class decides which method runs
                 let start = stack.len() - count;
@@ -547,6 +566,8 @@ fn execute(
             Op::EndTry => {
                 handlers.pop();
             }
+            // Throwing drops frames until the latest "try" is reached, cuts the stack back
+            // to what it was there, and continues at the catch code
             Op::Throw | Op::Rethrow => {
                 if op == Op::Throw {
                     thrown_at = *line;
@@ -758,6 +779,7 @@ fn execute(
     result
 }
 
+// The arithmetic and comparisons of two values
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
     use Value::{Char, Decimal as Dec, Float, Int, Str, ULong};
