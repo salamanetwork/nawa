@@ -20,7 +20,10 @@ function main(args as Array of String) as Void
         Console.error("cannot read ${args[0]}");
         Env.exit(1);
     else
-        for line in source.split("\n") do
+        for written in source.split("\n") do
+            // A file from Windows ends its lines with "\r\n": drop the "\r",
+            // or an error at the end of a line would be one column off
+            var line = written.replace("\r", "");
             if line.trim() != "" then
                 echo! tree(line);
             end
