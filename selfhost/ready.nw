@@ -1,0 +1,29 @@
+// Loads a program, checks it and makes the copies it asks for, all in Nawa;
+// writes the tree of what is left, or the first mistake:
+//
+//   nawa selfhost/ready.nw lib/Nawa program.nw
+//
+// "nawa prepared program.nw" writes the same from src/templates.rs.
+import Nawa.IO;
+import Nawa.Env;
+import Loader;
+import Prepare;
+import Ast;
+
+function main(args as Array of String) as Void
+    if args.length != 2 then
+        Console.error("usage: nawa selfhost/ready.nw <library folder> <file.nw>");
+        Env.exit(2);
+    end
+    try
+        var program = new Loader(args[0]).load(args[1]);
+        var mistake = prepare(program);
+        if mistake == "" then
+            echo! program.describe();
+        else
+            echo! "error " + mistake;
+        end
+    catch e as LoadError
+        echo! "error " + e.message;
+    end
+end

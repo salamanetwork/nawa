@@ -657,6 +657,12 @@ class ProgramTree
         property task as ClassDecl? = null;
         // Functions copied for the types of each call (Desugar.nw)
         property templates as Array of FunctionDecl = [];
+        // Of those copies: what an error inside one says after it (Prepare.nw)
+        property notes as Map of (String, String) = [:];
+
+        function addNote(name as String, note as String)
+            self.notes[name] = note;
+        end
 
         // One line for each declaration
         function addClasses(one as ClassDecl)

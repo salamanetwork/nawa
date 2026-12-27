@@ -18,6 +18,7 @@ import Body;
 // is looked at
 function declarations(program as ProgramTree) as Globals throws CheckError
     var found = new Globals();
+    found.notes = program.notes;
     var functions as Map of (String, FunctionDecl) = [:];
     for one in program.templates do
         found.addTemplate(one);
@@ -407,7 +408,11 @@ function checkProgram(globals as Globals, program as ProgramTree) as Void throws
     for f in program.functions do
         var c = new Checker(globals, null);
         c.generics = f.generics;
-        checkBody(c, f, false);
+        try
+            checkBody(c, f, false);
+        catch e as CheckError
+            throw new CheckError(e.message + (program.notes[f.name] ?? ""));
+        end
     end
     for owner in program.classes do
         checkClass(globals, owner);

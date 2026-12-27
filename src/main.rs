@@ -212,6 +212,18 @@ fn declarations(path: &str) {
     }
 }
 
+// "nawa prepared file.nw": the tree of the program once it is checked and the
+// copies of functions are made. For comparing with Prepare.nw
+fn prepared(path: &str) {
+    let made = whole(path).and_then(|program| {
+        templates::prepare(&program).map(|(ready, _, _)| dump::program(&ready))
+    });
+    match made {
+        Ok(tree) => println!("{tree}"),
+        Err(message) => println!("error {message}"),
+    }
+}
+
 // "nawa checked file.nw": the first mistake the checker finds, or "ok"
 fn checked(path: &str) {
     match whole(path) {
@@ -295,6 +307,9 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "checked") && args.len() == 2 {
         return checked(&args[1]);
+    }
+    if args.first().map_or(false, |a| a == "prepared") && args.len() == 2 {
+        return prepared(&args[1]);
     }
     if testing || showing || building {
         args.remove(0);

@@ -293,6 +293,29 @@ const DECLARATIONS: &[&str] = &[
      class A inherits B public var y as Int; override function f() as Void end end end",
 ];
 
+// Calls that need copies, tasks, loops over channels, and mistakes that are
+// only found inside a copy
+const PREPARED: &[&str] = &[
+    "function add(a, b) return a + b; end \
+     function main() as Void var x = add(1, 2); var y = add(\"a\", \"b\"); var z = add(3, 4); end",
+    "function add(a, b) return a + b; end function main() as Void var x = add(1, \"b\"); end",
+    "function twice(a) return a * 2; end function quad(a) return twice(twice(a)); end \
+     function main() as Void var x = quad(2); var y = quad(1.5); end",
+    "function big of T as Comparable(a as T, b as T) as T if a > b then return a; end return b; end \
+     function main() as Void var x = big(1, 2); var y = big(\"a\", \"b\"); end",
+    "function one() as Int return 1; end function nothing() as Void end \
+     function main() as Void var a = spawn one(); var b = spawn nothing(); var c = a.wait() + 1; end",
+    "function main() as Void var c = new Channel of Int(2); c.send(1); c.close(); \
+     for x in c do for y in c do var z = x + y; end end end",
+    "class A public function run() as Int return 2; end end end \
+     function main() as Void var a = new A(); var t = spawn a.run(); var n = t.wait(); end",
+];
+
+#[test]
+fn the_templates_written_in_nawa_give_the_same_program() {
+    same_as_rust("ready.nw", "prepared", &[], PREPARED);
+}
+
 #[test]
 fn the_loader_written_in_nawa_builds_the_same_program() {
     same_as_rust("link.nw", "linked", &[], PROGRAMS);

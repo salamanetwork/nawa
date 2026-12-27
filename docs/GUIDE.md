@@ -1521,6 +1521,7 @@ end
 | `nawa linked file.nw` | يطبع شجرة البرنامج كله (مع الملفات المستوردة والمكتبة) بعد توسيع الـ macros. و `nawa selfhost/link.nw lib/Nawa file.nw` نفس الكلام بـ loader مكتوب بـ Nawa |
 | `nawa declarations file.nw` | أول مرحلة من فحص الأنواع: أسماء التعريفات وترتيب كل class (الحقول والـ methods). و `nawa selfhost/check.nw lib/Nawa file.nw declarations` نفس الكلام بـ Nawa |
 | `nawa checked file.nw` | فحص الأنواع كله مرة واحدة: `ok` أو أول غلطة، والنسخ المطلوبة من الدوال العامة. و `nawa selfhost/check.nw lib/Nawa file.nw` نفس الكلام بـ Nawa |
+| `nawa prepared file.nw` | البرنامج بعد الفحص ونسخ الدوال العامة وكتابة `spawn` وحلقات الـ channels. و `nawa selfhost/ready.nw lib/Nawa file.nw` نفس الكلام بـ Nawa |
 | `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 

@@ -1,0 +1,318 @@
+// Prepare.nw: what src/templates.rs does, after the type checker.
+//
+// "function add(a, b)" and "function biggest of T as Comparable(...)": the
+// checker finds the types of a call, and a copy of the function is made for
+// them. The call is renamed to the copy and everything is checked again, so
+// what comes after sees plain functions only. "spawn f(x)" and a loop over a
+// channel are written out the same way, once their types are known.
+import Nawa.Text;
+import Nawa.Set;
+import Ast;
+import Walk;
+import Generics;
+import Types;
+import Ty;
+import Rules;
+import Checker;
+
+const COPY_LIMIT = 500;     // Copies of all the functions together
+
+// What is written in the place of a node the checker pointed at. "kind" is
+// "call", "spawn" or "loop"
+record Change(node as Expr, kind as String, name as String, nothing as Bool, line as Int)
+end
+
+// Walks the program and writes the changes in. A walk makes new nodes, so each
+// node is compared with the changes before what is inside it is walked
+class Rewrite inherits Walker
+    private
+        var changes as Array of Change = [];
+        var line as Int = 0;
+    end
+
+    public
+        property loops as Int = 0;          // To give each loop its own names
+
+        function Rewrite(changes as Array of Change, loops as Int) as Self
+            super();
+            self.changes = changes;
+            self.loops = loops;
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        override function expr(e as Expr) as Expr
+            for change in self.changes do
+                if change.kind == "loop" or change.node != e then
+                    continue;
+                end
+                var made = self.parts(e);
+                match made
+                    case Call(callee, args) then
+                        if change.kind == "call" then
+                            return Expr.Call(Expr.Name(change.name), args);
+                        end
+                    case Spawn(work) then
+                        if change.kind == "spawn" then
+                            return self.task(change, work);
+                        end
+                    else
+                end
+                return made;
+            end
+            return self.parts(e);
+        end
+
+        // "spawn f(x)" becomes "new Task of R().run(function() => f(x))"
+        function task(change as Change, work as Expr) as Expr
+            var params as Array of LambdaParam = [];
+            var returns as Array of TypeRef = [];
+            var body as Array of Stmt = [];
+            var arrow = [work];
+            if change.nothing then
+                // "function() => f(x)" as a block, which gives nothing back
+                var none as Array of TypeRef = [];
+                var items as Array of TypeRef = [];
+                returns.add(new TypeRef("Void", false, none, items));
+                body.add(new Stmt(change.line, StmtKind.Evaluate(work)));
+                var empty as Array of Expr = [];
+                arrow = empty;
+            end
+            var run = Expr.Lambda(params, returns, arrow, body, "", change.line);
+            var args = [new Arg("", run)];
+            if change.nothing then
+                return Expr.Call(Expr.Name("startJob"), args);
+            end
+            var given as Array of Arg = [];
+            var types as Array of TypeRef = [];
+            var made = Expr.NewObject(change.name, given, types);
+            return Expr.Call(Expr.Member(made, "run"), args);
+        end
+
+        // for x in channel  =>  while true: got = channel.receive(), until null
+        // The names hold "#" and a number, so nested loops do not share variables
+        override function statement(s as Stmt) as Stmt
+            match s.kind
+                case ForEachIn(name, items, body) then
+                    for change in self.changes do
+                        if change.kind == "loop" and change.line == s.line and change.node == items then
+                            return self.channelLoop(s.line, name, items, body);
+                        end
+                    end
+                else
+            end
+            self.atLine(s.line);
+            return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        function channelLoop(line as Int, name as String, items as Expr, body as Array of Stmt) as Stmt
+            // Numbered before what is inside, so the outer loop comes first
+            self.loops += 1;
+            var channel = "channel#${line}.${self.loops}";
+            var got = "got#${line}.${self.loops}";
+            var over = self.expr(items);
+            var inner = self.block(body);
+            var untyped as Array of TypeRef = [];
+            var none as Array of Arg = [];
+            var receive = Expr.Call(Expr.Member(Expr.Name(channel), "receive"), none);
+            var there = Expr.Binary(Expr.Name(got), "NotEq", Expr.NullValue);
+            var round = [new Stmt(line, StmtKind.VarDecl(name, untyped, [Expr.Name(got)]))];
+            for one in inner do
+                round.add(one);
+            end
+            var stop = [new Stmt(line, StmtKind.BreakLoop)];
+            var inside = [
+                new Stmt(line, StmtKind.VarDecl(got, untyped, [receive])),
+                new Stmt(line, StmtKind.IfChain([new Branch(there, round)], stop))
+            ];
+            return new Stmt(line, StmtKind.BlockOf([
+                new Stmt(line, StmtKind.VarDecl(channel, untyped, [over])),
+                new Stmt(line, StmtKind.WhileLoop(Expr.BoolValue(true), inside))
+            ]));
+        end
+    end
+end
+
+// Every place code can be. The templates themselves stay as written
+function rewriteProgram(program as ProgramTree, walk as Rewrite)
+    for one in program.classes do
+        walk.classDecl(one);
+    end
+    for f in program.functions do
+        walk.functionDecl(f);
+    end
+    for f in program.tests do
+        walk.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            walk.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for one in program.consts do
+        consts.add(walk.fieldDecl(one));
+    end
+    program.consts = consts;
+    program.statements = walk.block(program.statements);
+    for extension in program.extensions do
+        for m in extension.methods do
+            walk.functionDecl(m.code);
+        end
+    end
+end
+
+// One concrete function for one set of types
+function concrete(template as FunctionDecl, name as String, request as Request) as FunctionDecl
+    var made = copyOfFunction(template);
+    made.name = name;
+    // What has no type takes the one found for the parameter of its name
+    var params as Array of ParamDecl = [];
+    for p in made.params do
+        var kind = p.kind;
+        if kind.name == "" then
+            for i in 0..<request.names.length do
+                if request.names[i] == p.name then
+                    kind = request.types[i];
+                    break;
+                end
+            end
+        end
+        params.add(new ParamDecl(p.name, kind, p.fallback, p.rest));
+    end
+    made.params = params;
+    // The walk also gives the copy a tree of its own, so that renaming a call
+    // in one copy leaves the others
+    if made.generics.length > 0 then
+        new Substitute(request.names, request.types).functionDecl(made);
+        var none as Array of String = [];
+        made.generics = none;
+        made.bounds = none;
+    else
+        new Walker().functionDecl(made);
+    end
+    return made;
+end
+
+function writtenAs(t as TypeRef) as String
+    var mark = "";
+    if t.nullable then
+        mark = "?";
+    end
+    if t.inner.length > 0 and t.name != "function" then
+        return "${t.name}${mark} of ${writtenAs(t.inner[0])}";
+    end
+    return t.name + mark;
+end
+
+// Checks the program, making the copies it asks for. Gives "" or the first
+// mistake; "program" is left as the one to translate
+function prepare(program as ProgramTree) as String
+    var made as Map of (String, String) = [:];      // Types asked, and the copy
+    var loops = 0;
+    while true do
+        var globals = new Globals();
+        var failed = "";
+        try
+            globals = declarations(program);
+            checkProgram(globals, program);
+        catch e as CheckError
+            failed = e.message;
+        end
+        if globals.requests.length == 0 then
+            if failed == "" then
+                // What a function with no "as" turned out to give
+                for f in program.functions do
+                    var found = globals.inferred[f.name];
+                    if found != null then
+                        f.returns = [writtenType(found)];
+                    end
+                end
+            end
+            return failed;
+        end
+        var changes as Array of Change = [];
+        var tasks as Array of Request = [];
+        for request in globals.requests do
+            if request.template == "for in channel" then
+                changes.add(new Change(request.node, "loop", "", false, request.line));
+                continue;
+            end
+            if request.template == "spawn" then
+                tasks.add(request);
+                continue;
+            end
+            // The same template with the same types is copied only once
+            var key = request.template;
+            for i in 0..<request.names.length do
+                key += " ${request.names[i]}:${request.types[i].describe()}";
+            end
+            var name = made[key] ?? "";
+            if name == "" then
+                if made.length >= COPY_LIMIT then
+                    return "line ${request.line}: '${request.template}' keeps making new types";
+                end
+                name = "${request.template}#${made.length}";
+                var source as FunctionDecl? = null;
+                for f in program.templates do
+                    if source == null and f.name == request.template then
+                        source = f;
+                    end
+                end
+                if source == null then
+                    return "no such template";
+                end
+                var copy = concrete(source, name, request);
+                var shown as Array of String = [];
+                for p in copy.params do
+                    shown.add("${p.name} is ${writtenAs(p.kind)}");
+                end
+                // An error inside a copy says which types and which call made it
+                program.addNote(name, " (in '${request.template}' where ${wordsJoined(shown, " and ")}, "
+                    + "called at line ${request.line % 1000000})");
+                program.addFunctions(copy);
+                made[key] = name;
+            end
+            changes.add(new Change(request.node, "call", name, false, request.line));
+        end
+        // The class of each kind of task
+        var there = new Set of String();
+        for one in program.classes do
+            there.add(one.name);
+        end
+        var classes as Array of ClassDecl = [];
+        for request in tasks do
+            var given = request.types[0];
+            var nothing = given.name == "Void";
+            var template = program.task;
+            if template == null then
+                return "line ${request.line}: 'spawn' needs Nawa's 'Task'; the program has its own";
+            end
+            var name = "";
+            if not nothing then
+                name = addCopy(there, classes, template, given);
+            end
+            changes.add(new Change(request.node, "spawn", name, nothing, request.line));
+        end
+        var walk = new Rewrite(changes, loops);
+        rewriteProgram(program, walk);
+        loops = walk.loops;
+        for one in classes do
+            program.addClasses(one);
+        end
+    end
+    return "";
+end
+
+function wordsJoined(items as Array of String, between as String) as String
+    var made = new StringBuilder();
+    for i in 0..<items.length do
+        if i > 0 then
+            made.add(between);
+        end
+        made.add(items[i]);
+    end
+    return made.toString();
+end

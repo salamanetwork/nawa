@@ -1749,7 +1749,11 @@ class Checker inherits Rules
                 throw new CheckError("no function");
             end
             var c = new Checker(self.globals, null);
-            c.body(found, false);
+            try
+                c.body(found, false);
+            catch e as CheckError
+                throw new CheckError(e.message + (self.globals.notes[found.name] ?? ""));
+            end
             var made = self.globals.inferred[found.name];
             if made == null then
                 throw new CheckError("write what '${name}' returns");

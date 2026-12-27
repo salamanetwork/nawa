@@ -53,6 +53,7 @@ class Globals
         property enums as Map of (String, EnumDecl) = [:];
         property functions as Map of (String, FunctionDecl) = [:];
         property templates as Map of (String, FunctionDecl) = [:];
+        property notes as Map of (String, String) = [:];       // Of those copies
         property consts as Map of (String, FieldDecl) = [:];
         property decimal as Bool = true;    // False if the program has its own
         property added as Array of Added = [];

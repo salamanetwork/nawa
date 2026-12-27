@@ -360,6 +360,23 @@ class Instances inherits Walker
     end
 end
 
+// One class more, once the program is checked: the "Task of R" of a "spawn".
+// "there" holds the names that exist, and gets the new ones
+function addCopy(there as Set of String, made as Array of ClassDecl, template as ClassDecl,
+                 of_ as TypeRef) as String
+    var found = new Instances();
+    found.addTemplate(template.name, template);
+    found.done = there;
+    found.line = template.line;
+    var name = found.instance(template.name, [of_]);
+    while found.queue.length > 0 do
+        var c = found.takeClass();
+        found.walkClass(c);
+        made.add(c);
+    end
+    return name;
+end
+
 // Does the function write a generic class, or a call, with its own "T"?
 class NeedsTypes inherits Walker
     private
