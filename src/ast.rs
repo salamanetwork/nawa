@@ -28,6 +28,11 @@ pub enum Expr {
     ResultValue,
     Old(Box<Expr>),
     Array(Vec<Expr>),
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<(Pattern, Expr)>,
+        otherwise: Option<Box<Expr>>,
+    },
     New { class: String, args: Vec<Arg> },
     Unary(UnaryOp, Box<Expr>),
     Binary(Box<Expr>, BinaryOp, Box<Expr>),
@@ -168,4 +173,10 @@ pub fn is_console(callee: &Expr) -> bool {
 pub fn is_approx_equal(callee: &Expr) -> bool {
     matches!(callee, Expr::Field(object, name)
         if name == "approxEqual" && matches!(&**object, Expr::Name(n) if n == "Math"))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    Value(Expr),
+    Range(Expr, Expr), // 50..99, both ends included
 }

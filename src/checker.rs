@@ -433,6 +433,90 @@ impl<'a> Checker<'a> {
         Ok(ty)
     }
 
+    fn match_type(
+        &self,
+        subject: &Expr,
+        arms: &[(Pattern, Expr)],
+        otherwise: Option<&Expr>,
+    ) -> Result<Ty, String> {
+        let subject = self.type_of(subject)?;
+        if !matches!(subject, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
+            return Err(format!("'match' does not work on {subject}"));
+        }
+        let mut seen: Vec<&Expr> = Vec::new();
+        for (pattern, _) in arms {
+            match pattern {
+                Pattern::Value(value) => {
+                    self.check_pattern(&subject, value)?;
+                    if seen.contains(&value) {
+                        return Err("this case is written twice".into());
+                    }
+                    seen.push(value);
+                }
+                Pattern::Range(from, to) => {
+                    if subject != Ty::Int {
+                        return Err("a range case needs an Int".into());
+                    }
+                    self.check_pattern(&subject, from)?;
+                    self.check_pattern(&subject, to)?;
+                }
+            }
+        }
+
+        // Without "else", every possible value must have a case
+        if otherwise.is_none() {
+            let has = |wanted: &Expr| seen.iter().any(|v| **v == *wanted);
+            match &subject {
+                Ty::Bool => {
+                    if !has(&Expr::Bool(true)) || !has(&Expr::Bool(false)) {
+                        return Err("'match' must cover true and false, or add 'else'".into());
+                    }
+                }
+                Ty::Enum(name) => {
+                    for (member, _) in &self.globals.enums[name.as_str()].members {
+                        let owner = Box::new(Expr::Name(name.clone()));
+                        if !has(&Expr::Field(owner, member.clone())) {
+                            return Err(format!(
+                                "'match' misses {name}.{member} (add the case, or 'else')"
+                            ));
+                        }
+                    }
+                }
+                _ => return Err(format!("'match' on {subject} needs 'else'")),
+            }
+        }
+
+        let mut values = arms.iter().map(|(_, value)| value).chain(otherwise);
+        let first = values.next().ok_or("'match' is empty")?;
+        let result = self.type_of(first)?;
+        if result == Ty::Void {
+            return Err("a 'case' must give a value".into());
+        }
+        for value in values {
+            self.check_value(&result, value, "case")?;
+        }
+        Ok(result)
+    }
+
+    // A case is a literal, an enum value or a constant
+    fn check_pattern(&self, subject: &Ty, value: &Expr) -> Checked {
+        let fixed = match value {
+            Expr::Int(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
+            Expr::Unary(UnaryOp::Neg, inner) => matches!(**inner, Expr::Int(_)),
+            Expr::Field(object, _) => self.type_name(object)
+                .map_or(false, |n| self.globals.enums.contains_key(n)),
+            Expr::Name(name) => {
+                self.lookup(name).is_err() && self.globals.consts.contains_key(name.as_str())
+            }
+            _ => false,
+        };
+        if !fixed {
+            return Err("a 'case' needs a fixed value".into());
+        }
+        let found = self.type_of(value)?;
+        same(subject, &found, "case")
+    }
+
     fn parent(&self) -> Result<&'a Info<'a>, String> {
         let name = self.class.and_then(|c| c.def.parent.as_ref())
             .ok_or("'super' needs a parent class")?;
@@ -691,6 +775,9 @@ impl<'a> Checker<'a> {
                 }
                 (Err(message), None) => return Err(message),
             },
+            Expr::Match { subject, arms, otherwise } => {
+                self.match_type(subject, arms, otherwise.as_deref())?
+            }
             Expr::Array(items) => {
                 let (first, rest) = items.split_first()
                     .ok_or("an empty array needs a type: var x as Array of Int = [];")?;

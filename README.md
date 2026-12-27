@@ -54,6 +54,7 @@ cargo run -- examples/classes.nw
 - Static type checking before execution
 - Classes, single inheritance (`open` / `override`), interfaces, `static`, `const`
 - `enum`, arrays, default and named arguments
+- `match` expressions with ranges, checked to cover every value
 - Hygienic AST macros (`echo!` is one)
 - Mark-and-sweep garbage collector
 

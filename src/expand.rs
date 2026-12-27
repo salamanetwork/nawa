@@ -256,6 +256,22 @@ impl Rewrite<'_> {
                 self.expr(a)?;
                 self.expr(b)?;
             }
+            Expr::Match { subject, arms, otherwise } => {
+                self.expr(subject)?;
+                for (pattern, value) in arms {
+                    match pattern {
+                        Pattern::Value(v) => self.expr(v)?,
+                        Pattern::Range(a, b) => {
+                            self.expr(a)?;
+                            self.expr(b)?;
+                        }
+                    }
+                    self.expr(value)?;
+                }
+                if let Some(value) = otherwise {
+                    self.expr(value)?;
+                }
+            }
             Expr::Array(items) | Expr::Interpolation(items) => {
                 for item in items {
                     self.expr(item)?;

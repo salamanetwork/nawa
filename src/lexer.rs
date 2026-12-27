@@ -187,6 +187,7 @@ impl Lexer {
             (Some('.'), Some('.'), Some('<')) => (DotDotLess, 3),
             (Some('.'), Some('.'), _) => (DotDot, 2),
             (Some('='), Some('='), _) => (Eq, 2),
+            (Some('='), Some('>'), _) => (FatArrow, 2),
             (Some('!'), Some('='), _) => (NotEq, 2),
             (Some('<'), Some('='), _) => (LessEq, 2),
             (Some('>'), Some('='), _) => (GreaterEq, 2),

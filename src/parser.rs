@@ -707,6 +707,37 @@ impl Parser {
         Ok(Expr::Interpolation(parts))
     }
 
+    // match x  case 1 => a;  case 2..5 => b;  else => c;  end
+    fn match_expression(&mut self) -> Parsed<Expr> {
+        self.advance(); // match
+        let subject = Box::new(self.expression()?);
+        let mut arms = Vec::new();
+        while self.keyword(K::Case) {
+            let first = self.expression()?;
+            let pattern = if self.eat(T::DotDot) {
+                Pattern::Range(first, self.expression()?)
+            } else {
+                Pattern::Value(first)
+            };
+            self.expect(T::FatArrow, "'=>'")?;
+            arms.push((pattern, self.expression()?));
+            self.semicolon()?;
+        }
+        if arms.is_empty() {
+            return Err(self.error("'match' needs at least one 'case'"));
+        }
+        let otherwise = if self.keyword(K::Else) {
+            self.expect(T::FatArrow, "'=>'")?;
+            let value = self.expression()?;
+            self.semicolon()?;
+            Some(Box::new(value))
+        } else {
+            None
+        };
+        self.end()?;
+        Ok(Expr::Match { subject, arms, otherwise })
+    }
+
     fn primary(&mut self) -> Parsed<Expr> {
         let expr = match self.peek(0).clone() {
             T::Int(v) => Expr::Int(v),
@@ -726,6 +757,7 @@ impl Parser {
                 self.expect(T::RParen, "')'")?;
                 return Ok(Expr::Old(Box::new(inner)));
             }
+            T::Keyword(K::Match) => return self.match_expression(),
             T::Keyword(K::New) => {
                 self.advance();
                 let class = self.name()?;

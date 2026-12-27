@@ -257,6 +257,13 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
             args.iter().for_each(|a| collect_old(&a.value, found));
         }
         Expr::New { args, .. } => args.iter().for_each(|a| collect_old(&a.value, found)),
+        Expr::Match { subject, arms, otherwise } => {
+            collect_old(subject, found);
+            arms.iter().for_each(|(_, value)| collect_old(value, found));
+            if let Some(value) = otherwise {
+                collect_old(value, found);
+            }
+        }
         Expr::Interpolation(items) | Expr::Array(items) => items.iter().for_each(|i| collect_old(i, found)),
         _ => {}
     }
@@ -844,6 +851,39 @@ impl<'a> Compiler<'a> {
             Expr::SelfRef => {
                 let slot = self.resolve("self")?;
                 self.emit(Op::Load(slot));
+            }
+            Expr::Match { subject, arms, otherwise } => {
+                // The subject stays on the stack until a case matches
+                self.expression(subject)?;
+                let mut exits = Vec::new();
+                for (pattern, value) in arms {
+                    let tests = match pattern {
+                        Pattern::Value(v) => vec![(v, Op::Eq)],
+                        Pattern::Range(a, b) => vec![(a, Op::GreaterEq), (b, Op::LessEq)],
+                    };
+                    let mut failed = Vec::new();
+                    for (bound, test) in tests {
+                        self.emit(Op::Dup);
+                        self.expression(bound)?;
+                        self.emit(test);
+                        failed.push(self.emit(Op::JumpIfFalse(0)));
+                    }
+                    self.emit(Op::Pop);
+                    self.expression(value)?;
+                    exits.push(self.emit(Op::Jump(0)));
+                    for jump in failed {
+                        self.patch(jump, self.here());
+                    }
+                }
+                self.emit(Op::Pop);
+                match otherwise {
+                    Some(value) => self.expression(value)?,
+                    // The checker proved that a case always matches
+                    None => self.constant(Value::Nothing),
+                }
+                for jump in exits {
+                    self.patch(jump, self.here());
+                }
             }
             Expr::Array(items) => {
                 for item in items {

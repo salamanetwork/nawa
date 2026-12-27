@@ -14,6 +14,7 @@ pub enum TokenKind {
     Assign, PlusAssign, MinusAssign,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Dot, DotDot, DotDotLess,
+    FatArrow, // =>
 
     // Punctuation
     Comma, Semicolon, LParen, RParen, LBracket, RBracket,
@@ -58,7 +59,7 @@ keywords! {
     Static => "static", Super => "super", Then => "then", True => "true",
     Var => "var", While => "while",
     // Reserved for future versions
-    When => "when", Default => "default", Match => "match", Record => "record",
+    When => "when", Default => "default", Match => "match", Case => "case", Record => "record",
     Struct => "struct", Test => "test", Throws => "throws", Try => "try",
     Catch => "catch", Async => "async", Await => "await",
 }

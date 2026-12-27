@@ -650,4 +650,29 @@ mod tests {
         assert!(missing.contains("import Nawa.Math"), "{missing}");
         assert!(output("import Nawa.Math; echo! Math.approxEqual(1, 1);").is_err());
     }
+
+    #[test]
+    fn match_on_values_ranges_and_enums() {
+        let source = "enum C as Int define R as 1; define G as 2; end \
+            function grade(n as Int) as String return match n \
+              case 100 => \"full\"; case 50..99 => \"pass\"; else => \"fail\"; end; end \
+            echo! grade(100); echo! grade(50); echo! grade(-1); \
+            var c = C.G; echo! match c case C.R => 10; case C.G => 20; end + 1;";
+        assert_eq!(output(source).unwrap(), "full\npass\nfail\n21\n");
+    }
+
+    #[test]
+    fn match_errors() {
+        let e = "enum C as Int define R as 1; define G as 2; end ";
+        let missing = output(&format!("{e}echo! match C.R case C.R => 1; end;")).unwrap_err();
+        assert!(missing.contains("C.G"), "{missing}");
+        for bad in [
+            "echo! match 1 case 1 => 2; end;",
+            "echo! match 1 case 1 => 2; case 1 => 3; else => 4; end;",
+            "echo! match 1 case 1 => 2; else => \"x\"; end;",
+            "var n = 1; echo! match 1 case n => 2; else => 3; end;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
 }
