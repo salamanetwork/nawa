@@ -70,4 +70,8 @@ function cleanupSection() as Void
     // The collector runs on its own; this asks it to run now
     Memory.collect();
     echo! third.text;
+
+    // How much the program holds, and the most it may hold
+    Memory.limit(2_000_000_000);
+    echo! Memory.used() > 0;
 end

@@ -13,7 +13,11 @@ pub struct ParseError {
 
 type Parsed<V> = Result<V, ParseError>;
 
+/// How deep the tree of a program may be
+const DEEPEST: usize = 6_000;
+
 pub struct Parser {
+    depth: usize,
     tokens: Vec<Token>, // Always ends with Eof
     pos: usize,
     // Line of an "else" whose "if" is on a later line: easy to mistake for a block
@@ -22,7 +26,7 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0, split_else_if: None }
+        Parser { tokens, pos: 0, split_else_if: None, depth: 0 }
     }
 
     /// Parses a list of statements (declarations come in the next step).
@@ -689,9 +693,21 @@ impl Parser {
         self.expect(T::Semicolon, "';'")
     }
 
+    // Later passes walk the tree by recursion, so its depth has a limit
+    fn deeper(&mut self) -> Parsed<()> {
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err(self.error("this is nested too deeply; split it into smaller parts"));
+        }
+        Ok(())
+    }
+
     fn statement(&mut self) -> Parsed<Stmt> {
         let line = self.line();
+        let before = self.depth;
+        self.deeper()?;
         let kind = self.statement_kind()?;
+        self.depth = before;
         Ok(Stmt { line, kind })
     }
 
@@ -840,6 +856,14 @@ impl Parser {
     }
 
     fn type_name(&mut self) -> Parsed<Type> {
+        let before = self.depth;
+        self.deeper()?;
+        let found = self.type_written()?;
+        self.depth = before;
+        Ok(found)
+    }
+
+    fn type_written(&mut self) -> Parsed<Type> {
         if *self.peek(0) == T::Keyword(K::Function) {
             return self.function_type();
         }
@@ -1040,16 +1064,21 @@ impl Parser {
 
     // ---------- expressions, lowest precedence first ----------
     pub fn expression(&mut self) -> Parsed<Expr> {
+        let before = self.depth;
+        self.deeper()?;
         let mut left = self.and_expression()?;
         while self.keyword(K::Or) {
+            self.deeper()?;
             left = binary(left, BinaryOp::Or, self.and_expression()?);
         }
+        self.depth = before;
         Ok(left)
     }
 
     fn and_expression(&mut self) -> Parsed<Expr> {
         let mut left = self.not_expression()?;
         while self.keyword(K::And) {
+            self.deeper()?;
             left = binary(left, BinaryOp::And, self.not_expression()?);
         }
         Ok(left)
@@ -1085,6 +1114,7 @@ impl Parser {
     fn coalesce(&mut self) -> Parsed<Expr> {
         let left = self.bit_or()?;
         if self.eat(T::Coalesce) {
+            self.deeper()?;
             return Ok(Expr::Coalesce(Box::new(left), Box::new(self.coalesce()?)));
         }
         Ok(left)
@@ -1094,6 +1124,7 @@ impl Parser {
     fn bit_or(&mut self) -> Parsed<Expr> {
         let mut left = self.bit_xor()?;
         while self.eat(T::Pipe) {
+            self.deeper()?;
             left = binary(left, BinaryOp::BitOr, self.bit_xor()?);
         }
         Ok(left)
@@ -1102,6 +1133,7 @@ impl Parser {
     fn bit_xor(&mut self) -> Parsed<Expr> {
         let mut left = self.bit_and()?;
         while self.eat(T::Caret) {
+            self.deeper()?;
             left = binary(left, BinaryOp::BitXor, self.bit_and()?);
         }
         Ok(left)
@@ -1110,6 +1142,7 @@ impl Parser {
     fn bit_and(&mut self) -> Parsed<Expr> {
         let mut left = self.shift()?;
         while self.eat(T::Amp) {
+            self.deeper()?;
             left = binary(left, BinaryOp::BitAnd, self.shift()?);
         }
         Ok(left)
@@ -1124,6 +1157,7 @@ impl Parser {
                 _ => return Ok(left),
             };
             self.advance();
+            self.deeper()?;
             left = binary(left, op, self.sum()?);
         }
     }
@@ -1137,6 +1171,7 @@ impl Parser {
                 _ => return Ok(left),
             };
             self.advance();
+            self.deeper()?;
             left = binary(left, op, self.term()?);
         }
     }
@@ -1151,11 +1186,17 @@ impl Parser {
                 _ => return Ok(left),
             };
             self.advance();
+            self.deeper()?;
             left = binary(left, op, self.unary()?);
         }
     }
 
+    // Every operand passes here; the count goes down where the expression ends
     fn unary(&mut self) -> Parsed<Expr> {
+        let chained = matches!(self.peek(0), T::Minus | T::Tilde | T::Keyword(K::Try));
+        if chained {
+            self.deeper()?;
+        }
         if self.eat(T::Minus) {
             Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)))
         } else if self.eat(T::Tilde) {
@@ -1179,6 +1220,9 @@ impl Parser {
     fn postfix(&mut self) -> Parsed<Expr> {
         let mut expr = self.primary()?;
         loop {
+            if matches!(self.peek(0), T::Dot | T::QuestionDot | T::LParen | T::LBracket) {
+                self.deeper()?;
+            }
             if self.eat(T::Dot) {
                 let name = self.name()?;
                 // "o.make of Int(1)": a generic function of an imported module
@@ -1254,7 +1298,9 @@ impl Parser {
             let length = crate::lexer::closing_brace(after).ok_or_else(|| self.error("missing '}' in string"))?;
             let tokens = Lexer::new(&after[..length]).tokenize()
                 .map_err(|e| self.error(e.message))?;
-            let inner = Parser::new(tokens).parse_single_expression()
+            let mut parser = Parser::new(tokens);
+            parser.depth = self.depth;
+            let inner = parser.parse_single_expression()
                 .map_err(|e| self.error(e.message))?;
             parts.push(inner);
             rest = &after[length + 1..];

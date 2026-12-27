@@ -8,6 +8,12 @@ mod decimal;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
 #[allow(dead_code)]
+#[path = "../src/meter.rs"]
+mod meter;
+#[path = "../src/system.rs"]
+mod system;
+#[global_allocator]
+static METER: meter::Meter = meter::Meter;
 #[path = "../src/numbers.rs"]
 mod numbers;
 #[allow(dead_code)]
@@ -25,9 +31,10 @@ mod heap;
 mod loader {
     pub use crate::sources::{SourceFile, STRIDE};
 
-    // The standard library is not built yet
-    pub fn library_name(_line: usize) -> Option<&'static str> {
-        None
+    const LIBRARY: usize = 4_000; // As the loader has it
+
+    pub fn library_name(line: usize) -> Option<&'static str> {
+        (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()
     }
 }
 
@@ -97,10 +104,25 @@ fn print(value: impl Display, line: i64) {
 
 /// Called before anything the program does
 #[no_mangle]
-pub extern "C" fn nawa_rt_start() {}
+pub extern "C" fn nawa_rt_start() {
+    meter::start();
+}
+
+// The line of the program that is in the runtime now
+static AT: AtomicPtr<i64> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Ends the program when it holds too much even after a collection
+pub fn check_memory() {
+    if let Some(message) = meter::still_over() {
+        let at = AT.load(Ordering::Relaxed);
+        let line = if at.is_null() { 0 } else { unsafe { *at } };
+        fail(line, &message);
+    }
+}
 
 #[no_mangle]
-pub extern "C" fn nawa_rt_stack(depth: *mut i64, ids: *mut i32, lines: *mut i64) {
+pub extern "C" fn nawa_rt_stack(depth: *mut i64, ids: *mut i32, lines: *mut i64, at: *mut i64) {
+    AT.store(at, Ordering::Relaxed);
     DEPTH.store(depth, Ordering::Relaxed);
     IDS.store(ids, Ordering::Relaxed);
     LINES.store(lines, Ordering::Relaxed);
@@ -839,6 +861,21 @@ pub extern "C" fn nawa_rt_restore_trace() {
 }
 
 #[no_mangle]
+pub extern "C" fn nawa_rt_memory_used() -> i64 {
+    i64::try_from(meter::used()).unwrap_or(i64::MAX)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_memory_limit(bytes: i64, line: i64) {
+    let bytes = u64::try_from(bytes).map_err(|_| "a memory limit cannot be negative".to_string());
+    meter::set_limit(or_fail(bytes, line));
+    if meter::over() {
+        heap::collect_now();
+        check_memory();
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_collect() {
     heap::collect_now()
 }
@@ -914,7 +951,7 @@ pub extern "C" fn nawa_rt_read_line(line: i64) -> *mut heap::Header {
 #[no_mangle]
 pub unsafe extern "C" fn nawa_rt_read_file(path: *const heap::Header) -> *mut heap::Header {
     let path = heap::read(path).to_string();
-    std::fs::read_to_string(path).map_or(std::ptr::null_mut(), |text| owned(&*text))
+    system::read_text(&path).map_or(std::ptr::null_mut(), |text| owned(&*text))
 }
 
 #[no_mangle]
@@ -953,7 +990,7 @@ pub unsafe extern "C" fn nawa_rt_delete_file(path: *const heap::Header) -> u8 {
 /// Each byte as an Int; null when the file cannot be read
 #[no_mangle]
 pub unsafe extern "C" fn nawa_rt_read_bytes(path: *const heap::Header) -> *mut heap::Header {
-    let Ok(bytes) = std::fs::read(path_of(path)) else {
+    let Some(bytes) = system::read_file(&path_of(path)) else {
         return std::ptr::null_mut();
     };
     let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Int]);
@@ -986,23 +1023,17 @@ pub unsafe extern "C" fn nawa_rt_write_bytes(
 pub unsafe extern "C" fn nawa_rt_run(
     program: *const heap::Header,
     args: *const heap::Header,
+    timeout: i64,
 ) -> *mut heap::Header {
     let args: Vec<String> = (0..heap::length(args))
         .map(|at| heap::read(heap::get(args, at).bits as *const heap::Header).to_string())
         .collect();
     // What was printed before this must come first
     let _ = std::io::stdout().flush();
-    let ran = std::process::Command::new(path_of(program)).args(args)
-        .stdin(std::process::Stdio::null())
-        .output();
-    let Ok(ran) = ran else {
+    let Some((code, output, errors)) = system::run(&path_of(program), &args, timeout) else {
         return std::ptr::null_mut();
     };
-    let parts = [
-        ran.status.code().unwrap_or(-1).to_string(),
-        String::from_utf8_lossy(&ran.stdout).into_owned(),
-        String::from_utf8_lossy(&ran.stderr).into_owned(),
-    ];
+    let parts = [code.to_string(), output, errors];
     let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
     heap::pinned(array, || {
         for part in parts {

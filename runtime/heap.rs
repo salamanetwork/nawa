@@ -286,8 +286,11 @@ impl Heap {
 
     // Before the new object exists, so it cannot be taken
     fn make_room(&mut self) {
-        if self.stress || self.used >= self.threshold {
+        if self.stress || self.used >= self.threshold || crate::meter::over() {
             self.collect();
+            if crate::meter::over() {
+                crate::check_memory();
+            }
         }
     }
 
@@ -384,15 +387,17 @@ impl Heap {
             return self.write_value(items.code(0), items.data[0], depth, text);
         }
         text.push(if kind == TUPLE { '(' } else { '[' });
-        for (i, pair) in items.data.chunks(2).enumerate() {
-            if i > 0 {
+        let removed = |i: usize| kind == MAP && items.data[(i - i % 2) * 2 + 1] == 0;
+        let shown = items.data.chunks(2).enumerate().filter(|(i, _)| !removed(*i));
+        for (place, (i, pair)) in shown.enumerate() {
+            if place > 0 {
                 // A map's values follow their keys
                 text.push_str(if kind == MAP && i % 2 == 1 { ": " } else { ", " });
             }
             let code = if pair[1] == 0 { Kind::Null } else { items.code(i) };
             self.write_value(code, pair[0], depth + 1, text);
         }
-        if kind == MAP && items.data.is_empty() {
+        if kind == MAP && items.index.is_empty() {
             text.push(':');
         }
         text.push(if kind == TUPLE { ')' } else { ']' });
@@ -658,6 +663,10 @@ pub fn pinned<T>(object: *mut Header, work: impl FnOnce() -> T) -> T {
 
 fn grown(bytes: usize) {
     THE_HEAP.with(|heap| heap.borrow_mut().used += bytes);
+    if crate::meter::over() {
+        collect_now();
+        crate::check_memory();
+    }
 }
 
 // The functions below are safe to call with an array, map or tuple of the
@@ -665,7 +674,10 @@ fn grown(bytes: usize) {
 
 pub fn length(object: *const Header) -> usize {
     let items = unsafe { items(object) };
-    items.data.len() / if items.header.kind == MAP { 4 } else { 2 }
+    if items.header.kind == MAP {
+        return items.index.len();
+    }
+    items.data.len() / 2
 }
 
 pub fn push(array: *mut Header, value: Value) {
@@ -754,7 +766,10 @@ pub fn part(array: *const Header, start: usize, end: usize) -> *mut Header {
 /// The keys (0) or values (1) of a map, which must be in the roots
 pub fn map_items(map: *const Header, which: usize) -> *mut Header {
     let items = unsafe { items(map) };
-    let data = items.data.chunks(4).flat_map(|p| [p[which * 2], p[which * 2 + 1]]).collect();
+    let data = items.data.chunks(4)
+        .filter(|p| p[1] != 0)
+        .flat_map(|p| [p[which * 2], p[which * 2 + 1]])
+        .collect();
     with_data(ARRAY, vec![items.codes[which]], data)
 }
 
@@ -795,9 +810,22 @@ pub fn map_remove(map: *mut Header, key: u64) -> bool {
     let Some(at) = items.index.remove(&wanted) else {
         return false;
     };
-    items.index.values_mut().filter(|p| **p > at).for_each(|p| *p -= 1);
-    items.data.drain(at * 4..at * 4 + 4);
+    // A removed pair stays as a hole: its key is not "present"
+    items.data[at * 4..at * 4 + 4].fill(0);
+    // Not more holes than pairs
+    if items.data.len() / 4 > 2 * items.index.len() {
+        close_holes(items);
+    }
     true
+}
+
+fn close_holes(items: &mut ItemsObject) {
+    let data = std::mem::take(&mut items.data);
+    items.data = data.chunks(4).filter(|p| p[1] != 0).flatten().copied().collect();
+    let keys: Vec<Key> = (0..items.data.len() / 4)
+        .map(|at| items.key(Value { bits: items.data[at * 4], present: true }))
+        .collect();
+    items.index = keys.into_iter().enumerate().map(|(at, key)| (key, at)).collect();
 }
 
 /// For NAWA_GC_STATS: collections done, and objects not yet freed

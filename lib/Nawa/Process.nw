@@ -5,13 +5,16 @@ record ProcessResult(code as Int, output as String, errors as String);
 class Process
     private
         // [code, output, errors], or null when the program cannot be started
-        static native function start(program as String, args as Array of String) as Array? of String;
+        static native function start(program as String, args as Array of String, timeout as Int)
+            as Array? of String;
     end
 
     public
         // Waits for the program. The arguments go to it as they are: no shell
-        static function run(program as String, args as Array of String) as ProcessResult?
-            var parts = Process.start(program, args);
+        // After "timeout" milliseconds it is stopped, and "code" is -1; 0 waits
+        static function run(program as String, args as Array of String, timeout as Int = 0)
+            as ProcessResult?
+            var parts = Process.start(program, args, timeout);
             if parts == null then
                 return null;
             end

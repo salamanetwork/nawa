@@ -27,7 +27,9 @@ use std::fmt::Write;
 // What the runtime and LLVM give
 const DECLARATIONS: &str = "\
 declare void @nawa_rt_start()
-declare void @nawa_rt_stack(ptr, ptr, ptr)
+declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)
+declare i64 @nawa_rt_memory_used()
+declare void @nawa_rt_memory_limit(i64, i64)
 declare void @nawa_rt_function(i32, ptr, i64)
 declare void @nawa_rt_finish()
 declare void @nawa_rt_source(ptr, i64, ptr, i64)
@@ -109,7 +111,7 @@ declare zeroext i8 @nawa_rt_file_exists(ptr)
 declare zeroext i8 @nawa_rt_delete_file(ptr)
 declare ptr @nawa_rt_read_bytes(ptr)
 declare zeroext i8 @nawa_rt_write_bytes(ptr, ptr)
-declare ptr @nawa_rt_run(ptr, ptr)
+declare ptr @nawa_rt_run(ptr, ptr, i64)
 declare void @nawa_rt_decimal_constant(ptr, ptr, i64)
 declare ptr @nawa_rt_decimal(i32, ptr, ptr, i64)
 declare i32 @nawa_rt_decimal_compare(ptr, ptr)
@@ -261,7 +263,8 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     }
     let _ = write!(
         out,
-        "\n@nawa_depth = internal global i64 1\n\
+        "\n@nawa_at = internal global i64 0\n\
+         @nawa_depth = internal global i64 1\n\
          @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
          @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n\
          @nawa_selves = internal global [{DEPTH} x ptr] zeroinitializer\n\
@@ -298,7 +301,7 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         );
     }
     out.push_str(
-        "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines)\n",
+        "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n",
     );
     out.push_str("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
     found.classes.sort_unstable();
@@ -483,10 +486,15 @@ struct Writer<'a> {
     // UnsignedInteger64 registers that still hold an Int, sign and all
     ints: HashSet<Reg>,
     names: usize, // For the values and labels that are not NIR registers
+    at: usize,    // The line of the instruction being written
 }
 
 impl Writer<'_> {
     fn line(&mut self, text: &str) {
+        // The runtime reports "memory limit exceeded" at this line
+        if self.at > 0 && text.contains("@nawa_rt_") {
+            let _ = writeln!(self.out, "  store i64 {}, ptr @nawa_at", self.at);
+        }
         self.out.push_str("  ");
         self.out.push_str(text);
         self.out.push('\n');
@@ -1699,6 +1707,7 @@ fn function(
         .collect::<Built<Vec<_>>>()?
         .join(", ");
     let mut w = Writer {
+        at: 0,
         module,
         throwing,
         found,
@@ -1826,6 +1835,7 @@ fn function(
         }
         for inst in &block.code {
             let at = inst.line;
+            w.at = at;
             let result = inst.result;
             let r = result.map_or(String::new(), |r| format!("%r{}", r.0));
             match (&inst.op, result) {
@@ -2029,6 +2039,13 @@ fn function(
                 (Op::Native(name, _), _) if name == "Memory.collect" => {
                     w.line("call void @nawa_rt_collect()");
                 }
+                (Op::Native(name, _), Some(_)) if name == "Memory.used" => {
+                    w.line(&format!("{r} = call i64 @nawa_rt_memory_used()"));
+                }
+                (Op::Native(name, args), _) if name == "Memory.limit" => {
+                    let bytes = w.value(args[0]);
+                    w.line(&format!("call void @nawa_rt_memory_limit(i64 {bytes}, i64 {at})"));
+                }
                 (Op::NewList(items), Some(to)) => w.new_list(to, items, at)?,
                 (Op::Closure(function, captures), Some(to)) => {
                     waiting.push(*function);
@@ -2046,8 +2063,10 @@ fn function(
                     if matches!(name.as_str(), "File.readBytes" | "Process.start") =>
                 {
                     let function = if name == "Process.start" { "run" } else { "read_bytes" };
-                    let given: Vec<String> =
-                        args.iter().map(|a| format!("ptr {}", w.value(*a))).collect();
+                    let given: Vec<String> = args.iter().enumerate()
+                        // The third one of "Process.start" is the time
+                        .map(|(i, a)| format!("{} {}", if i == 2 { "i64" } else { "ptr" }, w.value(*a)))
+                        .collect();
                     w.line(&format!("{r} = call ptr @nawa_rt_{function}({})", given.join(", ")));
                 }
                 // These say whether they worked
@@ -2200,6 +2219,7 @@ fn thunk(
     let _ = writeln!(out, "\ndefine internal {returns} @nawa_c{index}({}) {{\nstart:", own.join(", "));
     let (mut found, mut texts) = (Found::default(), Texts::default());
     let mut w = Writer {
+        at: 0,
         module,
         throwing: &[],
         found: &mut found,

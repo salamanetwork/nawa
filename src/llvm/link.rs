@@ -1,5 +1,7 @@
 // Hands the IR and the runtime to clang
-use std::path::Path;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const RUNTIME: &[u8] = include_bytes!(env!("NAWA_RUNTIME"));
@@ -25,16 +27,32 @@ fn library_arguments(list: &str) -> Vec<String> {
     found
 }
 
+// A new folder that only this user can use. Its name cannot be guessed, and one
+// that is already there is never taken: others can write in the shared folder.
+fn own_folder() -> Result<PathBuf, String> {
+    let random = RandomState::new();
+    let mut last = None;
+    for attempt in 0..100_u32 {
+        let name = format!("nawa-build-{:016x}", random.hash_one((std::process::id(), attempt)));
+        let folder = std::env::temp_dir().join(name);
+        #[allow(unused_mut)]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) => last = Some(format!("cannot make {}: {e}", folder.display())),
+        }
+    }
+    Err(last.unwrap_or_else(|| "cannot make a temporary folder".into()))
+}
+
 pub fn program(ir: &str, output: &Path) -> Result<(), String> {
-    // A folder of its own, so two builds at once do not meet
-    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let folder = std::env::temp_dir().join(format!("nawa-build-{}-{number}", std::process::id()));
+    let folder = own_folder()?;
     let windows = cfg!(target_env = "msvc");
     let library = folder.join(if windows { "nawart.lib" } else { "libnawart.a" });
     let source = folder.join("program.ll");
     let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
-    std::fs::create_dir_all(&folder).map_err(fail)?;
     std::fs::write(&source, ir).map_err(fail)?;
     std::fs::write(&library, RUNTIME).map_err(fail)?;
 

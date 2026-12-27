@@ -12,6 +12,8 @@ mod generics;
 mod heap;
 mod lexer;
 mod limits;
+mod meter;
+mod system;
 mod llvm;
 mod nir;
 mod text;
@@ -138,7 +140,25 @@ fn read_source(path: &str) -> String {
     source.trim_start_matches('\u{feff}').to_string()
 }
 
+#[global_allocator]
+static METER: meter::Meter = meter::Meter;
+
+// The compiler walks the program as a tree, so it needs room for a deep one
+const STACK: usize = 256 << 20;
+
 fn main() {
+    meter::start();
+    match std::thread::Builder::new().stack_size(STACK).spawn(tool) {
+        Ok(thread) => {
+            if thread.join().is_err() {
+                process::exit(101);
+            }
+        }
+        Err(_) => tool(), // Not enough address space for it
+    }
+}
+
+fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");

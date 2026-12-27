@@ -53,6 +53,8 @@ pub enum Builtin {
     MapValues,
     Copy, // Used by "for x in array", not by programs
     Collect, // Memory; the VM does the work, since it has the roots
+    MemoryUsed,
+    MemoryLimit,
 }
 
 impl Builtin {
@@ -94,6 +96,8 @@ impl Builtin {
             ("Math", "sqrt") => Sqrt,
             ("Console", "readLine") => ReadLine,
             ("Memory", "collect") => Collect,
+            ("Memory", "used") => MemoryUsed,
+            ("Memory", "limit") => MemoryLimit,
             ("File", "read") => Read,
             ("File", "write") => Write,
             ("File", "append") => Append,
@@ -125,6 +129,15 @@ impl Builtin {
         use Builtin::*;
         let result = match self {
             Collect => Value::Nothing,
+            MemoryUsed => Value::Int(i64::try_from(crate::meter::used()).unwrap_or(i64::MAX)),
+            MemoryLimit => {
+                let Some(Value::Int(bytes)) = stack.pop() else {
+                    return Err("internal error: not a number of bytes".into());
+                };
+                let bytes = u64::try_from(bytes).map_err(|_| "a memory limit cannot be negative")?;
+                crate::meter::set_limit(bytes);
+                Value::Nothing
+            }
             Contains => {
                 let part = pop_text(stack)?;
                 Value::Bool(pop_text(stack)?.contains(&*part))
@@ -289,8 +302,7 @@ impl Builtin {
             // A problem with the file is a value the program can check
             Read => {
                 let path = pop_text(stack)?;
-                std::fs::read_to_string(&*path)
-                    .map_or(Value::Null, |text| Value::Str(text.into()))
+                crate::system::read_text(&path).map_or(Value::Null, |text| Value::Str(text.into()))
             }
             Write => {
                 let text = pop_text(stack)?;
@@ -306,14 +318,14 @@ impl Builtin {
             }
             ReadBytes => {
                 let path = pop_text(stack)?;
-                match std::fs::read(&*path) {
-                    Ok(bytes) => {
+                match crate::system::read_file(&path) {
+                    Some(bytes) => {
                         let handle = heap.allocate(ARRAY, 0);
                         *heap.fields(handle)? =
                             bytes.into_iter().map(|b| Value::Int(i64::from(b))).collect();
                         Value::Object(handle)
                     }
-                    Err(_) => Value::Null,
+                    None => Value::Null,
                 }
             }
             WriteBytes => {
@@ -330,26 +342,22 @@ impl Builtin {
             Exists => Value::Bool(std::path::Path::new(&*pop_text(stack)?).exists()),
             Delete => Value::Bool(std::fs::remove_file(&*pop_text(stack)?).is_ok()),
             Run => {
+                let Some(Value::Int(timeout)) = stack.pop() else {
+                    return Err("internal error: not a time".into());
+                };
                 let items = heap.fields(pop_array(stack)?)?;
                 let args: Vec<String> = items.iter().map(|v| v.to_string()).collect();
                 let program = pop_text(stack)?;
                 out.flush().map_err(|e| e.to_string())?;
-                let ran = std::process::Command::new(&*program).args(args)
-                    .stdin(std::process::Stdio::null())
-                    .output();
-                match ran {
-                    Ok(ran) => {
-                        let parts = [
-                            ran.status.code().unwrap_or(-1).to_string(),
-                            String::from_utf8_lossy(&ran.stdout).into_owned(),
-                            String::from_utf8_lossy(&ran.stderr).into_owned(),
-                        ];
+                match crate::system::run(&program, &args, timeout) {
+                    Some((code, output, errors)) => {
+                        let parts = [code.to_string(), output, errors];
                         let handle = heap.allocate(ARRAY, 0);
                         *heap.fields(handle)? =
                             parts.into_iter().map(|p| Value::Str(p.into())).collect();
                         Value::Object(handle)
                     }
-                    Err(_) => Value::Null,
+                    None => Value::Null,
                 }
             }
             WriteLine => {

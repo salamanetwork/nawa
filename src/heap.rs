@@ -38,6 +38,8 @@ pub struct Heap {
     pub shapes: Vec<Shape>, // One per class
     // For every map: where each key's pair is
     maps: std::collections::HashMap<usize, std::collections::HashMap<Key, usize>>,
+    // Maps with removed pairs still in place, and how many
+    holes: std::collections::HashMap<usize, usize>,
     objects: Vec<Option<(usize, Vec<Value>)>>, // Class index and fields
     free: Vec<usize>,                 // Empty places that can be reused
     threshold: usize,                 // Collect when this many are alive
@@ -51,7 +53,7 @@ impl Default for Heap {
 
 impl Heap {
     pub fn new() -> Self {
-        Heap { maps: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
+        Heap { maps: Default::default(), holes: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
     }
 
     pub fn live(&self) -> usize {
@@ -77,11 +79,43 @@ impl Heap {
     }
 
     pub fn fields(&mut self, handle: usize) -> Result<&mut Vec<Value>, String> {
+        if !self.holes.is_empty() {
+            self.close_holes(handle)?;
+        }
+        self.slots(handle)
+    }
+
+    // The fields as they are, holes and all
+    fn slots(&mut self, handle: usize) -> Result<&mut Vec<Value>, String> {
         self.objects
             .get_mut(handle)
             .and_then(|o| o.as_mut())
             .map(|o| &mut o.1)
             .ok_or_else(|| "internal error: dead object".to_string())
+    }
+
+    fn close_holes(&mut self, map: usize) -> Result<(), String> {
+        if self.holes.remove(&map).is_none() {
+            return Ok(());
+        }
+        let fields = std::mem::take(self.slots(map)?);
+        let mut kept = Vec::with_capacity(fields.len());
+        let mut index = std::collections::HashMap::new();
+        let mut fields = fields.into_iter();
+        while let (Some(key), Some(value)) = (fields.next(), fields.next()) {
+            if key != Value::Nothing {
+                index.insert(key_of(&key)?, kept.len() / 2);
+                kept.extend([key, value]);
+            }
+        }
+        *self.slots(map)? = kept;
+        self.maps.insert(map, index);
+        Ok(())
+    }
+
+    /// The number of pairs
+    pub fn map_len(&self, map: usize) -> usize {
+        self.maps.get(&map).map_or(0, |index| index.len())
     }
 
     pub fn class_of(&self, handle: usize) -> Result<usize, String> {
@@ -95,16 +129,16 @@ impl Heap {
     pub fn map_get(&mut self, map: usize, key: &Value) -> Result<Option<Value>, String> {
         let place = self.maps.get(&map).and_then(|m| m.get(&key_of(key).ok()?)).copied();
         Ok(match place {
-            Some(place) => Some(self.fields(map)?[place * 2 + 1].clone()),
+            Some(place) => Some(self.slots(map)?[place * 2 + 1].clone()),
             None => None,
         })
     }
 
     pub fn map_set(&mut self, map: usize, key: Value, value: Value) -> Result<(), String> {
         let wanted = key_of(&key)?;
-        let next = self.fields(map)?.len() / 2;
+        let next = self.slots(map)?.len() / 2;
         let place = *self.maps.entry(map).or_default().entry(wanted).or_insert(next);
-        let fields = self.fields(map)?;
+        let fields = self.slots(map)?;
         if place == next {
             fields.extend([key, value]);
         } else {
@@ -122,8 +156,16 @@ impl Heap {
         let Some(place) = index.remove(&wanted) else {
             return Ok(false);
         };
-        index.values_mut().filter(|p| **p > place).for_each(|p| *p -= 1);
-        self.fields(map)?.drain(place * 2..place * 2 + 2);
+        let left = index.len();
+        let fields = self.slots(map)?;
+        fields[place * 2] = Value::Nothing;
+        fields[place * 2 + 1] = Value::Nothing;
+        let holes = self.holes.entry(map).or_default();
+        *holes += 1;
+        // Not more holes than pairs
+        if *holes > left {
+            self.close_holes(map)?;
+        }
         Ok(true)
     }
 
@@ -170,7 +212,8 @@ impl Heap {
         }
         if *class == MAP {
             text.push('[');
-            for (i, pair) in fields.chunks(2).enumerate() {
+            let pairs = fields.chunks(2).filter(|pair| pair[0] != Value::Nothing);
+            for (i, pair) in pairs.enumerate() {
                 if i > 0 {
                     text.push_str(", ");
                 }
@@ -178,7 +221,7 @@ impl Heap {
                 text.push_str(": ");
                 self.write(&pair[1], depth + 1, text);
             }
-            if fields.is_empty() {
+            if self.map_len(*handle) == 0 {
                 text.push(':');
             }
             return text.push(']');
@@ -246,6 +289,7 @@ impl Heap {
             if !marked[handle] && object.is_some() {
                 *object = None;
                 self.maps.remove(&handle);
+                self.holes.remove(&handle);
                 self.free.push(handle);
             }
         }

@@ -4,6 +4,12 @@
 /// A line number holds the file too: file * STRIDE + line in that file
 pub const STRIDE: usize = 1_000_000;
 
+/// The modules of the standard library, in the order the loader has them
+pub const MODULES: [&str; 11] = [
+    "Nawa.Core", "Nawa.IO", "Nawa.Math", "Nawa.File", "Nawa.Text", "Nawa.Decimal", "Nawa.Set",
+    "Nawa.Types", "Nawa.Memory", "Nawa.Result", "Nawa.Process",
+];
+
 #[derive(Debug)]
 pub struct SourceFile {
     pub path: String,

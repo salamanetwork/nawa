@@ -191,3 +191,12 @@ fn parse(source: &str, file: usize) -> Result<Program, String> {
         .parse_file()
         .map_err(|e| format!("{}:{}: {}", e.line, e.column, e.message))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_runtime_knows_the_modules() {
+        let here: Vec<&str> = super::STANDARD.iter().map(|(name, _)| *name).collect();
+        assert_eq!(here, crate::sources::MODULES);
+    }
+}

@@ -180,6 +180,14 @@ fn execute(
         }
         let op = chunk.code[frame.ip];
         *line = chunk.lines[frame.ip];
+        if crate::meter::over() {
+            let locals = frames.iter().flat_map(|f| f.slots.iter());
+            heap.collect(stack.iter().chain(statics.iter()).chain(locals));
+            if let Some(message) = crate::meter::still_over() {
+                return Err(message);
+            }
+        }
+        let Some(frame) = frames.last_mut() else { break };
         frame.ip += 1;
         match op {
             Op::Constant(i) => stack.push(chunk.constants[i].clone()),
@@ -540,7 +548,7 @@ fn execute(
                 let length = match pop(&mut stack)? {
                     Value::Str(text) => text.count(),
                     Value::Object(handle) if heap.class_of(handle)? == MAP => {
-                        heap.fields(handle)?.len() / 2
+                        heap.map_len(handle)
                     }
                     Value::Object(handle) => heap.fields(handle)?.len(),
                     _ => return Err("internal error: nothing to measure".into()),
