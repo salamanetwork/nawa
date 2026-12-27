@@ -1,0 +1,48 @@
+// "extend" adds methods to built-in types
+import Nawa.IO;
+
+extend String
+    function shout() as String
+        return self.toUpper() + "!";
+    end
+end
+
+extend Array of Int
+    function total() as Int
+        var sum = 0;
+        for n in self do
+            sum += n;
+        end
+        return sum;
+    end
+
+    mutating function addTwice(item as Int) as Void
+        self.add(item);
+        self.add(item);
+    end
+end
+
+extend List
+    function count() as Int
+        return self.length;
+    end
+end
+
+macro swap!(a as Expr, b as Expr)
+    var temp = a;
+    a = b;
+    b = temp;
+end
+
+function extensionsSection() as Void
+    echo! "nawa".shout();
+    var values = [1, 2, 3];
+    values.addTwice(4);
+    echo! values.total();
+    var items as List = [1, "a"];
+    echo! items.count();
+    var temp = 1;
+    var other = 2;
+    swap! temp, other;
+    echo! "${temp} ${other}";
+end

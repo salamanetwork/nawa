@@ -1,0 +1,52 @@
+// Inheritance, interfaces, enums and records
+import Nawa.IO;
+
+interface Speaker
+    function speak() as String;
+end
+
+open class Animal implements Speaker
+    public
+        var legs as Int = 4;
+
+        open function speak() as String
+            return "...";
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        override function speak() as String
+            return "woof " + super.speak();
+        end
+    end
+end
+
+enum Level as String
+    define Low as "low";
+    define High as "high";
+end
+
+record Point(x as Int, y as Int);
+
+function objectsSection() as Void
+    var animals as Array of Speaker = [new Animal(), new Dog()];
+    for a in animals do
+        echo! a.speak();
+    end
+    var dog = new Dog();
+    echo! dog.legs;
+    var level = Level.High;
+    var priority = match level
+        case Level.Low => 1;
+        case Level.High => 10;
+    end;
+    echo! "${level}: ${priority}";
+    echo! Level.from("low") ?? Level.High;
+    echo! Level.from("up") == null;
+    var p = new Point(1, 2);
+    var q = new Point(1, 2);
+    echo! p;
+    echo! "${p == q} ${p != q} ${p.x + q.y}";
+end

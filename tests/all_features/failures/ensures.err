@@ -1,0 +1,6 @@
+ensures.nw:4:5: error: 'ensures' contract failed in 'wrong'
+  |
+4 |     ensures result > n
+  |     ~~~~~~~~~~~~~~~~~~
+  at wrong (ensures.nw:4)
+  at main (ensures.nw:10)

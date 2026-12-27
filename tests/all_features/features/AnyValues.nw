@@ -1,0 +1,39 @@
+// "Any" holds any value; "is" tests and narrows
+import Nawa.IO;
+
+function describe(value as Any) as String
+    if value is Int then
+        return "number ${value + 1}";
+    end
+    if value is String then
+        return "text of ${value.length}";
+    end
+    if value is Float then
+        return "float";
+    end
+    if value is Bool then
+        return "bool";
+    end
+    if value is Char then
+        return "char";
+    end
+    if value is Decimal then
+        return "decimal";
+    end
+    if value is List then
+        return "list of ${value.length}";
+    end
+    return "other";
+end
+
+function anySection() as Void
+    echo! describe(4);
+    echo! describe("four");
+    echo! describe(1.5);
+    echo! describe(true);
+    echo! describe('c');
+    echo! describe(1.5d);
+    var items as List = [1, 2];
+    echo! describe(items);
+    echo! describe(new Point(0, 0));
+end

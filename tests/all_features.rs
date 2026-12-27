@@ -1,0 +1,209 @@
+// The base every change is tested against: tests/all_features/main.nw uses
+// every feature of the language, and failures/ holds the ways a program stops
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+// The sections "nawa build" can make. Add a section here when it starts to
+// build: the test fails until this list matches what really happens
+const BUILT: &[&str] = &[];
+
+fn folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all_features")
+}
+
+// An empty folder to run in, so that nothing is left in the repository
+fn scratch(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nawa-all-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn run(program: &Path, args: &[&str], at: &Path, typed: &str) -> Output {
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(at)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A program that reads nothing may be gone already
+    let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+fn nawa(args: &[&str], at: &Path, typed: &str) -> Output {
+    run(Path::new(env!("CARGO_BIN_EXE_nawa")), args, at, typed)
+}
+
+// Git on Windows may have given the files CRLF line ends
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+fn read(path: &Path) -> String {
+    text(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+}
+
+fn files(at: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(at).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().map_or(false, |e| e == "nw"))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn every_feature_gives_the_expected_output() {
+    let at = scratch("run");
+    let main = folder().join("main.nw");
+    let ran = nawa(&[main.to_str().unwrap(), "one", "two"], &at, "typed line\n");
+    assert_eq!(text(&ran.stderr), "");
+    let (printed, expected) = (text(&ran.stdout), read(&folder().join("expected.txt")));
+    for (number, (got, wanted)) in printed.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(got, wanted, "line {} of expected.txt", number + 1);
+    }
+    assert_eq!(printed, expected);
+    let _ = fs::remove_dir_all(at);
+}
+
+#[test]
+fn its_test_blocks_pass() {
+    let ran = nawa(&["test", "main.nw"], &folder(), "");
+    let printed = text(&ran.stdout);
+    assert!(ran.status.success() && printed.ends_with("2 passed, 0 failed\n"), "{printed}");
+}
+
+#[test]
+fn every_failure_is_reported_as_expected() {
+    let at = folder().join("failures");
+    for path in files(&at) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let ran = nawa(&[name], &at, "");
+        assert_eq!(text(&ran.stdout), read(&path.with_extension("out")), "{name}");
+        assert_eq!(text(&ran.stderr), read(&path.with_extension("err")), "{name}");
+        assert_eq!(ran.status.code(), Some(1), "{name}");
+    }
+}
+
+// Each section either builds and behaves as in the VM, or is refused. It can
+// never build into a program that does something else
+#[test]
+fn nawa_build_matches_or_refuses_each_section() {
+    let at = scratch("build");
+    fs::create_dir_all(at.join("features")).unwrap();
+    let ending = if cfg!(windows) { ".exe" } else { "" };
+    for path in files(&folder().join("features")) {
+        let section = path.file_stem().unwrap().to_str().unwrap().to_string();
+        fs::write(at.join("features").join(format!("{section}.nw")), read(&path)).unwrap();
+    }
+    for path in files(&folder().join("features")) {
+        let section = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let source = read(&path);
+        // The section's own function is the one named "...Section"
+        let call = source.lines()
+            .find_map(|l| l.strip_prefix("function ").filter(|l| l.contains("Section(")))
+            .and_then(|l| l.split('(').next())
+            .unwrap_or_else(|| panic!("{section} has no '...Section' function"));
+        // What the sections use of each other
+        let others = match section.as_str() {
+            "AnyValues" => "import features.Objects;\n",
+            _ => "",
+        };
+        let args = if section == "System" { "args" } else { "" };
+        fs::write(at.join("one.nw"), format!(
+            "import features.{section};\n{others}\nfunction main(args as Array of String) as Void\n    {call}({args});\nend\n",
+        )).unwrap();
+        let program = at.join(format!("{section}{ending}"));
+        let built = nawa(&["build", "one.nw", "-o", program.to_str().unwrap()], &at, "");
+        let said = text(&built.stderr);
+        if !built.status.success() {
+            if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+                continue;
+            }
+            assert!(said.contains("not supported by 'nawa build' yet"), "{section}: {said}");
+            assert!(!BUILT.contains(&section.as_str()), "{section} no longer builds: {said}");
+            continue;
+        }
+        assert!(BUILT.contains(&section.as_str()), "{section} builds now: add it to BUILT");
+        let vm = nawa(&["one.nw"], &at, "typed line\n");
+        let own = run(&program, &[], &at, "typed line\n");
+        assert_eq!(text(&own.stdout), text(&vm.stdout), "{section}");
+        assert_eq!(text(&own.stderr), text(&vm.stderr), "{section}");
+        assert_eq!(own.status.code(), vm.status.code(), "{section}");
+    }
+    let _ = fs::remove_dir_all(at);
+}
+
+// Fails when the language gains a keyword or a built-in that no section uses
+#[test]
+fn nothing_in_the_language_is_left_out() {
+    let mut program = read(&folder().join("main.nw"));
+    for path in files(&folder().join("features")).into_iter()
+        .chain(files(&folder().join("failures")))
+    {
+        program.push_str(&read(&path));
+    }
+    // Comments do not count
+    let code: String = program.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let words: std::collections::HashSet<&str> =
+        code.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+    let source = |name: &str| read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(name));
+    let mut missing = Vec::new();
+
+    let tokens = source("src/token.rs");
+    let table = tokens.split("keywords! {").nth(1).unwrap().split('}').next().unwrap();
+    // Kept for later versions: they mean nothing yet
+    let reserved = ["package", "struct", "default", "async", "await"];
+    for keyword in table.split('"').skip(1).step_by(2) {
+        if !reserved.contains(&keyword) && !words.contains(keyword) {
+            missing.push(keyword.to_string());
+        }
+    }
+    for line in source("src/builtins.rs").lines().map(str::trim) {
+        // ("String", "trim") => Trim,
+        let Some((pattern, _)) = line.split_once(") => ") else {
+            continue;
+        };
+        if let (true, Some(name)) = (pattern.starts_with("(\""), pattern.rsplit('"').nth(1)) {
+            if !code.contains(&format!(".{name}(")) {
+                missing.push(format!(".{name}()"));
+            }
+        }
+    }
+    // The methods of the library classes written in Nawa
+    for library in ["lib/Nawa/Set.nw", "lib/Nawa/Text.nw"] {
+        for line in source(library).lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix("function ").and_then(|l| l.split('(').next()) {
+                if !code.contains(&format!(".{name}(")) {
+                    missing.push(format!("{library}: {name}"));
+                }
+            }
+        }
+    }
+    let limits = source("src/limits.rs");
+    let table = limits.split("const ALL").nth(1).unwrap().split("];").next().unwrap();
+    for name in table.split('"').skip(1).step_by(2) {
+        if !words.contains(name) {
+            missing.push(name.to_string());
+        }
+    }
+    assert!(missing.is_empty(), "add these to tests/all_features: {missing:?}");
+}
+
+#[test]
+fn a_mistake_in_an_imported_file_is_shown_there() {
+    let at = scratch("module");
+    fs::write(at.join("Mod.nw"), "function bad() as Void\n  var = 1;\nend\n").unwrap();
+    fs::write(at.join("main.nw"), "import Mod;\nfunction main() as Void\nend\n").unwrap();
+    let said = text(&nawa(&["main.nw"], &at, "").stderr);
+    assert!(said.starts_with("Mod.nw:2:7: error: expected a name\n"), "{said}");
+    let _ = fs::remove_dir_all(at);
+}

@@ -1,0 +1,41 @@
+// Text: indexing, slicing, methods, multi-line and StringBuilder
+import Nawa.IO;
+import Nawa.Text;
+
+function textsSection() as Void
+    var name = "Nawa لغة";
+    echo! "${name.length} ${name[0]} ${name[0..<4]} ${name[5..7]}";
+    for c in "ab" do
+        echo! c.code();
+    end
+    echo! name.indexOf("لغة") ?? -1;
+    echo! name.indexOf("x") == null;
+    echo! name.replace("Nawa", "نوا");
+    var inside = name.contains("aw");
+    var starts = name.startsWith("Na");
+    var ends = name.endsWith("x");
+    echo! "${inside} ${starts} ${ends}";
+    echo! "  trim me  ".trim() + "|";
+    echo! "MiXed".toUpper() + " " + "MiXed".toLower();
+    var pieces = "a,b,c".split(",");
+    var spaced = pieces.join(" ");
+    echo! spaced;
+    echo! "7".padLeft(3, '0') + "|" + "7".padRight(3) + "|";
+    echo! "-".repeat(5);
+    echo! "${'5'.isDigit()} ${'x'.isLetter()} ${Char.from(65) ?? '?'}";
+    echo! "abc" < "abd";
+    var text = """
+        أول سطر
+          تاني سطر
+        """;
+    echo! text;
+    var builder = new StringBuilder();
+    for i in 1..3 do
+        builder.add(i);
+        builder.add(";");
+    end
+    builder.addLine("end");
+    echo! "${builder.length}: ${builder.toString()}";
+    builder.clear();
+    echo! builder.length;
+end

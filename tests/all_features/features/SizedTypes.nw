@@ -1,0 +1,34 @@
+// Types with a narrower range
+import Nawa.IO;
+import Nawa.Types.*;
+
+function sizedTypesSection() as Void
+    var by as Byte = 200;
+    var bit as Bit = 1;
+    var short as Short = -32768;
+    var word as Word = 8080;
+    var i32 as Int32 = 2147483647;
+    var si32 as SignedInteger32 = -5;
+    var u32 as UnsignedInteger32 = 4294967295;
+    var long as Long = 1;
+    var i64 as Int64 = 2;
+    var si as SignedInteger = 3;
+    var si64 as SignedInteger64 = 4;
+    var u as UnsignedInteger = 5;
+    var f32 as Float32 = 0.1;
+    var f64 as Float64 = 0.1;
+    var real as Real = 0.5;
+    var ansi as AnsiCharacter = 'é';
+    var wide as WideCharacter = 'ن';
+    var shortText as ShortString = "abc";
+    var ansiText as AnsiString = "xyz";
+    var wideText as WideString = "نص";
+    echo! "${by + by} ${bit} ${short} ${word} ${i32} ${si32} ${u32}";
+    echo! "${long} ${i64} ${si} ${si64} ${u}";
+    echo! "${f32} ${f64} ${real}";
+    echo! "${ansi} ${wide} ${shortText} ${ansiText} ${wideText}";
+    var big = UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0);
+    echo! big;
+    echo! Word("70000") == null;
+    echo! Short("12") ?? 0;
+end

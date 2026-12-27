@@ -1,0 +1,41 @@
+// throw, try, catch and declared errors
+import Nawa.IO;
+
+class Empty inherits Error
+    public
+        function Empty() as Self
+            super("nothing to share");
+        end
+    end
+end
+
+function share(total as Int, people as Int) as Int throws Empty, Error
+    if total == 0 then
+        throw new Empty();
+    end
+    if people == 0 then
+        throw new Error("no people");
+    end
+    return total / people;
+end
+
+function passOn() as Int throws
+    return share(0, 1);
+end
+
+function errorsSection() as Void
+    for people in [2, 0] do
+        try
+            echo! share(10, people);
+        catch e as Empty
+            echo! "empty: ${e.message}";
+        catch e as Error
+            echo! "error: ${e.message}";
+        end
+    end
+    try
+        echo! passOn();
+    catch e as Error
+        echo! "passed on: ${e.message}";
+    end
+end

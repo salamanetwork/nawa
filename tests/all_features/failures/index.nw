@@ -1,0 +1,7 @@
+import Nawa.IO;
+
+function main() as Void
+    var a = [1, 2];
+    var i = 5;
+    echo! a[i];
+end

@@ -1,0 +1,6 @@
+import Nawa.IO;
+
+function main() as Void
+    var a = 2;
+    assert a == 3;
+end

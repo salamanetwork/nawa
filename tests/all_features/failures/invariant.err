@@ -1,0 +1,7 @@
+invariant.nw:4:5: error: 'invariant' failed in 'Account'
+  |
+4 |     invariant self.balance >= 0
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  at Account (invariant.nw:4)
+  at Account.take (invariant.nw:12)
+  at main (invariant.nw:19)

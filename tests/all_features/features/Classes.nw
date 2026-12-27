@@ -1,0 +1,64 @@
+// Classes, static members and contracts
+import Nawa.IO;
+
+class Counter
+    private
+        var value as Int = 0;
+    end
+
+    public
+        static var made as Int = 0;
+
+        function Counter() as Self
+            Counter.made += 1;
+        end
+
+        function add(step as Int = 1) as Void
+            self.value += step;
+        end
+
+        function current() as Int
+            return self.value;
+        end
+
+        static function howMany() as Int
+            return Counter.made;
+        end
+    end
+end
+
+class Account
+    invariant self.balance >= 0
+
+    private
+        var balance as Int = 0;
+    end
+
+    public
+        function deposit(value as Int) as Void
+            requires value > 0
+            ensures self.balance == old(self.balance) + value
+
+            self.balance += value;
+        end
+
+        function withdraw(value as Int) as Int
+            ensures result >= 0
+
+            self.balance -= value;
+            return self.balance;
+        end
+    end
+end
+
+function classesSection() as Void
+    var a = new Counter();
+    a.add();
+    a.add(5);
+    var b = new Counter();
+    echo! "${a.current()} ${b.current()} ${Counter.howMany()}";
+    var account = new Account();
+    account.deposit(100);
+    echo! account.withdraw(30);
+    assert account.withdraw(0) == 70;
+end

@@ -1,0 +1,4 @@
+overflow.nw:5:5: error: integer overflow
+  |
+5 |     big += 1;
+  |     ~~~~~~~~~

@@ -1,0 +1,4 @@
+division.nw:6:5: error: division by zero
+  |
+6 |     echo! 1 / zero;
+  |     ~~~~~~~~~~~~~~~

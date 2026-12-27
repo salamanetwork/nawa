@@ -1,0 +1,9 @@
+import Nawa.IO;
+
+function deeper() as Void throws
+    throw new Error("boom");
+end
+
+function main() as Void throws
+    deeper();
+end

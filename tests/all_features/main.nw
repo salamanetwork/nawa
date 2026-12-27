@@ -1,0 +1,68 @@
+// Every feature of the language, one section each. This is the base every
+// change is tested against (cargo test): when a feature is added, it is added
+// here too, with its output in expected.txt
+import features.Basics;
+import features.Numbers;
+import features.Control;
+import features.Functions;
+import features.Nulls;
+import features.Classes;
+import features.Objects;
+import features.Collections;
+import features.AnyValues;
+import features.Errors;
+import features.Extensions;
+import features.Texts;
+import features.SizedTypes;
+import features.System;
+import Nawa.IO;
+
+function title(name as String) as Void
+    echo! "== ${name}";
+end
+
+function main(args as Array of String) as Void
+    title("Basics");
+    basicsSection();
+    title("Numbers");
+    numbersSection();
+    title("Control");
+    controlSection();
+    title("Functions");
+    functionsSection();
+    title("Nulls");
+    nullsSection();
+    title("Classes");
+    classesSection();
+    title("Objects");
+    objectsSection();
+    title("Collections");
+    collectionsSection();
+    title("AnyValues");
+    anySection();
+    title("Errors");
+    errorsSection();
+    title("Extensions");
+    extensionsSection();
+    title("Texts");
+    textsSection();
+    title("SizedTypes");
+    sizedTypesSection();
+    title("System");
+    systemSection(args);
+end
+
+test "functions"
+    assert fib(10) == 55;
+    assert greet("x", "hi") == "hi x";
+end
+
+test "errors are caught in tests too"
+    var message = "";
+    try
+        echo! share(1, 0);
+    catch e as Error
+        message = e.message;
+    end
+    assert message == "no people";
+end

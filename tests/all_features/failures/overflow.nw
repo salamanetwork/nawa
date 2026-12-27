@@ -1,0 +1,6 @@
+import Nawa.IO;
+
+function main() as Void
+    var big = 9223372036854775807;
+    big += 1;
+end

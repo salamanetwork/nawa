@@ -1,0 +1,6 @@
+uncaught.nw:4:5: error: uncaught Error: boom
+  |
+4 |     throw new Error("boom");
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~
+  at deeper (uncaught.nw:4)
+  at main (uncaught.nw:8)

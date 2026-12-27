@@ -1,0 +1,20 @@
+// Arguments, console input, files and Math
+import Nawa.IO;
+import Nawa.Math;
+import Nawa.File;
+
+function systemSection(args as Array of String) as Void
+    for a in args do
+        echo! a;
+    end
+    var line = Console.readLine();
+    var read = line ?? "nothing";
+    echo! "read: ${read}";
+    echo! Console.readLine() == null;
+    Console.writeLine("direct");
+    echo! File.write("note.txt", "from nawa");
+    echo! File.read("note.txt") ?? "unreadable";
+    echo! File.read("no/such/file") == null;
+    echo! "${Math.abs(-3)} ${Math.abs(-2.5)} ${Math.min(3, 9)} ${Math.max(3, 9)}";
+    echo! "${Math.sqrt(16.0)} ${Math.approxEqual(0.1 + 0.2, 0.3)}";
+end

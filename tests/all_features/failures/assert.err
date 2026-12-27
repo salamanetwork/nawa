@@ -1,0 +1,4 @@
+assert.nw:5:5: error: assert failed: left is 2, right is 3
+  |
+5 |     assert a == 3;
+  |     ~~~~~~~~~~~~~~

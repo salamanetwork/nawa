@@ -1,0 +1,15 @@
+recursion.nw:4:5: error: stack overflow
+  |
+4 |     return again(n + 1);
+  |     ~~~~~~~~~~~~~~~~~~~~
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  at again (recursion.nw:4)
+  ... and 9989 more

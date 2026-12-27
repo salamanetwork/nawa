@@ -1,0 +1,4 @@
+index.nw:6:5: error: index 5 is out of range (length 2)
+  |
+6 |     echo! a[i];
+  |     ~~~~~~~~~~~

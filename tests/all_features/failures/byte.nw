@@ -1,0 +1,6 @@
+import Nawa.IO;
+
+function main() as Void
+    var b as Byte = 200;
+    b += 100;
+end

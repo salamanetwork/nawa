@@ -1,0 +1,9 @@
+import Nawa.IO;
+
+function again(n as Int) as Int
+    return again(n + 1);
+end
+
+function main() as Void
+    echo! again(0);
+end

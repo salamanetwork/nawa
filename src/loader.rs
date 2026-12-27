@@ -111,8 +111,10 @@ fn import(
 ) -> Result<Vec<String>, String> {
     let name = format!("{}.nw", module.replace('.', "/"));
     let file = read(&name).map_err(|e| format!("cannot load module '{module}': {e}"))?;
-    let part = parse(file.source.trim_start_matches('\u{feff}'), files.len())?;
+    // Listed before it is read, so that a mistake in it can be shown
+    let number = files.len();
     files.push(file);
+    let part = parse(files[number].source.trim_start_matches('\u{feff}'), number)?;
     if let Some(statement) = part.statements.first() {
         return Err(format!("line {}: statements must be inside a function", statement.line));
     }

@@ -63,12 +63,14 @@ cargo run -- examples/inventory.nw
 - Hygienic AST macros (`echo!` is one)
 - `??` gives a default for a `T?` value
 - `a?.b` reads a member or calls a method only when `a` is not `null`
-- `+=`, `-=`, `*=`, `/=` and `%=`
+- `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`, `<<=` and `>>=`
 - `Int(x)`, `Float(x)` and `String(x)`; text that is not a number gives `null`
 - `for item in array`
 - `nawa` with no file starts a REPL
 - A runtime error shows the calls that led to it
 - `test "name" ... end` with `assert`, run by `nawa test file.nw`
+- `tests/all_features/` is one program that uses every feature; `cargo test` compares its
+  output, so a new feature is added there too
 - `nawa build file.nw [-o name]` makes a program of its own through LLVM (needs clang from
   LLVM 23.1; `NAWA_CLANG` names another one). It is new: so far it builds a `main` with
   numbers, `Bool`, their operators and `echo!`; conditions, loops and functions come next

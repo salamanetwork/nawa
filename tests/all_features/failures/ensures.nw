@@ -1,0 +1,11 @@
+import Nawa.IO;
+
+function wrong(n as Int) as Int
+    ensures result > n
+
+    return n;
+end
+
+function main() as Void
+    echo! wrong(1);
+end

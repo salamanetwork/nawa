@@ -1,0 +1,12 @@
+import Nawa.IO;
+
+function half(n as Int) as Int
+    requires n > 0
+
+    return n / 2;
+end
+
+function main() as Void
+    echo! half(4);
+    echo! half(0);
+end

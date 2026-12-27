@@ -1,0 +1,38 @@
+// Operators on Int, Float, UnsignedInteger64 and Decimal
+import Nawa.IO;
+import Nawa.Types.*;
+
+function numbersSection() as Void
+    var a = 17;
+    var b = 5;
+    echo! "${a + b} ${a - b} ${a * b} ${a / b} ${a % b} ${-a} ${a ** 2}";
+    echo! "${a == b} ${a != b} ${a < b} ${a <= b} ${a > b} ${a >= b}";
+    echo! "${a > 0 and b > 0} ${a < 0 or b > 0} ${not (a > 0)}";
+    echo! "${a & b} ${a | b} ${a ^ b} ${~a} ${a << 2} ${a >> 2}";
+    var c = 100;
+    c += 5;
+    c -= 1;
+    c *= 2;
+    c /= 4;
+    c %= 7;
+    echo! c;
+    echo! "${1_000_000} ${0xFF} ${0b1010} ${-7 / 2} ${-7 % 2}";
+    echo! "${7.5 / 2.0} ${7.5 % 2.0} ${2.0 ** 0.5} ${1.0 / 0.0} ${0.1 + 0.2}";
+    echo! 3.14159.toFixed(2);
+    var bits = 6;
+    bits &= 5;
+    bits |= 8;
+    bits ^= 1;
+    bits <<= 2;
+    bits >>= 1;
+    bits **= 2;
+    echo! bits;
+    var u as UnsignedInteger64 = 10;
+    echo! "${u + a} ${u * u} ${u - 3} ${u > b}";
+    echo! "${0.1d + 0.2d} ${19.99d * 3d} ${10.00d / 4d} ${1d / 3d}";
+    echo! "${2.675d.round(2)} ${5d.toFixed(2)} ${(-4.5d).abs()}";
+    echo! (Decimal("12.50") ?? 0d) + Decimal(1);
+    var prices = [3.5d, 1.25d];
+    prices.sort();
+    echo! "${prices[0]} ${prices[1]}";
+end

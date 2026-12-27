@@ -1,0 +1,79 @@
+// Array, List, Tuple, Map and Set
+import Nawa.IO;
+
+function collectionsSection() as Void
+    var numbers = [3, 1, 2];
+    numbers.add(5);
+    numbers.sort();
+    var last = numbers.removeAt(3);
+    echo! "${numbers.length} ${numbers[0]} ${last} ${numbers.contains(2)}";
+    numbers[0] = 9;
+    for n in numbers do
+        echo! n;
+    end
+    var part = numbers[0..1];
+    echo! "${part.length} ${part[0]} ${part[1]}";
+    echo! numbers[0..<1].length;
+    var shared = numbers;
+    shared.add(4);
+    echo! numbers.length;
+    var floats = [2.5, 1.5];
+    floats.sort();
+    var letters = ['b', 'a'];
+    letters.sort();
+    var words = ["b", "a"];
+    words.sort();
+    var joined = words.join("-");
+    echo! "${floats[0]} ${floats[1]} ${letters[0]}${letters[1]} ${joined}";
+
+    var mixed as List = [1, "two", [3, true]];
+    mixed.add(null);
+    var hasTwo = mixed.contains("two");
+    echo! "${mixed.length} ${hasTwo}";
+    mixed.removeAt(0);
+    echo! mixed.length;
+
+    var (name, age) = ("Ahmed", 40);
+    var pair as Tuple of (Int, String) = (1, "a");
+    var (number, text) = pair;
+    echo! "${name} ${age} ${number} ${text}";
+
+    var stock as Map of (String, Int) = ["router": 3];
+    stock["switch"] = 7;
+    var router = stock["router"] ?? 0;
+    var cable = stock["cable"] ?? 0;
+    var hasSwitch = stock.has("switch");
+    echo! "${router} ${cable} ${hasSwitch} ${stock.length}";
+    var keys = stock.keys().join(",");
+    echo! keys;
+    for v in stock.values() do
+        echo! v;
+    end
+    echo! stock.remove("router");
+    echo! stock.length;
+    var empty as Map of (Int, Int) = [:];
+    echo! empty.length;
+
+    var a = new Set of String();
+    a.add("router");
+    a.add("switch");
+    var again = a.add("router");
+    echo! "${again} ${a.length}";
+    var b = new Set of String();
+    b.add("switch");
+    b.add("cable");
+    var exceptItems = a.except(b).items();
+    var exceptText = exceptItems.join(",");
+    echo! exceptText;
+    var intersectItems = a.intersect(b).items();
+    var intersectText = intersectItems.join(",");
+    echo! intersectText;
+    var unionItems = a.union(b).items();
+    var unionText = unionItems.join(",");
+    echo! unionText;
+    var had = a.contains("switch");
+    var removed = a.remove("switch");
+    echo! "${had} ${removed} ${a.length}";
+    a.clear();
+    echo! a.length;
+end

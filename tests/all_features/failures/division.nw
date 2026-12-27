@@ -1,0 +1,7 @@
+import Nawa.IO;
+
+function main() as Void
+    var zero = 0;
+    echo! "before";
+    echo! 1 / zero;
+end

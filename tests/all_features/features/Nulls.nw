@@ -1,0 +1,22 @@
+// Only "T?" takes null, and it is checked before use
+import Nawa.IO;
+
+function hello(name as String?) as String
+    if name == null then
+        return "hello, stranger";
+    end
+    return "hello, " + name;
+end
+
+function nullsSection() as Void
+    var nothing as String? = null;
+    var something as String? = "abc";
+    echo! hello(nothing);
+    echo! hello("Nawa");
+    echo! nothing ?? "empty";
+    echo! nothing?.length ?? 0;
+    echo! something?.toUpper() ?? "empty";
+    if something != null and something.length == 3 then
+        echo! "three";
+    end
+end

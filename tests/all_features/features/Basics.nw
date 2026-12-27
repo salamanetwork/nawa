@@ -1,0 +1,31 @@
+// Variables, constants, basic types, text interpolation and conversions
+import Nawa.IO;
+
+const LIMIT = 10;
+
+function basicsSection() as Void
+    var count = 3;
+    var price as Float = 2.5;
+    var on as Bool = true;
+    var off = false;
+    var letter as Char = 'N';
+    var name as String = "Nawa";
+    var later as Int;
+    later = 7;
+    count += LIMIT;
+    echo! "count ${count}, price ${price}, sum ${count + later}";
+    echo! "${on} ${off} ${letter} ${name}";
+    echo! "tab\there \"quoted\" back\\slash";
+    echo! Int("42") ?? 0;
+    echo! Int("abc") ?? -1;
+    echo! Float("2.5") ?? 0.0;
+    echo! Int(9.9);
+    echo! Int(-9.9);
+    echo! Float(3);
+    echo! "total: " + String(count * 2);
+    var whole as Integer = 5;
+    var real as Double = 1.25;
+    var truth as Boolean = whole > 4;
+    var initial as Character = 'x';
+    echo! "${whole} ${real} ${truth} ${initial}";
+end

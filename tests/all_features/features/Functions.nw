@@ -1,0 +1,63 @@
+// Parameters, recursion, functions as values and generics
+import Nawa.IO;
+
+function greet(name as String, greeting as String = "أهلا") as String
+    return "${greeting} ${name}";
+end
+
+function fib(n as Int) as Int
+    if n < 2 then
+        return n;
+    end
+    return fib(n - 1) + fib(n - 2);
+end
+
+function apply(items as Array of Int, change as function(Int) as Int) as Int
+    var total = 0;
+    for item in items do
+        total += change(item);
+    end
+    return total;
+end
+
+function adder(by as Int) as function(Int) as Int
+    return function(x as Int) => x + by;
+end
+
+function first of T(items as Array of T) as T
+    return items[0];
+end
+
+class Stack of T
+    private
+        var items as Array of T = [];
+    end
+    public
+        function push(item as T) as Void
+            self.items.add(item);
+        end
+        function pop() as T
+            requires self.items.length > 0
+
+            return self.items.removeAt(self.items.length - 1);
+        end
+    end
+end
+
+function functionsSection() as Void
+    echo! greet("أحمد");
+    echo! greet(name = "سلامة", greeting = "صباح الخير");
+    echo! fib(15);
+    var factor = 10;
+    var times = function(x as Int) => x * factor;
+    factor = 100;
+    echo! apply([1, 2, 3], times);
+    var addTwo = adder(2);
+    echo! addTwo(40);
+    var stack = new Stack of String();
+    stack.push("a");
+    stack.push("b");
+    echo! stack.pop();
+    var x = first(["x"]);
+    echo! "${first([7, 8])} ${x}";
+end

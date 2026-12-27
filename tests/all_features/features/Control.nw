@@ -1,0 +1,44 @@
+// Conditions, loops and match
+import Nawa.IO;
+
+function grade(score as Int, bonus as Bool) as String
+    return match score
+        case 100 => "full";
+        case 0, 1 => "almost nothing";
+        case 45..49 when bonus => "passed with bonus";
+        case 50..99 => "passed";
+        else => "failed";
+    end;
+end
+
+function controlSection() as Void
+    for i in 1..3 do
+        if i == 1 then
+            echo! "one";
+        else if i == 2 then
+            echo! "two";
+        else
+            echo! "more";
+        end
+    end
+    var total = 0;
+    for i in 0..<4 do
+        total += i;
+    end
+    echo! total;
+    var n = 0;
+    while true do
+        n += 1;
+        if n < 3 then
+            continue;
+        end
+        break;
+    end
+    echo! n;
+    for i in 1..2 do
+        for j in 1..2 do
+            echo! "${i}${j}";
+        end
+    end
+    echo! "${grade(100, false)}, ${grade(1, false)}, ${grade(47, true)}, ${grade(47, false)}, ${grade(70, false)}";
+end

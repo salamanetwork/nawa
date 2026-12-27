@@ -1,0 +1,6 @@
+requires.nw:4:5: error: 'requires' contract failed in 'half'
+  |
+4 |     requires n > 0
+  |     ~~~~~~~~~~~~~~
+  at half (requires.nw:4)
+  at main (requires.nw:11)
