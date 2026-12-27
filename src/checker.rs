@@ -1,3 +1,17 @@
+// checker.rs: finds type mistakes before anything runs.
+//
+// For every expression it works out a type (the enum Ty) and compares it with
+// what the place needs. It does not change the tree. What the compiler must know
+// and could not work out again is noted by node address: the class of each
+// "object.member" (Owners), values to check on entry to a sized type (Narrows),
+// and copies of templates to make (Request).
+//
+// Order of work (check_all / check_with): collect every declaration, check each
+// declaration's own rules, then check the bodies.
+//
+// "Narrowing": after "if x != null" the variable x is known not to be null until
+// it is assigned. learned_when says what a condition proves.
+
 // Static type checker: runs on the AST before any bytecode is generated.
 use crate::bytecode::Value;
 use crate::limits::Limit;
@@ -7,6 +21,8 @@ use crate::classes::{self, Classes, Info};
 use crate::loader::{LIBRARY, STRIDE};
 use std::{cell::RefCell, collections::HashMap, fmt};
 
+// The checker's own idea of a type. "Type" (ast.rs) is what was written; Ty is
+// what it means, with every name looked up
 #[derive(Debug, Clone, PartialEq)]
 enum Ty {
     Int,
@@ -33,6 +49,7 @@ enum Ty {
     Tuple(Vec<Ty>),    // Fixed size, each place has its own type
 }
 
+// How a type is shown in error messages: the way a program writes it
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -82,6 +99,8 @@ pub fn order_args<'e>(f: &Function, args: &'e [Arg]) -> Result<Vec<Option<&'e Ex
 const NULL_HINT: &str = "it may be null: check '!= null' first \
                          (copy a field into a variable to check it)";
 
+// "truth" says whether the condition came out true or false. "not" flips it;
+// "and" being true (or "or" being false) tells something about both sides
 // What is known about variables when "condition" turns out to be "truth":
 // not null (no type), or of the type named by "is"
 fn learned_when<'e>(condition: &'e Expr, truth: bool, found: &mut Vec<(&'e str, Option<&'e Type>)>) {
@@ -112,6 +131,7 @@ fn learned_when<'e>(condition: &'e Expr, truth: bool, found: &mut Vec<(&'e str, 
     }
 }
 
+// A loop or a branch that assigns a variable cancels what was known about it
 // Every variable that is given a new value somewhere inside these statements
 fn assigned<'e>(body: &'e [Stmt], found: &mut Vec<&'e str>) {
     for s in body {
@@ -187,6 +207,8 @@ type Checked = Result<(), String>;
 pub type Owners = HashMap<*const Expr, String>;
 pub type Narrows = HashMap<*const Expr, Limit>;
 
+// What is known about the whole program. The RefCells let checking, which only
+// borrows this, still record what it finds
 struct Globals<'a> {
     functions: HashMap<&'a str, &'a Function>,
     classes: Classes<'a>,
@@ -212,6 +234,7 @@ pub struct Request {
     pub line: usize,
 }
 
+// The requests are given back even when "result" is an error: copies come first
 pub struct CheckResult {
     pub result: Result<(Owners, Narrows), String>,
     pub requests: Vec<Request>,
@@ -221,6 +244,7 @@ pub struct CheckResult {
 // What stands for "not known yet" in a function that returns what it returns
 const UNKNOWN: &str = "?";
 
+// The reverse direction: a Ty written back as a Type, for inferred signatures
 fn written_type(ty: &Ty) -> Type {
     let named = |name: &str| Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
     let with = |name: &str, of: &Ty| Type { of: Some(Box::new(written_type(of))), ..named(name) };
@@ -251,6 +275,7 @@ fn any_or_null() -> Ty {
     Ty::Optional(Box::new(Ty::Any))
 }
 
+// Byte reads back as Int: arithmetic on small types is Int arithmetic
 // The type a sized one is a narrower form of: what reading it gives
 fn base(limit: Limit) -> Ty {
     match limit {
@@ -262,6 +287,7 @@ fn base(limit: Limit) -> Ty {
     }
 }
 
+// The type of a value once read from a variable of a narrow type
 fn decay(ty: Ty) -> Ty {
     match ty {
         Ty::Sized(limit) => base(limit),
@@ -280,6 +306,7 @@ fn decay_elements(ty: &Ty) -> Ty {
     }
 }
 
+// For generic calls: replace each "T" by the type found for it
 // What the generic names stand for in this call
 fn substitute(ty: &Ty, types: &HashMap<String, Ty>) -> Ty {
     let inner = |t: &Ty| Box::new(substitute(t, types));
@@ -312,6 +339,7 @@ fn mentions(ty: &Ty) -> bool {
     }
 }
 
+// Walks the parameter type and the argument type side by side; the first type found for "T" stays
 // Matches a parameter's type with an argument's, to find the generic names
 fn unify(param: &Ty, found: &Ty, types: &mut HashMap<String, Ty>) {
     match (param, found) {
@@ -340,10 +368,12 @@ fn unify(param: &Ty, found: &Ty, types: &mut HashMap<String, Ty>) {
 struct Variable {
     name: String,
     ty: Ty,
+    // Changes while the body is walked, without the variable itself changing
     narrowed: RefCell<Option<Ty>>, // What a check has shown it to be here
     constant: bool,
 }
 
+// The state while one body is checked: the variables in scope and where we are
 struct Checker<'a> {
     globals: &'a Globals<'a>,
     class: Option<&'a Info<'a>>, // Set inside a method
@@ -361,6 +391,7 @@ struct Checker<'a> {
     mutating: bool,    // In a "mutating" method of "extend"
     generics: Vec<String>, // Names like "T" that are types here
     constructing: bool, // Where a record's fields get their value
+    // A lambda copies the variables it uses, so it may not assign to them
     captured: usize, // Variables below this were copied into a function value
     used: RefCell<Vec<String>>, // Which of them it reads
     in_lambda: bool,
@@ -370,6 +401,7 @@ struct Checker<'a> {
     line: usize,
 }
 
+// "throws" without names means any Error
 // What a function may throw
 fn errors_of(f: &Function) -> Vec<String> {
     match (f.throws, f.errors.is_empty()) {
@@ -391,6 +423,7 @@ fn covered(classes: &Classes, error: &str, list: &[String]) -> bool {
     false
 }
 
+// The entry point
 pub fn check_all(program: &Program) -> CheckResult {
     let mut globals = Globals {
         templates: program.templates.iter().map(|f| (f.name.as_str(), f)).collect(),

@@ -15,6 +15,7 @@ pub struct Decimal {
 
 type Answer = Result<Decimal, String>;
 
+// Every operation returns an error instead of wrapping around: money must not be silently wrong
 fn ten(power: u32) -> Result<i128, String> {
     10i128.checked_pow(power).ok_or_else(|| OVERFLOW.to_string())
 }
@@ -23,6 +24,7 @@ fn checked(value: Option<i128>) -> Result<i128, String> {
     value.ok_or_else(|| OVERFLOW.to_string())
 }
 
+// Integer division cuts toward zero; comparing the rest with what is left of the divisor tells which way is nearer
 // "units / divisor", halves going to the even neighbour or away from zero
 fn rounded(units: i128, divisor: i128, to_even: bool) -> i128 {
     let (quotient, rest) = (units / divisor, (units % divisor).unsigned_abs());
@@ -63,6 +65,7 @@ impl Decimal {
         Some(Decimal { units: sign * units, scale: part.len() as u32 })
     }
 
+    // 1.5 at scale 2 is units 150; two numbers must have one scale before adding
     // The same value with more digits after the point
     fn at(self, scale: u32) -> Result<i128, String> {
         checked(self.units.checked_mul(ten(scale - self.scale)?))

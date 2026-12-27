@@ -11,6 +11,7 @@ pub fn truncate(v: f64) -> Result<i64, String> {
     }
 }
 
+// Halves the exponent each turn: about 60 multiplications at most
 /// By squaring; None on overflow
 pub fn power(mut base: i64, mut exponent: i64) -> Option<i64> {
     let mut result: i64 = 1;
@@ -39,6 +40,7 @@ impl Unsigned {
     ];
 }
 
+// i128 holds every u64 and i64, so the true result is computed and then range checked
 /// UnsignedInteger64 arithmetic, worked out wide so that nothing wraps around.
 /// One side may be an Int, which may be negative
 pub fn unsigned(op: Unsigned, a: i128, b: i128) -> Result<u64, String> {

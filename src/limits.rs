@@ -21,6 +21,7 @@ pub enum Limit {
 
 use Limit::*;
 
+// One table for both directions: name to type, and type to name
 const ALL: [(&str, Limit); 12] = [
     ("Bit", Bit),
     ("Byte", Byte),
@@ -63,6 +64,8 @@ impl Limit {
         })
     }
 
+    // The only place that knows each type's rules, used by the VM and by built
+    // programs. Text that does not parse is null; a value out of range is an error
     /// The value as this type holds it. Text that is not such a number gives
     /// null; any other value that does not fit is an error.
     pub fn fit(self, value: Value) -> Result<Value, String> {
