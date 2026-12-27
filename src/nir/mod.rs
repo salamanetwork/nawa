@@ -12,6 +12,7 @@ mod tests;
 
 use crate::limits::Limit;
 
+// Types at this level say how a value is stored
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
     Void,
@@ -41,6 +42,7 @@ pub struct Reg(pub usize);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockId(pub usize);
 
+// A value written in the program
 #[derive(Debug, Clone, PartialEq)]
 pub enum Const {
     Int(i64),
@@ -65,6 +67,7 @@ pub enum UnOp { Neg, Not, BitNot }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Check { Require, Ensure, Invariant, Assert, Step }
 
+// The four kinds of call
 #[derive(Debug, Clone, PartialEq)]
 pub enum Callee {
     Function(usize),
@@ -73,6 +76,8 @@ pub enum Callee {
     Value(Reg),            // A function value
 }
 
+// Instructions work on registers. Each register is written once, which is what
+// LLVM expects too; variables are "locals" with Load and Store
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
     Const(Const),
@@ -123,6 +128,7 @@ pub struct Inst {
     pub line: usize,
 }
 
+// How a block ends: where control goes next
 #[derive(Debug, Clone, PartialEq)]
 pub enum Terminator {
     Jump(BlockId),
@@ -142,6 +148,7 @@ pub struct Block {
     pub line: usize,             // Of the terminator
 }
 
+// One function: its registers, locals and blocks
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
@@ -166,6 +173,7 @@ pub struct Class {
     pub interfaces: Vec<String>, // Including the parent's
 }
 
+// The whole program
 #[derive(Debug, Clone, Default)]
 pub struct Module {
     pub classes: Vec<Class>,

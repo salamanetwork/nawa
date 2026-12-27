@@ -26,6 +26,7 @@ type Lowered<T> = Option<T>;
 
 type Signature = (Vec<Type>, Type);
 
+// What all functions share while being lowered. The RefCells collect what is found on the way
 struct Context<'a> {
     program: &'a ast::Program,
     classes: Classes<'a>,
@@ -44,6 +45,7 @@ struct Context<'a> {
     waiting: RefCell<Vec<Waiting<'a>>>,      // Copies whose body is still to do
 }
 
+// A generic copy whose number is given but whose body is not lowered yet
 struct Waiting<'a> {
     index: usize,
     class: Option<(usize, bool)>, // A generic method: its class, and is it public
@@ -54,6 +56,7 @@ struct Waiting<'a> {
 // More than this is a generic function that keeps making new types
 const COPIES: usize = 200;
 
+// Written type to NIR type; None: not a type this step handles
 // The type a name stands for, if it is handled. "bound" gives "T", "K", "V"
 fn resolve(program: &ast::Program, t: &ast::Type, bound: &[(&str, Type)]) -> Lowered<Type> {
     let each = |t: &ast::Type| resolve(program, t, bound);
@@ -186,6 +189,7 @@ fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<Signature> {
     Some((params, simple(program, &f.returns)?))
 }
 
+// The kind of thing behind each function number
 // What the code of one function index is made from
 enum Unit<'a> {
     Free(&'a ast::Function),
@@ -195,6 +199,7 @@ enum Unit<'a> {
     Later, // Not lowered yet
 }
 
+// The entry point
 /// One NIR function for each that the VM has, in the same order
 pub fn program(
     program: &ast::Program,
@@ -596,6 +601,7 @@ impl<'a> Builder<'a> {
         }
     }
 
+    // Makes (or reuses) the copy of a generic function for one set of types
     // A copy of a generic function or extension method for the types "bound"
     // says. "own" is the type of "self". Gives its index
     fn copy(
@@ -814,6 +820,7 @@ impl<'a> Builder<'a> {
         })
     }
 
+    // A function value becomes an ordinary function whose first parameters are the captured values
     // "function(x as Int) => x * factor": the code takes what it captures first
     fn lambda(&mut self, node: &Expr, lambda: &ast::Lambda) -> Lowered<Reg> {
         let context = self.context;
@@ -1074,6 +1081,7 @@ impl<'a> Builder<'a> {
         self.value(ty, Op::Const(c))
     }
 
+    // Adds the instructions that turn a value into the wanted type, such as Wrap into "T?"
     // The value as "wanted". The checker has already accepted the program, so
     // an "opt T" where a T is needed is one that was checked against null
     fn coerce(&mut self, r: Reg, wanted: &Type) -> Lowered<Reg> {
@@ -1130,6 +1138,7 @@ impl<'a> Builder<'a> {
         self.context.classes[def.name.as_str()].interfaces.iter().any(|i| *i == name)
     }
 
+    // After a check the value is unwrapped to the narrower type the checker saw
     // What "is" has shown a variable to be
     fn narrowed(&mut self, node: &Expr, value: Reg) -> Lowered<Reg> {
         let Some(name) = self.mark(node).and_then(|m| m.strip_prefix("narrowed:")) else {
@@ -1144,6 +1153,7 @@ impl<'a> Builder<'a> {
         })
     }
 
+    // Both sides of an operator must have one type
     // An Int next to a Decimal or an UnsignedInteger64 becomes one. A null
     // stays a null, so that "==" can still see it
     fn widened(&mut self, a: Reg, b: Reg) -> Lowered<(Reg, Reg)> {
@@ -1241,6 +1251,7 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    // "defer" code is lowered again at every way out of the block
     // "rest", then the deferred statement, also when an error leaves "rest"
     fn deferred(&mut self, statement: &Stmt, rest: &[Stmt]) -> Lowered<()> {
         let (cleanup, done) = (self.f.block(), self.f.block());
@@ -1281,6 +1292,7 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    // Before "return", "break" or a throw: run what was deferred, newest first
     // What a jump out runs on its way: those put off after "from", the last first
     fn unwind(&mut self, from: usize) -> Lowered<()> {
         for at in (from..self.defers.len()).rev() {
@@ -1289,6 +1301,7 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    // One case per statement; loops and branches become blocks and jumps
     fn statement(&mut self, statement: &Stmt) -> Lowered<()> {
         self.line = statement.line;
         match &statement.kind {
@@ -1759,6 +1772,7 @@ impl<'a> Builder<'a> {
         Some(Counting { counter, end, step, inclusive, chars })
     }
 
+    // A "for" over numbers: the test at the top, the step at the bottom
     // The test of the next round, with one comparison for each direction;
     // "item" gets the value. What follows in the block is the body
     fn range_head(&mut self, range: &Counting, item: usize) -> Round {
@@ -1877,6 +1891,7 @@ impl<'a> Builder<'a> {
         Some(self.load(result))
     }
 
+    // The tests of one case; the block returned is where a failed test goes
     // Goes on where the arm's pattern and "when" hold, its names declared;
     // gives the block for when they do not
     fn arm_tests(&mut self, subject: Reg, ty: &Type, arm: &ast::Arm) -> Lowered<BlockId> {
@@ -2054,6 +2069,7 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    // Lowers an expression to a register; None for a call that gives nothing
     fn value_of(&mut self, e: &Expr) -> Lowered<Option<Reg>> {
         if let Expr::Try(inner) = e {
             let name = self.mark(e)?.strip_prefix("try:")?;
@@ -2486,6 +2502,7 @@ impl<'a> Builder<'a> {
         }))
     }
 
+    // Picks which kind of call this is, then lowers the arguments in parameter order
     fn call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Lowered<Option<Reg>> {
         let program = self.context.program;
         match callee {
@@ -2809,6 +2826,7 @@ fn start_of_self(declared: &Option<Type>) -> Type {
     declared.clone().unwrap_or(Type::Void)
 }
 
+// Removes blocks that nothing jumps to
 // Drops the blocks nothing reaches, such as what follows a "return"
 fn prune(f: &mut Function) {
     let mut seen = vec![false; f.blocks.len()];

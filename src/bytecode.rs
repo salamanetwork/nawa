@@ -1,9 +1,15 @@
+// bytecode.rs: what the VM runs.
+//
+// A stack machine: an instruction takes its operands from the top of the stack
+// and puts its result there. "a + b" is Load a, Load b, Add.
+
 use crate::text::Text;
 use crate::decimal::Decimal;
 use crate::limits::Limit;
 use crate::builtins::Builtin;
 use std::{collections::HashMap, fmt, rc::Rc};
 
+// One value on the stack. Objects, arrays and maps live in the heap and are held by number
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Nothing, // A declared variable with no value yet
@@ -35,6 +41,7 @@ impl fmt::Display for Value {
     }
 }
 
+// The instructions. The number inside is an index or a count
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
     Constant(usize),
@@ -92,6 +99,7 @@ pub enum Op {
     MissingReturn, // Reached the end of a non-Void function
 }
 
+// The code of one function
 #[derive(Debug, Default, Clone)]
 pub struct Chunk {
     pub code: Vec<Op>,
@@ -107,6 +115,7 @@ pub struct FunctionCode {
     pub chunk: Chunk,
 }
 
+// The whole compiled program
 #[derive(Debug)]
 pub struct Bytecode {
     pub functions: Vec<FunctionCode>,
@@ -124,6 +133,7 @@ pub struct Bytecode {
     pub class_sets: Vec<Vec<bool>>, // Which classes count as one type
 }
 
+// What "is" asks about
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TypeTest {
     Int,

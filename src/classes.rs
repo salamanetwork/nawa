@@ -1,8 +1,16 @@
+// classes.rs: works out what each class really contains once inheritance is applied.
+//
+// Fields: the parent's come first, so code written for the parent finds them at the
+// same numbers in a child. Virtual table: each method has a slot number; an
+// override replaces the entry and keeps the number, so a call "slot 2" runs the
+// child's code on a child object.
+
 // Class layout: inherited fields and methods, and the override rules.
 // The checker and the compiler both use it.
 use crate::ast::*;
 use std::collections::HashMap;
 
+// One entry of the virtual table
 #[derive(Clone, Copy)]
 pub struct Slot<'a> {
     pub owner: &'a Class,   // Class of the code that runs
@@ -10,6 +18,7 @@ pub struct Slot<'a> {
     pub root: &'a Method,   // First declaration: defaults and contracts
 }
 
+// Everything about one class
 pub struct Info<'a> {
     pub def: &'a Class,
     pub index: usize,
@@ -39,6 +48,7 @@ impl<'a> Info<'a> {
 
 pub type Classes<'a> = HashMap<&'a str, Info<'a>>;
 
+// Parents are built before children, whatever the order in the file
 pub fn build(program: &Program) -> Result<Classes<'_>, String> {
     let mut classes = Classes::new();
     for class in &program.classes {
@@ -47,6 +57,7 @@ pub fn build(program: &Program) -> Result<Classes<'_>, String> {
     Ok(classes)
 }
 
+// "chain" is the path being built, to detect a class that inherits from itself
 fn add<'a>(
     program: &'a Program,
     name: &str,
@@ -85,6 +96,7 @@ fn add<'a>(
         interfaces = info.interfaces.clone();
     }
 
+    // Own fields after the inherited ones
     for field in &def.fields {
         let taken = fields.iter().any(|(f, _): &(&Field, &Class)| f.name == field.name)
             || vtable.iter().any(|s| s.method.function.name == field.name);
@@ -111,6 +123,7 @@ fn add<'a>(
         if fields.iter().any(|(field, _)| field.name == f.name) {
             return fail(format!("'{}' is already a field", f.name));
         }
+        // Same name as a parent method: an override, which must repeat the signature. New name: a new slot
         match vtable.iter().position(|s| s.method.function.name == f.name) {
             Some(i) => {
                 let parent = vtable[i];

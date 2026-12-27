@@ -7,6 +7,7 @@ use crate::classes::{self, Classes};
 use crate::nir::lower::Root;
 use std::collections::HashMap;
 
+// What the VM needs to run one class
 struct ClassCode {
     vtable: Vec<usize>, // Slot -> function index
     invariant: Option<usize>,
@@ -20,6 +21,7 @@ struct Globals<'a> {
 }
 
 impl Globals<'_> {
+    // "x is T" becomes a test against a numbered set of classes
     fn set_of(&self, name: &str) -> usize {
         let mut sets = self.sets.borrow_mut();
         sets.iter().position(|n| n == name).unwrap_or_else(|| {
@@ -44,6 +46,8 @@ impl Globals<'_> {
     }
 }
 
+// The VM path: check, give every function a number, lower to NIR, then turn NIR
+// into bytecode. A Call instruction holds only the number, so numbers come first
 pub fn compile(program: &Program) -> Result<Bytecode, String> {
     // Type errors stop here, before any code runs
     let (program, owners, narrows) = crate::templates::prepare(program)?;
@@ -85,6 +89,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     }
     let globals = Globals { classes, code, names, sets: Default::default() };
 
+    // The order of this list must match the numbering above and in script_index
     // The functions, in the order of their indexes. Their code comes later
     let slot = |name: String, arity: usize, is_method: bool| {
         FunctionCode { name, arity, is_method, chunk: Default::default() }
@@ -142,6 +147,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         tests.push((test.name.clone(), functions.len()));
         functions.push(slot("script".into(), 0, false));
     }
+    // Lambdas and generic copies are found while lowering, so they get the numbers after the rest
     let base = functions.len();
     let (module, extras) = checked_nir(program, &owners, &narrows, base, &roots)?;
     // Function values and the copies of generic functions, which are new here
@@ -194,6 +200,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     Ok(Bytecode { statements, statics, callables, tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
 }
 
+// The "nawa build" path stops at NIR; src/llvm continues from there
 /// The NIR of a whole program for "nawa build", and where its script is
 pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), String> {
     let (program, owners, narrows) = crate::templates::prepare(program)?;
@@ -223,6 +230,7 @@ pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), Str
     Ok((module, entry))
 }
 
+// The same counting as in compile()
 // The script comes after every function, method and extension
 fn script_index(program: &Program) -> Result<usize, String> {
     let classes = classes::build(program)?;
@@ -244,6 +252,7 @@ pub fn nir_text(program: &Program) -> Result<String, String> {
     Ok(crate::nir::print::module(&module))
 }
 
+// "external" means NIR has only the signature; only natives and unused generics may be that
 // Gives the code of every function, and where the script's marks are
 fn write_code(
     globals: &Globals,
@@ -283,6 +292,7 @@ fn write_code(
     Ok(found)
 }
 
+// verify() checks the NIR itself, so a mistake in lowering shows up here and not as a crash later
 fn checked_nir(
     program: &Program,
     owners: &Owners,
@@ -295,6 +305,7 @@ fn checked_nir(
     Ok((module, extras))
 }
 
+// "old(x)" in an "ensures" means the value x had on entry
 // Finds every old(...) so its value can be saved on entry
 pub fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
