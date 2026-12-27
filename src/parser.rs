@@ -1,3 +1,16 @@
+// parser.rs: turns the list of tokens into the tree of ast.rs.
+//
+// "Recursive descent": there is one function for each rule of the grammar, and a
+// rule that contains another calls its function. Each function starts at the
+// first token of its thing and leaves "pos" just after the last one.
+//
+// selfhost/Parser.nw is the same parser written in Nawa; tests/selfhost.rs checks
+// that both give the same trees and the same errors. A change here has to be made
+// there too.
+//
+// Reading order: parse_file (declarations), statement (statements), expression
+// and the functions under it (operators, from weakest to strongest).
+
 // Recursive descent parser: one function per EBNF rule.
 use crate::ast::*;
 use crate::lexer::Lexer;
@@ -9,11 +22,14 @@ pub struct ParseError {
     pub message: String,
     pub line: usize,
     pub column: usize,
+    // The REPL reads "stopped too early" as: ask for one more line
     pub at_end: bool, // The text stopped too early
 }
 
 type Parsed<V> = Result<V, ParseError>;
 
+// Later passes walk the tree by recursion. Without a limit a silly input would
+// crash the program instead of giving a message
 /// How deep the tree of a program may be
 const DEEPEST: usize = 6_000;
 
@@ -23,6 +39,7 @@ struct FieldWord<'a> {
     used: bool,
 }
 
+// Run over the body of a "get" or "set" after it was parsed
 impl Visit for FieldWord<'_> {
     fn expr(&mut self, e: &mut Expr) {
         if matches!(e, Expr::Name(n) if n == "field") {
@@ -32,6 +49,7 @@ impl Visit for FieldWord<'_> {
     }
 }
 
+// Run over a constructor: "self.x" of a simple property becomes the kept value "x#"
 struct Stored<'a> {
     names: &'a [String],
 }
@@ -58,6 +76,8 @@ fn plain(e: &Expr) -> bool {
     }
 }
 
+// Spread and ranges are not forms of their own for later passes: they become
+// calls of copy() and concat()
 // "[a, ..b, c]" is "[a].concat(b).concat([c])"; without ".." just the array
 pub fn joined(items: Vec<Expr>) -> Expr {
     let spread = |e: &Expr| matches!(e, Expr::Call(f, _) if matches!(&**f, Expr::Name(n) if n == SPREAD));
@@ -103,6 +123,7 @@ pub fn joined(items: Vec<Expr>) -> Expr {
 }
 
 pub struct Parser {
+    // The "T as X" pairs
     bounds: Vec<(String, String)>, // Of the function being read
     depth: usize,
     anonymous: Vec<Class>, // Classes written inside expressions
@@ -145,10 +166,12 @@ impl Parser {
         Ok(program)
     }
 
+    // First all "import"/"package" lines, then declarations in any order
     /// The declarations of one file, before macros are expanded
     pub fn parse_file(mut self) -> Parsed<Program> {
         let mut program = Program::default();
         loop {
+            // "package" is accepted and ignored
             let import = if self.keyword(K::Import) {
                 true
             } else if self.keyword(K::Package) {
@@ -177,6 +200,8 @@ impl Parser {
                 program.imports.push(module);
             }
         }
+        // One declaration per turn. Words such as "abstract", "type" and "extend" are
+        // ordinary names elsewhere, so the token after them is looked at too
         while *self.peek(0) != T::Eof {
             if *self.peek(0) == T::Keyword(K::Const) {
                 program.consts.push(self.constant_declaration(true)?);
@@ -218,6 +243,7 @@ impl Parser {
             } else if matches!(self.peek(0), T::Keyword(K::End) | T::Keyword(K::Else)) {
                 return Err(self.error("unexpected 'end' or 'else'"));
             } else {
+                // Anything else is a statement of a script (loader.rs wraps them in "main")
                 program.statements.push(self.statement()?);
             }
         }
@@ -225,6 +251,7 @@ impl Parser {
         Ok(program)
     }
 
+    // A method ending in ";" has no body of its own; "bodies" records which have one
     fn interface(&mut self) -> Parsed<Interface> {
         let line = self.line();
         self.advance(); // interface
@@ -258,6 +285,7 @@ impl Parser {
         Ok(Interface { name, parents, methods, bodies, line })
     }
 
+    // The parameters are written "as Expr": a macro receives code, not values
     fn macro_definition(&mut self) -> Parsed<Macro> {
         let line = self.line();
         self.advance(); // macro
@@ -289,6 +317,7 @@ impl Parser {
         matches!(self.peek(0), T::Ident(word) if word == expected)
     }
 
+    // Methods added to an existing type
     fn extension(&mut self) -> Parsed<Extension> {
         let line = self.line();
         self.advance(); // extend
@@ -312,6 +341,7 @@ impl Parser {
         Ok(Extension { target, methods, line })
     }
 
+    // Without "as", only a literal tells the type; anything else must write it
     // const NAME [as Type] = value;
     fn constant_declaration(&mut self, public: bool) -> Parsed<Field> {
         self.advance(); // const
@@ -319,6 +349,7 @@ impl Parser {
         let declared = self.optional_type()?;
         self.expect(T::Assign, "'='")?;
         let value = self.expression()?;
+        // The type read from the literal ("-5" is looked through)
         let ty = match declared {
             Some(t) => t,
             None => {
@@ -342,6 +373,7 @@ impl Parser {
         Ok(Field { name, ty, default: Some(value), public, constant: true })
     }
 
+    // Two kinds share the word "enum"; "as" tells them apart
     // "enum Name as Type" lists values; "enum Name" lists cases that carry data
     fn enumeration(&mut self, program: &mut Program) -> Parsed<()> {
         let line = self.line();
@@ -376,6 +408,8 @@ impl Parser {
         generics: Vec<String>,
         line: usize,
     ) -> Parsed<()> {
+        // No new concept is needed: "define Circle(r as Float)" is a record class named
+        // "Shape.Circle" that inherits an abstract class "Shape"
         let mut base = Class {
             generics: generics.clone(), record: true, struct_: false, protected: Vec::new(), open: true, abstract_: true, parent: None,
             cases: Vec::new(), implements: Vec::new(), invariants: Vec::new(), statics: Vec::new(),
@@ -425,6 +459,7 @@ impl Parser {
         Ok(())
     }
 
+    // Reads the words before the name, then class_rest reads the body
     fn class(&mut self) -> Parsed<Class> {
         let line = self.line();
         // "abstract" is a name everywhere else
@@ -446,6 +481,7 @@ impl Parser {
         class.abstract_ = abstract_ || static_;
         if let Some(params) = primary {
             let made = record_class(class.name.clone(), params, line);
+            // The parts of "class Point(x as Int)" come before what the body declares
             class.fields.splice(0..0, made.fields);
             class.methods.splice(0..0, made.methods);
         }
@@ -457,6 +493,7 @@ impl Parser {
         Ok(class)
     }
 
+    // The same list is used by primary constructors and anonymous classes
     // "(x as Int, y as Int = 0)"
     fn field_list(&mut self) -> Parsed<Vec<Param>> {
         self.expect(T::LParen, "'('")?;
@@ -481,6 +518,7 @@ impl Parser {
         Ok(params)
     }
 
+    // The class gets a name with "#", which no program can write; "pos" keeps two on a line apart
     // "new class(n as Int = count) implements Shape ... end": a class written
     // where its one object is made. The values are worked out right there
     fn anonymous(&mut self) -> Parsed<Expr> {
@@ -504,6 +542,7 @@ impl Parser {
         Ok(Expr::New { class: name, args, of: Vec::new() })
     }
 
+    // Shared by named and anonymous classes
     // What follows the name of a class
     fn class_rest(&mut self, name: String, line: usize) -> Parsed<Class> {
         let parent = if self.keyword(K::Inherits) { Some(self.qualified()?) } else { None };
@@ -529,6 +568,7 @@ impl Parser {
         let mut protected = Vec::new();
         let mut stored = Vec::new(); // Properties that the constructor writes directly
         loop {
+            // "protected" members are private ones whose names are also listed
             let mut guarded = false;
             let public = if self.keyword(K::Public) {
                 true
@@ -572,6 +612,7 @@ impl Parser {
         })
     }
 
+    // One line of a "public" / "private" / "protected" part
     // One member of a "public", "private" or "protected" part
     #[allow(clippy::too_many_arguments)]
     fn member(
@@ -624,6 +665,7 @@ impl Parser {
                     });
                     return Ok(true);
                 }
+                // "open" allows a child to override; "override" says this one does
                 let open = self.keyword(K::Open);
                 let overrides = !open && self.keyword(K::Override);
                 if self.word("property") && matches!(self.peek(1), T::Ident(_)) {
@@ -649,6 +691,8 @@ impl Parser {
         Ok(true)
     }
 
+    // A property is only syntax: methods "get#name" and "set#name", and a hidden
+    // field "name#" when a value has to be kept
     // property area as Float  get ... end  set ... end  end
     // property name as String = "" [private set | protected set | init];
     // Outside it looks like a field; it is the methods "get#area" and "set#area"
@@ -672,6 +716,7 @@ impl Parser {
         let hidden = format!("{name}#");
         let own = Expr::Field(Box::new(Expr::SelfRef), hidden.clone());
         let void = Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() };
+        // Builds the empty function for "get" or "set"
         let accessor = |kind: &str, body: Vec<Stmt>, contracts: Vec<Contract>| {
             let params = match kind {
                 "set" => vec![Param { name: "value".into(), ty: ty.clone(), default: None, rest: false }],
@@ -726,6 +771,7 @@ impl Parser {
             stored.push(name);
             return Ok(());
         }
+        // With written bodies, a value is kept only if "field" is used or there is an initial one
         let mut uses_field = false;
         let mut written = 0;
         while !self.keyword(K::End) {
@@ -753,6 +799,7 @@ impl Parser {
         Ok(())
     }
 
+    // Bounds are put aside in self.bounds; only "signature" picks them up
     // "record Point(x as Int, y as Int);", or with invariants and methods
     // before an "end". It is a class whose fields are set only when it is made.
     // The names after "of" in "class Box of T" or "function f of (K, V)"
@@ -782,6 +829,7 @@ impl Parser {
         Ok(name)
     }
 
+    // record_class (at the end of the file) makes the fields and the constructor
     fn record(&mut self) -> Parsed<Class> {
         let line = self.line();
         self.advance(); // record
@@ -834,6 +882,7 @@ impl Parser {
         })
     }
 
+    // A test is a function that may throw; its name is the text
     // test "adding works" ... end
     fn test_block(&mut self) -> Parsed<Function> {
         let line = self.line();
@@ -883,6 +932,7 @@ impl Parser {
         }
     }
 
+    // The one place where the end of a line matters
     // "throws" or "throws A, B". A newline means nothing elsewhere, but here the
     // names must be on the line of "throws": the body may start with a name too.
     fn throws_clause(&mut self) -> Parsed<(bool, Vec<String>)> {
@@ -908,6 +958,7 @@ impl Parser {
         Ok((true, errors))
     }
 
+    // Everything up to the body; used by functions, methods, interfaces and local functions
     // "function name(a as T, ...) as R"
     fn signature(&mut self) -> Parsed<Function> {
         let line = self.line();
@@ -939,6 +990,7 @@ impl Parser {
                 if ty.name.is_empty() && (default.is_some() || rest) {
                     return Err(self.error("a parameter with no type takes no default and is not 'params'"));
                 }
+                // So that a call can leave out the last ones only
                 if default.is_none() && params.iter().any(|p| p.default.is_some()) {
                     return Err(self.error("parameters with defaults must come last"));
                 }
@@ -972,6 +1024,7 @@ impl Parser {
         self.tokens[self.pos].line
     }
 
+    // Past the end it keeps giving Eof, so no caller checks the length
     fn peek(&self, offset: usize) -> &T {
         let index = (self.pos + offset).min(self.tokens.len() - 1);
         &self.tokens[index].kind
@@ -985,6 +1038,7 @@ impl Parser {
         kind
     }
 
+    // Errors point at the next token, the one that did not fit
     fn error(&self, message: impl Into<String>) -> ParseError {
         let token = &self.tokens[self.pos];
         let at_end = token.kind == T::Eof;
@@ -1018,6 +1072,7 @@ impl Parser {
         }
     }
 
+    // A reserved word gets its own message: "expected a name" would not say why
     fn name(&mut self) -> Parsed<String> {
         match self.peek(0).clone() {
             T::Ident(text) => {
@@ -1032,6 +1087,7 @@ impl Parser {
         }
     }
 
+    // Stops at a closing word and leaves it for the caller, who knows which to expect
     // ---------- statements ----------
     fn block(&mut self) -> Parsed<Vec<Stmt>> {
         let mut body = Vec::new();
@@ -1062,6 +1118,7 @@ impl Parser {
         Ok(())
     }
 
+    // Adds the line number and counts the depth
     fn statement(&mut self) -> Parsed<Stmt> {
         let line = self.line();
         let before = self.depth;
@@ -1071,6 +1128,7 @@ impl Parser {
         Ok(Stmt { line, kind })
     }
 
+    // "own name" is stored only if it calls itself, so other closures stay cheap
     // A function inside a function is a variable that holds it
     fn local_function(&mut self) -> Parsed<StmtKind> {
         let line = self.line();
@@ -1097,6 +1155,7 @@ impl Parser {
         Ok(StmtKind::Var { name, ty: None, value: Some(Expr::Lambda(Box::new(lambda))) })
     }
 
+    // The first token chooses; whatever starts with no special word is an assignment or a call
     fn statement_kind(&mut self) -> Parsed<StmtKind> {
         match self.peek(0).clone() {
             T::Keyword(K::Function) if matches!(self.peek(1), T::Ident(_)) => self.local_function(),
@@ -1139,6 +1198,7 @@ impl Parser {
                 self.semicolon()?;
                 Ok(StmtKind::Continue)
             }
+            // "echo! x;": a macro call needs no brackets and ends at ";"
             T::MacroName(name) => {
                 self.advance();
                 let args = self.arguments(T::Semicolon)?;
@@ -1168,6 +1228,7 @@ impl Parser {
         }
     }
 
+    // The result type is kept in "of" and the parameters in "items"
     // "function(Int, String) as Bool", the type of a function value
     fn function_type(&mut self) -> Parsed<Type> {
         self.advance(); // function
@@ -1186,6 +1247,7 @@ impl Parser {
         Ok(Type { name: "function".into(), of, nullable, items })
     }
 
+    // "=> expr" or statements and "end"
     fn lambda(&mut self) -> Parsed<Expr> {
         let line = self.line();
         self.advance(); // function
@@ -1219,6 +1281,7 @@ impl Parser {
         Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line, name: None })))
     }
 
+    // The call is wrapped in a lambda so it runs later, inside the task
     // "spawn f(x)" or "spawn object.method(x)": the call, to run as a task
     fn spawn(&mut self) -> Parsed<Expr> {
         let line = self.line();
@@ -1298,6 +1361,7 @@ impl Parser {
         }
     }
 
+    // "var x as T = v;", "var x = v;", "var x as T;" and "var (a, b) = t;"
     fn var_statement(&mut self) -> Parsed<StmtKind> {
         self.advance();
         if self.eat(T::LParen) {
@@ -1321,6 +1385,7 @@ impl Parser {
         Ok(StmtKind::Var { name, ty, value })
     }
 
+    // At least one "catch"; they are tried in the written order
     // try ... catch e as Error ... end
     fn try_statement(&mut self) -> Parsed<StmtKind> {
         self.advance(); // try
@@ -1366,6 +1431,7 @@ impl Parser {
         Ok(StmtKind::Const { name, ty, value })
     }
 
+    // An "else if" chain is one statement with a list of branches
     fn if_statement(&mut self) -> Parsed<StmtKind> {
         self.advance();
         let mut branches = Vec::new();
@@ -1403,6 +1469,7 @@ impl Parser {
         Ok(StmtKind::While { condition, body })
     }
 
+    // Three loops share "for": over a range, over items, and over the pairs of a map
     fn for_statement(&mut self) -> Parsed<StmtKind> {
         self.advance();
         let name = self.name()?;
@@ -1463,6 +1530,7 @@ impl Parser {
         self.expect(T::Keyword(K::Do), "'do'")?;
         let mut body = self.block()?;
         self.end()?;
+        // Names with the line and token position, so nested loops differ
         let hidden = |what: &str| format!("#{what}{line}_{}", self.pos);
         let (held, keys, values, place) =
             (hidden("map"), hidden("keys"), hidden("values"), hidden("at"));
@@ -1489,6 +1557,7 @@ impl Parser {
         Ok(StmtKind::If { branches: vec![(Expr::Bool(true), all)], otherwise: Vec::new() })
     }
 
+    // self.(a, b) = (x, y);
     fn group_assign(&mut self) -> Parsed<StmtKind> {
         self.advance(); // self
         self.advance(); // .
@@ -1512,6 +1581,8 @@ impl Parser {
         Ok(StmtKind::GroupAssign { fields, values })
     }
 
+    // Which of the two it is shows only after reading the first expression: an "="
+    // may follow it
     fn assign_or_expression(&mut self) -> Parsed<StmtKind> {
         let target = self.expression()?;
         let op = match self.peek(0) {
@@ -1532,6 +1603,7 @@ impl Parser {
                 return Ok(StmtKind::Expr(target));
             }
         };
+        // Rewritten as "if a != null then a.x = v; end"
         // "a?.x = v": only when "a" is there
         if let Expr::Safe(object, body) = &target {
             if let (Expr::Name(_), Expr::Field(it, name)) = (&**object, &**body) {
@@ -1558,6 +1630,8 @@ impl Parser {
         Ok(StmtKind::Assign { target, op, value })
     }
 
+    // The weakest operator is read first and calls the next stronger one for each
+    // side, so stronger operators end up lower in the tree (they are done first)
     // ---------- expressions, lowest precedence first ----------
     pub fn expression(&mut self) -> Parsed<Expr> {
         let before = self.depth;
@@ -1582,6 +1656,7 @@ impl Parser {
         Ok(left)
     }
 
+    // The pattern of every left-to-right level: one side, then "while our operator follows"
     fn one_of(&mut self) -> Parsed<Expr> {
         let before = self.depth;
         self.deeper()?;
@@ -1736,6 +1811,7 @@ impl Parser {
         Ok(base)
     }
 
+    // Any number of .name, ?.name, (args), [index], applied from left to right
     fn postfix(&mut self) -> Parsed<Expr> {
         let mut expr = self.primary()?;
         loop {
@@ -1782,6 +1858,7 @@ impl Parser {
         if !self.eat(T::DotDot) {
             return self.expression();
         }
+        // A marker call that joined() (or the call) takes apart
         let all = self.expression()?;
         Ok(Expr::Call(Box::new(Expr::Name(SPREAD.into())), vec![Arg { name: None, value: all }]))
     }
@@ -1798,6 +1875,7 @@ impl Parser {
         Ok(binary(length, BinaryOp::Sub, self.sum()?))
     }
 
+    // "close" is ")" for calls and ";" for macro calls
     /// Reads arguments up to and including `close`.
     fn arguments(&mut self, close: T) -> Parsed<Vec<Arg>> {
         let mut args: Vec<Arg> = Vec::new();
@@ -1826,6 +1904,7 @@ impl Parser {
         Ok(args)
     }
 
+    // The code inside "${...}" is lexed and parsed by a new parser
     // "Total: ${total}" is split into text and expressions
     fn string(&self, text: &str) -> Parsed<Expr> {
         if !text.contains("${") {
@@ -1850,6 +1929,7 @@ impl Parser {
         Ok(Expr::Interpolation(parts))
     }
 
+    // What follows "case": patterns with "," between them, then an optional "when"
     // match x  case 1 => a;  case 2..5 => b;  else => c;  end
     // What follows "case", up to "=>" or "then"
     fn case_head(&mut self) -> Parsed<(Vec<Pattern>, Option<Expr>)> {
@@ -1877,6 +1957,7 @@ impl Parser {
         Ok((patterns, guard))
     }
 
+    // Does the pattern start like a question ("> 5", "not", "{", "[") rather than a value?
     // Does a pattern that asks a question start here?
     fn asks(&self) -> bool {
         matches!(
@@ -1886,6 +1967,7 @@ impl Parser {
         )
     }
 
+    // Questions become ordinary Bool expressions about the value, so later passes learn nothing new
     // "> 0 and < 10", "not 3", "{x: 0, y: > 1}", "[1, _, ..]"
     fn question(&mut self, of: &Expr) -> Parsed<Expr> {
         let before = self.depth;
@@ -1908,6 +1990,7 @@ impl Parser {
         Ok(whole)
     }
 
+    // Comparisons, {field: question}, [list, pattern], a range or a plain value
     fn one_question(&mut self, of: &Expr) -> Parsed<Expr> {
         if self.keyword(K::Not) {
             self.deeper()?;
@@ -2003,6 +2086,7 @@ impl Parser {
         Ok(binary(of.clone(), BinaryOp::Eq, value))
     }
 
+    // "match" is a statement with "then" and a value with "=>": read ahead, then go back
     // "case x then ..." makes "match" a statement; "case x => ..." a value
     fn match_has_blocks(&mut self) -> bool {
         let start = self.pos;
@@ -2032,6 +2116,7 @@ impl Parser {
         Ok(StmtKind::Match { subject, arms, otherwise })
     }
 
+    // Each case ends with ";"
     fn match_expression(&mut self) -> Parsed<Expr> {
         self.advance(); // match
         let subject = Box::new(self.expression()?);
@@ -2057,6 +2142,7 @@ impl Parser {
         Ok(Expr::Match { subject, arms, otherwise })
     }
 
+    // The smallest things: literals, names, brackets, and the words that start a value
     fn primary(&mut self) -> Parsed<Expr> {
         let expr = match self.peek(0).clone() {
             T::Int(v) => Expr::Int(v),
@@ -2197,6 +2283,7 @@ mod tests {
     }
 }
 
+// What "record P(a as T)" means: public fields and a constructor that stores each
 // A class whose fields are its constructor's parameters, set only there
 fn record_class(name: String, params: Vec<Param>, line: usize) -> Class {
     let fields = params.iter()
