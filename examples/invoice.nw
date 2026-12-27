@@ -1,6 +1,5 @@
 // A small invoice: Decimal for money, StringBuilder for the printout
 import Nawa.IO;
-import Nawa.Decimal;
 import Nawa.Text;
 
 record Line(name as String, price as Decimal, quantity as Int);

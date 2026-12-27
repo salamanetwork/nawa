@@ -1962,7 +1962,7 @@ mod tests {
     #[test]
     fn decimal_errors() {
         for (source, message) in [
-            ("echo! 1d;", "needs: import Nawa.Decimal"),
+            ("class Decimal end echo! 1d;", "has its own"),
             ("import Nawa.Decimal; var n = 1; n += 1d;", "Decimal"),
             ("import Nawa.Decimal; var n = 1d; n += 1.5;", "Decimal"),
             ("import Nawa.Decimal; echo! 1d ** 2;", "Decimal"),
@@ -1994,5 +1994,14 @@ mod tests {
             var n as Int? = null; echo! n == p;";
         assert_eq!(output(source).unwrap(),
             "7.50\n7.50\n0.50\n2.5\n0.50\n5\n2.5\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n");
+    }
+
+    #[test]
+    fn decimal_is_built_in() {
+        let source = "var x as Decimal = 1.50d; var a as Array of Decimal = [x, 1d]; a.sort(); \
+            echo! a[0] + Decimal(2); echo! x.round(1);";
+        assert_eq!(output(source).unwrap(), "3\n1.5\n");
+        let own = "function Decimal(n as Int) as Int return n; end echo! Decimal(2); echo! 1.5d + 1;";
+        assert_eq!(output(own).unwrap(), "2\n2.5\n");
     }
 }

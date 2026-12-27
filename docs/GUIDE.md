@@ -660,7 +660,6 @@ end
 | `Nawa.Math` | `abs` `min` `max` `sqrt` `approxEqual` |
 | `Nawa.File` | `File.read` `File.write` |
 | `Nawa.Text` | `StringBuilder` |
-| `Nawa.Decimal` | `Decimal` |
 | من غير استيراد | `Console.writeLine` `Console.readLine`، ودوال النصوص والمجموعات |
 
 النصوص: `length` `contains` `split` `trim` `toUpper` `toLower`.
@@ -846,11 +845,10 @@ end
 
 ### Decimal للفلوس
 
-`Float` تقريبي، فما ينفعش للحسابات المالية. `Decimal` دقيق، ورقمه بيتكتب بـ `d` في الآخر.
+`Float` تقريبي، فما ينفعش للحسابات المالية. `Decimal` نوع أساسي دقيق (من غير `import`)، ورقمه بيتكتب بـ `d` في الآخر.
 
 ```nawa
 import Nawa.IO;
-import Nawa.Decimal;
 
 function main(args as Array of String) as Void
     echo! 0.1 + 0.2;

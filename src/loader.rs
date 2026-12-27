@@ -134,7 +134,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         .chain(program.enums.iter().map(|e| e.name.clone()))
         .collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
-        if number > 0 && !imports.iter().any(|i| i == name) {
+        // Core is always there, and so is what the built-in Decimal can do
+        if number > 0 && *name != "Nawa.Decimal" && !imports.iter().any(|i| i == name) {
             continue;
         }
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;
@@ -149,7 +150,6 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }
-    program.imports = imports; // The checker asks which modules are there
     crate::expand::expand(program)?;
     crate::generics::expand(program)
 }

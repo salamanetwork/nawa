@@ -172,7 +172,7 @@ struct Globals<'a> {
     interfaces: HashMap<&'a str, &'a Interface>,
     enums: HashMap<&'a str, &'a Enum>,
     consts: HashMap<&'a str, &'a Field>,
-    decimal: bool, // "Decimal" means the built-in type here
+    decimal: bool, // False if the program has its own type "Decimal"
     owners: RefCell<Owners>,
     added: Vec<Added<'a>>,
 }
@@ -306,9 +306,8 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         interfaces: HashMap::new(),
         enums: HashMap::new(),
         consts: HashMap::new(),
-        // A program's own "Decimal" wins over the module's
-        decimal: program.imports.iter().any(|i| i == "Nawa.Decimal")
-            && !program.classes.iter().map(|c| &c.name)
+        // A program's own "Decimal" wins over the built-in one
+        decimal: !program.classes.iter().map(|c| &c.name)
                 .chain(program.interfaces.iter().map(|i| &i.name))
                 .chain(program.enums.iter().map(|e| &e.name))
                 .any(|n| n == "Decimal"),
@@ -316,7 +315,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
         added: Vec::new(),
     };
     for f in &program.functions {
-        if is_conversion(&f.name) || (f.name == "Decimal" && globals.decimal) {
+        if is_conversion(&f.name) {
             return Err(format!("line {}: '{}' is a built-in name", f.line, f.name));
         }
         if globals.functions.insert(f.name.as_str(), f).is_some() {
@@ -672,7 +671,9 @@ impl<'a> Checker<'a> {
         match (t.name.as_str(), &t.of) {
             ("Int", None) => Ok(Ty::Int),
             ("Float", None) => Ok(Ty::Float),
-            ("Decimal", None) if self.globals.decimal => Ok(Ty::Decimal),
+            ("Decimal", None) if self.globals.decimal && !self.generics.iter().any(|g| g == "Decimal") => {
+                Ok(Ty::Decimal)
+            }
             ("Bool", None) => Ok(Ty::Bool),
             ("Char", None) => Ok(Ty::Char),
             ("String", None) => Ok(Ty::Str),
@@ -1747,7 +1748,9 @@ impl<'a> Checker<'a> {
             Expr::Int(_) => Ty::Int,
             Expr::Float(_) => Ty::Float,
             Expr::Decimal(_) if self.globals.decimal => Ty::Decimal,
-            Expr::Decimal(_) => return Err("a Decimal needs: import Nawa.Decimal;".into()),
+            Expr::Decimal(_) => {
+                return Err("'1.5d' is the built-in Decimal, but this program has its own".into());
+            }
             Expr::Bool(_) => Ty::Bool,
             Expr::Char(_) => Ty::Char,
             Expr::Str(_) => Ty::Str,
@@ -2137,7 +2140,8 @@ impl<'a> Checker<'a> {
             }
             Expr::Call(callee, args)
                 if matches!(&**callee, Expr::Name(n)
-                    if is_conversion(n) || (n == "Decimal" && self.globals.decimal)) =>
+                    if is_conversion(n) || (n == "Decimal" && self.globals.decimal
+                        && !self.globals.functions.contains_key("Decimal"))) =>
             {
                 let Expr::Name(target) = &**callee else {
                     return Err("this cannot be called".into());
