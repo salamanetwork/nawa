@@ -2361,6 +2361,7 @@ impl<'a> Checker<'a> {
     fn statement(&mut self, s: &Stmt) -> Checked {
         self.line = s.line;
         match &s.kind {
+            // "var": the declared type wins; without one the value's type is taken
             StmtKind::Var { name, ty, value } => {
                 let ty = match (ty, value) {
                     (Some(t), value) => {
@@ -2407,6 +2408,8 @@ impl<'a> Checker<'a> {
                     made.constant = true;
                 }
             }
+            // Assignment has the most rules: constants, properties, structs, ownership
+            // (self only), collections, narrow types and narrowing, checked in that order
             StmtKind::Assign { target, op, value } => {
                 if self.is_constant_target(target) {
                     return Err("a constant cannot be changed".into());
@@ -2528,6 +2531,8 @@ impl<'a> Checker<'a> {
                     return Err(format!("this operator does not work on {target}"));
                 }
             }
+            // Each branch knows its condition is true, and that the earlier ones were
+            // false. widen() undoes that knowledge afterwards
             StmtKind::If { branches, otherwise } => {
                 let mark = self.checks.borrow().len();
                 for (condition, body) in branches {
@@ -2548,6 +2553,8 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // What the body assigns is forgotten first: on the second round the value may
+            // already have changed
             StmtKind::While { condition, body } => {
                 self.forget_assigned(body);
                 self.condition(condition)?;
@@ -2604,6 +2611,8 @@ impl<'a> Checker<'a> {
                 };
                 self.may_throw(&[class], "'throw'")?;
             }
+            // The classes caught are added to "allowed" while the body is checked, and
+            // taken off again for the catch blocks
             StmtKind::Try { body, catches } => {
                 let mut types: Vec<Ty> = Vec::new();
                 for c in catches {
@@ -2745,6 +2754,7 @@ impl<'a> Checker<'a> {
                     f.params.iter().map(|p| self.resolve(&p.ty)).collect::<Result<_, _>>()?;
                 Ty::Function(params, Box::new(self.resolve(&f.returns)?))
             }
+            // Nothing expected here, so its parameters must have written types
             Expr::Lambda(lambda) => self.lambda_type(e, lambda, None)?,
             // Which task it makes depends on what the call gives: templates.rs
             // writes it out once that is known, and everything is checked again
@@ -2949,6 +2959,8 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // Comparisons and "and"/"or" first (the right side of those is narrowed by the
+            // left), then arithmetic, where both sides need one type
             Expr::Binary(left, op, right) => {
                 use BinaryOp::*;
                 let condition: &Expr = left;
@@ -3192,6 +3204,7 @@ impl<'a> Checker<'a> {
                     (_, from) => return Err(format!("cannot convert {from} to {target}")),
                 }
             }
+            // The ordinary calls: constructors through "super", statics, methods and functions
             Expr::Call(callee, args) => {
                 let f: &Function = match &**callee {
                     Expr::Name(name) if self.globals.templates.contains_key(name.as_str()) => {
