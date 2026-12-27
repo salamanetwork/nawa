@@ -181,6 +181,40 @@ pub extern "C" fn nawa_rt_negative_unsigned(value: i64, line: i64) -> ! {
     fail(line, &format!("{value} does not fit in UnsignedInteger64 (0 or more)"))
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_no_fit(
+    value: i64,
+    name: *const u8,
+    length: usize,
+    low: i64,
+    high: i64,
+    line: i64,
+) -> ! {
+    let name = text(name, length);
+    fail(line, &format!("{value} does not fit in {name} ({low} to {high})"))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_float32(value: f64, line: i64) -> f64 {
+    let narrow = value as f32;
+    if value.is_finite() && !narrow.is_finite() {
+        fail(line, &format!("{value:?} does not fit in Float32 (too large)"));
+    }
+    narrow.into()
+}
+
+/// "kind": 0 Int, 1 UnsignedInteger64, 2 Float, 3 Bool
+#[no_mangle]
+pub extern "C" fn nawa_rt_not_equal(kind: u32, left: u64, right: u64, line: i64) -> ! {
+    let show = |bits: u64| match kind {
+        0 => (bits as i64).to_string(),
+        1 => bits.to_string(),
+        2 => format!("{:?}", f64::from_bits(bits)),
+        _ => (bits != 0).to_string(),
+    };
+    fail(line, &format!("assert failed: left is {}, right is {}", show(left), show(right)))
+}
+
 /// "a_is_int": that side is an Int, so its bits are read with a sign
 #[no_mangle]
 pub extern "C" fn nawa_rt_unsigned(

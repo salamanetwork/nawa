@@ -266,6 +266,78 @@ fn an_error_in_a_call_names_the_calls() {
 }
 
 #[test]
+fn contracts_and_sized_types_as_in_the_vm() {
+    let report = same_program("contracts", r#"
+function half(n as Int = 10) as Int
+  requires n % 2 == 0
+  ensures result * 2 == old(n)
+
+  return n / 2;
+end
+
+function sum(a as Byte, b as Word) as Short
+  var total as Short = a + b;
+  return total;
+end
+
+function main() as Void
+  var bit as Bit = 1;
+  var by as Byte = 250;
+  var short as Short = -32768;
+  var word as Word = 65535;
+  var i32 as Int32 = -2147483648;
+  var u32 as UnsignedInteger32 = 4294967295;
+  var u as UnsignedInteger = 5;
+  var long as Long = 7;
+  var small as Float32 = 0.1;
+  by += 5;
+  echo! bit + by + short + word;
+  echo! i32 + u32 + long;
+  echo! u * u;
+  echo! small;
+  echo! small * 3.0;
+  echo! half();
+  echo! half(8);
+  echo! sum(by, 100);
+  assert by == 255;
+  assert small != 0.1;
+  assert half(2) == 1;
+end
+"#);
+    assert_eq!(report, "");
+}
+
+#[test]
+fn a_broken_contract_or_range_is_reported_as_by_the_vm() {
+    let cases = [
+        ("requires", "function f(n as Int) as Int\n  requires n > 0\n\n  return n;\nend\n\
+          function main() as Void\n  echo! f(1);\n  echo! f(0);\nend\n"),
+        ("ensures", "function f(n as Int) as Int\n  ensures result > old(n)\n\n  return n;\nend\n\
+          function main() as Void\n  echo! f(1);\nend\n"),
+        ("assert", "function main() as Void\n  assert 1 > 2;\nend\n"),
+        ("equalint", "function main() as Void\n  var a = -2;\n  assert a == 3;\nend\n"),
+        ("equalfloat", "function main() as Void\n  var a = 2.0;\n  assert a == 0.5;\nend\n"),
+        ("equalbool", "function main() as Void\n  var a = true;\n  assert a == false;\nend\n"),
+        ("equalunsigned", "function main() as Void\n  var a as UnsignedInteger = 1;\n  \
+          var b as UnsignedInteger = 2;\n  assert a == b;\nend\n"),
+        ("bit", "function main() as Void\n  var a as Bit = 1;\n  a += 1;\nend\n"),
+        ("byte", "function main() as Void\n  var a as Byte = 200;\n  a += 100;\nend\n"),
+        ("short", "function main() as Void\n  var n = 40000;\n  var a as Short = n;\nend\n"),
+        ("word", "function f(w as Word) as Void\nend\n\
+          function main() as Void\n  var n = -1;\n  f(n);\nend\n"),
+        ("int32", "function f(n as Int) as Int32\n  return n;\nend\n\
+          function main() as Void\n  echo! f(3000000000);\nend\n"),
+        ("uint32", "function main() as Void\n  var n = -5;\n  var a as UnsignedInteger32 = n;\nend\n"),
+        ("float32", "function main() as Void\n  var n = 1000000000000000000000000000000000000000.0;\n  \
+          var a as Float32 = n;\nend\n"),
+    ];
+    for (name, program) in cases {
+        let report = same_program(name, program);
+        assert!(!report.is_empty(), "{name} should fail");
+    }
+}
+
+#[test]
 fn errors_are_reported_as_by_the_vm() {
     let big = "var a = 9223372036854775807;\n  var low = -a - 1;";
     let cases = [

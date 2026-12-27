@@ -4,7 +4,7 @@ pub mod link;
 #[cfg(test)]
 mod tests;
 
-use crate::nir::{BinOp, BlockId, Callee, CmpOp, Const, Function, Module, Op, Reg};
+use crate::nir::{BinOp, BlockId, Callee, Check, CmpOp, Const, Function, Module, Op, Reg};
 use crate::nir::{Terminator, Type, UnOp};
 use crate::limits::Limit;
 use crate::numbers::Unsigned;
@@ -30,6 +30,9 @@ declare double @nawa_rt_pow_float(double, double)
 declare void @nawa_rt_bad_shift(i64, i64) noreturn cold
 declare i64 @nawa_rt_to_int(double, i64)
 declare void @nawa_rt_negative_unsigned(i64, i64) noreturn cold
+declare void @nawa_rt_no_fit(i64, ptr, i64, i64, i64, i64) noreturn cold
+declare double @nawa_rt_float32(double, i64)
+declare void @nawa_rt_not_equal(i32, i64, i64, i64) noreturn cold
 declare i64 @nawa_rt_unsigned(i32, i64, i32, i64, i32, i64)
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
@@ -395,6 +398,79 @@ impl Writer<'_> {
         Ok(())
     }
 
+    // A value on its way into a type with a narrower range
+    fn fit(&mut self, result: Reg, limit: Limit, from: Reg, line: usize) -> Built<()> {
+        let r = format!("%r{}", result.0);
+        let x = self.value(from);
+        let source = self.ty(from).clone();
+        match (limit, source, self.ty(result).clone()) {
+            (Limit::UInt64, Type::I64 | Type::U64, Type::U64) => {
+                if *self.ty(from) == Type::I64 || self.ints.contains(&from) {
+                    self.not_negative(&x, line);
+                }
+                self.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+            }
+            (Limit::Float32, Type::F64, Type::F64) => {
+                self.line(&format!("{r} = call double @nawa_rt_float32(double {x}, i64 {line})"));
+            }
+            (_, Type::I64, Type::I64) => {
+                let Some((low, high)) = limit.range() else {
+                    return Err(unsupported(line, "this conversion"));
+                };
+                let below = self.temporary(&format!("icmp slt i64 {x}, {low}"));
+                let above = self.temporary(&format!("icmp sgt i64 {x}, {high}"));
+                let outside = self.temporary(&format!("or i1 {below}, {above}"));
+                let (name, length) = self.texts.add(limit.name());
+                let call = format!(
+                    "call void @nawa_rt_no_fit(i64 {x}, ptr {name}, i64 {length}, i64 {low}, \
+                     i64 {high}, i64 {line})"
+                );
+                self.check(&outside, &call);
+                self.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+            }
+            (_, from_type, to_type) => {
+                llvm_type(&from_type, line)?;
+                llvm_type(&to_type, line)?;
+                return Err(unsupported(line, "this conversion"));
+            }
+        }
+        Ok(())
+    }
+
+    // "assert a == b": a failure shows both values
+    fn equal(&mut self, a: Reg, b: Reg, line: usize) -> Built<()> {
+        self.plain(a, line)?;
+        self.plain(b, line)?;
+        let ty = self.ty(a).clone();
+        llvm_type(&ty, line)?;
+        if ty != *self.ty(b) {
+            return Err(unsupported(line, "comparing these values"));
+        }
+        let (x, y) = (self.value(a), self.value(b));
+        let (kind, different) = match ty {
+            Type::F64 => (2, format!("fcmp une double {x}, {y}")),
+            Type::Bool => (3, format!("icmp ne i1 {x}, {y}")),
+            ref other => (u32::from(*other == Type::U64), format!("icmp ne i64 {x}, {y}")),
+        };
+        let different = self.temporary(&different);
+        let n = self.fresh();
+        self.line(&format!("br i1 {different}, label %bad{n}, label %good{n}"));
+        let _ = writeln!(self.out, "bad{n}:");
+        // The runtime takes both as the bits of an i64
+        let bits = |w: &mut Self, v: &str| match ty {
+            Type::F64 => w.temporary(&format!("bitcast double {v} to i64")),
+            Type::Bool => w.temporary(&format!("zext i1 {v} to i64")),
+            _ => v.to_string(),
+        };
+        let (left, right) = (bits(self, &x), bits(self, &y));
+        self.line(&format!(
+            "call void @nawa_rt_not_equal(i32 {kind}, i64 {left}, i64 {right}, i64 {line})"
+        ));
+        self.line("unreachable");
+        let _ = writeln!(self.out, "good{n}:");
+        Ok(())
+    }
+
     fn print(&mut self, value: Reg, line: usize) -> Built<()> {
         if let Some((name, length)) = self.strings.get(&value) {
             let call = format!("call void @nawa_rt_print_str(ptr {name}, i64 {length}, i64 {line})");
@@ -557,18 +633,19 @@ fn function(
                         _ => return Err(unsupported(at, "this operator on these values")),
                     }
                 }
-                // The only sized type so far: it has no other way to be declared
-                (Op::Fit(Limit::UInt64, a), Some(to)) if f.regs[to.0] == Type::U64 => {
-                    let x = w.value(*a);
-                    match &f.regs[a.0] {
-                        Type::I64 => w.not_negative(&x, at),
-                        Type::U64 if w.ints.contains(a) => w.not_negative(&x, at),
-                        Type::U64 => {}
-                        _ => return Err(unsupported(at, "this conversion")),
-                    }
-                    w.line(&format!("{r} = select i1 true, i64 {x}, i64 0"));
+                (Op::Fit(limit, from), Some(to)) => w.fit(to, *limit, *from, at)?,
+                (Op::Check(kind, condition), _) => {
+                    let message = match kind {
+                        Check::Require => format!("'requires' contract failed in '{}'", f.name),
+                        Check::Ensure => format!("'ensures' contract failed in '{}'", f.name),
+                        Check::Assert => "assert failed".into(),
+                        Check::Invariant => return Err(unsupported(at, "class")),
+                    };
+                    let x = w.value(*condition);
+                    let failed = w.temporary(&format!("xor i1 {x}, true"));
+                    w.fail_if(&failed, &message, at);
                 }
-                (Op::Fit(..), _) => return Err(unsupported(at, "sized types")),
+                (Op::CheckEqual(a, b), _) => w.equal(*a, *b, at)?,
                 (Op::Native(name, args), _) if name == "Console.writeLine" && args.len() == 1 => {
                     w.print(args[0], at)?;
                 }
@@ -642,7 +719,6 @@ fn what(op: &Op) -> String {
         Op::New(_) => "class".into(),
         Op::Call(..) | Op::Closure(..) => "methods and function values".into(),
         Op::Args => "arguments of 'main'".into(),
-        Op::Check(..) | Op::CheckEqual(..) => "require, ensure and assert".into(),
         Op::ToString(_) | Op::Concat(_) => "making text".into(),
         _ => "this statement".into(),
     }

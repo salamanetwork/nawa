@@ -44,16 +44,17 @@ impl Limit {
         ALL.iter().find(|(_, l)| *l == self).map_or("?", |(n, _)| n)
     }
 
-    fn range(self) -> (i64, i64) {
-        match self {
+    /// The lowest and highest Int it holds; None for the types that are not Ints
+    pub fn range(self) -> Option<(i64, i64)> {
+        Some(match self {
             Bit => (0, 1),
             Byte => (0, 255),
             Short => (i16::MIN.into(), i16::MAX.into()),
             Word => (0, u16::MAX.into()),
             Int32 => (i32::MIN.into(), i32::MAX.into()),
             UInt32 => (0, u32::MAX.into()),
-            _ => (i64::MIN, i64::MAX),
-        }
+            _ => return None,
+        })
     }
 
     /// The value as this type holds it. Text that is not such a number gives
@@ -98,14 +99,14 @@ impl Limit {
                 None => Ok(Value::Str(s)),
             },
             (_, Value::Int(v)) => {
-                let (low, high) = self.range();
+                let (low, high) = self.range().unwrap_or((i64::MIN, i64::MAX));
                 if v < low || v > high {
                     return no(v.to_string(), &format!("{low} to {high}"));
                 }
                 Ok(Value::Int(v))
             }
             (_, Value::Str(s)) => {
-                let (low, high) = self.range();
+                let (low, high) = self.range().unwrap_or((i64::MIN, i64::MAX));
                 Ok(s.trim().parse().ok()
                     .filter(|v| (low..=high).contains(v))
                     .map_or(Value::Null, Value::Int))
