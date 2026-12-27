@@ -226,9 +226,14 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
 
     if nir {
         let module = lowered(&globals, program)?;
+        let tables = crate::nir::bytegen::Tables {
+            classes: &module.classes,
+            set: &|name| globals.set_of(name),
+            method: &|name| globals.names.iter().position(|n| *n == name),
+        };
         for (index, f) in module.functions.iter().enumerate() {
             if !f.external {
-                functions[index].chunk = crate::nir::bytegen::chunk(f)?;
+                functions[index].chunk = crate::nir::bytegen::chunk(f, &tables)?;
             }
         }
     }
@@ -1241,9 +1246,7 @@ impl<'a> Compiler<'a> {
             }
             Expr::Lambda(lambda) => self.lambda(expression, lambda)?,
             // The checker marks the names that mean a top-level constant
-            Expr::Name(name)
-                if self.globals.owners.contains_key(&(expression as *const Expr)) =>
-            {
+            Expr::Name(name) if self.is_marked(expression, "const") => {
                 let value = *self.globals.consts.get(name.as_str())
                     .ok_or("internal error: unknown constant")?;
                 self.expression(value)?;

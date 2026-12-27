@@ -23,7 +23,8 @@ pub enum Type {
     Char,
     Dec,
     Str,
-    Obj(usize), // Index into "Module::classes": a class, record or enum
+    Obj(usize), // Index into "Module::classes": a class or record
+    Iface(String), // Some object that implements the interface
     Array(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Tuple(Vec<Type>),

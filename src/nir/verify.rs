@@ -353,11 +353,17 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 Some(Type::Obj(parent)) if matches!(inner, Type::Obj(c) if descends(m, *c, *parent)) => {
                     result.cloned()
                 }
+                // Which classes implement an interface is not in the module
+                Some(Type::Iface(_)) if matches!(inner, Type::Obj(_)) => result.cloned(),
                 _ => return Err(format!("cannot wrap {}", t.show(inner))),
             }
         }
         Op::Unwrap(r) => match (t.of(*r)?, result) {
             (Type::Any, Some(ty)) => Some(ty.clone()),
+            // "is" has shown which class it is
+            (Type::Obj(_) | Type::Iface(_), Some(ty @ (Type::Obj(_) | Type::Iface(_)))) => {
+                Some(ty.clone())
+            }
             (Type::Opt(inner), Some(ty)) if **inner == *ty => Some(ty.clone()),
             (other, _) => return Err(format!("cannot unwrap {}", t.show(other))),
         },

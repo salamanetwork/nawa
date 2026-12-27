@@ -47,10 +47,9 @@ fn resolve(program: &ast::Program, t: &ast::Type, bound: &[(&str, Type)]) -> Low
         // A program's own type wins over a built-in one with its name
         let class = program.classes.iter().position(|c| c.name == t.name);
         let listed = program.enums.iter().find(|e| e.name == t.name);
-        if program.interfaces.iter().any(|i| i.name == t.name) {
-            return None;
-        }
+        let interface = program.interfaces.iter().any(|i| i.name == t.name);
         match t.name.as_str() {
+            _ if interface => Type::Iface(t.name.clone()),
             _ if class.is_some() => Type::Obj(class?),
             // A value of an enum is a value of its base type
             _ if listed.is_some() => resolve(program, &listed?.base, &[])?,
@@ -495,6 +494,9 @@ impl<'a> Builder<'a> {
             (Type::Obj(child), Type::Obj(parent)) if self.descends(*child, *parent) => {
                 self.value(wanted.clone(), Op::Wrap(r))
             }
+            (Type::Obj(class), Type::Iface(name)) if self.implements(*class, name) => {
+                self.value(wanted.clone(), Op::Wrap(r))
+            }
             _ => return None,
         })
     }
@@ -509,6 +511,25 @@ impl<'a> Builder<'a> {
             current = def.parent.as_ref().and_then(|p| classes.iter().find(|c| c.name == *p));
         }
         false
+    }
+
+    fn implements(&self, class: usize, name: &str) -> bool {
+        let def = &self.context.program.classes[class];
+        self.context.classes[def.name.as_str()].interfaces.iter().any(|i| *i == name)
+    }
+
+    // What "is" has shown a variable to be
+    fn narrowed(&mut self, node: &Expr, value: Reg) -> Lowered<Reg> {
+        let Some(name) = self.mark(node).and_then(|m| m.strip_prefix("narrowed:")) else {
+            return Some(value);
+        };
+        let written = ast::Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
+        let ty = simple(self.context.program, &written)?;
+        let value = self.sure(value);
+        Some(match self.type_of(value) {
+            found if found == ty => value,
+            _ => self.value(ty, Op::Unwrap(value)),
+        })
     }
 
     // A value that is surely not null
@@ -526,6 +547,9 @@ impl<'a> Builder<'a> {
             return self.coerce(value, wanted);
         }
         let value = match (e, plain(wanted)) {
+            (Expr::Match { subject, arms, otherwise }, _) => {
+                return self.match_value(subject, arms, otherwise.as_deref(), Some(wanted));
+            }
             (Expr::Null, _) => {
                 let Type::Opt(inner) = wanted else {
                     return None;
@@ -865,6 +889,105 @@ impl<'a> Builder<'a> {
         self.expression_as(e, &Type::Bool)
     }
 
+    // Each arm is tried in turn. The type of the result may only be known once
+    // every arm's value is lowered, so the arms are closed at the end
+    fn match_value(
+        &mut self,
+        subject: &Expr,
+        arms: &[ast::Arm],
+        otherwise: Option<&Expr>,
+        wanted: Option<&Type>,
+    ) -> Lowered<Reg> {
+        let subject = self.expression(subject)?;
+        let subject = self.sure(subject);
+        let ty = self.type_of(subject);
+        let done = self.f.block();
+        let mut values: Vec<(BlockId, Reg)> = Vec::new();
+        let mut nulls: Vec<BlockId> = Vec::new();
+        for arm in arms {
+            let (matched, next) = (self.f.block(), self.f.block());
+            for pattern in &arm.patterns {
+                let tests = match pattern {
+                    ast::Pattern::Value(v) => vec![(v, CmpOp::Eq)],
+                    ast::Pattern::Range(a, b) => vec![(a, CmpOp::Ge), (b, CmpOp::Le)],
+                };
+                let other = self.f.block();
+                for (number, (bound, test)) in tests.iter().enumerate() {
+                    let bound = self.expression_as(bound, &ty)?;
+                    let fits = self.value(Type::Bool, Op::Compare(*test, subject, bound));
+                    let yes = if number + 1 == tests.len() { matched } else { self.f.block() };
+                    self.leave(Terminator::Branch(fits, yes, other), yes);
+                }
+                self.at = other;
+            }
+            self.leave(Terminator::Jump(next), matched);
+            if let Some(guard) = &arm.guard {
+                let holds = self.boolean(guard)?;
+                let taken = self.f.block();
+                self.leave(Terminator::Branch(holds, taken, next), taken);
+            }
+            self.arm(&arm.value, wanted, &mut values, &mut nulls)?;
+            self.at = next;
+        }
+        match otherwise {
+            Some(value) => self.arm(value, wanted, &mut values, &mut nulls)?,
+            // The checker proved that a case always matches
+            None => self.end(Terminator::MissingReturn),
+        }
+        let result_type = match wanted {
+            Some(wanted) => wanted.clone(),
+            None => {
+                let first = self.type_of(values.first()?.1);
+                let nullable = !nulls.is_empty()
+                    || values.iter().any(|(_, r)| matches!(self.f.regs[r.0], Type::Opt(_)));
+                match first {
+                    Type::Opt(_) => first,
+                    other if nullable => Type::Opt(Box::new(other)),
+                    other => other,
+                }
+            }
+        };
+        let result = self.f.local("match", result_type.clone());
+        for (block, value) in values {
+            self.at = block;
+            let value = self.coerce(value, &result_type)?;
+            self.effect(Op::Store(result, value));
+            self.end(Terminator::Jump(done));
+        }
+        for block in nulls {
+            self.at = block;
+            let Type::Opt(inner) = &result_type else {
+                return None;
+            };
+            let nothing = self.constant(Const::Null((**inner).clone()));
+            self.effect(Op::Store(result, nothing));
+            self.end(Terminator::Jump(done));
+        }
+        self.at = done;
+        Some(self.load(result))
+    }
+
+    fn arm(
+        &mut self,
+        value: &Expr,
+        wanted: Option<&Type>,
+        values: &mut Vec<(BlockId, Reg)>,
+        nulls: &mut Vec<BlockId>,
+    ) -> Lowered<()> {
+        match wanted {
+            Some(wanted) => {
+                let r = self.expression_as(value, wanted)?;
+                values.push((self.at, r));
+            }
+            None if *value == Expr::Null => nulls.push(self.at),
+            None => {
+                let r = self.expression(value)?;
+                values.push((self.at, r));
+            }
+        }
+        Some(())
+    }
+
     // An expression that must give a value
     fn expression(&mut self, e: &Expr) -> Lowered<Reg> {
         self.any(e)?
@@ -902,7 +1025,10 @@ impl<'a> Builder<'a> {
             }
             Expr::Name(name) => match (self.resolve(name), self.mark(e)) {
                 (_, Some("fn")) => return None,
-                (Some(local), _) => self.load(local),
+                (Some(local), _) => {
+                    let value = self.load(local);
+                    self.narrowed(e, value)?
+                }
                 (None, Some("const")) => {
                     let program = self.context.program;
                     let found = program.consts.iter().find(|c| c.name == *name)?;
@@ -973,6 +1099,11 @@ impl<'a> Builder<'a> {
                             (self.coerce(a, &ty)?, b)
                         }
                         (x, y) if equality && x == y => (a, b),
+                        (Type::Obj(_) | Type::Iface(_), Type::Obj(_) | Type::Iface(_))
+                            if equality =>
+                        {
+                            (self.coerce(a, &Type::Any)?, self.coerce(b, &Type::Any)?)
+                        }
                         _ => (self.sure(a), self.sure(b)),
                     }
                 };
@@ -1116,6 +1247,17 @@ impl<'a> Builder<'a> {
                 self.effect(Op::Store(result, kept));
                 self.leave(Terminator::Jump(done), done);
                 self.load(result)
+            }
+            Expr::Is(value, _) => {
+                let value = self.expression(value)?;
+                let name = self.mark(e)?.strip_prefix("is:")?;
+                let written =
+                    ast::Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
+                let ty = simple(self.context.program, &written)?;
+                self.value(Type::Bool, Op::Is(value, ty))
+            }
+            Expr::Match { subject, arms, otherwise } => {
+                self.match_value(subject, arms, otherwise.as_deref(), None)?
             }
             Expr::ResultValue => self.load(self.result?),
             Expr::SelfRef => {
@@ -1263,6 +1405,26 @@ impl<'a> Builder<'a> {
                 }
                 let args = self.arguments(f, &params, args)?;
                 Some(self.give(returns, Op::Call(Callee::Function(index), args)))
+            }
+            // A method called through an interface
+            Expr::Field(object, name)
+                if self.mark(callee)
+                    .map_or(false, |m| program.interfaces.iter().any(|i| i.name == m)) =>
+            {
+                let interface = self.mark(callee)?;
+                let found = program.interfaces.iter().find(|i| i.name == interface)?;
+                let f = found.methods.iter().find(|m| m.name == *name)?;
+                let (params, returns) = signature(program, f)?;
+                if f.throws {
+                    return None;
+                }
+                let receiver = self.expression(object)?;
+                let receiver = self.sure(receiver);
+                let receiver = self.coerce(receiver, &Type::Iface(interface.into()))?;
+                let mut values = vec![receiver];
+                values.extend(self.arguments(f, &params, args)?);
+                let call = Op::Call(Callee::Interface(name.clone()), values);
+                Some(self.give(returns, call))
             }
             // A method of a class
             Expr::Field(object, name)

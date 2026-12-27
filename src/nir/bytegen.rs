@@ -2,7 +2,7 @@
 // stack has it, stays there; any other one gets a slot of its own.
 use super::*;
 use crate::builtins::Builtin;
-use crate::bytecode::{Chunk, Op as Code, Value};
+use crate::bytecode::{Chunk, Op as Code, TypeTest, Value};
 use crate::decimal::Decimal;
 use std::collections::HashMap;
 
@@ -12,11 +12,12 @@ fn operands(op: &Op) -> Result<Vec<Reg>, String> {
         Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
         Op::StoreStatic(_, r) | Op::GetField(r, _) => vec![*r],
         Op::SetField(o, _, v) => vec![*o, *v],
-        Op::Call(Callee::Virtual(..), list) => list.clone(),
+        Op::Call(Callee::Virtual(..) | Callee::Interface(_), list) => list.clone(),
         Op::Store(_, r) | Op::Unary(_, r) | Op::Fit(_, r) | Op::Convert(r) | Op::ToString(r) => {
             vec![*r]
         }
         Op::Binary(_, a, b) | Op::Compare(_, a, b) => vec![*a, *b],
+        Op::Is(r, _) => vec![*r],
         Op::Wrap(r) | Op::Unwrap(r) | Op::Len(r) | Op::TupleGet(r, _) => vec![*r],
         Op::NewArray(list) | Op::NewList(list) | Op::NewTuple(list) => list.clone(),
         Op::NewMap(pairs) => pairs.iter().flat_map(|(k, v)| [*k, *v]).collect(),
@@ -103,7 +104,15 @@ fn on_stack(f: &Function) -> Result<(Vec<bool>, Vec<usize>), String> {
     Ok((kept, uses))
 }
 
+/// What the old compiler numbers by name
+pub struct Tables<'a> {
+    pub classes: &'a [super::Class],
+    pub set: &'a dyn Fn(&str) -> usize,    // The classes that count as a type
+    pub method: &'a dyn Fn(&str) -> Option<usize>, // A method of some interface
+}
+
 struct Writer<'a> {
+    tables: &'a Tables<'a>,
     chunk: Chunk,
     kept: Vec<bool>,
     slots: HashMap<Reg, usize>,
@@ -236,6 +245,29 @@ impl Writer<'_> {
             Op::Call(Callee::Virtual(_, slot), args) => {
                 self.emit(Code::Invoke(*slot, args.len()), line);
             }
+            Op::Call(Callee::Interface(name), args) => {
+                let id = (self.tables.method)(name).ok_or("internal error: unknown method")?;
+                self.emit(Code::InvokeNamed(id, args.len()), line);
+            }
+            Op::Is(_, ty) => {
+                let test = match ty {
+                    Type::I64 => TypeTest::Int,
+                    Type::F64 => TypeTest::Float,
+                    Type::Dec => TypeTest::Decimal,
+                    Type::U64 => TypeTest::ULong,
+                    Type::Bool => TypeTest::Bool,
+                    Type::Char => TypeTest::Char,
+                    Type::Str => TypeTest::Str,
+                    Type::List => TypeTest::List,
+                    Type::Iface(name) => TypeTest::Classes((self.tables.set)(name)),
+                    Type::Obj(class) => {
+                        let name = &self.tables.classes[*class].name;
+                        TypeTest::Classes((self.tables.set)(name))
+                    }
+                    _ => return Err("internal error: no such type test".into()),
+                };
+                self.emit(Code::Is(test), line);
+            }
             Op::LoadStatic(place) => {
                 self.emit(Code::LoadStatic(*place), line);
             }
@@ -322,7 +354,7 @@ impl Writer<'_> {
     }
 }
 
-pub fn chunk(f: &Function) -> Result<Chunk, String> {
+pub fn chunk(f: &Function, tables: &Tables) -> Result<Chunk, String> {
     let (mut kept, uses) = on_stack(f)?;
     // A local that starts as a parameter simply is its slot
     let mut locals: Vec<Option<usize>> = vec![None; f.locals.len()];
@@ -351,7 +383,7 @@ pub fn chunk(f: &Function) -> Result<Chunk, String> {
             kept[r] = false;
         }
     }
-    let mut w = Writer { chunk: Chunk::default(), kept, slots: HashMap::new(), locals, next, f };
+    let mut w = Writer { tables, chunk: Chunk::default(), kept, slots: HashMap::new(), locals, next, f };
     let mut starts = Vec::new();
     let mut jumps: Vec<(usize, BlockId)> = Vec::new();
     for (number, block) in f.blocks.iter().enumerate() {

@@ -1405,6 +1405,19 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // For the lowering to NIR: where "is" has shown a variable to be of a
+    // narrower type than it was declared with
+    fn note_narrowed(&self, node: &Expr, name: &str, now: &Ty) {
+        let plain = |t: &Ty| match t {
+            Ty::Optional(inner) => (**inner).clone(),
+            other => other.clone(),
+        };
+        let declared = self.position(name).map(|i| plain(&self.variables[i].ty));
+        if declared.map_or(false, |d| d != plain(now)) {
+            self.mark(node, &format!("narrowed:{}", plain(now)));
+        }
+    }
+
     fn lookup(&self, name: &str) -> Result<Ty, String> {
         let index = self.position(name).ok_or_else(|| format!("'{name}' is not declared"))?;
         if index < self.captured {
@@ -1884,7 +1897,10 @@ impl<'a> Checker<'a> {
             }
             Expr::Lambda(lambda) => self.lambda_type(e, lambda)?,
             Expr::Name(name) => match (self.lookup(name), self.globals.consts.get(name.as_str())) {
-                (Ok(ty), _) => ty,
+                (Ok(ty), _) => {
+                    self.note_narrowed(e, name, &ty);
+                    ty
+                }
                 (Err(_), Some(field)) => {
                     self.globals.owners.borrow_mut()
                         .insert(e as *const Expr, "const".into());

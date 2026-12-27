@@ -23,6 +23,7 @@ pub fn ty(m: &Module, t: &Type) -> String {
         Type::Dec => "dec".into(),
         Type::Str => "str".into(),
         Type::Obj(class) => format!("obj {}", m.classes.get(*class).map_or("?", |c| &c.name)),
+        Type::Iface(name) => format!("iface {name}"),
         Type::Array(inner) => format!("array {}", ty(m, inner)),
         Type::Map(key, value) => format!("map {} {}", ty(m, key), ty(m, value)),
         Type::Tuple(items) => format!("tuple ({})", each(items)),

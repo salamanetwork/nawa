@@ -403,3 +403,85 @@ fn classes_go_through_nir() {
         assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
     }
 }
+
+#[test]
+fn match_interfaces_and_is_go_through_nir() {
+    let source = "
+        interface Shape
+            function area() as Int;
+            function name(prefix as String) as String;
+        end
+        class Square implements Shape
+            private
+                var side as Int;
+            end
+            public
+                function Square(side as Int) as Self
+                    self.side = side;
+                end
+                function area() as Int
+                    return self.side * self.side;
+                end
+                function name(prefix as String) as String
+                    return prefix + \"square\";
+                end
+                function corners() as Int
+                    return 4;
+                end
+            end
+        end
+        function show(s as Shape) as String
+            if s is Square then
+                var label = s.name(\"a \");
+                return \"${label} ${s.corners()} ${s.area()}\";
+            end
+            return s.name(\"?\");
+        end
+        function kind(v as Any) as String
+            if v is Int then return \"int ${v + 1}\"; end
+            if v is String then return \"text ${v.length}\"; end
+            if v is Shape then return \"shape ${v.area()}\"; end
+            return \"other\";
+        end
+        function grade(score as Int, bonus as Bool) as String
+            return match score
+                case 100 => \"full\";
+                case 0, 1 => \"almost nothing\";
+                case 45..49 when bonus => \"passed with bonus\";
+                case 50..99 => \"passed\";
+                else => \"failed\";
+            end;
+        end
+        function maybe(n as Int) as Int?
+            var found = match n
+                case 1 => null;
+                case 2 => 20;
+                else => n;
+            end;
+            return found;
+        end
+        function main() as Void
+            var s as Shape = new Square(3);
+            echo! show(s);
+            echo! s.area();
+            echo! kind(4);
+            echo! kind(\"ab\");
+            echo! kind(s);
+            echo! kind(true);
+            for n in [100, 1, 47, 70, 10] do echo! grade(n, true); end
+            echo! grade(47, false);
+            echo! maybe(1) ?? -1;
+            echo! maybe(2) ?? -1;
+            var things as List = [1, \"x\", 2];
+            var total = 0;
+            for t in things do
+                if t is Int then total += t; end
+            end
+            echo! total;
+        end";
+    run_both(source).unwrap();
+    let text = crate::compiler::nir_text(&parsed(source)).unwrap();
+    for name in ["show", "kind", "grade", "maybe", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+}
