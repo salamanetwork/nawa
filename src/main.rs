@@ -58,7 +58,8 @@ fn run(
 
 // "nawa test file.nw": runs every "test" block. True if all of them pass.
 fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, String> {
-    let code = compiler::compile(&load(path, source, files)?)?;
+    let nir = env::var_os("NAWA_NIR").is_some();
+    let code = compiler::compile_with(&load(path, source, files)?, nir)?;
     let mut failed = 0;
     for (name, entry) in &code.tests {
         match vm::run_test(&code, *entry, &mut io::stdin().lock(), &mut io::stdout()) {
@@ -91,7 +92,7 @@ fn main() {
         args.remove(0);
     }
     if !testing && !showing && (args.is_empty() || args[0] == "repl") {
-        let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
+        let result = repl::run(&mut io::stdin().lock(), &mut io::stdout(), env::var_os("NAWA_NIR").is_some());
         if let Err(e) = result {
             eprintln!("{e}");
             process::exit(1);

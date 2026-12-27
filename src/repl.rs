@@ -1,7 +1,7 @@
 // "nawa" with no file: statements and declarations typed one at a time.
 // Every input is checked together with the ones before it; then only the new
 // statements run, on the values the earlier ones left behind.
-use crate::compiler::compile;
+use crate::compiler::compile_with;
 use crate::lexer::Lexer;
 use crate::loader::{self, SourceFile};
 use crate::parser::{ParseError, Parser};
@@ -14,7 +14,8 @@ A block stays open until its 'end'; an empty line gives it up.
 :reset forgets everything, :quit leaves.
 ";
 
-pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()> {
+/// "nir": compile through NIR (docs/NIR.md)
+pub fn run(input: &mut dyn BufRead, out: &mut impl Write, nir: bool) -> std::io::Result<()> {
     let mut accepted: Vec<String> = Vec::new();
     let mut session = Session::default();
     let mut typed = String::new();
@@ -54,7 +55,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()>
             writeln!(out, "this session is too long; type :reset")?;
             continue;
         }
-        evaluate(&entry, &mut accepted, &mut session, input, out)?;
+        evaluate(&entry, &mut accepted, &mut session, input, out, nir)?;
     }
 }
 
@@ -92,6 +93,7 @@ fn evaluate(
     session: &mut Session,
     input: &mut dyn BufRead,
     out: &mut impl Write,
+    nir: bool,
 ) -> std::io::Result<()> {
     let mut problem = String::new();
     for reading in readings(entry) {
@@ -101,7 +103,7 @@ fn evaluate(
             let source = std::fs::read_to_string(name).map_err(|e| format!("{name}: {e}"))?;
             Ok(SourceFile { path: name.into(), source })
         };
-        match loader::load_session(accepted, &read, &mut files).and_then(|p| compile(&p)) {
+        match loader::load_session(accepted, &read, &mut files).and_then(|p| compile_with(&p, nir)) {
             Ok(code) => {
                 // A failure while running keeps what already happened
                 if let Err(message) = session.resume(code, input, out) {
@@ -120,9 +122,16 @@ fn evaluate(
 
 #[cfg(test)]
 mod tests {
+    // Both compilers must show the same session
     fn session(typed: &str) -> String {
+        let old = with(typed, false);
+        assert_eq!(old, with(typed, true));
+        old
+    }
+
+    fn with(typed: &str, nir: bool) -> String {
         let mut out = Vec::new();
-        super::run(&mut typed.as_bytes(), &mut out).unwrap();
+        super::run(&mut typed.as_bytes(), &mut out, nir).unwrap();
         String::from_utf8(out).unwrap().replace("> ", "").replace("... ", "")
             .lines().skip(1).collect::<Vec<_>>().join("\n")
     }
@@ -149,6 +158,21 @@ mod tests {
             a.n\nf(41)\np\nA.made + B.other + g()\n";
         let out = session(typed);
         assert!(out.ends_with("1\n42\nP(x: 4)\n116\n"), "{out}");
+    }
+
+    // What one input made is still right after later ones add code around it
+    #[test]
+    fn goes_on_after_a_throw_and_new_copies() {
+        let typed = "class N public static var made as Int = 3; end end\n\
+            function id of T(x as T) as T return x; end\n\
+            var a = id(1)\nvar f = function(x as Int) => x + a\n\
+            throw new Error(\"boom\");\n\
+            var b = id(\"s\")\nvar g = function(x as Int) => x * 2\n\
+            var u as Any = 4\n\
+            if u is Int then u += 1; end\n\
+            f(10) + g(10) + N.made\nb\nu == 5\n";
+        let out = session(typed);
+        assert!(out.contains("boom") && out.ends_with("34\ns\ntrue\n"), "{out}");
     }
 
     #[test]

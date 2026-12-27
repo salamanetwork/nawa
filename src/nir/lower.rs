@@ -7,9 +7,17 @@ use crate::classes::{self, Classes};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+/// Code the VM keeps at "index", besides the program's functions
+pub enum Root {
+    Script,       // Static values, top-level statements, then "main"
+    Test(usize),  // The body of a test
+    Start(usize), // Static values, then a call of the test body at this index
+}
+
 /// A function the VM does not have: a function value, or a copy of a generic
 pub struct Extra {
     pub name: String,            // As the VM names it
+    pub key: String,             // Tells function values apart in a REPL
     pub fallback: Option<usize>, // Shared code that can stand in for it
 }
 
@@ -148,6 +156,24 @@ fn unify(t: &ast::Type, found: &Type, generics: &[String], bound: &mut Vec<(Stri
     }
 }
 
+/// What a value of type "found" is once it fits a sized type
+pub fn fitted(limit: Limit, found: &Type) -> Type {
+    let base = match limit {
+        Limit::UInt64 => Type::U64,
+        Limit::Float32 => Type::F64,
+        Limit::AnsiChar | Limit::WideChar => Type::Char,
+        Limit::ShortString | Limit::AnsiString => Type::Str,
+        _ => Type::I64,
+    };
+    // Text that is not such a number gives null
+    let from_text = *plain(found) == Type::Str && base != Type::Str;
+    if from_text || matches!(found, Type::Opt(_)) {
+        Type::Opt(Box::new(base))
+    } else {
+        base
+    }
+}
+
 fn views(bound: &[(String, Type)]) -> Vec<(&str, Type)> {
     bound.iter().map(|(n, t)| (n.as_str(), t.clone())).collect()
 }
@@ -175,6 +201,7 @@ pub fn program(
     owners: &Owners,
     narrows: &Narrows,
     base: usize, // Where new functions go in the VM; 0: right after the others
+    roots: &[(usize, Root)],
 ) -> Result<(Module, Vec<Extra>), String> {
     let classes = classes::build(program)?;
     let empty = Box::leak(Box::new(ast::Function {
@@ -294,8 +321,28 @@ pub fn program(
             stub
         }));
     }
+    for (index, root) in roots {
+        while module.functions.len() < context.base {
+            module.functions.push(Function::stub("?"));
+        }
+        let made = match root {
+            Root::Script => Builder::script(&context),
+            Root::Test(number) => {
+                let test = &program.tests[*number];
+                let b = Builder::new(&context, Function::new("test", &[], Type::Void), test.line);
+                b.body(test, &Type::Void)
+            }
+            Root::Start(body) => Builder::start(&context, *body),
+        };
+        module.functions[*index] = made.unwrap_or_else(|| Function::stub(&format!("root {index}")));
+    }
     loop {
-        let next = context.waiting.borrow_mut().pop();
+        // The oldest first: one function that keeps asking for copies of
+        // itself does not take them all before the others are done
+        let next = {
+            let mut waiting = context.waiting.borrow_mut();
+            (!waiting.is_empty()).then(|| waiting.remove(0))
+        };
         match next {
             Some(waiting) => Builder::copy_body(&context, waiting),
             None => break,
@@ -305,9 +352,7 @@ pub fn program(
     let mut extras = Vec::new();
     if !made.is_empty() {
         while module.functions.len() < context.base {
-            let mut stub = Function::new("?", &[], Type::Void);
-            stub.external = true;
-            module.functions.push(stub);
+            module.functions.push(Function::stub("?"));
         }
         for (extra, f) in made {
             extras.push(extra);
@@ -346,6 +391,18 @@ struct Builder<'a> {
     it: Option<usize>,                      // What "?." stands for
     handler: Option<BlockId>,               // Catches what is thrown here
     bound: Vec<(String, Type)>,             // What "T" is in this copy
+}
+
+impl Context<'_> {
+    // Enough of a module to write a type by name
+    fn class_names(&self) -> Module {
+        let classes = self.program.classes.iter()
+            .map(|c| Class {
+                name: c.name.clone(), fields: Vec::new(), methods: Vec::new(), parent: None,
+            })
+            .collect();
+        Module { classes, ..Module::default() }
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -527,7 +584,7 @@ impl<'a> Builder<'a> {
         }
         let returns = resolve(context.program, &f.returns, &view)?;
         let types: Vec<String> = bound.iter()
-            .map(|(_, t)| print::ty(&Module::default(), t))
+            .map(|(_, t)| print::ty(&self.context.class_names(), t))
             .collect();
         let shown = match types.join(", ") {
             t if t.is_empty() => name.clone(),
@@ -537,7 +594,7 @@ impl<'a> Builder<'a> {
         stub.external = true;
         stub.library = f.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
         let index = context.base + context.extras.borrow().len();
-        let extra = Extra { name, fallback: Some(fallback) };
+        let extra = Extra { name, key: shown.clone(), fallback: Some(fallback) };
         context.extras.borrow_mut().push((extra, stub));
         // The body is lowered later: a copy may ask for the next one, and so on
         context.copies.borrow_mut().insert(key, index);
@@ -565,6 +622,66 @@ impl<'a> Builder<'a> {
             made.library = library;
             context.extras.borrow_mut()[index - context.base].1 = made;
         }
+    }
+
+    // Each static value and each top-level statement starts at a mark, and
+    // the last mark is where "main" is called: a REPL runs a part of this
+    fn script(context: &'a Context<'a>) -> Lowered<Function> {
+        let program = context.program;
+        let f = Function::new("script", &[], Type::Void);
+        let mut b = Builder::new(context, f, 0);
+        b.statics()?;
+        for s in &program.statements {
+            b.mark_here();
+            b.statement(s)?;
+        }
+        b.mark_here();
+        if let Some(index) = program.functions.iter().position(|f| f.name == "main") {
+            let main = &program.functions[index];
+            b.line = main.line;
+            let (params, returns) = b.signature_of(index)?;
+            let mut args = Vec::new();
+            for param in &params {
+                let given = b.value(Type::Array(Box::new(Type::Str)), Op::Args);
+                args.push(b.coerce(given, param)?);
+            }
+            b.give(returns, Op::Call(Callee::Function(index), args));
+        }
+        b.end(Terminator::Return(None));
+        prune(&mut b.f);
+        Some(b.f)
+    }
+
+    fn start(context: &'a Context<'a>, body: usize) -> Lowered<Function> {
+        let f = Function::new("script", &[], Type::Void);
+        let mut b = Builder::new(context, f, 0);
+        b.statics()?;
+        b.effect(Op::Call(Callee::Function(body), Vec::new()));
+        b.end(Terminator::Return(None));
+        prune(&mut b.f);
+        Some(b.f)
+    }
+
+    fn mark_here(&mut self) {
+        let next = self.f.block();
+        self.leave(Terminator::Jump(next), next);
+        self.f.marks.push(next);
+    }
+
+    fn statics(&mut self) -> Lowered<()> {
+        let program = self.context.program;
+        for def in &program.classes {
+            for field in &def.statics {
+                if let Some(value) = &field.default {
+                    self.line = def.line;
+                    self.mark_here();
+                    let (place, ty) = self.static_place(&def.name, &field.name)?;
+                    let value = self.expression_as(value, &ty)?;
+                    self.effect(Op::StoreStatic(place, value));
+                }
+            }
+        }
+        Some(())
     }
 
     // The statements of a function without contracts
@@ -684,7 +801,8 @@ impl<'a> Builder<'a> {
         b.f.library = lambda.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
         let returns = b.f.returns.clone();
         let index = context.base + context.extras.borrow().len();
-        context.extras.borrow_mut().push((Extra { name: shown, fallback: None }, b.f));
+        let key = format!("{shown} in {}", self.f.name);
+        context.extras.borrow_mut().push((Extra { name: shown, key, fallback: None }, b.f));
         let ty = Type::Fn(params[captured.len()..].to_vec(), Box::new(returns));
         Some(self.value(ty, Op::Closure(index, captured)))
     }
@@ -836,7 +954,7 @@ impl<'a> Builder<'a> {
             return Some(r);
         }
         Some(match (&found, wanted) {
-            (Type::I64, Type::Dec) => self.value(Type::Dec, Op::Convert(r)),
+            (Type::I64, Type::Dec | Type::U64) => self.value(wanted.clone(), Op::Convert(r)),
             (Type::Opt(inner), Type::Opt(to)) if **to == Type::Any => {
                 let inside = self.value((**inner).clone(), Op::Unwrap(r));
                 self.coerce(inside, wanted)?
@@ -891,6 +1009,31 @@ impl<'a> Builder<'a> {
         })
     }
 
+    // An Int next to a Decimal or an UnsignedInteger64 becomes one. A null
+    // stays a null, so that "==" can still see it
+    fn widened(&mut self, a: Reg, b: Reg) -> Lowered<(Reg, Reg)> {
+        let (x, y) = (self.type_of(a), self.type_of(b));
+        let wide = match (plain(&x), plain(&y)) {
+            (t @ (Type::Dec | Type::U64), Type::I64) => t.clone(),
+            (Type::I64, t @ (Type::Dec | Type::U64)) => t.clone(),
+            _ => return Some((a, b)),
+        };
+        if !matches!(x, Type::Opt(_)) && !matches!(y, Type::Opt(_)) {
+            return Some((self.coerce(a, &wide)?, self.coerce(b, &wide)?));
+        }
+        let both = Type::Opt(Box::new(wide));
+        let mut made = [a, b];
+        for r in &mut made {
+            let found = self.type_of(*r);
+            if matches!(found, Type::Opt(_)) && found != both {
+                *r = self.value(both.clone(), Op::Convert(*r));
+            } else if found != both {
+                *r = self.coerce(*r, &both)?;
+            }
+        }
+        Some((made[0], made[1]))
+    }
+
     // A value that is surely not null
     fn sure(&mut self, r: Reg) -> Reg {
         match self.type_of(r) {
@@ -901,7 +1044,7 @@ impl<'a> Builder<'a> {
 
     // An expression whose type is known from where it goes: literals take it
     fn expression_as(&mut self, e: &Expr, wanted: &Type) -> Lowered<Reg> {
-        if self.context.narrows.contains_key(&(e as *const Expr)) {
+        if *e != Expr::Null && self.context.narrows.contains_key(&(e as *const Expr)) {
             let value = self.expression(e)?;
             return self.coerce(value, wanted);
         }
@@ -1018,8 +1161,13 @@ impl<'a> Builder<'a> {
                             }
                             Place::Index(whole, key) => self.index(whole, key)?,
                         };
-                        let old = self.sure(old);
-                        let held = plain(&ty).clone();
+                        let mut old = self.sure(old);
+                        // What is "Any" was checked with "is"
+                        let mut held = plain(&ty).clone();
+                        if held == Type::Any {
+                            old = self.narrowed(target, old)?;
+                            held = self.type_of(old);
+                        }
                         let new = self.expression_as(value, &held)?;
                         if self.type_of(old) != held || !matches!(held, Type::I64 | Type::U64 | Type::F64 | Type::Dec | Type::Str) {
                             return None;
@@ -1266,10 +1414,7 @@ impl<'a> Builder<'a> {
     fn fit(&mut self, node: &Expr, value: Reg) -> Reg {
         match self.context.narrows.get(&(node as *const Expr)) {
             Some(&limit) => {
-                let ty = match limit {
-                    Limit::UInt64 => Type::U64,
-                    _ => self.type_of(value),
-                };
+                let ty = fitted(limit, &self.type_of(value));
                 self.value(ty, Op::Fit(limit, value))
             }
             None => value,
@@ -1491,7 +1636,15 @@ impl<'a> Builder<'a> {
                 } else {
                     let a = self.expression(left)?;
                     let b = self.expression(right)?;
+                    let (a, b) = if equality { self.widened(a, b)? } else { (a, b) };
                     match (self.type_of(a), self.type_of(b)) {
+                        // What could be anything may be compared with anything
+                        (x, y) if equality && x != y && *plain(&x) == Type::Any => {
+                            (a, self.coerce(b, &x)?)
+                        }
+                        (x, y) if equality && x != y && *plain(&y) == Type::Any => {
+                            (self.coerce(a, &y)?, b)
+                        }
                         // "==" may compare with what is null; nothing else may
                         (Type::Opt(x), y) if equality && *x == y => {
                             let ty = Type::Opt(x);
@@ -1510,12 +1663,7 @@ impl<'a> Builder<'a> {
                         _ => (self.sure(a), self.sure(b)),
                     }
                 };
-                // An Int next to a Decimal becomes one
-                if self.type_of(a) == Type::Dec {
-                    b = self.coerce(b, &Type::Dec)?;
-                } else if self.type_of(b) == Type::Dec {
-                    a = self.coerce(a, &Type::Dec)?;
-                }
+                (a, b) = self.widened(a, b)?;
                 let ty = self.type_of(a);
                 if ty != self.type_of(b) {
                     return None;
@@ -1707,7 +1855,10 @@ impl<'a> Builder<'a> {
                 let name = self.mark(e)?.strip_prefix("is:")?;
                 let written =
                     ast::Type { name: name.into(), of: None, nullable: false, items: Vec::new() };
-                let ty = simple(self.context.program, &written)?;
+                let ty = match name {
+                    "UnsignedInteger64" if !self.context.classes.contains_key(name) => Type::U64,
+                    _ => simple(self.context.program, &written)?,
+                };
                 self.value(Type::Bool, Op::Is(value, ty))
             }
             Expr::Match { subject, arms, otherwise } => {
@@ -2073,7 +2224,8 @@ impl<'a> Builder<'a> {
 // Drops the blocks nothing reaches, such as what follows a "return"
 fn prune(f: &mut Function) {
     let mut seen = vec![false; f.blocks.len()];
-    let mut work = vec![0];
+    // A marked block stays: a REPL jumps to it
+    let mut work: Vec<usize> = std::iter::once(0).chain(f.marks.iter().map(|b| b.0)).collect();
     while let Some(number) = work.pop() {
         if std::mem::replace(&mut seen[number], true) {
             continue;
@@ -2098,6 +2250,9 @@ fn prune(f: &mut Function) {
     let blocks = std::mem::take(&mut f.blocks);
     f.blocks = blocks.into_iter().zip(&seen).filter(|(_, s)| **s).map(|(b, _)| b).collect();
     let to = |id: &mut BlockId| *id = BlockId(numbers[id.0]);
+    for mark in &mut f.marks {
+        to(mark);
+    }
     for block in &mut f.blocks {
         match &mut block.end {
             Some(Terminator::Jump(target)) => to(target),

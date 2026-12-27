@@ -4,6 +4,7 @@ use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, TypeTest, Value};
 use crate::checker::{check, order_args, Narrows, Owners};
 use crate::decimal::Decimal;
 use crate::classes::{self, Classes, Info};
+use crate::nir::lower::Root;
 use std::collections::HashMap;
 
 type Compiled = Result<(), String>;
@@ -90,6 +91,7 @@ pub struct Compiler<'a> {
     olds: Vec<(Expr, usize)>,
 }
 
+#[cfg(test)]
 pub fn compile(program: &Program) -> Result<Bytecode, String> {
     compile_with(program, false)
 }
@@ -226,7 +228,7 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
 
     // Top-level statements run first, then main (if there is one)
     let mut script = Compiler::new(&globals, None);
-    let statics = set_statics(&mut script, program)?;
+    let mut statics = set_statics(&mut script, program)?;
     let mut statements = Vec::new();
     for s in &program.statements {
         statements.push(script.here());
@@ -263,6 +265,7 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
     }
     functions.append(&mut globals.lambdas.borrow_mut());
     let mut tests = Vec::new();
+    let mut roots = vec![(entry, Root::Script)];
     for (test, mut body) in program.tests.iter().zip(bodies) {
         body.name = format!("test \"{}\"", test.name);
         let index = functions.len();
@@ -272,13 +275,23 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
         start.line = test.line;
         start.emit(Op::Call(index));
         start.emit(Op::Pop);
+        roots.push((index, Root::Test(tests.len())));
+        roots.push((functions.len(), Root::Start(index)));
         tests.push((test.name.clone(), functions.len()));
         functions.push(FunctionCode {
             name: "script".into(), arity: 0, is_method: false, chunk: start.chunk,
         });
     }
     if nir {
-        lower_into(&globals, program, &mut functions)?;
+        let extra = lower_into(&globals, program, &mut functions, &roots)?;
+        callables.extend(extra.callables);
+        if let Some(marks) = extra.script {
+            let count = statics.len();
+            for (place, (_, from, to)) in statics.iter_mut().enumerate() {
+                (*from, *to) = (marks[place], marks[place + 1]);
+            }
+            statements = marks[count..].to_vec();
+        }
     }
     let field_counts = program.classes.iter()
         .map(|c| globals.classes[c.name.as_str()].fields.len())
@@ -316,7 +329,7 @@ pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
 /// The NIR of the program's own functions, as "nawa ir" shows it
 pub fn nir_text(program: &Program) -> Result<String, String> {
     let (owners, narrows) = check(program)?;
-    let (module, _) = checked_nir(program, &owners, &narrows, 0)?;
+    let (module, _) = checked_nir(program, &owners, &narrows, 0, &[])?;
     Ok(crate::nir::print::module(&module))
 }
 
@@ -326,10 +339,18 @@ fn lower_into(
     globals: &Globals,
     program: &Program,
     functions: &mut Vec<FunctionCode>,
-) -> Result<(), String> {
+    roots: &[(usize, Root)],
+) -> Result<Made, String> {
     let base = functions.len();
-    let (module, extras) = checked_nir(program, &globals.owners, &globals.narrows, base)?;
-    for extra in &extras {
+    let (module, extras) = checked_nir(program, &globals.owners, &globals.narrows, base, roots)?;
+    let mut made = Made { callables: Vec::new(), script: None };
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for (place, extra) in extras.iter().enumerate() {
+        if extra.fallback.is_none() {
+            let number = seen.entry(&extra.key).or_default();
+            *number += 1;
+            made.callables.push((base + place, format!("{}#{number}", extra.key)));
+        }
         let arity = module.functions[functions.len()].params.len();
         let name = extra.name.clone();
         functions.push(FunctionCode { name, arity, is_method: false, chunk: Default::default() });
@@ -341,7 +362,11 @@ fn lower_into(
     };
     for (index, f) in module.functions.iter().enumerate() {
         if !f.external {
-            functions[index].chunk = crate::nir::bytegen::chunk(f, &tables)?;
+            let (chunk, marks) = crate::nir::bytegen::chunk(f, &tables)?;
+            functions[index].chunk = chunk;
+            if matches!(roots.first(), Some((i, Root::Script)) if *i == index) {
+                made.script = Some(marks);
+            }
         }
     }
     // A copy that could not be lowered runs the code all copies can share
@@ -351,7 +376,13 @@ fn lower_into(
             functions[base + place].chunk = functions[old].chunk.clone();
         }
     }
-    Ok(())
+    Ok(made)
+}
+
+// What the new path tells the program besides the code itself
+struct Made {
+    callables: Vec<(usize, String)>,
+    script: Option<Vec<usize>>, // Where its marks are
 }
 
 fn checked_nir(
@@ -359,8 +390,9 @@ fn checked_nir(
     owners: &Owners,
     narrows: &Narrows,
     base: usize,
+    roots: &[(usize, Root)],
 ) -> Result<(crate::nir::Module, Vec<crate::nir::lower::Extra>), String> {
-    let (module, extras) = crate::nir::lower::program(program, owners, narrows, base)?;
+    let (module, extras) = crate::nir::lower::program(program, owners, narrows, base, roots)?;
     crate::nir::verify::module(&module).map_err(|e| format!("internal error: bad NIR {e}"))?;
     Ok((module, extras))
 }

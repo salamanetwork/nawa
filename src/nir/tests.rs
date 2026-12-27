@@ -733,3 +733,32 @@ fn copies_and_function_values_in_hard_places() {
         end";
     run_both(source).unwrap();
 }
+
+#[test]
+fn the_script_and_test_blocks_are_lowered() {
+    let source = "
+        class A
+            public
+                static var made as Int = 2;
+        end
+        end
+        function main() as Void
+            echo! A.made;
+        end
+        test \"adds\"
+            assert A.made + 1 == 3;
+        end";
+    let program = parsed(source);
+    let old = crate::compiler::compile_with(&program, false).unwrap();
+    let new = crate::compiler::compile_with(&program, true).unwrap();
+    // The new path writes its own code for the script and the test
+    let script = |b: &crate::bytecode::Bytecode, i: usize| format!("{:?}", b.functions[i].chunk.code);
+    assert_ne!(script(&old, old.entry), script(&new, new.entry));
+    assert_eq!(old.tests[0].1, new.tests[0].1);
+    for code in [old, new] {
+        let mut out = Vec::new();
+        crate::vm::run(&code, &[], &mut "".as_bytes(), &mut out).unwrap();
+        assert_eq!(out, b"2\n");
+        crate::vm::run_test(&code, code.tests[0].1, &mut "".as_bytes(), &mut out).unwrap();
+    }
+}

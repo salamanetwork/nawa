@@ -320,17 +320,22 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             Some(ty)
         }
         Op::Fit(limit, r) => {
-            let wanted = match limit {
-                Limit::Float32 => Type::F64,
-                Limit::AnsiChar | Limit::WideChar => Type::Char,
-                Limit::ShortString | Limit::AnsiString => Type::Str,
-                // An Int that is not negative becomes one
-                Limit::UInt64 if t.of(*r)? == &Type::I64 => Type::I64,
-                Limit::UInt64 => Type::U64,
-                _ => Type::I64,
+            let found = t.of(*r)?;
+            let out = crate::nir::lower::fitted(*limit, found);
+            let base = match &out {
+                Type::Opt(inner) => &**inner,
+                other => other,
             };
-            t.want(*r, &wanted)?;
-            Some(if *limit == Limit::UInt64 { Type::U64 } else { wanted })
+            let from = match found {
+                Type::Opt(inner) => &**inner,
+                other => other,
+            };
+            // Besides its own type: text, and an Int where it is widened
+            let widened = matches!(limit, Limit::UInt64 | Limit::Float32) && *from == Type::I64;
+            if from != base && *from != Type::Str && !widened {
+                return Err(format!("{} cannot fit {}", t.show(from), limit.name()));
+            }
+            Some(out)
         }
         Op::Convert(r) => {
             t.of(*r)?;
@@ -475,6 +480,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             None
         }
         Op::CheckInvariant => None,
+        Op::Args => Some(Type::Array(Box::new(Type::Str))),
         Op::Caught => match result {
             Some(Type::Obj(_)) => result.cloned(),
             _ => return Err("an error is an object".into()),

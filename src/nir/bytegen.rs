@@ -9,7 +9,7 @@ use std::collections::HashMap;
 // The values an instruction takes, in the order the VM wants them pushed
 fn operands(op: &Op) -> Result<Vec<Reg>, String> {
     Ok(match op {
-        Op::Caught | Op::CheckInvariant => Vec::new(),
+        Op::Caught | Op::Args | Op::CheckInvariant => Vec::new(),
         Op::Closure(_, list) => list.clone(),
         Op::Call(Callee::Value(f), list) => [vec![*f], list.clone()].concat(),
         Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
@@ -262,12 +262,16 @@ impl Writer<'_> {
                     other => other,
                 });
                 let code = match to {
-                    Some(Type::I64) => Code::ToInt,
-                    Some(Type::F64) => Code::ToFloat,
-                    Some(Type::Dec) => Code::ToDecimal,
+                    Some(Type::I64) => Some(Code::ToInt),
+                    Some(Type::F64) => Some(Code::ToFloat),
+                    Some(Type::Dec) => Some(Code::ToDecimal),
+                    // The VM takes an Int beside an UnsignedInteger64 as it is
+                    Some(Type::U64) => None,
                     _ => return Err("internal error: no such conversion".into()),
                 };
-                self.emit(code, line);
+                if let Some(code) = code {
+                    self.emit(code, line);
+                }
             }
             Op::ToString(_) => {
                 self.emit(Code::ToString, line);
@@ -281,6 +285,9 @@ impl Writer<'_> {
             }
             // The VM leaves the error where this can take it
             Op::Caught => {}
+            Op::Args => {
+                self.emit(Code::Args, line);
+            }
             Op::CheckInvariant => {
                 self.emit(Code::CheckInvariant, line);
             }
@@ -391,7 +398,8 @@ impl Writer<'_> {
     }
 }
 
-pub fn chunk(f: &Function, tables: &Tables) -> Result<Chunk, String> {
+/// The code, and where each of the function's marks ended up in it
+pub fn chunk(f: &Function, tables: &Tables) -> Result<(Chunk, Vec<usize>), String> {
     let (mut kept, uses) = on_stack(f)?;
     // A local that starts as a parameter simply is its slot
     let mut locals: Vec<Option<usize>> = vec![None; f.locals.len()];
@@ -493,5 +501,6 @@ pub fn chunk(f: &Function, tables: &Tables) -> Result<Chunk, String> {
             _ => Code::Jump(starts[to.0]),
         };
     }
-    Ok(w.chunk)
+    let marks = f.marks.iter().map(|b| starts[b.0]).collect();
+    Ok((w.chunk, marks))
 }

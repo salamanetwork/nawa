@@ -250,7 +250,7 @@ fn execute(
                     Value::Int(v) => Value::Decimal(Decimal::from_int(v).into()),
                     Value::Str(s) => Decimal::parse(s.trim())
                         .map_or(Value::Null, |d| Value::Decimal(d.into())),
-                    v @ Value::Decimal(_) => v,
+                    v @ (Value::Decimal(_) | Value::Null) => v,
                     _ => return Err("internal error: cannot make a Decimal".into()),
                 };
                 stack.push(value);

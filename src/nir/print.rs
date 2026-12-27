@@ -115,6 +115,7 @@ fn operation(m: &Module, f: &Function, result: Option<Reg>, op: &Op) -> String {
         Op::Check(kind, r) => one(&format!("{kind:?}").to_lowercase(), r),
         Op::CheckEqual(a, b) => format!("asserteq %{}, %{}", a.0, b.0),
         Op::Caught => "caught".into(),
+        Op::Args => "args".into(),
         Op::CheckInvariant => "checkinvariant".into(),
     }
 }

@@ -108,7 +108,8 @@ pub enum Op {
     Native(String, Vec<Reg>),   // A method of the runtime library
     Check(Check, Reg),
     CheckEqual(Reg, Reg),       // "assert a == b": a failure shows both
-    Caught,                     // The error, first in a catching block
+    Caught,
+    Args, // What "main" is given                     // The error, first in a catching block
     CheckInvariant,             // Of "self", unless the caller is the object itself
 }
 
@@ -148,6 +149,7 @@ pub struct Function {
     pub blocks: Vec<Block>,            // The first one is where it starts
     pub external: bool,                // Only the signature: not lowered yet
     pub library: bool,                 // From the standard library
+    pub marks: Vec<BlockId>,           // Script: where each top-level part starts
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +168,13 @@ pub struct Module {
 }
 
 impl Function {
+    /// A function that is not lowered: only its place in the list counts
+    pub fn stub(name: &str) -> Function {
+        let mut f = Function::new(name, &[], Type::Void);
+        f.external = true;
+        f
+    }
+
     pub fn new(name: &str, params: &[Type], returns: Type) -> Function {
         Function {
             name: name.into(),
@@ -176,6 +185,7 @@ impl Function {
             blocks: vec![Block::default()],
             external: false,
             library: false,
+            marks: Vec::new(),
         }
     }
 
