@@ -1,0 +1,708 @@
+# دليل لغة Nawa
+
+كل مثال هنا برنامج كامل. احفظه في ملف `x.nw` وشغّله بـ `cargo run -- x.nw`.
+الأمثلة دي بتتشغّل كلها مع `cargo test`، والناتج المكتوب تحت كل مثال بيتقارن بالناتج الحقيقي.
+
+## المحتويات
+
+1. [البداية](#1-البداية)
+2. [المتغيرات والأنواع](#2-المتغيرات-والأنواع)
+3. [الشروط والتكرار](#3-الشروط-والتكرار)
+4. [الدوال](#4-الدوال)
+5. [أمان null](#5-أمان-null)
+6. [الـ classes](#6-الـ-classes)
+7. [العقود](#7-العقود)
+8. [الوراثة والواجهات](#8-الوراثة-والواجهات)
+9. [enum و match](#9-enum-و-match)
+10. [record](#10-record)
+11. [المجموعات](#11-المجموعات)
+12. [Any و is](#12-any-و-is)
+13. [Generics](#13-generics)
+14. [الدوال كقيم](#14-الدوال-كقيم)
+15. [الأخطاء](#15-الأخطاء)
+16. [extend](#16-extend)
+17. [macros](#17-macros)
+18. [المكتبة القياسية](#18-المكتبة-القياسية)
+19. [تقسيم البرنامج على ملفات](#19-تقسيم-البرنامج-على-ملفات)
+20. [الاختبارات](#20-الاختبارات)
+21. [الأوامر](#21-الأوامر)
+22. [حدود اللغة حاليًا](#22-حدود-اللغة-حاليا)
+
+## 1. البداية
+
+البرنامج بيبدأ من `main`. و`echo!` بتطبع سطر، وهي جاية من `Nawa.IO`.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    echo! "أهلا";
+end
+```
+
+```text
+أهلا
+```
+
+## 2. المتغيرات والأنواع
+
+النوع بيتستنتج من القيمة، أو تكتبه بـ `as`. الأنواع الأساسية: `Int` و`Float` و`Bool` و`Char` و`String`.
+`const` قيمة ما بتتغيرش. و`${...}` بتحط قيمة جوه النص.
+
+```nawa
+import Nawa.IO;
+
+const LIMIT = 10;
+
+function main(args as Array of String) as Void
+    var count = 3;
+    var price as Float = 2.5;
+    count += LIMIT;
+    echo! "count ${count}, price ${price}";
+    echo! Int("42") ?? 0;
+    echo! Int("abc") ?? -1;
+    echo! "total: " + String(count * 2);
+end
+```
+
+```text
+count 13, price 2.5
+42
+-1
+total: 26
+```
+
+`Int(...)` و`Float(...)` بيرجّعوا `null` لو النص مش رقم.
+
+## 3. الشروط والتكرار
+
+المقارنة والمنطق: `== != < <= > >=` و`and` و`or` و`not`.
+`1..3` بتشمل 3، و`0..<3` ما بتشملش 3.
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    for i in 1..3 do
+        if i == 1 then
+            echo! "one";
+        else if i == 2 then
+            echo! "two";
+        else
+            echo! "more";
+        end
+    end
+
+    var n = 0;
+    while true do
+        n += 1;
+        if n < 3 then
+            continue;
+        end
+        break;
+    end
+    echo! n;
+end
+```
+
+```text
+one
+two
+more
+3
+```
+
+**انتبه:** `else if` سلسلة واحدة ليها `end` واحدة، حتى لو كتبت الـ `if` في سطر جديد بعد `else`.
+
+## 4. الدوال
+
+الباراميتر ممكن يبقى له قيمة افتراضية، وممكن تمرره باسمه.
+
+```nawa
+import Nawa.IO;
+
+function greet(name as String, greeting as String = "أهلا") as String
+    return "${greeting} ${name}";
+end
+
+function main(args as Array of String) as Void
+    echo! greet("أحمد");
+    echo! greet(name = "سلامة", greeting = "صباح الخير");
+end
+```
+
+```text
+أهلا أحمد
+صباح الخير سلامة
+```
+
+## 5. أمان null
+
+النوع العادي ما يقبلش `null`. اللي يقبله هو `T?`، ولازم تتأكد منه قبل الاستخدام.
+`??` بتدي قيمة بديلة، و`?.` بتستخدم القيمة بس لو مش `null`.
+
+```nawa
+import Nawa.IO;
+
+function hello(name as String?) as String
+    if name == null then
+        return "hello, stranger";
+    end
+    return "hello, " + name;
+end
+
+function main(args as Array of String) as Void
+    var nothing as String? = null;
+    echo! hello(nothing);
+    echo! hello("Nawa");
+    echo! nothing ?? "empty";
+    echo! nothing?.length ?? 0;
+end
+```
+
+```text
+hello, stranger
+hello, Nawa
+empty
+0
+```
+
+الفحص بيضيّق نوع المتغيرات المحلية والباراميترات بس. الحقل لازم تحطه في متغير الأول.
+
+## 6. الـ classes
+
+الحقول بتتغير من خلال `self` بس. الـ constructor دالة باسم الـ class ونوعها `Self`.
+
+```nawa
+import Nawa.IO;
+
+class Counter
+    private
+        var value as Int = 0;
+    end
+
+    public
+        static var made as Int = 0;
+
+        function Counter() as Self
+            Counter.made += 1;
+        end
+
+        function add(step as Int = 1) as Void
+            self.value += step;
+        end
+
+        function current() as Int
+            return self.value;
+        end
+
+        static function howMany() as Int
+            return Counter.made;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var a = new Counter();
+    a.add();
+    a.add(5);
+    var b = new Counter();
+    echo! a.current();
+    echo! b.current();
+    echo! Counter.howMany();
+end
+```
+
+```text
+6
+0
+2
+```
+
+## 7. العقود
+
+- `requires`: شرط لازم يتحقق قبل الدالة.
+- `ensures`: شرط لازم يتحقق لما الدالة ترجع عادي. `result` هي القيمة الراجعة، و`old(x)` هي قيمة `x` قبل الدالة.
+- `invariant`: شرط على الـ object بيتفحص بعد إنشائه، وعند كل استدعاء من براه، حتى لو الدالة خرجت بخطأ.
+
+لو عقد اتكسر، البرنامج بيقف. ده مش خطأ تمسكه بـ `catch`، لأنه معناه إن في غلطة في الكود.
+
+```nawa
+import Nawa.IO;
+
+class Account
+    invariant self.balance >= 0
+
+    private
+        var balance as Int = 0;
+    end
+
+    public
+        function deposit(value as Int) as Void
+            requires value > 0
+            ensures self.balance == old(self.balance) + value
+
+            self.balance += value;
+        end
+
+        function withdraw(value as Int) as Int
+            ensures result >= 0
+
+            self.balance -= value;
+            return self.balance;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var account = new Account();
+    account.deposit(100);
+    echo! account.withdraw(30);
+    account.deposit(-5);
+end
+```
+
+```error
+'requires' contract failed
+```
+
+## 8. الوراثة والواجهات
+
+الـ class والـ method مقفولين إلا لو كتبت `open`، وتغيير الـ method بيتكتب `override`.
+الوراثة من class واحد، و`implements` لأي عدد من الواجهات.
+
+```nawa
+import Nawa.IO;
+
+interface Speaker
+    function speak() as String;
+end
+
+open class Animal implements Speaker
+    public
+        open function speak() as String
+            return "...";
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        override function speak() as String
+            return "woof " + super.speak();
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    var animals as Array of Speaker = [new Animal(), new Dog()];
+    for a in animals do
+        echo! a.speak();
+    end
+end
+```
+
+```text
+...
+woof ...
+```
+
+## 9. enum و match
+
+`match` تعبير بيرجّع قيمة. بتقبل قيم، ومدى، وأكتر من قيمة، وشرط `when`.
+ولازم تغطي كل الحالات، إما بـ `else` أو بكل قيم الـ `enum`.
+
+```nawa
+import Nawa.IO;
+
+enum Level as String
+    define Low as "low";
+    define High as "high";
+end
+
+function grade(score as Int, bonus as Bool) as String
+    return match score
+        case 100 => "full";
+        case 0, 1 => "almost nothing";
+        case 45..49 when bonus => "passed with bonus";
+        case 50..99 => "passed";
+        else => "failed";
+    end;
+end
+
+function main(args as Array of String) as Void
+    echo! grade(100, false);
+    echo! grade(47, true);
+    echo! grade(47, false);
+
+    var level = Level.High;
+    var priority = match level
+        case Level.Low => 1;
+        case Level.High => 10;
+    end;
+    echo! "${level}: ${priority}";
+end
+```
+
+```text
+full
+passed with bonus
+failed
+high: 10
+```
+
+## 10. record
+
+نوع بيانات حقوله بتتحدد مرة واحدة، وبيتقارن ويتطبع بالقيمة.
+
+```nawa
+import Nawa.IO;
+
+record Point(x as Int, y as Int);
+
+function main(args as Array of String) as Void
+    var a = new Point(1, 2);
+    var b = new Point(1, 2);
+    echo! a;
+    echo! a == b;
+    echo! a.x + b.y;
+end
+```
+
+```text
+Point(x: 1, y: 2)
+true
+3
+```
+
+## 11. المجموعات
+
+| النوع | بيشيل إيه |
+|---|---|
+| `Array of T` | عناصر من نوع واحد |
+| `List` | أنواع مختلفة، وليست جوه ليست |
+| `Tuple of (A, B)` | عدد ثابت من القيم، وما بيتغيرش |
+| `Map of (K, V)` | مفتاح وقيمة |
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var numbers = [3, 1, 2];
+    numbers.add(5);
+    numbers.sort();
+    var last = numbers.removeAt(3);
+    echo! "${numbers.length} ${numbers[0]} ${last}";
+
+    var mixed as List = [1, "two", [3, true]];
+    echo! mixed.length;
+
+    var (name, age) = ("Ahmed", 40);
+    echo! "${name} ${age}";
+
+    var stock as Map of (String, Int) = ["router": 3];
+    stock["switch"] = 7;
+    echo! stock["router"] ?? 0;
+    echo! stock["cable"] ?? 0;
+    echo! stock.has("switch");
+    for key in stock.keys() do
+        echo! key;
+    end
+end
+```
+
+```text
+3 1 5
+3
+Ahmed 40
+3
+0
+true
+router
+switch
+```
+
+`Map` الفاضية بتتكتب `[:]`. و`m[key]` بترجّع `null` لو المفتاح مش موجود.
+
+## 12. Any و is
+
+`Any` بيقبل أي قيمة، و`is` بيفحص النوع ويضيّقه.
+
+```nawa
+import Nawa.IO;
+
+function describe(value as Any) as String
+    if value is Int then
+        return "number ${value + 1}";
+    end
+    if value is String then
+        return "text of ${value.length}";
+    end
+    return "other";
+end
+
+function main(args as Array of String) as Void
+    echo! describe(4);
+    echo! describe("four");
+    echo! describe(true);
+end
+```
+
+```text
+number 5
+text of 4
+other
+```
+
+## 13. Generics
+
+```nawa
+import Nawa.IO;
+
+class Stack of T
+    private
+        var items as Array of T = [];
+    end
+    public
+        function push(item as T) as Void
+            self.items.add(item);
+        end
+        function pop() as T
+            requires self.items.length > 0
+
+            return self.items.removeAt(self.items.length - 1);
+        end
+    end
+end
+
+function first of T(items as Array of T) as T
+    return items[0];
+end
+
+function main(args as Array of String) as Void
+    var stack = new Stack of String();
+    stack.push("a");
+    stack.push("b");
+    echo! stack.pop();
+    echo! first([7, 8]);
+end
+```
+
+```text
+b
+7
+```
+
+## 14. الدوال كقيم
+
+`function(x as Int) => x * 2` دالة من غير اسم، ونوعها `function(Int) as Int`.
+بتاخد **نسخة** من المتغيرات اللي حواليها، وما تقدرش تغيّرها.
+
+```nawa
+import Nawa.IO;
+
+function apply(items as Array of Int, change as function(Int) as Int) as Int
+    var total = 0;
+    for item in items do
+        total += change(item);
+    end
+    return total;
+end
+
+function main(args as Array of String) as Void
+    var factor = 10;
+    var times = function(x as Int) => x * factor;
+    echo! apply([1, 2, 3], times);
+end
+```
+
+```text
+60
+```
+
+## 15. الأخطاء
+
+`throw` بترمي `Error` أو نوع وارث منه. الدالة اللي ممكن يخرج منها خطأ لازم تتكتب `throws`.
+المترجم ما بيعرفش أنهي نوع هيترمي، فـ `catch` لنوع فرعي لوحده مش كفاية.
+
+```nawa
+import Nawa.IO;
+
+class Empty inherits Error
+    public
+        function Empty() as Self
+            super("nothing to share");
+        end
+    end
+end
+
+function share(total as Int, people as Int) as Int throws
+    if total == 0 then
+        throw new Empty();
+    end
+    if people == 0 then
+        throw new Error("no people");
+    end
+    return total / people;
+end
+
+function main(args as Array of String) as Void
+    for people in [2, 0] do
+        try
+            echo! share(10, people);
+        catch e as Empty
+            echo! "empty: ${e.message}";
+        catch e as Error
+            echo! "error: ${e.message}";
+        end
+    end
+end
+```
+
+```text
+5
+error: no people
+```
+
+أخطاء التشغيل، زي القسمة على صفر أو index غلط، مش `Error` وبتوقف البرنامج.
+
+## 16. extend
+
+بتضيف دوال لـ `String` و`List` و`Array of T`. الدالة اللي بتغيّر المصفوفة بتتكتب `mutating`.
+
+```nawa
+import Nawa.IO;
+
+extend String
+    function shout() as String
+        return self.toUpper() + "!";
+    end
+end
+
+extend Array of Int
+    function total() as Int
+        var sum = 0;
+        for n in self do
+            sum += n;
+        end
+        return sum;
+    end
+end
+
+function main(args as Array of String) as Void
+    echo! "nawa".shout();
+    echo! [1, 2, 3].total();
+end
+```
+
+```text
+NAWA!
+6
+```
+
+## 17. macros
+
+الـ macro بتتفرد في مكان استخدامها وقت الترجمة، ومتغيراتها الداخلية ما بتتلخبطش مع متغيراتك.
+
+```nawa
+import Nawa.IO;
+
+macro swap!(a as Expr, b as Expr)
+    var temp = a;
+    a = b;
+    b = temp;
+end
+
+function main(args as Array of String) as Void
+    var temp = 1;
+    var other = 2;
+    swap! temp, other;
+    echo! "${temp} ${other}";
+end
+```
+
+```text
+2 1
+```
+
+## 18. المكتبة القياسية
+
+| الاستيراد | فيها |
+|---|---|
+| `Nawa.IO` | `echo!` |
+| `Nawa.Math` | `abs` `min` `max` `sqrt` `approxEqual` |
+| `Nawa.File` | `File.read` `File.write` |
+| من غير استيراد | `Console.writeLine` `Console.readLine`، ودوال النصوص والمجموعات |
+
+النصوص: `length` `contains` `split` `trim` `toUpper` `toLower`.
+
+```nawa
+import Nawa.IO;
+import Nawa.Math;
+
+function main(args as Array of String) as Void
+    echo! Math.max(3, 9);
+    echo! Math.approxEqual(0.1 + 0.2, 0.3);
+    for word in " a b ".trim().split(" ") do
+        echo! word;
+    end
+end
+```
+
+```text
+9
+true
+a
+b
+```
+
+`File.read(path)` بترجّع `null` لو القراءة فشلت، و`File.write(path, text)` بترجّع `false`.
+و`args` فيها اللي بتكتبه بعد اسم الملف.
+
+## 19. تقسيم البرنامج على ملفات
+
+`import shop.Order;` بتحمّل الملف `shop/Order.nw`، ومكانه بيتحسب من فولدر الملف الرئيسي.
+الملف المستورد فيه تعريفات بس، من غير أوامر برّه الدوال.
+
+## 20. الاختبارات
+
+`test` بلوك بيتشغّل بـ `cargo run -- test x.nw`، وكل بلوك بيبدأ بذاكرة جديدة.
+
+```nawa
+import Nawa.IO;
+
+function double(n as Int) as Int
+    return n * 2;
+end
+
+test "double"
+    assert double(4) == 8;
+    assert double(0) == 0;
+end
+
+function main(args as Array of String) as Void
+    echo! double(21);
+end
+```
+
+```text
+42
+```
+
+## 21. الأوامر
+
+| الأمر | بيعمل إيه |
+|---|---|
+| `nawa file.nw [args]` | يشغّل البرنامج |
+| `nawa test file.nw` | يشغّل الاختبارات |
+| `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
+
+ومن غير تثبيت: `cargo run -- file.nw`.
+
+## 22. حدود اللغة حاليا
+
+- المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
+- `throws` ما بتحددش أنواع الأخطاء.
+- الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.
+- مفيش تحويل من نص لقيمة `enum`.
+- مفيش مكتبات خارجية ولا مدير حزم.

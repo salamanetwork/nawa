@@ -8,6 +8,8 @@ garbage collector, written in Rust with no external crates.
 
 > Version 0.1: a learning project, not ready for production.
 
+The [language guide](docs/GUIDE.md) (in Arabic) explains every feature with examples.
+
 ## Example
 
 ```

@@ -1619,4 +1619,36 @@ mod tests {
         let error = output(source).unwrap_err();
         assert!(error.contains("deep") && error.contains("go"), "{error}");
     }
+
+    // Every "nawa" block of the guide runs, and prints what the guide says it does
+    #[test]
+    fn the_guide_examples_work() {
+        let guide = include_str!("../docs/GUIDE.md").replace("\r\n", "\n");
+        let mut blocks = guide.split("\n```").skip(1).step_by(2)
+            .map(|b| b.split_once('\n').unwrap_or((b, "")));
+        let mut count = 0;
+        while let Some((kind, source)) = blocks.next() {
+            assert_eq!(kind, "nawa", "expected a program, found {kind}: {source}");
+            let read = |_: &str| Err("no files here".to_string());
+            let tree = crate::loader::load("guide.nw", source, &read, &mut Vec::new()).unwrap();
+            let code = compile(&tree).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            let mut out = Vec::new();
+            let result = run(&code, &[], &mut "".as_bytes(), &mut out);
+            let (kind, expected) = blocks.next().expect("a result after each program");
+            match kind {
+                "text" => {
+                    result.unwrap_or_else(|e| panic!("{e}\n{source}"));
+                    assert_eq!(String::from_utf8(out).unwrap().trim_end(), expected, "{source}");
+                }
+                "error" => assert!(result.unwrap_err().contains(expected), "{source}"),
+                other => panic!("unknown result kind {other}"),
+            }
+            for (name, entry) in &code.tests {
+                run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new())
+                    .unwrap_or_else(|e| panic!("test {name}: {e}"));
+            }
+            count += 1;
+        }
+        assert!(count > 15);
+    }
 }
