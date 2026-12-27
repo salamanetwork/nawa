@@ -445,6 +445,7 @@ impl Lexer {
             (Some('|'), Some('='), _) => (PipeAssign, 2),
             (Some('^'), Some('='), _) => (CaretAssign, 2),
             (Some('&'), _, _) => (Amp, 1),
+            (Some('|'), Some('>'), _) => (PipeTo, 2),
             (Some('|'), _, _) => (Pipe, 1),
             (Some('^'), _, _) => (Caret, 1),
             (Some('~'), _, _) => (Tilde, 1),

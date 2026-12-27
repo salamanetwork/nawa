@@ -1,0 +1,37 @@
+// import Nawa.Event;
+// "Something happened": those who asked to hear of it are called in the order
+// they asked
+class Event of T
+    private
+        var handlers as Map of (Int, function(T) as Void) = [:];
+        var next as Int = 0;
+    end
+
+    public
+        // Gives the number to remove it by
+        function add(handler as function(T) as Void) as Int
+            self.next += 1;
+            self.handlers[self.next] = handler;
+            return self.next;
+        end
+
+        function remove(number as Int) as Bool
+            return self.handlers.remove(number);
+        end
+
+        function count() as Int
+            return self.handlers.length;
+        end
+
+        // A handler added or removed meanwhile counts from the next time
+        function emit(value as T) as Void
+            var now as Array of function(T) as Void = [];
+            for number, handler in self.handlers do
+                now.add(handler);
+            end
+            for handler in now do
+                handler(value);
+            end
+        end
+    end
+end

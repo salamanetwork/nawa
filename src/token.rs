@@ -21,6 +21,7 @@ pub enum TokenKind {
     Question, // String?
     Coalesce, // ??
     QuestionDot, // ?.
+    PipeTo,      // |>
 
     // Punctuation
     Comma, Semicolon, Colon, LParen, RParen, LBracket, RBracket, LBrace, RBrace,

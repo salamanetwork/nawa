@@ -1,0 +1,52 @@
+// Passing values on: "|>", compose, Result, and events
+import Nawa.IO;
+import Nawa.Event;
+
+function greetFlow()
+    echo! "flow";
+end
+
+function doubled(x as Int) as Int
+    return x * 2;
+end
+
+function plus(a as Int, b as Int) as Int
+    return a + b;
+end
+
+function halved(n as Int) as Result of Int
+    if n % 2 != 0 then
+        return new Result.Err of Int(new Error("${n} is odd"));
+    end
+    return new Result.Ok of Int(n / 2);
+end
+
+function flowSection()
+    greetFlow();
+    echo! 5 |> doubled |> plus(1) |> doubled;
+    var shown = compose(doubled, function(x) => "<${x}>");
+    echo! shown(4);
+    for n in [8, 6] do
+        var result_ = halved(n).andThen(halved).map(function(x) => x * 100)
+            .mapError(function(e) => new Error("failed: " + e.message));
+        match result_
+            case Ok(value) then echo! value;
+            case Err(e) then echo! e.message;
+        end
+    end
+    echo! halved(3).orElse(function(e) => halved(10)).getOr(0);
+
+    var changed = new Event of String();
+    var heard as Array of String = [];
+    var first = changed.add(function(s as String)
+        heard.add("a " + s);
+    end);
+    changed.add(function(s as String)
+        heard.add("b " + s);
+    end);
+    changed.emit("one");
+    changed.remove(first);
+    changed.emit("two");
+    echo! heard;
+    echo! changed.count();
+end

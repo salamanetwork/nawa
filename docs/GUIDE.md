@@ -914,6 +914,55 @@ end
 60
 ```
 
+### تمرير القيم: `|>` و compose
+
+`x |> f(y)` هي `f(x, y)`. و `compose(f, g)` دالة بتعمل `f` وبعدين `g`.
+دالة من غير `as` ما بترجعش حاجة.
+
+```nawa
+import Nawa.IO;
+
+function twice(x as Int) as Int
+    return x * 2;
+end
+
+function add(a as Int, b as Int) as Int
+    return a + b;
+end
+
+function show(x as Int)
+    echo! x;
+end
+
+5 |> twice |> add(1) |> show;
+var both = compose(twice, function(x) => "<${x}>");
+echo! both(4);
+```
+
+```text
+11
+<8>
+```
+
+### Event
+
+```nawa
+import Nawa.IO;
+import Nawa.Event;
+
+var saved = new Event of String();
+var number = saved.add(function(name as String)
+    echo! "saved ${name}";
+end);
+saved.emit("a.txt");
+saved.remove(number);
+saved.emit("b.txt");
+```
+
+```text
+saved a.txt
+```
+
 ## 15. الأخطاء
 
 `throw` بترمي `Error` أو نوع وارث منه. الدالة اللي ممكن يخرج منها خطأ لازم تتكتب `throws`.
@@ -1039,6 +1088,9 @@ end
 - `isOk()` و`getOr(بديل)`، و`get()` بترجّع القيمة أو ترمي الخطأ تاني.
 - `try` محتاجة نوع مكتوب (`Result of Int`) في المتغير أو المعامل أو `return`.
 - لو برنامجك فيه حاجة اسمها `Result` هي اللي بتتاخد.
+
+على `Result of T` فيه كمان `map` و `andThen` و `mapError` و `orElse` عشان تربط خطوات ممكن تفشل
+(القيمة بتفضل من نفس النوع `T`).
 
 ## 16. extend
 

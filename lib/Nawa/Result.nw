@@ -20,6 +20,45 @@ enum Result of T
         end
     end
 
+    // Changes the value of an "Ok"; an "Err" goes on as it is
+    function map(change as function(T) as T) as Result of T
+        match self
+            case Ok(value) then
+                return new Result.Ok of T(change(value));
+            case Err(error) then
+                return new Result.Err of T(error);
+        end
+    end
+
+    // The next step, which may fail too
+    function andThen(next as function(T) as Result of T) as Result of T
+        match self
+            case Ok(value) then
+                return next(value);
+            case Err(error) then
+                return new Result.Err of T(error);
+        end
+    end
+
+    function mapError(change as function(Error) as Error) as Result of T
+        match self
+            case Ok(value) then
+                return self;
+            case Err(error) then
+                return new Result.Err of T(change(error));
+        end
+    end
+
+    // Another way to get a value when there is an error
+    function orElse(other as function(Error) as Result of T) as Result of T
+        match self
+            case Ok(value) then
+                return self;
+            case Err(error) then
+                return other(error);
+        end
+    end
+
     function getOr(fallback as T) as T
         return match self
             case Ok(value) => value;

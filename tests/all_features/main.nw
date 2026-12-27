@@ -31,6 +31,7 @@ import features.Library;
 import features.Members;
 import features.Writing;
 import features.Json;
+import features.Flow;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -98,6 +99,8 @@ function main(args as Array of String) as Void
     writingSection();
     title("Json");
     jsonSection();
+    title("Flow");
+    flowSection();
 end
 
 test "functions"

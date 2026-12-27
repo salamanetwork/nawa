@@ -927,8 +927,11 @@ impl Parser {
             }
             self.expect(T::RParen, "')'")?;
         }
-        self.expect(T::Keyword(K::As), "'as'")?;
-        let returns = self.type_name()?;
+        // Without "as" it gives nothing back
+        let returns = match self.optional_type()? {
+            Some(returns) => returns,
+            None => Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() },
+        };
         let (throws, errors) = self.throws_clause()?;
         Ok(Function {
             name, params, returns, contracts: Vec::new(), body: Vec::new(), line, native: false, generics, throws, errors,
@@ -1143,13 +1146,12 @@ impl Parser {
             }
             self.expect(T::RParen, "')'")?;
         }
-        let returns = self.optional_type()?;
+        let mut returns = self.optional_type()?;
         let (arrow, body) = if self.eat(T::FatArrow) {
             (Some(self.expression()?), Vec::new())
         } else {
-            if returns.is_none() {
-                return Err(self.error("expected '=>', or 'as' and a body"));
-            }
+            // A body with no "as" gives nothing back
+            returns.get_or_insert_with(|| Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() });
             let body = self.block()?;
             self.end()?;
             (None, body)
@@ -1457,6 +1459,29 @@ impl Parser {
 
     // ---------- expressions, lowest precedence first ----------
     pub fn expression(&mut self) -> Parsed<Expr> {
+        let before = self.depth;
+        self.deeper()?;
+        let mut left = self.one_of()?;
+        // "a |> f(b)" is "f(a, b)", and "a |> f" is "f(a)"
+        while self.eat(T::PipeTo) {
+            self.deeper()?;
+            let value = Arg { name: None, value: left };
+            left = match self.one_of()? {
+                Expr::Call(callee, mut args) => {
+                    args.insert(0, value);
+                    Expr::Call(callee, args)
+                }
+                target @ (Expr::Name(_) | Expr::Field(..) | Expr::Lambda(_)) => {
+                    Expr::Call(Box::new(target), vec![value])
+                }
+                _ => return Err(self.error("after '|>' comes a function: x |> name, or x |> name(more)")),
+            };
+        }
+        self.depth = before;
+        Ok(left)
+    }
+
+    fn one_of(&mut self) -> Parsed<Expr> {
         let before = self.depth;
         self.deeper()?;
         let mut left = self.and_expression()?;

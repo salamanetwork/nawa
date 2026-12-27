@@ -12,7 +12,7 @@ use std::collections::HashMap;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 17] = [
+const STANDARD: [(&str, &str); 18] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -30,6 +30,7 @@ const STANDARD: [(&str, &str); 17] = [
     ("Nawa.Time", include_str!("../lib/Nawa/Time.nw")),
     ("Nawa.Random", include_str!("../lib/Nawa/Random.nw")),
     ("Nawa.Json", include_str!("../lib/Nawa/Json.nw")),
+    ("Nawa.Event", include_str!("../lib/Nawa/Event.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -38,9 +39,9 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 12] = [
+const NEWER: [&str; 13] = [
     "Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Path",
-    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json",
+    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event",
 ];
 
 /// `read` gets a relative path such as "shop/Order.nw" and returns the text.
@@ -197,6 +198,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         .chain(program.interfaces.iter().map(|i| i.name.clone()))
         .chain(program.enums.iter().map(|e| e.name.clone()))
         .collect();
+    let functions: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
         // Core is always there, and so is what the built-in Decimal can do
         if number > 0 && !["Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result"].contains(name) && !imports.iter().any(|i| i == name) {
@@ -214,6 +216,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         }
         program.classes.append(&mut part.classes);
         program.interfaces.append(&mut part.interfaces);
+        part.functions.retain(|f| !functions.contains(&f.name) && !own.contains(&f.name));
+        program.functions.append(&mut part.functions);
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
     }

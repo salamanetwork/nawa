@@ -5,11 +5,12 @@
 pub const STRIDE: usize = 1_000_000;
 
 /// The modules of the standard library, in the order the loader has them
-pub const MODULES: [&str; 17] = [
+pub const MODULES: [&str; 18] = [
     "Nawa.Core", "Nawa.IO", "Nawa.Math", "Nawa.File", "Nawa.Text", "Nawa.Decimal", "Nawa.Set",
     "Nawa.Types", "Nawa.Memory", "Nawa.Result", "Nawa.Process", "Nawa.Path", "Nawa.Directory",
     "Nawa.Env", "Nawa.Time", "Nawa.Random",
     "Nawa.Json",
+    "Nawa.Event",
 ];
 
 #[derive(Debug)]
