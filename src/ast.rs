@@ -54,7 +54,7 @@ pub struct Type {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum AssignOp { Set, Add, Sub }
+pub enum AssignOp { Set, Add, Sub, Mul, Div, Rem }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {

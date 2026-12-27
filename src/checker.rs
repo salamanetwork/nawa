@@ -887,7 +887,9 @@ impl<'a> Checker<'a> {
                 let allowed = match op {
                     AssignOp::Set => true,
                     AssignOp::Add => matches!(target, Ty::Int | Ty::Float | Ty::Str),
-                    AssignOp::Sub => matches!(target, Ty::Int | Ty::Float),
+                    AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
+                        matches!(target, Ty::Int | Ty::Float)
+                    }
                 };
                 if !allowed {
                     return Err(format!("this operator does not work on {target}"));

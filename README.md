@@ -59,6 +59,7 @@ cargo run -- examples/classes.nw
 - Hygienic AST macros (`echo!` is one)
 - `??` gives a default for a `T?` value
 - `a?.b` reads a member or calls a method only when `a` is not `null`
+- `+=`, `-=`, `*=`, `/=` and `%=`
 - Mark-and-sweep garbage collector
 
 ## Design rules

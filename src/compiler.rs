@@ -598,6 +598,9 @@ impl<'a> Compiler<'a> {
                     AssignOp::Set => None,
                     AssignOp::Add => Some(Op::Add),
                     AssignOp::Sub => Some(Op::Sub),
+                    AssignOp::Mul => Some(Op::Mul),
+                    AssignOp::Div => Some(Op::Div),
+                    AssignOp::Rem => Some(Op::Rem),
                 };
                 match target {
                     Expr::Name(name) => {

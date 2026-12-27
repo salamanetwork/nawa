@@ -794,4 +794,26 @@ mod tests {
             assert!(output(&format!("{c}{bad}")).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn compound_assignment() {
+        let source = "class C public var n as Int = 10; static var s as Int = 3; \
+              function go() as Void self.n *= 3; self.n /= 2; C.s *= 4; end end end \
+            var x as Int = 17; x %= 5; x *= 10; echo! x; var f as Float = 9.0; f /= 2.0; echo! f; \
+            var a as Array of Int = [6]; a[0] *= 7; echo! a[0]; \
+            var c = new C(); c.go(); echo! c.n; echo! C.s;";
+        assert_eq!(output(source).unwrap(), "20\n4.5\n42\n15\n12\n");
+    }
+
+    #[test]
+    fn compound_assignment_errors() {
+        for bad in [
+            "var s = \"a\"; s *= 2;",
+            "var n as Int? = 2; n *= 2;",
+            "var n = 2; n /= 0;",
+            "const N = 2; N *= 2;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
 }

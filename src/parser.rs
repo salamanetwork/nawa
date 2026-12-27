@@ -553,6 +553,9 @@ impl Parser {
             T::Assign => AssignOp::Set,
             T::PlusAssign => AssignOp::Add,
             T::MinusAssign => AssignOp::Sub,
+            T::StarAssign => AssignOp::Mul,
+            T::SlashAssign => AssignOp::Div,
+            T::PercentAssign => AssignOp::Rem,
             _ => {
                 self.semicolon()?;
                 return Ok(StmtKind::Expr(target));
