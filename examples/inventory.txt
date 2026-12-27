@@ -1,0 +1,11 @@
+add;P1;Router;10
+add;P2;Switch;4
+add;P3;Cable;200
+out;P1;3
+out;P2;9
+in;P2;6
+out;P3;195
+add;P1;Router again;1
+out;P9;1
+in;P3;abc
+move;P1;2

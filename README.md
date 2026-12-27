@@ -46,6 +46,7 @@ end
 ```
 cargo test
 cargo run -- examples/classes.nw
+cargo run -- examples/inventory.nw
 ```
 
 ## Features
