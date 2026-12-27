@@ -485,3 +485,94 @@ fn match_interfaces_and_is_go_through_nir() {
         assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
     }
 }
+
+#[test]
+fn errors_and_invariants_go_through_nir() {
+    let source = "
+        class Low inherits Error
+            public
+                function Low(text as String) as Self
+                    super(text);
+                end
+            end
+        end
+        open class Base
+            public
+                var n as Int = 0;
+                function spoil() as Void
+                    self.n = -1;
+                end
+                function fail() as Void throws Low
+                    self.n = -5;
+                    throw new Low(\"base\");
+                end
+            end
+        end
+        class Child inherits Base
+            invariant self.n >= 0
+            public
+                function Child() as Self
+                    super();
+                end
+            end
+        end
+        function take(n as Int) as Int throws
+            if n == 0 then throw new Low(\"zero\"); end
+            if n < 0 then throw new Error(\"negative\"); end
+            return n * 2;
+        end
+        function twice(n as Int) as Int throws
+            return take(n) + take(n);
+        end
+        function safe(n as Int) as String
+            var total = 100;
+            try
+                try
+                    total += take(1) + twice(n);
+                catch e as Low
+                    return \"low: ${e.message} ${total}\";
+                end
+                if n > 5 then throw new Low(\"direct\"); end
+            catch e as Low
+                return \"outer: ${e.message}\";
+            catch e as Error
+                return \"error: ${e.message} ${total}\";
+            end
+            return \"fine ${total}\";
+        end
+        function leak() as Void throws
+            twice(0);
+        end
+        function main() as Void
+            echo! safe(2);
+            echo! safe(0);
+            echo! safe(-1);
+            echo! safe(9);
+            var i = 0;
+            while i < 3 do
+                i += 1;
+                try
+                    if i == 2 then continue; end
+                    echo! take(i);
+                catch e as Error
+                    echo! e.message;
+                end
+            end
+        end";
+    run_both(source).unwrap();
+    let text = crate::compiler::nir_text(&parsed(source)).unwrap();
+    for name in ["take", "twice", "safe", "leak", "main", "Base.spoil", "Base.fail",
+                 "Child.invariant"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+    // Errors that nothing catches, and an inherited method that breaks the object
+    for body in [
+        "function main() as Void throws leak(); end",
+        "function main() as Void var c = new Child(); c.spoil(); end",
+        "function main() as Void throws var c = new Child(); c.fail(); end",
+    ] {
+        let error = run_both(&source.replace("function main() as Void\n", "function unused() as Void\n")
+            .replace("function leak() as Void throws", &format!("{body} function leak() as Void throws")));
+        assert!(error.is_err(), "{body}");
+    }
+}

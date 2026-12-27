@@ -115,6 +115,7 @@ fn operation(m: &Module, f: &Function, result: Option<Reg>, op: &Op) -> String {
         Op::Check(kind, r) => one(&format!("{kind:?}").to_lowercase(), r),
         Op::CheckEqual(a, b) => format!("asserteq %{}, %{}", a.0, b.0),
         Op::Caught => "caught".into(),
+        Op::CheckInvariant => "checkinvariant".into(),
     }
 }
 
@@ -142,7 +143,14 @@ pub fn function(m: &Module, f: &Function) -> String {
             Some(Terminator::Branch(r, a, b)) => format!("branch %{} ? b{} : b{}", r.0, a.0, b.0),
             Some(Terminator::Return(None)) => "ret".into(),
             Some(Terminator::Return(Some(r))) => format!("ret %{}", r.0),
-            Some(Terminator::Throw(r)) => format!("throw %{}", r.0),
+            Some(Terminator::Throw(r, to)) | Some(Terminator::Rethrow(r, to)) => {
+                let word = match &block.end {
+                    Some(Terminator::Throw(..)) => "throw",
+                    _ => "rethrow",
+                };
+                let to = to.map_or(String::new(), |b| format!(" -> b{}", b.0));
+                format!("{word} %{}{to}", r.0)
+            }
             Some(Terminator::MissingReturn) => "missingreturn".into(),
             Some(Terminator::Invoke { result, callee: target, args, ok, error }) => {
                 let out = result.map_or(String::new(), |r| format!("%{} = ", r.0));

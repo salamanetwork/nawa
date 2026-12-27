@@ -14,7 +14,8 @@ fn targets(end: &Terminator) -> Vec<BlockId> {
     match end {
         Terminator::Jump(b) => vec![*b],
         Terminator::Branch(_, a, b) => vec![*a, *b],
-        Terminator::Return(_) | Terminator::Throw(_) | Terminator::MissingReturn => Vec::new(),
+        Terminator::Return(_) | Terminator::MissingReturn => Vec::new(),
+        Terminator::Throw(_, to) | Terminator::Rethrow(_, to) => to.iter().copied().collect(),
         Terminator::Invoke { ok, error, .. } => vec![*ok, *error],
     }
 }
@@ -471,6 +472,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
             t.want(*b, &ty)?;
             None
         }
+        Op::CheckInvariant => None,
         Op::Caught => match result {
             Some(Type::Obj(_)) => result.cloned(),
             _ => return Err("an error is an object".into()),
@@ -495,7 +497,7 @@ fn check_end(m: &Module, f: &Function, known: &Known, end: &Terminator) -> Resul
         Terminator::Return(None) if f.returns == Type::Void => Ok(()),
         Terminator::Return(Some(r)) if f.returns != Type::Void => t.want(*r, &f.returns),
         Terminator::Return(_) => Err(format!("ret does not match {}", t.show(&f.returns))),
-        Terminator::Throw(r) => match t.of(*r)? {
+        Terminator::Throw(r, _) | Terminator::Rethrow(r, _) => match t.of(*r)? {
             Type::Obj(_) => Ok(()),
             other => Err(format!("cannot throw {}", t.show(other))),
         },

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 // The values an instruction takes, in the order the VM wants them pushed
 fn operands(op: &Op) -> Result<Vec<Reg>, String> {
     Ok(match op {
+        Op::Caught | Op::CheckInvariant => Vec::new(),
         Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
         Op::StoreStatic(_, r) | Op::GetField(r, _) => vec![*r],
         Op::SetField(o, _, v) => vec![*o, *v],
@@ -33,6 +34,15 @@ fn operands(op: &Op) -> Result<Vec<Reg>, String> {
 fn taken(end: &Terminator) -> Vec<Reg> {
     match end {
         Terminator::Branch(r, _, _) | Terminator::Return(Some(r)) => vec![*r],
+        Terminator::Throw(r, _) | Terminator::Rethrow(r, _) => vec![*r],
+        Terminator::Invoke { callee, args, .. } => {
+            let mut all = match callee {
+                Callee::Value(f) => vec![*f],
+                _ => Vec::new(),
+            };
+            all.extend(args);
+            all
+        }
         _ => Vec::new(),
     }
 }
@@ -88,6 +98,16 @@ fn on_stack(f: &Function) -> Result<(Vec<bool>, Vec<usize>), String> {
                 stack.extend(inst.result.filter(|r| kept[r.0]));
             }
             let wanted = block.end.as_ref().map_or(Vec::new(), taken);
+            // A catching block starts from an empty stack
+            if matches!(block.end, Some(Terminator::Invoke { .. })) {
+                let mut moved = false;
+                for r in &wanted {
+                    moved |= std::mem::replace(&mut kept[r.0], false);
+                }
+                if moved {
+                    continue 'again;
+                }
+            }
             let Ok(on) = match_stack(&stack, &mut kept, &wanted) else {
                 continue 'again;
             };
@@ -152,6 +172,20 @@ impl Writer<'_> {
                 self.emit(Code::Load(slot), line);
             }
         }
+    }
+
+    fn call(&mut self, callee: &Callee, count: usize, line: usize) -> Result<(), String> {
+        let code = match callee {
+            Callee::Function(index) => Code::Call(*index),
+            Callee::Virtual(_, slot) => Code::Invoke(*slot, count),
+            Callee::Interface(name) => {
+                let id = (self.tables.method)(name).ok_or("internal error: unknown method")?;
+                Code::InvokeNamed(id, count)
+            }
+            Callee::Value(_) => Code::CallValue(count),
+        };
+        self.emit(code, line);
+        Ok(())
     }
 
     fn inst(&mut self, inst: &Inst) -> Result<(), String> {
@@ -239,15 +273,11 @@ impl Writer<'_> {
             Op::Concat(list) => {
                 self.emit(Code::Concat(list.len()), line);
             }
-            Op::Call(Callee::Function(index), _) => {
-                self.emit(Code::Call(*index), line);
-            }
-            Op::Call(Callee::Virtual(_, slot), args) => {
-                self.emit(Code::Invoke(*slot, args.len()), line);
-            }
-            Op::Call(Callee::Interface(name), args) => {
-                let id = (self.tables.method)(name).ok_or("internal error: unknown method")?;
-                self.emit(Code::InvokeNamed(id, args.len()), line);
+            Op::Call(callee, args) => self.call(callee, args.len(), line)?,
+            // The VM leaves the error where this can take it
+            Op::Caught => {}
+            Op::CheckInvariant => {
+                self.emit(Code::CheckInvariant, line);
             }
             Op::Is(_, ty) => {
                 let test = match ty {
@@ -395,7 +425,10 @@ pub fn chunk(f: &Function, tables: &Tables) -> Result<Chunk, String> {
         let end = block.end.as_ref().ok_or("internal error: open block")?;
         let line = block.line;
         let next = BlockId(number + 1);
-        w.push(&taken(end), line);
+        // A call inside "try" pushes its values after the "Try"
+        if !matches!(end, Terminator::Invoke { .. }) {
+            w.push(&taken(end), line);
+        }
         match end {
             Terminator::Jump(to) => {
                 if *to != next {
@@ -417,12 +450,39 @@ pub fn chunk(f: &Function, tables: &Tables) -> Result<Chunk, String> {
             Terminator::MissingReturn => {
                 w.emit(Code::MissingReturn, line);
             }
-            other => return Err(format!("internal error: no code yet for {other:?}")),
+            Terminator::Throw(_, to) | Terminator::Rethrow(_, to) => {
+                // "Throw" takes its value before the stack is cut back
+                if let Some(to) = to {
+                    jumps.push((w.emit(Code::Try(0), line), *to));
+                }
+                let again = matches!(end, Terminator::Rethrow(..));
+                w.emit(if again { Code::Rethrow } else { Code::Throw }, line);
+            }
+            Terminator::Invoke { result, callee, args, ok, error } => {
+                jumps.push((w.emit(Code::Try(0), line), *error));
+                w.push(&taken(end), line);
+                let count = args.len();
+                w.call(callee, count, line)?;
+                w.emit(Code::EndTry, line);
+                match result {
+                    Some(r) if uses[r.0] > 0 => {
+                        let slot = w.slot(*r);
+                        w.emit(Code::Store(slot), line);
+                    }
+                    _ => {
+                        w.emit(Code::Pop, line);
+                    }
+                }
+                if *ok != next {
+                    jumps.push((w.emit(Code::Jump(0), line), *ok));
+                }
+            }
         }
     }
     for (at, to) in jumps {
         w.chunk.code[at] = match w.chunk.code[at] {
             Code::JumpIfFalse(_) => Code::JumpIfFalse(starts[to.0]),
+            Code::Try(_) => Code::Try(starts[to.0]),
             _ => Code::Jump(starts[to.0]),
         };
     }

@@ -109,6 +109,7 @@ pub enum Op {
     Check(Check, Reg),
     CheckEqual(Reg, Reg),       // "assert a == b": a failure shows both
     Caught,                     // The error, first in a catching block
+    CheckInvariant,             // Of "self", unless the caller is the object itself
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,7 +124,8 @@ pub enum Terminator {
     Jump(BlockId),
     Branch(Reg, BlockId, BlockId),
     Return(Option<Reg>),
-    Throw(Reg),
+    Throw(Reg, Option<BlockId>),   // With the block that catches it here
+    Rethrow(Reg, Option<BlockId>), // No "catch" took it
     MissingReturn, // The end of a function that has to give a value
     // A call inside "try": the result exists only on the way to "ok"
     Invoke { result: Option<Reg>, callee: Callee, args: Vec<Reg>, ok: BlockId, error: BlockId },

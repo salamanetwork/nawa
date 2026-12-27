@@ -98,7 +98,8 @@ fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<Signature> {
 enum Unit<'a> {
     Free(&'a ast::Function),
     Constructor(usize, &'a ast::Function),
-    Method(usize, &'a ast::Function, &'a [ast::Contract]),
+    Method(usize, &'a ast::Function, &'a [ast::Contract], bool), // true: public
+    Invariant(usize),
     Later, // Not lowered yet
 }
 
@@ -136,12 +137,8 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
                 .map(|(p, r)| ([vec![own.clone()], p].concat(), r));
             // An override runs with the contracts of the first declaration
             let (_, slot) = info.slot(&m.function.name).ok_or("internal error: no slot")?;
-            // With invariants, a public method also guards the way out: later
-            let unit = if m.public && !info.invariants.is_empty() {
-                Unit::Later
-            } else {
-                Unit::Method(class, &m.function, &slot.root.function.contracts)
-            };
+            // Even without invariants of its own: a child class may add some
+            let unit = Unit::Method(class, &m.function, &slot.root.function.contracts, m.public);
             methods.insert((def.name.as_str(), m.function.name.as_str()), units.len());
             units.push((format!("{}.{}", def.name, m.function.name), sig, unit));
         }
@@ -149,7 +146,7 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
         invariants.push(has.then_some(units.len()));
         if has {
             let name = format!("{}.invariant", def.name);
-            units.push((name, Some((vec![own], Type::Void)), Unit::Later));
+            units.push((name, Some((vec![own], Type::Void)), Unit::Invariant(class)));
         }
     }
     let mut static_methods = HashMap::new();
@@ -198,10 +195,11 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
     }
     for ((name, unit), sig) in units.into_iter().zip(&context.signatures) {
         let built = sig.as_ref().and_then(|(params, returns)| {
-            let (class, f, contracts, constructor) = match unit {
-                Unit::Free(f) => (None, f, &f.contracts[..], false),
-                Unit::Constructor(c, f) => (Some(c), f, &f.contracts[..], true),
-                Unit::Method(c, f, contracts) => (Some(c), f, contracts, false),
+            let (class, f, contracts, constructor, public) = match unit {
+                Unit::Free(f) => (None, f, &f.contracts[..], false, false),
+                Unit::Constructor(c, f) => (Some(c), f, &f.contracts[..], true, false),
+                Unit::Method(c, f, contracts, public) => (Some(c), f, contracts, false, public),
+                Unit::Invariant(c) => return Builder::invariant(&context, &name, c),
                 Unit::Later => return None,
             };
             let library = match class {
@@ -209,7 +207,7 @@ pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Re
                 None => f.line,
             } / crate::loader::STRIDE >= crate::loader::LIBRARY;
             let mut made =
-                Builder::function(&context, &name, f, class, constructor, contracts, params, returns)?;
+                Builder::function(&context, &name, f, class, constructor, public, contracts, params, returns)?;
             made.library = library;
             Some(made)
         });
@@ -250,6 +248,7 @@ struct Builder<'a> {
     olds: Vec<(Expr, usize)>,               // old(...) values saved on entry
     class: Option<usize>,                   // Of a method or constructor
     it: Option<usize>,                      // What "?." stands for
+    handler: Option<BlockId>,               // Catches what is thrown here
 }
 
 impl<'a> Builder<'a> {
@@ -260,29 +259,15 @@ impl<'a> Builder<'a> {
         f: &ast::Function,
         class: Option<usize>,
         constructor: bool,
+        public: bool, // A public method checks the invariants
         contracts: &[ast::Contract],
         params: &[Type],
         returns: &Type,
     ) -> Lowered<Function> {
-        // Errors come in a later step
-        if f.throws {
-            return None;
-        }
         // A constructor's code returns nothing until the object is given back
         let gives = !constructor && *returns != Type::Void;
-        let mut b = Builder {
-            context,
-            f: Function::new(name, params, returns.clone()),
-            at: BlockId(0),
-            scope: Vec::new(),
-            loops: Vec::new(),
-            line: f.line,
-            exit: None,
-            result: None,
-            olds: Vec::new(),
-            class,
-            it: None,
-        };
+        let mut b = Builder::new(context, Function::new(name, params, returns.clone()), f.line);
+        b.class = class;
         // "self" comes first, then the parameters
         let names: Vec<&str> = class.map(|_| "self").into_iter()
             .chain(f.params.iter().map(|p| p.name.as_str()))
@@ -290,6 +275,9 @@ impl<'a> Builder<'a> {
         for (number, (name, ty)) in names.iter().zip(params).enumerate() {
             let local = b.declare(name, ty.clone());
             b.effect(Op::Store(local, Reg(number)));
+        }
+        if public {
+            b.effect(Op::CheckInvariant);
         }
         for c in contracts.iter().filter(|c| c.requires) {
             b.line = c.line;
@@ -310,11 +298,14 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        if !ensures.is_empty() || constructor {
-            let result = (gives && !ensures.is_empty())
-                .then(|| b.f.local("result", returns.clone()));
+        if !ensures.is_empty() || constructor || public {
+            let result = gives.then(|| b.f.local("result", returns.clone()));
             b.exit = Some((b.f.block(), result));
         }
+        // An error that leaves a public method must not leave a broken object:
+        // the invariants are checked on that way out too
+        let cleanup = public.then(|| b.f.block());
+        b.handler = cleanup;
         let mut skip = 0;
         if let Some(class) = class.filter(|_| constructor) {
             skip = b.set_up(class, f)?;
@@ -327,6 +318,13 @@ impl<'a> Builder<'a> {
         } else {
             b.end(Terminator::Return(None));
         }
+        b.handler = None;
+        if let Some(cleanup) = cleanup {
+            b.at = cleanup;
+            let error = b.value(b.error_type()?, Op::Caught);
+            b.effect(Op::CheckInvariant);
+            b.end(Terminator::Rethrow(error, None));
+        }
         if let Some((exit, result)) = b.exit {
             b.at = exit;
             // "ensures" sees "self" and the parameters, not later locals
@@ -337,6 +335,9 @@ impl<'a> Builder<'a> {
                 let holds = b.boolean(&c.condition)?;
                 b.effect(Op::Check(Check::Ensure, holds));
             }
+            if public {
+                b.effect(Op::CheckInvariant);
+            }
             let value = if constructor {
                 Some(b.load(0)) // "new" gives back the object
             } else {
@@ -346,6 +347,61 @@ impl<'a> Builder<'a> {
         }
         prune(&mut b.f);
         Some(b.f)
+    }
+
+    // The function that checks the invariants of a class
+    fn invariant(context: &'a Context<'a>, name: &str, class: usize) -> Lowered<Function> {
+        let def = &context.program.classes[class];
+        let info = &context.classes[def.name.as_str()];
+        let own = Type::Obj(class);
+        let mut b = Builder::new(context, Function::new(name, &[own.clone()], Type::Void), def.line);
+        b.class = Some(class);
+        let local = b.declare("self", own);
+        b.effect(Op::Store(local, Reg(0)));
+        for invariant in &info.invariants {
+            b.line = invariant.line;
+            let holds = b.boolean(&invariant.condition)?;
+            b.effect(Op::Check(Check::Invariant, holds));
+        }
+        b.end(Terminator::Return(None));
+        prune(&mut b.f);
+        b.f.library = def.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
+        Some(b.f)
+    }
+
+    fn new(context: &'a Context<'a>, f: Function, line: usize) -> Builder<'a> {
+        Builder {
+            context,
+            f,
+            at: BlockId(0),
+            scope: Vec::new(),
+            loops: Vec::new(),
+            line,
+            exit: None,
+            result: None,
+            olds: Vec::new(),
+            class: None,
+            it: None,
+            handler: None,
+        }
+    }
+
+    // The type every error has
+    fn error_type(&self) -> Lowered<Type> {
+        self.context.classes.get("Error").map(|i| Type::Obj(i.index))
+    }
+
+    // A call of code that may throw: inside "try" it has two ways on
+    fn call_on(&mut self, returns: Type, callee: Callee, args: Vec<Reg>, throws: bool) -> Option<Reg> {
+        match self.handler.filter(|_| throws) {
+            Some(error) => {
+                let result = (returns != Type::Void).then(|| self.f.register(returns));
+                let ok = self.f.block();
+                self.leave(Terminator::Invoke { result, callee, args, ok, error }, ok);
+                result
+            }
+            None => self.give(returns, Op::Call(callee, args)),
+        }
     }
 
     // A constructor starts with the parent's one, then the field defaults.
@@ -375,8 +431,8 @@ impl<'a> Builder<'a> {
                 None if args.is_empty() => {}
                 None => return None,
             }
-            let op = Op::Call(Callee::Function(index), values);
-            self.value(Type::Obj(base.index), op);
+            let throws = base.constructor().map_or(false, |m| m.function.throws);
+            self.call_on(Type::Obj(base.index), Callee::Function(index), values, throws)?;
         }
         for field in &def.fields {
             if let Some(default) = &field.default {
@@ -840,6 +896,39 @@ impl<'a> Builder<'a> {
                 self.any(e)?;
             }
             StmtKind::Block(body) => self.block(body)?,
+            StmtKind::Throw(value) => {
+                let error = self.expression(value)?;
+                let error = self.sure(error);
+                let dead = self.f.block();
+                self.leave(Terminator::Throw(error, self.handler), dead);
+            }
+            StmtKind::Try { body, catches } => {
+                let (handler, done) = (self.f.block(), self.f.block());
+                let outer = self.handler.replace(handler);
+                self.block(body)?;
+                self.handler = outer;
+                self.leave(Terminator::Jump(done), handler);
+                let ty = self.error_type()?;
+                let error = self.value(ty, Op::Caught);
+                for c in catches {
+                    self.line = c.line;
+                    let wanted = simple(self.context.program, &c.ty)?;
+                    let holds = self.value(Type::Bool, Op::Is(error, wanted.clone()));
+                    let (inside, next) = (self.f.block(), self.f.block());
+                    self.leave(Terminator::Branch(holds, inside, next), inside);
+                    let mark = self.scope.len();
+                    let caught = match self.type_of(error) {
+                        found if found == wanted => error,
+                        _ => self.value(wanted.clone(), Op::Unwrap(error)),
+                    };
+                    let local = self.declare(&c.name, wanted);
+                    self.effect(Op::Store(local, caught));
+                    self.block(&c.body)?;
+                    self.scope.truncate(mark);
+                    self.leave(Terminator::Jump(done), next);
+                }
+                self.leave(Terminator::Rethrow(error, self.handler), done);
+            }
             StmtKind::Assert(Expr::Binary(left, BinaryOp::Eq, right)) => {
                 let a = self.expression(left)?;
                 let b = self.expression(right)?;
@@ -1278,7 +1367,8 @@ impl<'a> Builder<'a> {
                     None if args.is_empty() => {}
                     None => return None,
                 }
-                let made = self.value(own, Op::Call(Callee::Function(index), values));
+                let throws = info.constructor().map_or(false, |m| m.function.throws);
+                let made = self.call_on(own, Callee::Function(index), values, throws)?;
                 if let Some(check) = context.invariants[info.index] {
                     self.effect(Op::Call(Callee::Function(check), vec![made]));
                 }
@@ -1382,12 +1472,8 @@ impl<'a> Builder<'a> {
                 let index = program.functions.iter().position(|f| f.name == *name)?;
                 let f = &program.functions[index];
                 let (params, returns) = self.context.signatures[index].clone()?;
-                if f.throws {
-                    return None;
-                }
                 let args = self.arguments(f, &params, args)?;
-                let op = Op::Call(Callee::Function(index), args);
-                Some(self.give(returns, op))
+                Some(self.call_on(returns, Callee::Function(index), args, f.throws))
             }
             // "Console.writeLine(x)", "Math.max(a, b)": the runtime library
             Expr::Field(_, name) if self.type_member(callee).is_some() => {
@@ -1400,11 +1486,8 @@ impl<'a> Builder<'a> {
                 }
                 let index = *self.context.static_methods.get(&(class, name.as_str()))?;
                 let (params, returns) = self.context.signatures[index].clone()?;
-                if f.throws {
-                    return None;
-                }
                 let args = self.arguments(f, &params, args)?;
-                Some(self.give(returns, Op::Call(Callee::Function(index), args)))
+                Some(self.call_on(returns, Callee::Function(index), args, f.throws))
             }
             // A method called through an interface
             Expr::Field(object, name)
@@ -1415,16 +1498,12 @@ impl<'a> Builder<'a> {
                 let found = program.interfaces.iter().find(|i| i.name == interface)?;
                 let f = found.methods.iter().find(|m| m.name == *name)?;
                 let (params, returns) = signature(program, f)?;
-                if f.throws {
-                    return None;
-                }
                 let receiver = self.expression(object)?;
                 let receiver = self.sure(receiver);
                 let receiver = self.coerce(receiver, &Type::Iface(interface.into()))?;
                 let mut values = vec![receiver];
                 values.extend(self.arguments(f, &params, args)?);
-                let call = Op::Call(Callee::Interface(name.clone()), values);
-                Some(self.give(returns, call))
+                Some(self.call_on(returns, Callee::Interface(name.clone()), values, f.throws))
             }
             // A method of a class
             Expr::Field(object, name)
@@ -1436,9 +1515,6 @@ impl<'a> Builder<'a> {
                 let index = context.vtables[info.index][number];
                 let (params, returns) = context.signatures[index].clone()?;
                 let f = &slot.root.function;
-                if f.throws {
-                    return None;
-                }
                 let parent_call = **object == Expr::Super;
                 let receiver = if parent_call {
                     let own = self.resolve("self")?;
@@ -1459,7 +1535,7 @@ impl<'a> Builder<'a> {
                 } else {
                     Callee::Virtual(info.index, number)
                 };
-                Some(self.give(returns, Op::Call(target, values)))
+                Some(self.call_on(returns, target, values, f.throws))
             }
             // A method of the runtime library on a value
             Expr::Field(object, name) => {
@@ -1627,6 +1703,10 @@ fn prune(f: &mut Function) {
         match &f.blocks[number].end {
             Some(Terminator::Jump(to)) => work.push(to.0),
             Some(Terminator::Branch(_, a, b)) => work.extend([b.0, a.0]),
+            Some(Terminator::Invoke { ok, error, .. }) => work.extend([error.0, ok.0]),
+            Some(Terminator::Throw(_, Some(to)) | Terminator::Rethrow(_, Some(to))) => {
+                work.push(to.0)
+            }
             _ => {}
         }
     }
@@ -1646,6 +1726,13 @@ fn prune(f: &mut Function) {
             Some(Terminator::Branch(_, a, b)) => {
                 to(a);
                 to(b);
+            }
+            Some(Terminator::Invoke { ok, error, .. }) => {
+                to(ok);
+                to(error);
+            }
+            Some(Terminator::Throw(_, Some(target)) | Terminator::Rethrow(_, Some(target))) => {
+                to(target)
             }
             _ => {}
         }
