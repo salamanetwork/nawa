@@ -86,6 +86,30 @@ fn every_failure_is_reported_as_expected() {
     }
 }
 
+// An error inside a task ends a built program too, on the task's own stack
+#[test]
+fn a_failing_task_builds_and_fails_the_same() {
+    let at = scratch("task-failures");
+    let ending = if cfg!(windows) { ".exe" } else { "" };
+    for name in ["task", "deadlock"] {
+        let file = format!("{name}.nw");
+        fs::write(at.join(&file), read(&folder().join("failures").join(&file))).unwrap();
+        let program = at.join(format!("{name}{ending}"));
+        let built = nawa(&["build", &file, "-o", program.to_str().unwrap()], &at, "");
+        let said = text(&built.stderr);
+        if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+            break;
+        }
+        assert!(built.status.success(), "{name}: {said}");
+        let vm = nawa(&[&file], &at, "");
+        let own = run(&program, &[], &at, "");
+        assert_eq!(text(&own.stdout), text(&vm.stdout), "{name}");
+        assert_eq!(text(&own.stderr), text(&vm.stderr), "{name}");
+        assert_eq!(own.status.code(), Some(1), "{name}");
+    }
+    let _ = fs::remove_dir_all(at);
+}
+
 // Each section builds and behaves as in the VM
 #[test]
 fn nawa_build_matches_the_vm_in_each_section() {

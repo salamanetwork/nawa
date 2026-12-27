@@ -1,0 +1,6 @@
+task.nw:5:5: error: index 5 is out of range (length 2)
+  |
+5 |     return items[at];
+  |     ~~~~~~~~~~~~~~~~~
+  at pick (task.nw:5)
+  at function value at line 9 (task.nw:9)

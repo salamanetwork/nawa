@@ -1,0 +1,11 @@
+import Nawa.IO;
+
+function stuck(input as Channel of Int)
+    var got = input.receive() ?? -1;
+    echo! got;
+end
+
+function main() as Void
+    spawn stuck(new Channel of Int());
+    echo! "main ends";
+end

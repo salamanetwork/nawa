@@ -1,0 +1,7 @@
+deadlock.nw:4:5: error: deadlock: every task is waiting for another
+  |
+4 |     var got = input.receive() ?? -1;
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  at Channel of Int.receive (standard library)
+  at stuck (deadlock.nw:4)
+  at function value at line 9 (deadlock.nw:9)

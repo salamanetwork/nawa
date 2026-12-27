@@ -1,0 +1,12 @@
+import Nawa.IO;
+
+function pick(at as Int) as Int
+    var items = [1, 2];
+    return items[at];
+end
+
+function main() as Void
+    var job = spawn pick(5);
+    echo! "started";
+    echo! job.wait();
+end
