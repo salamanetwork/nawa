@@ -41,23 +41,17 @@ pub enum Op {
     Load(usize),
     Store(usize),
     Pop,
-    Raise(usize), // Moves the value this far below the top to the top
     Add, Sub, Mul, Div, Rem, Neg, Not,
     BitOr, BitXor, BitAnd, Shl, Shr, Pow, BitNot,
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Jump(usize),
     JumpIfFalse(usize),
-    JumpIfNotNull(usize), // Keeps the value and jumps, or drops the null
-    JumpIfNull(usize),    // Jumps over a "?." and keeps the null as its result
-    CheckBool,
-    CheckInt,
     Concat(usize),
     Call(usize),
     New(usize), // Class index
     Invoke(usize, usize), // Method slot and argument count (with self)
     GetField(usize),
     SetField(usize), // Pops the value, then the object
-    Dup,
     ToInt,       // Int(x): text that is not a number gives null
     ToFloat,
     ToDecimal,   // Decimal(x): text that is not a number gives null
@@ -67,7 +61,6 @@ pub enum Op {
     Builtin(Builtin), // A method or function from builtins.rs
     LoadStatic(usize),
     StoreStatic(usize),
-    Dup2,            // Copies the top two values
     NewArray(usize), // Takes this many values from the stack
     NewList(usize),
     Try(usize),  // Where to go if an error is thrown

@@ -112,7 +112,7 @@ cargo run -- examples/inventory.nw
 
 ## Layout
 
-`loader` → `lexer` → `parser` → `expand` (macros) → `generics` → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)
+`loader` → `lexer` → `parser` → `expand` (macros) → `generics` → `checker` → `compiler` (layout) + `nir` (lower, verify, bytegen) → `vm` (+ `heap`, `builtins`)
 
 The standard library is in `lib/`, written in Nawa. Its `native` functions are
 implemented in `src/builtins.rs`.

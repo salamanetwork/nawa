@@ -1,7 +1,7 @@
 // "nawa" with no file: statements and declarations typed one at a time.
 // Every input is checked together with the ones before it; then only the new
 // statements run, on the values the earlier ones left behind.
-use crate::compiler::compile_with;
+use crate::compiler::compile;
 use crate::lexer::Lexer;
 use crate::loader::{self, SourceFile};
 use crate::parser::{ParseError, Parser};
@@ -14,8 +14,7 @@ A block stays open until its 'end'; an empty line gives it up.
 :reset forgets everything, :quit leaves.
 ";
 
-/// "nir": compile through NIR (docs/NIR.md)
-pub fn run(input: &mut dyn BufRead, out: &mut impl Write, nir: bool) -> std::io::Result<()> {
+pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()> {
     let mut accepted: Vec<String> = Vec::new();
     let mut session = Session::default();
     let mut typed = String::new();
@@ -55,7 +54,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut impl Write, nir: bool) -> std::io:
             writeln!(out, "this session is too long; type :reset")?;
             continue;
         }
-        evaluate(&entry, &mut accepted, &mut session, input, out, nir)?;
+        evaluate(&entry, &mut accepted, &mut session, input, out)?;
     }
 }
 
@@ -93,7 +92,6 @@ fn evaluate(
     session: &mut Session,
     input: &mut dyn BufRead,
     out: &mut impl Write,
-    nir: bool,
 ) -> std::io::Result<()> {
     let mut problem = String::new();
     for reading in readings(entry) {
@@ -103,7 +101,7 @@ fn evaluate(
             let source = std::fs::read_to_string(name).map_err(|e| format!("{name}: {e}"))?;
             Ok(SourceFile { path: name.into(), source })
         };
-        match loader::load_session(accepted, &read, &mut files).and_then(|p| compile_with(&p, nir)) {
+        match loader::load_session(accepted, &read, &mut files).and_then(|p| compile(&p)) {
             Ok(code) => {
                 // A failure while running keeps what already happened
                 if let Err(message) = session.resume(code, input, out) {
@@ -122,16 +120,9 @@ fn evaluate(
 
 #[cfg(test)]
 mod tests {
-    // Both compilers must show the same session
     fn session(typed: &str) -> String {
-        let old = with(typed, false);
-        assert_eq!(old, with(typed, true));
-        old
-    }
-
-    fn with(typed: &str, nir: bool) -> String {
         let mut out = Vec::new();
-        super::run(&mut typed.as_bytes(), &mut out, nir).unwrap();
+        super::run(&mut typed.as_bytes(), &mut out).unwrap();
         String::from_utf8(out).unwrap().replace("> ", "").replace("... ", "")
             .lines().skip(1).collect::<Vec<_>>().join("\n")
     }

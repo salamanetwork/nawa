@@ -18,7 +18,7 @@ pub enum Root {
 pub struct Extra {
     pub name: String,            // As the VM names it
     pub key: String,             // Tells function values apart in a REPL
-    pub fallback: Option<usize>, // Shared code that can stand in for it
+    pub lambda: bool,            // A function value, not a copy
 }
 
 // "Not handled yet"
@@ -605,7 +605,7 @@ impl<'a> Builder<'a> {
         stub.external = true;
         stub.library = f.line / crate::loader::STRIDE >= crate::loader::LIBRARY;
         let index = context.base + context.extras.borrow().len();
-        let extra = Extra { name, key: shown.clone(), fallback: Some(fallback) };
+        let extra = Extra { name, key: shown.clone(), lambda: false };
         context.extras.borrow_mut().push((extra, stub));
         // The body is lowered later: a copy may ask for the next one, and so on
         context.copies.borrow_mut().insert(key, index);
@@ -823,7 +823,7 @@ impl<'a> Builder<'a> {
         let returns = b.f.returns.clone();
         let index = context.base + context.extras.borrow().len();
         let key = format!("{shown} in {}", self.f.name);
-        context.extras.borrow_mut().push((Extra { name: shown, key, fallback: None }, b.f));
+        context.extras.borrow_mut().push((Extra { name: shown, key, lambda: true }, b.f));
         let ty = Type::Fn(params[captured.len()..].to_vec(), Box::new(returns));
         Some(self.value(ty, Op::Closure(index, captured)))
     }

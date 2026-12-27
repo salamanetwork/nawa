@@ -1,0 +1,1 @@
+Ok("a square 4 9\n9\nint 5\ntext 2\nshape 9\nother\nfull\nalmost nothing\npassed with bonus\npassed\nfailed\nfailed\n-1\n20\n3\n")

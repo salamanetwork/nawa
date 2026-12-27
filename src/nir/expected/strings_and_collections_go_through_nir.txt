@@ -1,0 +1,4 @@
+Ok("b:3\na:2\nc:1\nB+A+B+C+A+B\nab\n-1\n11\n22\ntrue\nn=7\nn=8\n7\né\néll\n***héllo|héllo  |\na\nb\n1\ntwo\nnull\n3\n43\ntrue\n11\n2\ntrue\n3\n")
+Err("line 1: index 3 is out of range (length 1)\n\u{1}main\u{1}1")
+Err("line 1: index -1 is out of range (length 1)\n\u{1}main\u{1}1")
+Err("line 1: slice 0..5 is out of range (length 2)\n\u{1}main\u{1}1")

@@ -1,0 +1,4 @@
+Ok("fine 110\nlow: zero 100\nerror: negative 100\nouter: direct\n2\n6\n")
+Err("line 30: uncaught Low: zero\n\u{1}take\u{1}30\n\u{1}twice\u{1}35\n\u{1}leak\u{1}54\n\u{1}main\u{1}53")
+Err("line 22: 'invariant' failed in 'Child'\n\u{1}Child\u{1}22\n\u{1}Base.spoil\u{1}13\n\u{1}main\u{1}53")
+Err("line 22: 'invariant' failed in 'Child'\n\u{1}Child\u{1}22\n\u{1}Base.fail\u{1}17\n\u{1}main\u{1}53")

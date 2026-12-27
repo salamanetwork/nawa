@@ -129,17 +129,23 @@ fn parsed(source: &str) -> crate::ast::Program {
         .unwrap_or(tree)
 }
 
-// Runs the program both ways and gives what the NIR one did
-fn run_both(source: &str) -> Result<String, String> {
-    let tree = parsed(source);
-    let [old, new] = [false, true].map(|nir| {
-        let code = crate::compiler::compile_with(&tree, nir)?;
+// Runs the program. What it does must be the next line of this test's file in
+// "expected", which the compiler that walked the tree wrote before it went
+fn run(source: &str) -> Result<String, String> {
+    thread_local!(static SEEN: std::cell::Cell<usize> = Default::default());
+    let code = crate::compiler::compile(&parsed(source));
+    let result = code.and_then(|code| {
         let mut out = Vec::new();
         crate::vm::run(&code, &[], &mut "".as_bytes(), &mut out)?;
         String::from_utf8(out).map_err(|e| e.to_string())
     });
-    assert_eq!(old, new, "NIR differs for: {source}");
-    new
+    let test = std::thread::current().name().unwrap().rsplit("::").next().unwrap().to_string();
+    let path = format!("{}/src/nir/expected/{test}.txt", env!("CARGO_MANIFEST_DIR"));
+    let expected = std::fs::read_to_string(&path).unwrap();
+    let number = SEEN.with(|seen| seen.replace(seen.get() + 1));
+    let shown: String = format!("{result:?}").chars().take(300).collect();
+    assert_eq!(Some(shown.as_str()), expected.lines().nth(number), "{source}");
+    result
 }
 
 const NUMBERS: &str = "
@@ -194,7 +200,7 @@ const NUMBERS: &str = "
 #[test]
 fn numbers_loops_and_functions_go_through_nir() {
     // Constants, named arguments, short circuits
-    let out = run_both(NUMBERS).unwrap();
+    let out = run(NUMBERS).unwrap();
     assert!(out.starts_with("9\n610\n10\n25\n3\n1\n2\n123\n25.00\n"), "{out}");
     let text = crate::compiler::nir_text(&parsed(NUMBERS)).unwrap();
     for name in ["fib", "primes", "mix", "say", "total", "main"] {
@@ -211,7 +217,7 @@ fn errors_are_the_same_through_nir() {
         "function f(n as Int) as Int if n > 0 then return n; end end function main() as Void echo! f(0); end",
         "function f(n as Int) as Int return f(n + 1); end function main() as Void echo! f(0); end",
     ] {
-        assert!(run_both(body).is_err(), "{body}");
+        assert!(run(body).is_err(), "{body}");
     }
 }
 
@@ -236,10 +242,10 @@ fn contracts_and_asserts_go_through_nir() {
         end";
     let good = format!("{shared} function main() as Void echo! grow(1, 2); nothing(5); \
                         echo! broken(0); assert 1 + 1 == 2; assert true; end");
-    assert_eq!(run_both(&good).unwrap(), "3\n1\n");
+    assert_eq!(run(&good).unwrap(), "3\n1\n");
     for body in ["grow(1, 0);", "broken(1);", "nothing(0);", "assert 1 == 2;", "assert 1 > 2;"] {
         let source = format!("{shared} function main() as Void {body} end");
-        assert!(run_both(&source).is_err(), "{body}");
+        assert!(run(&source).is_err(), "{body}");
     }
     let text = crate::compiler::nir_text(&parsed(&good)).unwrap();
     for name in ["grow", "broken", "nothing", "main"] {
@@ -307,7 +313,7 @@ fn strings_and_collections_go_through_nir() {
             echo! numbers[limit];
         end";
     let source = source.replace(" => text.split(\" \");", "\n return text.split(\" \"); end");
-    run_both(&source).unwrap();
+    run(&source).unwrap();
     let text = crate::compiler::nir_text(&parsed(&source)).unwrap();
     for name in ["words", "count", "pair", "first", "main"] {
         assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
@@ -317,7 +323,7 @@ fn strings_and_collections_go_through_nir() {
         "var a = [1]; a[-1] = 2;",
         "var s = \"ab\"; echo! s[0..5];",
     ] {
-        assert!(run_both(&format!("function main() as Void {body} end")).is_err(), "{body}");
+        assert!(run(&format!("function main() as Void {body} end")).is_err(), "{body}");
     }
 }
 
@@ -396,7 +402,7 @@ fn classes_go_through_nir() {
             echo! c == Color.Red;
             echo! c;
         end";
-    run_both(source).unwrap();
+    run(source).unwrap();
     let text = crate::compiler::nir_text(&parsed(source)).unwrap();
     for name in ["Animal", "Animal.walk", "Animal.greet", "Animal.count", "Dog", "Dog.sound",
                  "Dog.old_sound", "Point", "speak", "main"] {
@@ -479,7 +485,7 @@ fn match_interfaces_and_is_go_through_nir() {
             end
             echo! total;
         end";
-    run_both(source).unwrap();
+    run(source).unwrap();
     let text = crate::compiler::nir_text(&parsed(source)).unwrap();
     for name in ["show", "kind", "grade", "maybe", "main"] {
         assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
@@ -559,7 +565,7 @@ fn errors_and_invariants_go_through_nir() {
                 end
             end
         end";
-    run_both(source).unwrap();
+    run(source).unwrap();
     let text = crate::compiler::nir_text(&parsed(source)).unwrap();
     for name in ["take", "twice", "safe", "leak", "main", "Base.spoil", "Base.fail",
                  "Child.invariant"] {
@@ -571,7 +577,7 @@ fn errors_and_invariants_go_through_nir() {
         "function main() as Void var c = new Child(); c.spoil(); end",
         "function main() as Void throws var c = new Child(); c.fail(); end",
     ] {
-        let error = run_both(&source.replace("function main() as Void\n", "function unused() as Void\n")
+        let error = run(&source.replace("function main() as Void\n", "function unused() as Void\n")
             .replace("function leak() as Void throws", &format!("{body} function leak() as Void throws")));
         assert!(error.is_err(), "{body}");
     }
@@ -640,7 +646,7 @@ fn function_values_and_generics_go_through_nir() {
             echo! apply(bad, 1);
         end";
     let source = source.replace("pairUp of (A, B)(a as A, b as B)", "unused(a as Int, b as Int)");
-    let error = run_both(&source).unwrap_err();
+    let error = run(&source).unwrap_err();
     assert!(error.contains("division by zero"), "{error}");
     let text = crate::compiler::nir_text(&parsed(&source)).unwrap();
     for name in ["apply", "double", "adder", "main", "last<i64>", "last<str>", "depth<bool>",
@@ -674,7 +680,7 @@ fn conversions_go_through_nir() {
             if c != null then echo! c; end
             echo! Byte(n + n);
         end";
-    let error = run_both(source).unwrap_err();
+    let error = run(source).unwrap_err();
     assert!(error.contains("Byte"), "{error}");
     let text = crate::compiler::nir_text(&parsed(source)).unwrap();
     for name in ["pick", "main"] {
@@ -731,11 +737,11 @@ fn copies_and_function_values_in_hard_places() {
                 echo! e.message;
             end
         end";
-    run_both(source).unwrap();
+    run(source).unwrap();
 }
 
 #[test]
-fn the_script_and_test_blocks_are_lowered() {
+fn the_script_and_test_blocks_run() {
     let source = "
         class A
             public
@@ -748,17 +754,9 @@ fn the_script_and_test_blocks_are_lowered() {
         test \"adds\"
             assert A.made + 1 == 3;
         end";
-    let program = parsed(source);
-    let old = crate::compiler::compile_with(&program, false).unwrap();
-    let new = crate::compiler::compile_with(&program, true).unwrap();
-    // The new path writes its own code for the script and the test
-    let script = |b: &crate::bytecode::Bytecode, i: usize| format!("{:?}", b.functions[i].chunk.code);
-    assert_ne!(script(&old, old.entry), script(&new, new.entry));
-    assert_eq!(old.tests[0].1, new.tests[0].1);
-    for code in [old, new] {
-        let mut out = Vec::new();
-        crate::vm::run(&code, &[], &mut "".as_bytes(), &mut out).unwrap();
-        assert_eq!(out, b"2\n");
-        crate::vm::run_test(&code, code.tests[0].1, &mut "".as_bytes(), &mut out).unwrap();
-    }
+    let code = crate::compiler::compile(&parsed(source)).unwrap();
+    let mut out = Vec::new();
+    crate::vm::run(&code, &[], &mut "".as_bytes(), &mut out).unwrap();
+    assert_eq!(out, b"2\n");
+    crate::vm::run_test(&code, code.tests[0].1, &mut "".as_bytes(), &mut out).unwrap();
 }

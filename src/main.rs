@@ -51,15 +51,13 @@ fn run(
     if !tree.functions.iter().any(|f| f.name == "main") {
         return Err("there is no 'main' function".into());
     }
-    // NAWA_NIR=1 tries the new path through NIR (docs/NIR.md)
-    let code = compiler::compile_with(&tree, env::var_os("NAWA_NIR").is_some())?;
+    let code = compiler::compile(&tree)?;
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
 // "nawa test file.nw": runs every "test" block. True if all of them pass.
 fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, String> {
-    let nir = env::var_os("NAWA_NIR").is_some();
-    let code = compiler::compile_with(&load(path, source, files)?, nir)?;
+    let code = compiler::compile(&load(path, source, files)?)?;
     let mut failed = 0;
     for (name, entry) in &code.tests {
         match vm::run_test(&code, *entry, &mut io::stdin().lock(), &mut io::stdout()) {
@@ -92,7 +90,7 @@ fn main() {
         args.remove(0);
     }
     if !testing && !showing && (args.is_empty() || args[0] == "repl") {
-        let result = repl::run(&mut io::stdin().lock(), &mut io::stdout(), env::var_os("NAWA_NIR").is_some());
+        let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
         if let Err(e) = result {
             eprintln!("{e}");
             process::exit(1);

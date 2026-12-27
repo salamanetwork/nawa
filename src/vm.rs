@@ -194,39 +194,12 @@ fn execute(
             Op::Pop => {
                 pop(&mut stack)?;
             }
-            Op::Raise(depth) => {
-                let at = stack.len().checked_sub(depth + 1).ok_or("internal error: empty stack")?;
-                let value = stack.remove(at);
-                stack.push(value);
-            }
             Op::Jump(target) => frame.ip = target,
             Op::JumpIfFalse(target) => match pop(&mut stack)? {
                 Value::Bool(false) => frame.ip = target,
                 Value::Bool(true) => {}
                 v => return Err(format!("expected Bool, found '{v}'")),
             },
-            Op::JumpIfNotNull(target) => {
-                if stack.last() == Some(&Value::Null) {
-                    stack.pop();
-                } else {
-                    frame.ip = target;
-                }
-            }
-            Op::JumpIfNull(target) => {
-                if stack.last() == Some(&Value::Null) {
-                    frame.ip = target;
-                }
-            }
-            Op::CheckBool => {
-                if !matches!(stack.last(), Some(Value::Bool(_))) {
-                    return Err("expected Bool".into());
-                }
-            }
-            Op::CheckInt => {
-                if !matches!(stack.last(), Some(Value::Int(_))) {
-                    return Err("range bounds must be Int".into());
-                }
-            }
             Op::Not => match pop(&mut stack)? {
                 Value::Bool(v) => stack.push(Value::Bool(!v)),
                 _ => return Err("'not' needs a Bool".into()),
@@ -341,10 +314,6 @@ fn execute(
                     Value::Object(handle) => heap.fields(handle)?[index] = value,
                     _ => return Err("internal error: not an object".into()),
                 }
-            }
-            Op::Dup => {
-                let top = stack.last().cloned().ok_or("internal error: empty stack")?;
-                stack.push(top);
             }
             Op::Invoke(slot, count) => {
                 // The object's real class decides which method runs
@@ -496,10 +465,6 @@ fn execute(
                 *heap.fields(handle)? =
                     args.iter().map(|a| Value::Str(a.as_str().into())).collect();
                 stack.push(Value::Object(handle));
-            }
-            Op::Dup2 => {
-                let start = stack.len() - 2;
-                stack.extend_from_within(start..);
             }
             Op::GetIndex => {
                 let index = pop(&mut stack)?;
@@ -752,7 +717,7 @@ fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compiler::{compile, compile_with}, lexer::Lexer, parser::Parser};
+    use crate::{compiler::compile, lexer::Lexer, parser::Parser};
 
     fn output(source: &str) -> Result<String, String> {
         output_with(source, "")
@@ -763,16 +728,10 @@ mod tests {
         let source = &format!("import Nawa.IO; {source}");
         let tokens = Lexer::new(source).tokenize().map_err(|e| e.message)?;
         let tree = Parser::new(tokens).parse_program().map_err(|e| e.message)?;
-        // Every test runs both ways: the path through NIR must not differ
-        let both = [false, true].map(|nir| {
-            let code = compile_with(&tree, nir)?;
-            let mut out = Vec::new();
-            run(&code, &[], &mut typed.as_bytes(), &mut out)?;
-            String::from_utf8(out).map_err(|e| e.to_string())
-        });
-        let [old, new] = both;
-        assert_eq!(old, new, "NIR differs for: {source}");
-        old
+        let code = compile(&tree)?;
+        let mut out = Vec::new();
+        run(&code, &[], &mut typed.as_bytes(), &mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -1800,23 +1759,21 @@ mod tests {
             let read = |_: &str| Err("no files here".to_string());
             let tree = crate::loader::load("guide.nw", source, &read, &mut Vec::new()).unwrap();
             let (kind, expected) = blocks.next().expect("a result after each program");
-            for nir in [false, true] {
-                let code = compile_with(&tree, nir).unwrap_or_else(|e| panic!("{e}\n{source}"));
-                let mut out = Vec::new();
-                let result = run(&code, &[], &mut "".as_bytes(), &mut out);
-                match kind {
-                    "text" => {
-                        result.unwrap_or_else(|e| panic!("{e}\n{source}"));
-                        let out = String::from_utf8(out).unwrap();
-                        assert_eq!(out.trim_end(), expected, "nir: {nir}\n{source}");
-                    }
-                    "error" => assert!(result.unwrap_err().contains(expected), "{source}"),
-                    other => panic!("unknown result kind {other}"),
+            let code = compile(&tree).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            let mut out = Vec::new();
+            let result = run(&code, &[], &mut "".as_bytes(), &mut out);
+            match kind {
+                "text" => {
+                    result.unwrap_or_else(|e| panic!("{e}\n{source}"));
+                    let out = String::from_utf8(out).unwrap();
+                    assert_eq!(out.trim_end(), expected, "{source}");
                 }
-                for (name, entry) in &code.tests {
-                    run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new())
-                        .unwrap_or_else(|e| panic!("test {name}: {e}"));
-                }
+                "error" => assert!(result.unwrap_err().contains(expected), "{source}"),
+                other => panic!("unknown result kind {other}"),
+            }
+            for (name, entry) in &code.tests {
+                run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new())
+                    .unwrap_or_else(|e| panic!("test {name}: {e}"));
             }
             count += 1;
         }
@@ -1896,10 +1853,10 @@ mod tests {
             }
             let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             let read = |_: &str| Err("no files here".to_string());
-            let [found, through_nir] = [false, true].map(|nir| {
+            let found = {
                 let mut out = Vec::new();
                 let result = crate::loader::load("compat.nw", &source, &read, &mut Vec::new())
-                    .and_then(|tree| compile_with(&tree, nir))
+                    .and_then(|tree| compile(&tree))
                     .and_then(|code| run(&code, &[], &mut "".as_bytes(), &mut out));
                 let mut found = String::from_utf8(out).unwrap();
                 if let Err(error) = result {
@@ -1907,8 +1864,7 @@ mod tests {
                     found.push_str(&format!("error: {}\n", error.lines().next().unwrap_or("")));
                 }
                 found
-            });
-            assert_eq!(found, through_nir, "NIR differs: {}", path.display());
+            };
             let expected = path.with_extension("out");
             if !expected.exists() && std::env::var_os("NAWA_BLESS").is_some() {
                 std::fs::write(&expected, &found).unwrap();
