@@ -17,8 +17,15 @@ struct Context<'a> {
 
 // The type a name stands for, if it is one of the simple ones
 fn simple(program: &ast::Program, t: &ast::Type) -> Lowered<Type> {
-    if t.of.is_some() || t.nullable || !t.items.is_empty() {
+    if t.nullable || !t.items.is_empty() {
         return None;
+    }
+    // "main" takes an array, so arrays can at least be passed along
+    if let Some(of) = &t.of {
+        return (t.name == "Array")
+            .then(|| simple(program, of))
+            .flatten()
+            .map(|item| Type::Array(Box::new(item)));
     }
     // A program may have its own type with a built-in name
     let own = program.classes.iter().map(|c| &c.name)

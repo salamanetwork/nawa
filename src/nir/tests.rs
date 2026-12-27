@@ -172,7 +172,7 @@ const NUMBERS: &str = "
         for i in 1..count do sum += price * i; end
         return sum;
     end
-    function main() as Void
+    function main(args as Array of String) as Void
         var t = 0;
         for i in 1..3 do
             for j in 1..3 do
