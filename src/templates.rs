@@ -14,6 +14,8 @@ const LIMIT: usize = 500; // Copies of all the functions together
 pub const SPAWN: &str = "spawn";
 pub const CHANNEL_LOOP: &str = "for in channel";
 
+// The checker points at a node (by its address) and says what should be there
+// instead
 /// What is written in the place of a node the checker pointed at
 enum Change {
     Name(String),                          // Call this copy
@@ -21,6 +23,9 @@ enum Change {
     ChannelLoop,                           // The loop whose items these are
 }
 
+// Raw pointers are used only as keys: they are compared, never followed. They
+// stay valid because the tree is not changed between checking and rewriting,
+// except inside the nodes being replaced
 struct Rewrite<'a> {
     changes: &'a HashMap<*const Expr, Change>,
     loops: usize,
@@ -35,6 +40,7 @@ impl Visit for Rewrite<'_> {
     fn expr(&mut self, e: &mut Expr) {
         match self.changes.get(&(e as *const Expr)) {
             Some(Change::Name(to)) => *e = Expr::Name(to.clone()),
+            // "spawn f(x)" becomes "new Task of R().run(function() => f(x))"
             Some(Change::Task { class, nothing }) => {
                 let Expr::Spawn(work) = std::mem::replace(e, Expr::Null) else { return };
                 let mut work = *work;
@@ -58,6 +64,8 @@ impl Visit for Rewrite<'_> {
         }
     }
 
+    // Written with ordinary statements. The names hold "#" and a number, so nested
+    // loops do not share variables
     // for x in channel  =>  while true: got = channel.receive(), until null
     fn stmt(&mut self, s: &mut Stmt) {
         let StmtKind::ForEach { items, .. } = &s.kind else { return };
@@ -89,6 +97,7 @@ impl Visit for Rewrite<'_> {
     }
 }
 
+// The same walk as in the other passes, over every place code can be
 fn rewrite(program: &mut Program, changes: &HashMap<*const Expr, Change>, loops: usize) -> usize {
     let mut v = Rewrite { changes, loops };
     program.classes.iter_mut().for_each(|c| visit::class(&mut v, c));
@@ -107,6 +116,7 @@ fn rewrite(program: &mut Program, changes: &HashMap<*const Expr, Change>, loops:
     v.loops
 }
 
+// One concrete function for one set of types
 // The copy of a template for these types
 fn copy(template: &Function, name: &str, types: &[(String, Type)]) -> Function {
     let mut made = template.clone();
@@ -128,6 +138,9 @@ fn copy(template: &Function, name: &str, types: &[(String, Type)]) -> Function {
     made
 }
 
+// check, make the copies asked for, rewrite the calls, check again; repeated
+// until the checker asks for nothing. Cow ("copy on write") lets the usual
+// program, with nothing to copy, be returned without cloning it
 /// Checks the program, making the copies it asks for. The program given back
 /// is the one to translate.
 pub fn prepare(program: &Program) -> Result<(Cow<'_, Program>, Owners, Narrows), String> {
@@ -165,6 +178,7 @@ pub fn prepare(program: &Program) -> Result<(Cow<'_, Program>, Owners, Narrows),
                 continue;
             }
             let written: Vec<String> = types.iter().map(|(n, t)| format!("{n}:{t:?}")).collect();
+            // The same template with the same types is copied only once
             let key = format!("{template} {}", written.join(" "));
             let name = match made.get(&key) {
                 Some(name) => name.clone(),
@@ -184,6 +198,7 @@ pub fn prepare(program: &Program) -> Result<(Cow<'_, Program>, Owners, Narrows),
                         shown.join(" and "),
                         line % crate::loader::STRIDE,
                     );
+                    // An error inside a copy says which types and which call made it
                     program.notes.insert(name.clone(), note);
                     program.functions.push(copy);
                     made.insert(key, name.clone());

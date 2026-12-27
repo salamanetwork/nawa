@@ -6,6 +6,7 @@ use crate::limits::Limit;
 use crate::visit::{self, Visit};
 use std::collections::{HashMap, HashSet};
 
+// Pairs of (what may be written, what it means)
 // Always there
 const CORE: [(&str, &str); 5] = [
     ("Integer", "Int"),
@@ -53,6 +54,7 @@ pub fn limit(written: &str) -> Option<Limit> {
     Limit::named(written.strip_prefix('#')?)
 }
 
+// A visitor that replaces type names everywhere in the tree
 struct Rename {
     own: HashSet<String>, // The program's names win
     aliases: HashMap<String, Type>,
@@ -112,6 +114,7 @@ impl Visit for Rename {
     }
 }
 
+// "type A = B; type B = Array of Int;" ends with A being the array
 // Aliases that speak of aliases are followed to the end
 fn aliases(program: &Program) -> Result<HashMap<String, Type>, (usize, String)> {
     let taken: HashSet<&str> = program.classes.iter().map(|c| c.name.as_str())
@@ -128,6 +131,7 @@ fn aliases(program: &Program) -> Result<HashMap<String, Type>, (usize, String)> 
     for (name, ty, line) in &program.aliases {
         let mut v = Rename { own: HashSet::new(), aliases: found.clone(), more: false };
         let mut meant = ty.clone();
+        // Twenty steps of following; still an alias after that means a circle
         for _ in 0..20 {
             visit::ty(&mut v, &mut meant);
         }
@@ -145,6 +149,7 @@ fn speaks_of(t: &Type, names: &HashMap<String, Type>) -> bool {
         || t.items.iter().any(|i| speaks_of(i, names))
 }
 
+// "own" collects the program's names (and generic names such as T), which are never replaced
 pub fn rename(program: &mut Program, more: bool) -> Result<(), (usize, String)> {
     let mut own: HashSet<String> = program.classes.iter()
         .flat_map(|c| std::iter::once(&c.name).chain(&c.generics))

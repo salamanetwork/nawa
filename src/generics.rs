@@ -7,6 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 const LIMIT: usize = 200; // "Box of Box of T" inside "Box of T" never ends
 
+// The state while every "Name of Types" is turned into a real class or function:
+//   templates  the generic classes, never checked themselves
+//   done       names already made, so each is made once
+//   queue/made copies that still have to be walked, as they may ask for more
 struct Instances {
     templates: HashMap<String, Class>,
     done: HashSet<String>,
@@ -19,6 +23,8 @@ struct Instances {
     error: Option<(usize, String)>,
 }
 
+// Walks the whole program; each use of a generic class makes a copy. The loop at
+// the end walks the copies until nothing new is asked
 pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
     let (templates, classes): (Vec<Class>, Vec<Class>) = std::mem::take(&mut program.classes)
         .into_iter()
@@ -74,6 +80,7 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
             visit::function(&mut found, &mut m.function);
         }
     }
+    // A copy can name further copies, so this goes on until both lists are empty
     loop {
         if let Some(mut class) = found.queue.pop() {
             found.class(&mut class);
@@ -92,6 +99,7 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
     found.error.map_or(Ok(()), Err)
 }
 
+// Used after checking, when "spawn" turns out to need "Task of T" for some T
 /// Adds "Template of T" after the rest was expanded, unless it is there
 pub fn add(
     there: &mut HashSet<String>, made: &mut Vec<Class>, template: &Class, of: Type,
@@ -116,6 +124,9 @@ pub fn add(
     name
 }
 
+// Most generic functions work for any type with one piece of code (values are
+// boxed). One that says "new Box of T" needs a real "Box of Int", so it is
+// copied per type instead
 // Does the function write a generic class, or a call, with its own "T"?
 fn needs_types(templates: &HashMap<String, Class>, f: &Function) -> bool {
     struct Find<'a> {
@@ -151,6 +162,7 @@ fn needs_types(templates: &HashMap<String, Class>, f: &Function) -> bool {
     find.found
 }
 
+// Replaces "T" by the given type inside one copy
 // Puts the given types in place of the generic names
 pub struct Substitute<'a> {
     pub types: &'a HashMap<&'a str, &'a Type>,
@@ -168,6 +180,7 @@ impl Visit for Substitute<'_> {
     }
 }
 
+// The type as text; it becomes part of the copy's name ("Box of Int")
 // "Box of Int", "Pair of (String, Array? of Int)"
 fn written(t: &Type) -> String {
     let mut text = t.name.clone();
@@ -185,6 +198,7 @@ fn written(t: &Type) -> String {
 }
 
 impl Instances {
+    // While a class is walked, its methods' own generic names are "open" (not real types)
     // A class, knowing the generic names that its methods add
     fn class(&mut self, class: &mut Class) {
         self.open = class.methods.iter().chain(&class.static_methods)
@@ -198,6 +212,7 @@ impl Instances {
         self.error.get_or_insert((self.line, message));
     }
 
+    // The copy is named "f of Int", which no user can declare
     // The name of the function for "name of types", made if it is new
     fn function(&mut self, name: &str, types: Vec<Type>) -> String {
         let shown: Vec<String> = types.iter().map(written).collect();
@@ -225,6 +240,7 @@ impl Instances {
         full
     }
 
+    // The name is returned even on error, so the walk can go on and report once
     // The name of the class for "template of types", made if it is new
     fn instance(&mut self, template: &str, types: Vec<Type>) -> String {
         let shown: Vec<String> = types.iter().map(written).collect();
@@ -269,6 +285,7 @@ impl Instances {
                     parent.push_str(given);
                 }
             }
+            // "Option of Int" also needs "Option.Some of Int" and the other cases
             for case in &mut copy.cases {
                 *case = self.instance(case, types.clone());
             }
@@ -283,6 +300,7 @@ impl Visit for Instances {
         self.line = line;
     }
 
+    // "Box of Int" in a type position becomes the single name of the copy
     fn ty(&mut self, t: &mut Type) {
         if !self.templates.contains_key(&t.name) {
             return;

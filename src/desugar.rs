@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 type Failed = (usize, String);
 
+// One method a class owes because it implements an interface
 #[derive(Clone)]
 struct Wanted {
     signature: Function, // Without a body
@@ -18,6 +19,8 @@ struct Wanted {
 
 struct SelfName;
 
+// A default method body moves into a plain function, where "self" is just its
+// first parameter
 impl Visit for SelfName {
     fn expr(&mut self, e: &mut Expr) {
         if *e == Expr::SelfRef {
@@ -30,6 +33,7 @@ fn named(name: &str) -> Type {
     Type { name: name.into(), of: None, nullable: false, items: Vec::new() }
 }
 
+// Finds calls of "params" functions and packs the extra arguments into an array
 // "sum(1, 2, 3)" of a function with "params" is "sum([1, 2, 3])"
 struct Rest {
     names: HashMap<String, usize>, // Name and how many come before
@@ -42,6 +46,7 @@ impl Visit for Rest {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        // The library is left alone: a program's "params" function may share a name with one of its calls
         if self.library {
             return;
         }
@@ -56,6 +61,8 @@ impl Visit for Rest {
     }
 }
 
+// Only top-level functions may have "params": a method call is found by the type
+// of the object, which is not known yet
 fn gather(program: &mut Program) -> Result<(), Failed> {
     let methods = program.classes.iter()
         .flat_map(|c| c.methods.iter().chain(&c.static_methods))
@@ -91,6 +98,12 @@ fn gather(program: &mut Program) -> Result<(), Failed> {
     Ok(())
 }
 
+// Removes what later passes should not have to know. In order:
+//   serial.rs   writes the JSON functions that a program asks for
+//   gather      "params"
+//   boxing.rs   variables that a lambda changes become shared boxes
+//   templates   functions copied per type are set aside for templates.rs
+//   interfaces  inheritance, default methods and contracts
 pub fn desugar(program: &mut Program) -> Result<(), Failed> {
     crate::serial::write(program)?;
     gather(program)?;
@@ -100,11 +113,14 @@ pub fn desugar(program: &mut Program) -> Result<(), Failed> {
         .map(|m| &mut m.function)
         .chain(program.extensions.iter_mut().flat_map(|x| &mut x.methods).map(|m| &mut m.function));
     members.for_each(crate::boxing::function);
+    // A function with constraints or untyped parameters cannot be checked once for
+    // all types, so it leaves the list; the checker copies it for each call
     // What is copied for each call is set aside
     let (templates, plain) = std::mem::take(&mut program.functions).into_iter()
         .partition(|f: &Function| !f.bounds.is_empty() || f.params.iter().any(|p| p.ty.name.is_empty()));
     program.templates = templates;
     program.functions = plain;
+    // Each interface is worked out once: its ancestors and all its methods
     let mut done: HashMap<String, (Vec<String>, Vec<Wanted>)> = HashMap::new();
     for i in 0..program.interfaces.len() {
         let name = program.interfaces[i].name.clone();
@@ -112,6 +128,7 @@ pub fn desugar(program: &mut Program) -> Result<(), Failed> {
     }
     // The bodies, each as a function of its own
     for interface in &program.interfaces {
+        // "Interface.method" is a name with a dot, so no user function can collide with it
         for (number, method) in interface.methods.iter().enumerate() {
             if !interface.bodies[number] {
                 continue;
@@ -137,6 +154,7 @@ pub fn desugar(program: &mut Program) -> Result<(), Failed> {
     implement(program)
 }
 
+// "chain" is the path walked so far, to catch a circle of "inherits"
 // All that "name" asks for, its own declarations before what it inherits
 fn inherit(
     program: &Program,
@@ -215,18 +233,22 @@ fn inherit(
     Ok(())
 }
 
+// Two parents may ask for one method only if the whole signature agrees
 fn same(a: &Function, b: &Function) -> bool {
     a.returns == b.returns
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(a, b)| a.name == b.name && a.ty == b.ty)
 }
 
+// For each class: add the ancestors to "implements", add a forwarding method
+// where the body comes from an interface, and attach inherited contracts
 // Gives each class its interfaces' ancestors, default methods and contracts
 fn implement(program: &mut Program) -> Result<(), Failed> {
     let interfaces: HashMap<String, (Vec<String>, Vec<Function>, Vec<bool>)> = program.interfaces
         .iter()
         .map(|i| (i.name.clone(), (i.parents.clone(), i.methods.clone(), i.bodies.clone())))
         .collect();
+    // Sorted by depth in the class tree, so a parent is finished before its child
     // Parents first: what a class inherits is already in them
     let mut order: Vec<usize> = (0..program.classes.len()).collect();
     let depth = |classes: &[Class], at: usize| {
@@ -255,6 +277,7 @@ fn implement(program: &mut Program) -> Result<(), Failed> {
             }
         }
         program.classes[at].implements = all.clone();
+        // To report two interfaces that each give a body for the same method
         let mut given: HashMap<String, String> = HashMap::new(); // Method: from which body
         for name in &all {
             let Some((_, methods, bodies)) = interfaces.get(name) else { continue };
@@ -281,6 +304,8 @@ fn implement(program: &mut Program) -> Result<(), Failed> {
                         if wanted.contracts.is_empty() {
                             continue;
                         }
+                        // The parent already checks these contracts, and an override keeps them;
+                        // adding them again would check them twice
                         if m.overrides {
                             if !inherited.map_or(false, |p| p.contains(name)) {
                                 return Err((m.function.line, format!(
@@ -319,6 +344,7 @@ fn implement(program: &mut Program) -> Result<(), Failed> {
     Ok(())
 }
 
+// Finds which interface really wrote a body that was copied down
 // The interface that wrote the body "name" has for its method "number"
 fn bodies_of(
     name: &str,
@@ -348,6 +374,7 @@ fn above<'a>(classes: &'a [Class], at: usize, method: &str) -> Option<&'a Class>
     None
 }
 
+// The class gets "function f(a) return Interface.f(self, a); end"
 fn forwarder(wanted: &Function, source: &str, line: usize) -> Method {
     let args = std::iter::once(Expr::SelfRef)
         .chain(wanted.params.iter().map(|p| Expr::Name(p.name.clone())))
