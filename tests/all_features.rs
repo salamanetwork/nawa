@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 // The sections "nawa build" can make. Add a section here when it starts to
 // build: the test fails until this list matches what really happens
-const BUILT: &[&str] = &[];
+const BUILT: &[&str] = &["Calls"];
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all_features")
@@ -114,9 +114,13 @@ fn nawa_build_matches_or_refuses_each_section() {
             "AnyValues" => "import features.Objects;\n",
             _ => "",
         };
-        let args = if section == "System" { "args" } else { "" };
+        // Only the one that needs the arguments asks for them
+        let (params, args) = match section.as_str() {
+            "System" => ("args as Array of String", "args"),
+            _ => ("", ""),
+        };
         fs::write(at.join("one.nw"), format!(
-            "import features.{section};\n{others}\nfunction main(args as Array of String) as Void\n    {call}({args});\nend\n",
+            "import features.{section};\n{others}\nfunction main({params}) as Void\n    {call}({args});\nend\n",
         )).unwrap();
         let program = at.join(format!("{section}{ending}"));
         let built = nawa(&["build", "one.nw", "-o", program.to_str().unwrap()], &at, "");

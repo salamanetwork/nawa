@@ -24,10 +24,41 @@ mod loader {
 use sources::SourceFile;
 use std::fmt::Display;
 use std::io::Write;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 // The program's files, the main one first
 static FILES: Mutex<Vec<SourceFile>> = Mutex::new(Vec::new());
+
+// The calls that are running, kept by the program itself: how many, which
+// function each is, and the line each one calls from
+static DEPTH: AtomicPtr<i64> = AtomicPtr::new(std::ptr::null_mut());
+static IDS: AtomicPtr<i32> = AtomicPtr::new(std::ptr::null_mut());
+static LINES: AtomicPtr<i64> = AtomicPtr::new(std::ptr::null_mut());
+static FUNCTIONS: Mutex<Vec<(i32, String)>> = Mutex::new(Vec::new());
+
+// The calls that led to "line", the innermost first, as diagnostics.rs reads
+// them. The first one, the script, is not the user's
+fn calls(line: i64) -> String {
+    let (depth, ids, lines) = (
+        DEPTH.load(Ordering::Relaxed),
+        IDS.load(Ordering::Relaxed),
+        LINES.load(Ordering::Relaxed),
+    );
+    let mut text = String::new();
+    if depth.is_null() {
+        return text;
+    }
+    let functions = FUNCTIONS.lock().unwrap_or_else(|broken| broken.into_inner());
+    let depth = unsafe { *depth } as usize;
+    for i in (1..depth).rev() {
+        let id = unsafe { *ids.add(i) };
+        let name = functions.iter().find(|(n, _)| *n == id).map_or("?", |(_, name)| name);
+        let at = if i == depth - 1 { line } else { unsafe { *lines.add(i) } };
+        text.push_str(&format!("\n\u{1}{name}\u{1}{at}"));
+    }
+    text
+}
 
 // The compiler passes text as a place and a length, always valid UTF-8
 unsafe fn text<'a>(at: *const u8, length: usize) -> &'a str {
@@ -39,7 +70,8 @@ fn fail(line: i64, message: &str) -> ! {
     let _ = std::io::stdout().flush();
     let files = FILES.lock().unwrap_or_else(|broken| broken.into_inner());
     let path = files.first().map_or("", |f| &f.path);
-    eprint!("{}", diagnostics::render(path, &files, &format!("line {line}: {message}")));
+    let report = format!("line {line}: {message}{}", calls(line));
+    eprint!("{}", diagnostics::render(path, &files, &report));
     std::process::exit(1);
 }
 
@@ -56,6 +88,19 @@ fn print(value: impl Display, line: i64) {
 /// Called before anything the program does
 #[no_mangle]
 pub extern "C" fn nawa_rt_start() {}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_stack(depth: *mut i64, ids: *mut i32, lines: *mut i64) {
+    DEPTH.store(depth, Ordering::Relaxed);
+    IDS.store(ids, Ordering::Relaxed);
+    LINES.store(lines, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nawa_rt_function(id: i32, name: *const u8, length: usize) {
+    let name = text(name, length).to_string();
+    FUNCTIONS.lock().unwrap_or_else(|broken| broken.into_inner()).push((id, name));
+}
 
 /// Called when the program ends well: what was printed must be out
 #[no_mangle]

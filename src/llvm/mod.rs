@@ -15,6 +15,8 @@ use std::fmt::Write;
 // What the runtime and LLVM give
 const DECLARATIONS: &str = "\
 declare void @nawa_rt_start()
+declare void @nawa_rt_stack(ptr, ptr, ptr)
+declare void @nawa_rt_function(i32, ptr, i64)
 declare void @nawa_rt_finish()
 declare void @nawa_rt_source(ptr, i64, ptr, i64)
 declare void @nawa_rt_fail(ptr, i64, i64) noreturn cold
@@ -33,6 +35,11 @@ declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
 ";
+
+// The calls that are running, for error reports: which function each one is,
+// and the line it is calling from. The first is the script. As in the VM, there
+// is room for 10000
+const DEPTH: usize = 10_000;
 
 // Line and message, as diagnostics.rs reads them
 type Built<T> = Result<T, String>;
@@ -88,9 +95,15 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
     while let Some(index) = waiting.pop() {
         if !std::mem::replace(&mut written[index], true) {
             let f = &module.functions[index];
-            function(&mut out, f, index, index == entry, &mut waiting, &mut texts)?;
+            function(&mut out, f, index, &mut waiting, &mut texts)?;
         }
     }
+    let _ = write!(
+        out,
+        "\n@nawa_depth = internal global i64 1\n\
+         @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
+         @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n",
+    );
     out.push_str("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
     for file in files {
         let (path, path_length) = texts.add(&file.path);
@@ -100,6 +113,14 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
             "  call void @nawa_rt_source(ptr {path}, i64 {path_length}, ptr {source}, i64 {length})",
         );
     }
+    out.push_str(
+        "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines)\n",
+    );
+    for (index, f) in module.functions.iter().enumerate().filter(|(i, _)| written[*i]) {
+        let (name, length) = texts.add(&f.name);
+        let _ = writeln!(out, "  call void @nawa_rt_function(i32 {index}, ptr {name}, i64 {length})");
+    }
+    let _ = writeln!(out, "  store i32 {entry}, ptr @nawa_ids");
     let _ = write!(
         out,
         "  call void @nawa_f{entry}()\n  call void @nawa_rt_finish()\n  ret i32 0\n}}\n\n{}",
@@ -194,6 +215,22 @@ impl Writer<'_> {
         let extend = if signed { "sext" } else { "zext" };
         let value = self.value(r);
         self.temporary(&format!("{extend} i64 {value} to i128"))
+    }
+
+    // Puts the call on the stack of calls around "text", which makes it
+    fn call(&mut self, to: usize, text: &str, line: usize) {
+        let depth = self.temporary("load i64, ptr @nawa_depth");
+        let full = self.temporary(&format!("icmp sge i64 {depth}, {DEPTH}"));
+        self.fail_if(&full, "stack overflow", line);
+        let caller = self.temporary(&format!("sub i64 {depth}, 1"));
+        let at = self.temporary(&format!("getelementptr i64, ptr @nawa_lines, i64 {caller}"));
+        self.line(&format!("store i64 {line}, ptr {at}"));
+        let id = self.temporary(&format!("getelementptr i32, ptr @nawa_ids, i64 {depth}"));
+        self.line(&format!("store i32 {to}, ptr {id}"));
+        let inside = self.temporary(&format!("add i64 {depth}, 1"));
+        self.line(&format!("store i64 {inside}, ptr @nawa_depth"));
+        self.line(text);
+        self.line(&format!("store i64 {depth}, ptr @nawa_depth"));
     }
 
     // An Int where an UnsignedInteger64 goes keeps its sign only in arithmetic
@@ -388,7 +425,6 @@ fn function(
     out: &mut String,
     f: &Function,
     index: usize,
-    script: bool,
     waiting: &mut Vec<usize>,
     texts: &mut Texts,
 ) -> Built<()> {
@@ -396,9 +432,15 @@ fn function(
     if f.external {
         return Err(unsupported(line, &f.name));
     }
-    if !f.params.is_empty() || f.returns != Type::Void {
-        return Err(unsupported(line, "parameters and results"));
-    }
+    let line = f.blocks.iter().flat_map(|b| &b.code).next().map_or(line, |i| i.line);
+    let returns = match f.returns {
+        Type::Void => "void",
+        ref other => llvm_type(other, line)?,
+    };
+    let params = f.params.iter()
+        .map(|r| Ok(format!("{} %r{}", llvm_type(&f.regs[r.0], line)?, r.0)))
+        .collect::<Built<Vec<_>>>()?
+        .join(", ");
     let mut w = Writer {
         out,
         texts,
@@ -447,7 +489,7 @@ fn function(
     }
 
     // LLVM's first block cannot be jumped to; NIR's can
-    let _ = writeln!(w.out, "\ndefine internal void @nawa_f{index}() {{\nstart:");
+    let _ = writeln!(w.out, "\ndefine internal {returns} @nawa_f{index}({params}) {{\nstart:");
     let mut types = Vec::new();
     for (number, (_, ty)) in f.locals.iter().enumerate() {
         // A local whose type is not built yet is refused where it is used
@@ -530,9 +572,22 @@ fn function(
                 (Op::Native(name, args), _) if name == "Console.writeLine" && args.len() == 1 => {
                     w.print(args[0], at)?;
                 }
-                // Calls between functions come with their call stack in 3.3
-                (Op::Call(Callee::Function(to), args), None) if script && args.is_empty() => {
-                    w.line(&format!("call void @nawa_f{to}()"));
+                (Op::Call(Callee::Function(to), args), result) => {
+                    let mut given = Vec::new();
+                    for arg in args {
+                        let ty = llvm_type(&f.regs[arg.0], at)?;
+                        w.plain(*arg, at)?;
+                        given.push(format!("{ty} {}", w.value(*arg)));
+                    }
+                    let given = given.join(", ");
+                    let call = match result {
+                        Some(to_register) => {
+                            let ty = llvm_type(&f.regs[to_register.0], at)?;
+                            format!("{r} = call {ty} @nawa_f{to}({given})")
+                        }
+                        None => format!("call void @nawa_f{to}({given})"),
+                    };
+                    w.call(*to, &call, at);
                     waiting.push(*to);
                 }
                 (other, _) => return Err(unsupported(at, &what(other))),
@@ -545,6 +600,16 @@ fn function(
                 w.line(&format!("br i1 {x}, label %b{yes}, label %b{no}"));
             }
             Some(Terminator::Return(None)) => w.line("ret void"),
+            Some(Terminator::Return(Some(value))) => {
+                w.plain(*value, block.line)?;
+                let x = w.value(*value);
+                w.line(&format!("ret {returns} {x}"));
+            }
+            Some(Terminator::MissingReturn) => {
+                let message = format!("'{}' ended without 'return'", f.name);
+                w.fail_if("true", &message, block.line);
+                w.line("unreachable");
+            }
             _ => return Err(unsupported(block.line, "errors")),
         }
     }
@@ -575,7 +640,8 @@ fn what(op: &Op) -> String {
     match op {
         Op::Native(name, _) => format!("'{name}'"),
         Op::New(_) => "class".into(),
-        Op::Call(..) => "calling functions".into(),
+        Op::Call(..) | Op::Closure(..) => "methods and function values".into(),
+        Op::Args => "arguments of 'main'".into(),
         Op::Check(..) | Op::CheckEqual(..) => "require, ensure and assert".into(),
         Op::ToString(_) | Op::Concat(_) => "making text".into(),
         _ => "this statement".into(),

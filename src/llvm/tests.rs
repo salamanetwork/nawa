@@ -40,7 +40,12 @@ fn in_vm(source: &str, files: &[SourceFile]) -> (String, String) {
 
 // Builds "main" with this body and compares it with the VM
 fn same(name: &str, body: &str) -> String {
-    let source = format!("{IMPORTS}function main() as Void\n{body}\nend\n");
+    same_program(name, &format!("function main() as Void\n{body}\nend\n"))
+}
+
+// Builds a program of functions and compares it with the VM
+fn same_program(name: &str, program: &str) -> String {
+    let source = format!("{IMPORTS}{program}");
     let (text, files) = ir(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (printed, report) = in_vm(&source, &files);
     if !have_clang() {
@@ -166,6 +171,98 @@ fn a_loop_forgets_what_it_declares_without_a_value() {
     echo! x;
   end"#);
     assert!(report.contains("variable has no value yet"), "{report}");
+}
+
+#[test]
+fn functions_and_recursion_as_in_the_vm() {
+    let report = same_program("functions", r#"
+class Util
+  public
+    static function twice(n as Int) as Int
+      return n * 2;
+    end
+  end
+end
+
+function add(a as Int, b as Int = 10) as Int
+  return a + b;
+end
+
+function fib(n as Int) as Int
+  if n < 2 then
+    return n;
+  end
+  return fib(n - 1) + fib(n - 2);
+end
+
+function even(n as Int) as Bool
+  if n == 0 then
+    return true;
+  end
+  return odd(n - 1);
+end
+
+function odd(n as Int) as Bool
+  if n == 0 then
+    return false;
+  end
+  return even(n - 1);
+end
+
+function first of T(a as T, b as T) as T
+  return a;
+end
+
+function show(x as Float, flag as Bool) as Void
+  if not flag then
+    return;
+  end
+  echo! x;
+end
+
+function deep(n as Int) as Int
+  if n == 0 then
+    return 0;
+  end
+  return 1 + deep(n - 1);
+end
+
+function main() as Void
+  echo! add(1);
+  echo! add(b = 2, a = 3);
+  echo! fib(20);
+  echo! even(10);
+  echo! first(1.5, 2.0);
+  echo! first(true, false);
+  echo! Util.twice(21);
+  show(2.5, true);
+  show(3.5, false);
+  echo! deep(9990);
+end
+"#);
+    assert_eq!(report, "");
+}
+
+#[test]
+fn an_error_in_a_call_names_the_calls() {
+    let cases = [
+        ("inside", "function half(n as Int) as Int\n  return 10 / n;\nend\n\
+          function outer(n as Int) as Int\n  var m = n - 1;\n  return half(m) + 1;\nend\n\
+          function main() as Void\n  echo! outer(2);\n  echo! outer(1);\nend\n"),
+        ("endless", "function again(n as Int) as Int\n  return again(n + 1);\nend\n\
+          function main() as Void\n  echo! \"go\";\n  echo! again(0);\nend\n"),
+        ("static", "class Util\n  public\n    static function add(n as Int) as Int\n      \
+          return n + 9223372036854775807;\n    end\n  end\nend\n\
+          function main() as Void\n  echo! Util.add(1);\nend\n"),
+        ("generic", "function top of T(a as T) as T\n  var z = 0;\n  echo! 1 / z;\n  return a;\nend\n\
+          function main() as Void\n  echo! top(1);\nend\n"),
+    ];
+    for (name, program) in cases {
+        let report = same_program(name, program);
+        // A long list of calls is cut short before it gets to "main"
+        let wanted = if name == "endless" { "  ... and " } else { "  at main (t.nw:" };
+        assert!(report.contains(wanted), "{name}: {report}");
+    }
 }
 
 #[test]

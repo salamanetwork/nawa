@@ -140,6 +140,11 @@ true
 (router, 3, [true, false])
 names: Ahmed, Salama
 ssh is on 22
+== Calls
+25
+21
+2.25
+1024.0
 == SizedTypes
 400 1 -32768 8080 2147483647 -5 4294967295
 1 2 3 4 5

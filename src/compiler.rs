@@ -197,7 +197,22 @@ pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), Str
     let (owners, narrows) = check(program)?;
     let entry = script_index(program)?;
     let roots = [(entry, Root::Script)];
-    let (module, _) = checked_nir(program, &owners, &narrows, entry + 1, &roots)?;
+    let (mut module, _) = checked_nir(program, &owners, &narrows, entry + 1, &roots)?;
+    // Error reports name functions as the VM does: a generic one without the
+    // types of this copy, a static method without its class
+    for f in &mut module.functions {
+        if let Some(at) = f.name.find('<') {
+            f.name.truncate(at);
+        }
+    }
+    for class in &program.classes {
+        for m in &class.static_methods {
+            let full = format!("{}.{}", class.name, m.function.name);
+            for f in module.functions.iter_mut().filter(|f| f.name == full) {
+                f.name = m.function.name.clone();
+            }
+        }
+    }
     Ok((module, entry))
 }
 

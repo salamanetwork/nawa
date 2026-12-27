@@ -1,0 +1,45 @@
+// Functions and recursion with numbers only: the first section "nawa build"
+// can make
+import Nawa.IO;
+
+function isPrime(n as Int) as Bool
+    if n < 2 then
+        return false;
+    end
+    var d = 2;
+    while d * d <= n do
+        if n % d == 0 then
+            return false;
+        end
+        d += 1;
+    end
+    return true;
+end
+
+function gcd(a as Int, b as Int) as Int
+    if b == 0 then
+        return a;
+    end
+    return gcd(b, a % b);
+end
+
+function power(base as Float, times as Int = 2) as Float
+    var total = 1.0;
+    for i in 1..times do
+        total *= base;
+    end
+    return total;
+end
+
+function callsSection() as Void
+    var count = 0;
+    for n in 1..100 do
+        if isPrime(n) then
+            count += 1;
+        end
+    end
+    echo! count;
+    echo! gcd(1071, 462);
+    echo! power(1.5);
+    echo! power(times = 10, base = 2.0);
+end

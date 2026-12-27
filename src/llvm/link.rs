@@ -44,6 +44,8 @@ pub fn program(ir: &str, output: &Path) -> Result<(), String> {
     if windows {
         // The runtime is built against the DLL form of the C library
         command.arg("-fms-runtime-lib=dll");
+        // Room for 10000 calls; Windows gives a program 1 MB by default
+        command.args(["-Xlinker", "/STACK:16777216"]);
     }
     command.args(library_arguments(NATIVE_LIBS));
     let ran = command.output();
