@@ -1,0 +1,161 @@
+import Nawa.IO;
+import Nawa.Types.*;
+import shop.Order as o;
+package shop;
+const A = 1;
+const B = -2.5;
+const C as Int = 1 + 1;
+type Id = Int;
+---
+import Nawa.IO as io;
+---
+const A = 1 + 1;
+---
+function f() as Int
+    requires true
+    ensures result > 0
+    return 1;
+end
+function g(a as Int, params rest as Array of Int) throws Boom, o.Bad
+    x();
+end
+function d(a as Int, b as Int = 2) throws
+    total += 1;
+end
+function h of (T as Comparable, U)(a as T) as U throws return a; end
+---
+enum Color as String
+    define Red as "r";
+end
+enum Shape
+    define Circle(r as Float);
+    define Empty;
+    function area() as Float return 0.0; end
+end
+enum Box of T define Full(x as T); end
+---
+interface A
+    function f() as Int;
+    function g() as Int return 1; end
+end
+interface B inherits A, C end
+---
+class P(x as Int, y as Int = 0)
+end
+open class Q inherits P implements A, B
+    invariant self.x > 0
+    public
+        var name as String = "";
+        const K = 3;
+        static var count as Int = 0;
+        static function make() as Self return new Q(1); end
+        static native function n() as Int;
+        open function f() end
+        override function g() end
+    end
+    protected
+        var hidden as Int;
+        function helper() end
+    end
+    private
+        abstract function todo() as Int;
+    end
+end
+abstract class R end
+static class S public static var x as Int = 1; end end
+---
+class T
+    public
+        property a as Int = 1;
+        property b as Int private set;
+        property c as Int protected set;
+        property d as Int init;
+        property e as Int
+            get return field * 2; end
+            set requires value > 0 field = value; end
+        end
+        property f as Int get return self.a; end end
+        function T() as Self
+            self.a = 1;
+            self.b = self.d + 1;
+            self.e = 3;
+        end
+        function other() self.a = 2; end
+    end
+end
+---
+record Point(x as Int, y as Int);
+struct V(x as Int) implements A
+    invariant self.x > 0
+    function twice() as Int return self.x * 2; end
+end
+---
+extend String
+    function shout() as String return self; end
+    mutating function m() end
+    native function n() as Int;
+end
+macro twice!(a as Expr)
+    a; a;
+end
+test "it works"
+    assert true;
+end
+var top = 1;
+---
+function main() as Void
+    var s = new class(n as Int = 1) implements Shape
+        public
+            function area() as Int return self.n; end
+        end
+    end;
+    var t = new class end;
+end
+---
+class end
+---
+class A public var x end end
+---
+class A public property p as Int get end end
+---
+class A public property p as Int end end
+---
+class A public open var x as Int; end end
+---
+class A x end
+---
+static class A public var x as Int; end end
+---
+record R(a as Int = 1, b as Int);
+---
+enum E end
+---
+enum E define A; define A; end
+---
+enum E of T as Int end
+---
+interface I var x; end
+---
+interface I function f(a as Int = 1); end
+---
+macro m() end
+---
+macro m!(a as Int) end
+---
+test name end
+---
+var x = new class(a as Int) end;
+---
+end
+---
+function f(a = 1) end
+---
+function f(a as Int = 1, b as Int) end
+---
+function f(params a as Int) end
+---
+extend Int var x; end
+---
+const X = [1];
+---
+function f()

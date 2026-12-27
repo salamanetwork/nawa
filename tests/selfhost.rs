@@ -84,7 +84,8 @@ fn the_lexer_written_in_nawa_reads_as_the_rust_one() {
 }
 
 // The parser in Nawa builds the same tree as src/parser.rs, or reports the
-// same mistake at the same place. Declarations are not read yet
+// same mistake at the same place: for expressions, pieces of code, small files
+// with every kind of declaration, and every .nw file of the project
 #[test]
 fn the_parser_written_in_nawa_builds_the_same_trees() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -103,26 +104,53 @@ fn the_parser_written_in_nawa_builds_the_same_trees() {
         assert!(made.status.success(), "{said}");
     }
 
-    let kinds = [("expressions", "tests/expressions.txt"), ("statements", "tests/statements.txt")];
-    for (kind, file) in kinds {
-        let cases = root.join(file);
+    // All the .nw files as one input, with "---" between them
+    let mut all = Vec::new();
+    for folder in ["examples", "lib", "tests", "bench", "selfhost"] {
+        nawa_files(&root.join(folder), &mut all);
+    }
+    all.sort();
+    assert!(all.len() > 50, "{}", all.len());
+    let everything = scratch.join("everything.txt");
+    let sources: Vec<String> = all.iter()
+        .map(|f| fs::read_to_string(f).unwrap().replace('\r', "").trim_start_matches('\u{feff}').into())
+        .collect();
+    fs::write(&everything, sources.join("\n---\n")).unwrap();
+
+    let kinds = [
+        ("expressions", root.join("tests/expressions.txt")),
+        ("statements", root.join("tests/statements.txt")),
+        ("tree", root.join("tests/declarations.txt")),
+        ("tree", everything.clone()),
+    ];
+    for (kind, cases) in kinds {
         let wanted = output(nawa, &[Path::new(kind), &cases]);
         // What each line of the output is about: a line of the file, or a
         // piece between "---"
         let written = fs::read_to_string(&cases).unwrap().replace('\r', "");
         let about: Vec<&str> = match kind {
-            "statements" => written.split("\n---\n").collect(),
-            _ => written.lines().filter(|l| !l.trim().is_empty()).collect(),
+            "expressions" => written.lines().filter(|l| !l.trim().is_empty()).collect(),
+            _ => written.split("\n---\n").collect(),
         };
-        assert_eq!(wanted.lines().count(), about.len(), "{kind}");
+        // A tree takes a line for each declaration, with "---" between files;
+        // the other two write one line for each case
+        let parts = |output: &str| -> Vec<String> {
+            match kind {
+                "tree" => output.split("---\n").map(|p| p.replace('\r', "")).collect(),
+                _ => output.lines().map(String::from).collect(),
+            }
+        };
+        let wanted = parts(&wanted);
+        assert_eq!(wanted.len(), about.len(), "{kind}");
         let same = |found: String, how: &str| {
-            for ((case, wanted), found) in about.iter().zip(wanted.lines()).zip(found.lines()) {
+            let found = parts(&found);
+            for ((case, wanted), found) in about.iter().zip(&wanted).zip(&found) {
                 assert_eq!(found, wanted, "{how}: {case}");
             }
-            assert_eq!(found.lines().count(), about.len(), "{how}");
+            assert_eq!(found.len(), about.len(), "{how}");
         };
         let mut args = vec![parser.as_path()];
-        if kind == "statements" {
+        if kind != "expressions" {
             args.push(Path::new(kind));
         }
         args.push(&cases);
@@ -132,4 +160,16 @@ fn the_parser_written_in_nawa_builds_the_same_trees() {
         }
     }
     let _ = fs::remove_dir_all(scratch);
+}
+
+// Every .nw file under a folder
+fn nawa_files(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            nawa_files(&path, found);
+        } else if path.extension().map_or(false, |e| e == "nw") {
+            found.push(path);
+        }
+    }
 }

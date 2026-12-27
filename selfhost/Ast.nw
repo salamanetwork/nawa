@@ -412,3 +412,364 @@ function writtenCases(subject as Expr, cases as Array of CaseBlock,
     end
     return made + " " + writtenBlock(otherwise[0]);
 end
+
+// ================================================================ declarations
+// What a file is made of: functions, classes, interfaces, enums...
+//
+// These are classes with properties, because the parser learns some of their
+// parts late: whether a class is "open" is read before its name, but its
+// members after it.
+
+// "name as Type = fallback" of a function; "rest" is "params name as Array of T"
+record ParamDecl(name as String, kind as TypeRef, fallback as Array of Expr, rest as Bool)
+    function describe() as String
+        return "(${self.name} ${self.kind.describe()} ${maybeValue(self.fallback)} rest=${self.rest})";
+    end
+end
+
+// A field of a class, a static, or a "const"
+record FieldDecl(name as String, kind as TypeRef, fallback as Array of Expr,
+                 visible as Bool, constant as Bool)
+    function describe() as String
+        return "(field ${self.name} ${self.kind.describe()} ${maybeValue(self.fallback)} "
+            + "public=${self.visible} const=${self.constant})";
+    end
+end
+
+// "requires x" and "ensures x" of a function, "invariant x" of a class
+record Contract(requiresIt as Bool, condition as Expr, line as Int)
+    function describe() as String
+        var word = "ensures";
+        if self.requiresIt then
+            word = "requires";
+        end
+        return "(${self.line} ${word} ${self.condition.describe()})";
+    end
+end
+
+class FunctionDecl
+    public
+        property name as String = "";
+        property params as Array of ParamDecl = [];
+        property returns as Array of TypeRef = [];       // Always one, once read
+        property contracts as Array of Contract = [];
+        property body as Array of Stmt = [];
+        property line as Int = 0;
+        property isNative as Bool = false;               // Written in Rust: no body
+        property generics as Array of String = [];       // "function f of T"
+        property bounds as Array of String = [];         // "T:Comparable"
+        property mayThrow as Bool = false;               // It says "throws"
+        property errors as Array of String = [];         // Which errors, if it says
+
+        function addContracts(one as Contract)
+            self.contracts.add(one);
+        end
+
+        function describe() as String
+            var params = new StringBuilder();
+            for i in 0..<self.params.length do
+                if i > 0 then
+                    params.add(" ");
+                end
+                params.add(self.params[i].describe());
+            end
+            var contracts = "";
+            for i in 0..<self.contracts.length do
+                if i > 0 then
+                    contracts += " ";
+                end
+                contracts += self.contracts[i].describe();
+            end
+            return "(${self.line} function ${self.name} of=${writtenWords(self.generics)} "
+                + "where=${writtenWords(self.bounds)} [" + params.toString() + "] "
+                + "${self.returns[0].describe()} [${contracts}] ${writtenBlock(self.body)} "
+                + "native=${self.isNative} throws=${self.mayThrow} ${writtenWords(self.errors)})";
+        end
+    end
+end
+
+class MethodDecl
+    public
+        property code as FunctionDecl;
+        property visible as Bool;        // In the "public" part
+        property isOpen as Bool;         // A child class may override it
+        property overrides as Bool;
+        property isAbstract as Bool;     // No body
+
+        function MethodDecl(code as FunctionDecl, visible as Bool, isOpen as Bool = false,
+                            overrides as Bool = false, isAbstract as Bool = false) as Self
+            self.code = code;
+            self.visible = visible;
+            self.isOpen = isOpen;
+            self.overrides = overrides;
+            self.isAbstract = isAbstract;
+        end
+
+        function describe() as String
+            return "(method public=${self.visible} open=${self.isOpen} override=${self.overrides} "
+                + "abstract=${self.isAbstract} ${self.code.describe()})";
+        end
+    end
+end
+
+// A class. A record, a struct and a case of an enum are classes too
+class ClassDecl
+    public
+        property name as String = "";
+        property line as Int = 0;
+        property generics as Array of String = [];
+        property isRecord as Bool = false;           // Fields set once; compared by value
+        property isStruct as Bool = false;           // A record whose fields may be set
+        property guarded as Array of String = [];    // The "protected" members
+        property isOpen as Bool = false;             // It may have children
+        property isAbstract as Bool = false;         // Only its children are made
+        property parent as String = "";              // "" when it inherits nothing
+        property cases as Array of String = [];      // Of an "enum" with data
+        property interfaces as Array of String = [];
+        property invariants as Array of Contract = [];
+        property fields as Array of FieldDecl = [];
+        property statics as Array of FieldDecl = [];
+        property methods as Array of MethodDecl = [];
+        property staticMethods as Array of MethodDecl = [];
+
+        function addMethods(one as MethodDecl)
+            self.methods.add(one);
+        end
+
+        function addCases(one as String)
+            self.cases.add(one);
+        end
+
+        function addGuarded(one as String)
+            self.guarded.add(one);
+        end
+
+        function addInvariants(one as Contract)
+            self.invariants.add(one);
+        end
+
+        function addStatics(one as FieldDecl)
+            self.statics.add(one);
+        end
+
+        function addFields(one as FieldDecl)
+            self.fields.add(one);
+        end
+
+        function addStaticMethods(one as MethodDecl)
+            self.staticMethods.add(one);
+        end
+
+        function describe() as String
+            var parent = self.parent;
+            if parent == "" then
+                parent = "_";
+            end
+            var invariants = "";
+            for i in 0..<self.invariants.length do
+                if i > 0 then
+                    invariants += " ";
+                end
+                invariants += self.invariants[i].describe();
+            end
+            return "(${self.line} class ${self.name} of=${writtenWords(self.generics)} "
+                + "record=${self.isRecord} struct=${self.isStruct} "
+                + "protected=${writtenWords(self.guarded)} open=${self.isOpen} "
+                + "abstract=${self.isAbstract} parent=${parent} cases=${writtenWords(self.cases)} "
+                + "implements=${writtenWords(self.interfaces)} [${invariants}] "
+                + writtenFields(self.fields) + " " + writtenFields(self.statics) + " "
+                + writtenMethods(self.methods) + " " + writtenMethods(self.staticMethods) + ")";
+        end
+    end
+end
+
+// "hasBody[i]" says whether method i has a body of its own
+record InterfaceDecl(name as String, parents as Array of String,
+                     methods as Array of FunctionDecl, hasBody as Array of Bool, line as Int)
+    function describe() as String
+        var methods as Array of String = [];
+        for i in 0..<self.methods.length do
+            methods.add("(body=${self.hasBody[i]} ${self.methods[i].describe()})");
+        end
+        return "(${self.line} interface ${self.name} ${writtenWords(self.parents)} ${writtenWords(methods)})";
+    end
+end
+
+// "enum Color as String": "names[i]" is defined as "values[i]"
+record EnumDecl(name as String, base as TypeRef, names as Array of String,
+                values as Array of Expr, line as Int)
+    function describe() as String
+        var members as Array of String = [];
+        for i in 0..<self.names.length do
+            members.add("(${self.names[i]} ${self.values[i].describe()})");
+        end
+        return "(${self.line} enum ${self.name} ${self.base.describe()} ${writtenWords(members)})";
+    end
+end
+
+record MacroDecl(name as String, params as Array of String, body as Array of Stmt, line as Int)
+    function describe() as String
+        return "(${self.line} macro ${self.name} ${writtenWords(self.params)} ${writtenBlock(self.body)})";
+    end
+end
+
+// "type Name = Type;"
+record AliasDecl(name as String, kind as TypeRef, line as Int)
+    function describe() as String
+        return "(${self.line} alias ${self.name} ${self.kind.describe()})";
+    end
+end
+
+// One method of "extend T"; "mutating" ones change the value
+record ExtensionMethod(code as FunctionDecl, mutating as Bool)
+    function describe() as String
+        return "(mutating=${self.mutating} ${self.code.describe()})";
+    end
+end
+
+record ExtensionDecl(target as TypeRef, methods as Array of ExtensionMethod, line as Int)
+    function describe() as String
+        var methods as Array of String = [];
+        for one in self.methods do
+            methods.add(one.describe());
+        end
+        return "(${self.line} extend ${self.target.describe()} ${writtenWords(methods)})";
+    end
+end
+
+// Everything that one file declares
+class ProgramTree
+    public
+        property imports as Array of String = [];
+        property consts as Array of FieldDecl = [];
+        property macros as Array of MacroDecl = [];
+        property enums as Array of EnumDecl = [];
+        property interfaces as Array of InterfaceDecl = [];
+        property classes as Array of ClassDecl = [];
+        property aliases as Array of AliasDecl = [];
+        property extensions as Array of ExtensionDecl = [];
+        property functions as Array of FunctionDecl = [];
+        property statements as Array of Stmt = [];       // Written outside any function
+        property tests as Array of FunctionDecl = [];    // test "name" ... end
+
+        // One line for each declaration
+        function addClasses(one as ClassDecl)
+            self.classes.add(one);
+        end
+
+        function addImports(one as String)
+            self.imports.add(one);
+        end
+
+        function addConsts(one as FieldDecl)
+            self.consts.add(one);
+        end
+
+        function addMacros(one as MacroDecl)
+            self.macros.add(one);
+        end
+
+        function addInterfaces(one as InterfaceDecl)
+            self.interfaces.add(one);
+        end
+
+        function addTests(one as FunctionDecl)
+            self.tests.add(one);
+        end
+
+        function addAliases(one as AliasDecl)
+            self.aliases.add(one);
+        end
+
+        function addExtensions(one as ExtensionDecl)
+            self.extensions.add(one);
+        end
+
+        function addFunctions(one as FunctionDecl)
+            self.functions.add(one);
+        end
+
+        function addStatements(one as Stmt)
+            self.statements.add(one);
+        end
+
+        function addEnums(one as EnumDecl)
+            self.enums.add(one);
+        end
+
+        function describe() as String
+            var lines as Array of String = [];
+            for name in self.imports do
+                lines.add("(import ${name})");
+            end
+            for one in self.consts do
+                lines.add(one.describe());
+            end
+            for one in self.macros do
+                lines.add(one.describe());
+            end
+            for one in self.enums do
+                lines.add(one.describe());
+            end
+            for one in self.interfaces do
+                lines.add(one.describe());
+            end
+            for one in self.classes do
+                lines.add(one.describe());
+            end
+            for one in self.aliases do
+                lines.add(one.describe());
+            end
+            for one in self.extensions do
+                lines.add(one.describe());
+            end
+            for one in self.functions do
+                lines.add(one.describe());
+            end
+            for one in self.statements do
+                lines.add(one.describe());
+            end
+            for one in self.tests do
+                lines.add(one.describe());
+            end
+            var made = new StringBuilder();
+            for i in 0..<lines.length do
+                if i > 0 then
+                    made.add("\n");
+                end
+                made.add(lines[i]);
+            end
+            return made.toString();
+        end
+    end
+end
+
+// "[a b c]"
+function writtenWords(items as Array of String) as String
+    var made = new StringBuilder();
+    made.add("[");
+    for i in 0..<items.length do
+        if i > 0 then
+            made.add(" ");
+        end
+        made.add(items[i]);
+    end
+    made.add("]");
+    return made.toString();
+end
+
+function writtenFields(fields as Array of FieldDecl) as String
+    var items as Array of String = [];
+    for one in fields do
+        items.add(one.describe());
+    end
+    return writtenWords(items);
+end
+
+function writtenMethods(methods as Array of MethodDecl) as String
+    var items as Array of String = [];
+    for one in methods do
+        items.add(one.describe());
+    end
+    return writtenWords(items);
+end

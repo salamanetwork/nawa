@@ -1516,7 +1516,8 @@ end
 | `nawa test file.nw` | يشغّل الاختبارات |
 | `nawa tokens file.nw` | يطبع الـ tokens، واحدة في السطر. و `nawa selfhost/lex.nw file.nw` نفس الكلام بـ lexer مكتوب بـ Nawa |
 | `nawa expressions file` | كل سطر تعبير، ويطبع شجرته. و `nawa selfhost/parse.nw file` نفس الكلام بـ parser مكتوب بـ Nawa |
-| `nawa statements file` | قطع كود بينها سطر `---`، ويطبع شجرة كل قطعة. و `nawa selfhost/parse.nw statements file` نفس الكلام (التعريفات زي `class` لسه ما بيقرأهاش) |
+| `nawa statements file` | قطع كود بينها سطر `---`، ويطبع شجرة كل قطعة. و `nawa selfhost/parse.nw statements file` نفس الكلام |
+| `nawa tree file.nw` | يطبع شجرة التعريفات اللي في الملف. و `nawa selfhost/parse.nw tree file.nw` نفس الكلام بالـ parser المكتوب بـ Nawa |
 | `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 

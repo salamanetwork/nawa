@@ -181,3 +181,96 @@ fn stmt(s: &Stmt) -> String {
     };
     format!("({} {made})", s.line)
 }
+
+// ---------------------------------------------------------------- declarations
+// One line for each declaration of a file, in the order of the fields of
+// Program (ast.rs). "[...]" is a list
+
+fn words(items: &[String]) -> String {
+    format!("[{}]", items.join(" "))
+}
+
+fn list<T>(items: &[T], one: fn(&T) -> String) -> String {
+    format!("[{}]", items.iter().map(one).collect::<Vec<_>>().join(" "))
+}
+
+fn value(e: &Option<Expr>) -> String {
+    e.as_ref().map_or("_".into(), expr)
+}
+
+fn field(f: &Field) -> String {
+    format!(
+        "(field {} {} {} public={} const={})",
+        f.name, kind(&f.ty), value(&f.default), f.public, f.constant
+    )
+}
+
+fn full_param(p: &Param) -> String {
+    format!("({} {} {} rest={})", p.name, kind(&p.ty), value(&p.default), p.rest)
+}
+
+fn contract(c: &Contract) -> String {
+    format!("({} {} {})", c.line, if c.requires { "requires" } else { "ensures" }, expr(&c.condition))
+}
+
+fn function(f: &Function) -> String {
+    let bounds: Vec<String> = f.bounds.iter().map(|(n, b)| format!("{n}:{b}")).collect();
+    format!(
+        "({} function {} of={} where={} {} {} {} {} native={} throws={} {})",
+        f.line, f.name, words(&f.generics), words(&bounds), list(&f.params, full_param),
+        kind(&f.returns), list(&f.contracts, contract), block(&f.body), f.native, f.throws,
+        words(&f.errors)
+    )
+}
+
+fn method(m: &Method) -> String {
+    format!(
+        "(method public={} open={} override={} abstract={} {})",
+        m.public, m.open, m.overrides, m.abstract_, function(&m.function)
+    )
+}
+
+fn class(c: &Class) -> String {
+    format!(
+        "({} class {} of={} record={} struct={} protected={} open={} abstract={} parent={} \
+         cases={} implements={} {} {} {} {} {})",
+        c.line, c.name, words(&c.generics), c.record, c.struct_, words(&c.protected), c.open,
+        c.abstract_, c.parent.as_deref().unwrap_or("_"), words(&c.cases), words(&c.implements),
+        list(&c.invariants, contract), list(&c.fields, field), list(&c.statics, field),
+        list(&c.methods, method), list(&c.static_methods, method)
+    )
+}
+
+fn interface(i: &Interface) -> String {
+    let methods: Vec<String> = i.methods.iter().zip(&i.bodies)
+        .map(|(f, body)| format!("(body={body} {})", function(f)))
+        .collect();
+    format!("({} interface {} {} {})", i.line, i.name, words(&i.parents), words(&methods))
+}
+
+pub fn program(p: &Program) -> String {
+    let mut lines: Vec<String> = p.imports.iter().map(|m| format!("(import {m})")).collect();
+    lines.extend(p.consts.iter().map(field));
+    lines.extend(p.macros.iter().map(|m| {
+        format!("({} macro {} {} {})", m.line, m.name, words(&m.params), block(&m.body))
+    }));
+    lines.extend(p.enums.iter().map(|e| {
+        let members: Vec<String> = e.members.iter()
+            .map(|(n, v)| format!("({n} {})", expr(v)))
+            .collect();
+        format!("({} enum {} {} {})", e.line, e.name, kind(&e.base), words(&members))
+    }));
+    lines.extend(p.interfaces.iter().map(interface));
+    lines.extend(p.classes.iter().map(class));
+    lines.extend(p.aliases.iter().map(|(n, t, line)| format!("({line} alias {n} {})", kind(t))));
+    lines.extend(p.extensions.iter().map(|e| {
+        let methods: Vec<String> = e.methods.iter()
+            .map(|m| format!("(mutating={} {})", m.mutating, function(&m.function)))
+            .collect();
+        format!("({} extend {} {})", e.line, kind(&e.target), words(&methods))
+    }));
+    lines.extend(p.functions.iter().map(function));
+    lines.extend(p.statements.iter().map(stmt));
+    lines.extend(p.tests.iter().map(function));
+    lines.join("\n")
+}

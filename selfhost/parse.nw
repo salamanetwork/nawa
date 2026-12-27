@@ -3,6 +3,7 @@
 //
 //   nawa selfhost/parse.nw my_expressions.txt        one expression a line
 //   nawa selfhost/parse.nw statements my_code.txt    pieces separated by "---"
+//   nawa selfhost/parse.nw tree program.nw           the declarations of a file
 import Nawa.IO;
 import Nawa.File;
 import Nawa.Env;
@@ -12,9 +13,13 @@ import Parser;
 import Ast;
 
 function main(args as Array of String) as Void
-    var code = args.length == 2 and args[0] == "statements";
-    if args.length != 1 and not code then
-        Console.error("usage: nawa selfhost/parse.nw [statements] <file>");
+    var mode = "expressions";
+    if args.length == 2 then
+        mode = args[0];
+    end
+    if args.length < 1 or args.length > 2
+            or not ["expressions", "statements", "tree"].contains(mode) then
+        Console.error("usage: nawa selfhost/parse.nw [statements | tree] <file>");
         Env.exit(2);
     end
     var path = args[args.length - 1];
@@ -22,7 +27,16 @@ function main(args as Array of String) as Void
     if source == null then
         Console.error("cannot read ${path}");
         Env.exit(1);
-    else if code then
+    else if mode == "tree" then
+        var first = true;
+        for piece in source.replace("\r", "").split("\n---\n") do
+            if not first then
+                echo! "---";
+            end
+            first = false;
+            echo! whole(piece);
+        end
+    else if mode == "statements" then
         for piece in source.replace("\r", "").split("\n---\n") do
             echo! statements(piece);
         end
@@ -55,6 +69,18 @@ function statements(piece as String) as String
     try
         var tokens = new Lexer(piece).tokenize();
         return writtenBlock(new Parser(tokens).statements());
+    catch e as ParseError
+        return "error ${e.line}:${e.column} ${e.message}";
+    catch e as LexError
+        return "error ${e.line}:${e.column} ${e.message}";
+    end
+end
+
+// The declarations of a file, or "error <line>:<column> <message>"
+function whole(piece as String) as String
+    try
+        var tokens = new Lexer(piece).tokenize();
+        return new Parser(tokens).file().describe();
     catch e as ParseError
         return "error ${e.line}:${e.column} ${e.message}";
     catch e as LexError
