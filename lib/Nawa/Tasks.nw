@@ -1,3 +1,5 @@
+// The five basic operations. They are "native": written in Rust, inside the VM
+// (vm.rs) and the runtime (green.rs). Everything else here is plain Nawa.
 // Always loaded: green threads. "spawn f(x)" gives a Task, and tasks talk
 // through channels. One task runs at a time; another gets its turn when this
 // one waits, sleeps or ends
@@ -12,9 +14,12 @@ class Scheduler
     end
 end
 
+// What "spawn" gives: a place where the result will be put.
 class Task of T
     private
         var number as Int = 0;
+        // An empty list means "not finished". (A list is used and not "T?", because T
+        // itself may already allow null.)
         var made as Array of T = [];    // Holds the value, once there is one
     end
 
@@ -23,6 +28,7 @@ class Task of T
             self.number = Scheduler.newNumber();
         end
 
+        // "spawn f(x)" becomes  new Task of R().run(function() => f(x)) .
         // What "spawn" does
         function run(work as function() as T) as Task of T
             var task = self;
@@ -43,6 +49,7 @@ class Task of T
 
         // Waits until the task has ended, and gives what it returned
         function wait() as T
+            // A loop, not an "if": being woken only means "look again".
             while self.made.length == 0 do
                 Scheduler.park(self.number);
             end
@@ -61,6 +68,7 @@ function startJob(work as function() as Void) as Task of Bool
     return task;
 end
 
+// A queue between tasks.
 // Values passed from one task to another, in the order they are sent. With no
 // room, "send" waits until the value is taken
 class Channel of T
@@ -80,6 +88,8 @@ class Channel of T
             self.room = room;
         end
 
+        // Three steps: wait for room, put the value, and with no room (room == 0) wait
+        // until a receiver took it.
         function send(item as T) as Void
             while not self.closed and self.full() do
                 Scheduler.park(self.number);
@@ -87,6 +97,8 @@ class Channel of T
             assert not self.closed;     // Nothing is sent once it is closed
             self.items.add(item);
             self.sent += 1;
+            // The values are numbered as they are sent, so a sender knows when its own one
+            // was taken: "taken" reaches "mine".
             var mine = self.sent;
             Scheduler.wake(self.number);
             while self.room == 0 and self.taken < mine and not self.closed do

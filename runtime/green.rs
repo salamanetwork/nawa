@@ -7,6 +7,14 @@ use crate::tasks::{Tasks, Why, DEADLOCK};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
+// A built program keeps its call stack, error state and GC roots in global
+// variables. Each task needs its own, so they are copied out when a task is
+// left and copied back when it runs again:
+//   depth, ids, lines, selves  the calls now running (for error reports)
+//   error                      the error being thrown, if any
+//   at                         the line now running
+//   roots                      newest frame of references (for the collector)
+//   thrown, held               where the error was thrown from
 // What the program's globals held when a task was left
 #[derive(Default)]
 struct Kept {
@@ -21,6 +29,7 @@ struct Kept {
     held: Vec<(i64, String)>,
 }
 
+// "context" is the task's own machine stack (see context.rs).
 struct Task {
     main: bool,
     context: Option<Box<Context>>,
@@ -28,6 +37,7 @@ struct Task {
     kept: Kept,
 }
 
+// Everything about the tasks of this program.
 #[derive(Default)]
 struct State {
     tasks: Tasks<Box<Task>>,
@@ -43,11 +53,15 @@ struct State {
 // running on must stay
 thread_local!(static STATE: &'static RefCell<State> = Box::leak(Box::default()));
 
+// The only door to the state. Keep the borrow short: switching to another task
+// while it is borrowed would make that task's borrow fail.
 // Nothing that could collect, or switch, is done while this is borrowed
 fn state<T>(use_it: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| use_it(&mut state.borrow_mut()))
 }
 
+// Called once at the start of the program. The compiled code gives the
+// addresses of its globals, so that this file can swap them.
 #[no_mangle]
 pub extern "C" fn nawa_rt_tasks(
     selves: *mut usize, error: *mut usize, roots: *mut usize, oldest: usize,
@@ -70,6 +84,7 @@ unsafe fn globals() -> (*mut i64, *mut i32, *mut i64, *mut i64) {
     )
 }
 
+// Copies the globals out. Only the part of the arrays in use ("depth" items).
 fn keep(s: &State) -> Kept {
     unsafe {
         let (depth, ids, lines, at) = globals();
@@ -104,6 +119,7 @@ fn bring_back(s: &State, kept: &Kept) {
     *crate::lock(&crate::HELD) = kept.held.clone();
 }
 
+// The script is not a task until there is a second one; then it gets a record.
 // The script itself, known as a task once there is a second one
 fn running(s: &mut State) -> Box<Task> {
     s.running.take().unwrap_or_else(|| {
@@ -112,6 +128,13 @@ fn running(s: &mut State) -> Box<Task> {
     })
 }
 
+// Leaves the running task and continues another. The order of the steps is
+// important:
+//   1. save the globals of the current task
+//   2. ask tasks.rs for the next one, and bring its globals back
+//   3. release the state, and only then change the stack
+// "Context::switch" returns when someone switches back to us, maybe much
+// later.
 // Puts the running task away and runs the next one
 fn switch(why: Why, line: i64) {
     let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -155,6 +178,7 @@ fn user_line(kept: &Kept) -> Option<i64> {
         .find(|line| *line > 0 && crate::loader::users(*line as usize))
 }
 
+// Deadlock: report it at a line of the user's program, not of the library.
 // Everyone waits: shows where the program's own code does
 fn stuck() -> ! {
     let found = state(|s| {
@@ -178,6 +202,8 @@ fn stuck() -> ! {
     crate::fail_at(shown, at, DEADLOCK)
 }
 
+// The first function on a new task's stack. It calls the function value given
+// to "spawn", and never returns: at the end it switches away for good.
 // What a new task's stack starts with
 fn run() {
     drop(state(|s| s.ended.take()));
@@ -252,6 +278,8 @@ pub extern "C" fn nawa_rt_tasks_finish() {
     }
 }
 
+// The garbage collector must not free what a waiting task still uses, so it
+// asks here for the references of every task that is not running.
 /// What the tasks that are not running still use, for the collector
 pub fn roots(found: &mut Vec<*mut heap::Header>) {
     state(|s| {

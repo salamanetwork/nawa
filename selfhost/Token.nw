@@ -1,6 +1,8 @@
 // What the lexer reads: the kinds of token, and one token with its place.
 // The same kinds as src/token.rs.
 
+// An "enum with data": each case is one kind of token, and some carry a value.
+// "match" on it gives that value back.
 enum TokenKind
     define IntNumber(value as Int);
     define FloatNumber(value as Float);
@@ -14,6 +16,8 @@ enum TokenKind
     define Symbol(name as String);      // "Plus", "LParen" ...
     define Eof;
 
+    // Must give the same text as TokenKind::describe in src/token.rs: the test
+    // compares the two.
     // The token in one line, as "nawa tokens" writes it
     function describe() as String
         return match self
@@ -35,6 +39,8 @@ end
 // "line" and "column" count from 1; "column" counts characters
 record Token(kind as TokenKind, line as Int, column as Int);
 
+// A StringBuilder collects the pieces; adding to a String again and again would
+// copy it every time.
 // A text on one line: new lines, tabs and "\" are written as escapes
 function oneLine(text as String) as String
     var made = new StringBuilder();
@@ -55,6 +61,7 @@ function oneLine(text as String) as String
     return made.toString();
 end
 
+// Writes a number in base 16, the last digit first.
 function hex(number as Int) as String
     var digits = "0123456789abcdef";
     var made = String(digits[number % 16]);

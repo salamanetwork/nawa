@@ -4,11 +4,13 @@
 /// How much each task can use; only what it touches takes memory
 const STACK: usize = 16 * 1024 * 1024;
 
+// ---- Windows: "fibers", a stack that the program switches by itself ----
 #[cfg(windows)]
 mod os {
     use super::STACK;
     use std::ffi::c_void;
 
+    // Functions of Windows itself (kernel32.dll), declared by hand.
     #[link(name = "kernel32")]
     extern "system" {
         fn ConvertThreadToFiber(parameter: *mut c_void) -> *mut c_void;
@@ -58,11 +60,15 @@ mod os {
     }
 }
 
+// ---- Linux: "ucontext" saves and restores the registers; "mmap" asks the
+// system for the memory of a stack. Memory is only used when touched, so a
+// task that recurses little costs little. ----
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod os {
     use super::STACK;
     use std::ffi::{c_int, c_void};
 
+    // "bytes" is where Linux saves the registers (the C type ucontext_t).
     // More than "ucontext_t" takes on x86_64 and aarch64, and aligned for it.
     // Only "uc_link" and "uc_stack" are touched here, at the same places on both
     #[repr(C, align(64))]
@@ -83,6 +89,8 @@ mod os {
 
     const READ_WRITE: c_int = 1 | 2;
     const FLAGS: c_int = 0x02 | 0x20 | 0x4000; // Private, anonymous, no reserve
+    // The first 64 KB of each stack may not be read or written. A task that runs
+    // past its stack is stopped there, instead of spoiling other memory.
     const GUARD: usize = 64 * 1024; // Running off the stack stops the program
 
     static mut RUN: fn() = || {};
@@ -142,6 +150,7 @@ mod os {
     }
 }
 
+// ---- Any other system: not supported yet ----
 #[cfg(not(any(windows, all(target_os = "linux", target_env = "gnu"))))]
 mod os {
     // Not written for this system yet: "spawn" stops the program

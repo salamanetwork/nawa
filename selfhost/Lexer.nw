@@ -17,6 +17,8 @@ class LexError inherits Error
     end
 end
 
+// The object holds the text and how far we have read. To lex a text:
+//     new Lexer(source).tokenize()
 class Lexer
     private
         var source as String = "";
@@ -35,6 +37,8 @@ class Lexer
             end
         end
 
+        // The main loop: skip spaces and comments, remember where we are, read one
+        // token. "throws LexError" tells the caller it must handle a wrong text.
         // All the tokens of the text; the last one is Eof
         function tokenize() as Array of Token throws LexError
             while true do
@@ -52,6 +56,8 @@ class Lexer
     end
 
     private
+        // "Char?" means a Char or null. The compiler makes us check for null before we
+        // use it, so reading past the end cannot go unnoticed.
         // The character "offset" places ahead, or null after the end
         function peek(offset as Int = 0) as Char?
             if self.pos + offset >= self.source.length then
@@ -87,6 +93,8 @@ class Lexer
             return new LexError(message, self.line, self.column);
         end
 
+        // Spaces, new lines and both kinds of comment. It loops until something that
+        // matters is next.
         // ---------------------------------------------------- what is skipped
         function skipTrivia() throws LexError
             while true do
@@ -101,6 +109,7 @@ class Lexer
                         self.advance();
                     end
                 else if c == '/' and self.peek(1) == '*' then
+                    // Made now, while we stand at "/*", so the message shows where it opened.
                     var unterminated = self.fail("unterminated block comment");
                     self.skip(2);
                     while not (self.peek() == '*' and self.peek(1) == '/') do
@@ -115,6 +124,8 @@ class Lexer
             end
         end
 
+        // Decides the kind of token from its first characters. The order matters: r"
+        // before words, three quotes before one.
         // ---------------------------------------------------- the next token
         function next() as TokenKind throws LexError
             var c = self.peek();
@@ -142,6 +153,8 @@ class Lexer
             return self.symbol();
         end
 
+        // Read all the letters and digits, then ask: a macro, a keyword or a name?
+        // source[a..<b] is the part of the text from a up to, not including, b.
         // ---------------------------------------------------- words
         function word() as TokenKind
             var start = self.pos;
@@ -167,6 +180,7 @@ class Lexer
             return c.isAlphanumeric() or c == '_';
         end
 
+        // Reads digits of one base, leaving out the "_" between them.
         // ---------------------------------------------------- numbers
         // Digits of one base; "_" may stand between two of them
         function digits(base as Int) as String throws LexError
@@ -192,6 +206,8 @@ class Lexer
             return text.toString();
         end
 
+        // First the base, then the digits, then a fraction or the Decimal "d".
+        // Int(text), Float(text) and Decimal(text) give null when the text is too big.
         function number() as TokenKind throws LexError
             var base = 10;
             if self.peek() == '0' and self.peek(1) == 'x' then
@@ -245,6 +261,7 @@ class Lexer
             var value = 0;
             for c in digits do
                 var digit = digitOf(c, base) ?? 0;
+                // Test before multiplying: going over the largest Int is an error in Nawa.
                 if value > (9223372036854775807 - digit) / base then
                     throw self.fail("integer is too large");
                 end
@@ -350,6 +367,8 @@ class Lexer
             return TokenKind.Text(made.toString());
         end
 
+        // Finds the "}" that ends "${". It counts the braces, and skips over texts,
+        // since a "}" inside a text ends nothing.
         // What is between "${" and its "}" is code, and may hold texts of its
         // own. False if the line or the file ends first
         function codeInText(made as StringBuilder) as Bool throws LexError
@@ -415,6 +434,8 @@ class Lexer
             return false;
         end
 
+        // Two passes: first collect the lines and find the indent of the closing
+        // quotes, then remove that indent and read the escapes.
         // """ on a line of its own ... """: the spaces before the closing
         // quotes are taken off every line. "\r\n" counts as "\n"
         function textBlock(raw as Bool) as String throws LexError
@@ -516,6 +537,8 @@ class Lexer
             return TokenKind.Letter(value);
         end
 
+        // Try 3 characters, then 2, then 1, and take the first that is a known symbol.
+        // This way "**=" is one token and not three.
         // ---------------------------------------------------- symbols
         // Longest first: 3 characters, then 2, then 1
         function symbol() as TokenKind throws LexError
