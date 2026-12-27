@@ -69,6 +69,9 @@ cargo run -- examples/inventory.nw
 - `nawa` with no file starts a REPL
 - A runtime error shows the calls that led to it
 - `test "name" ... end` with `assert`, run by `nawa test file.nw`
+- `nawa build file.nw [-o name]` makes a program of its own through LLVM (needs clang from
+  LLVM 23.1; `NAWA_CLANG` names another one). It is new: so far it only builds programs
+  whose `main` does nothing but call functions like it (see `docs/LLVM.md`)
 - Errors: `throw new Error("...")`, `try ... catch e as Error ... end`, and `throws StockError, OtherError` on functions
 - `match` takes several values and a guard: `case 1, 2 when ready => ...;`
 - Functions are values: `function(x as Int) => x * 2`, type `function(Int) as Int`

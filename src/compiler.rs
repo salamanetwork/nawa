@@ -125,6 +125,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     }
     // Top-level statements run first, then main (if there is one)
     let entry = functions.len();
+    debug_assert_eq!(entry, script_index(program)?);
     functions.push(slot("script".into(), 0, false));
     let mut callables: Vec<(usize, String)> = program.functions.iter().enumerate()
         .map(|(index, f)| (index, f.name.clone()))
@@ -189,6 +190,28 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         })
         .collect();
     Ok(Bytecode { statements, statics, callables, tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
+}
+
+/// The NIR of a whole program for "nawa build", and where its script is
+pub fn nir_program(program: &Program) -> Result<(crate::nir::Module, usize), String> {
+    let (owners, narrows) = check(program)?;
+    let entry = script_index(program)?;
+    let roots = [(entry, Root::Script)];
+    let (module, _) = checked_nir(program, &owners, &narrows, entry + 1, &roots)?;
+    Ok((module, entry))
+}
+
+// The script comes after every function, method and extension
+fn script_index(program: &Program) -> Result<usize, String> {
+    let classes = classes::build(program)?;
+    let mut count = program.functions.len();
+    for def in &program.classes {
+        count += 1; // The constructor
+        count += def.methods.iter().filter(|m| m.function.name != def.name).count();
+        count += usize::from(!classes[def.name.as_str()].invariants.is_empty());
+        count += def.static_methods.len();
+    }
+    Ok(count + program.extensions.iter().map(|x| x.methods.len()).sum::<usize>())
 }
 
 /// The NIR of the program's own functions, as "nawa ir" shows it

@@ -11,6 +11,7 @@ mod generics;
 mod heap;
 mod lexer;
 mod limits;
+mod llvm;
 mod nir;
 mod text;
 mod types;
@@ -55,6 +56,47 @@ fn run(
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
+// "nawa build file.nw [-o name] [--emit-llvm]": a program of its own
+fn build(
+    path: &str,
+    source: &str,
+    options: &[String],
+    files: &mut Vec<SourceFile>,
+) -> Result<(), String> {
+    let mut output = None;
+    let mut only_ir = false;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match option.as_str() {
+            "-o" => output = Some(options.next().ok_or("'-o' needs a name")?.clone()),
+            "--emit-llvm" => only_ir = true,
+            other => return Err(format!("unknown option '{other}'")),
+        }
+    }
+    let tree = load(path, source, files)?;
+    if !tree.functions.iter().any(|f| f.name == "main") {
+        return Err("there is no 'main' function".into());
+    }
+    let (module, entry) = compiler::nir_program(&tree)?;
+    let ir = llvm::emit(&module, entry)?;
+    let stem = Path::new(path).file_stem().map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
+    let ending = match () {
+        _ if only_ir => ".ll",
+        _ if cfg!(windows) => ".exe",
+        _ => "",
+    };
+    let output = output.unwrap_or_else(|| format!("{stem}{ending}"));
+    // Never write over the program being built
+    if fs::canonicalize(&output).ok().map_or(false, |o| Some(o) == fs::canonicalize(path).ok()) {
+        return Err(format!("'{output}' is the source file; choose another name with -o"));
+    }
+    if only_ir {
+        fs::write(&output, ir).map_err(|e| format!("{output}: {e}"))
+    } else {
+        llvm::link::program(&ir, Path::new(&output))
+    }
+}
+
 // "nawa test file.nw": runs every "test" block. True if all of them pass.
 fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, String> {
     let code = compiler::compile(&load(path, source, files)?)?;
@@ -86,10 +128,11 @@ fn main() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");
-    if testing || showing {
+    let building = args.first().map_or(false, |a| a == "build");
+    if testing || showing || building {
         args.remove(0);
     }
-    if !testing && !showing && (args.is_empty() || args[0] == "repl") {
+    if !testing && !showing && !building && (args.is_empty() || args[0] == "repl") {
         let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
         if let Err(e) = result {
             eprintln!("{e}");
@@ -98,7 +141,7 @@ fn main() {
         return;
     }
     if args.is_empty() {
-        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>");
+        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>\n       nawa build <file.nw> [-o name] [--emit-llvm]");
         process::exit(2);
     }
     let path = args.remove(0);
@@ -111,6 +154,8 @@ fn main() {
                 print!("{text}");
                 true
             })
+    } else if building {
+        build(&path, &source, &args, &mut files).map(|()| true)
     } else if testing {
         test(&path, &source, &mut files)
     } else {
