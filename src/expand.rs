@@ -136,6 +136,7 @@ fn locals(body: &[Stmt], found: &mut Vec<String>) {
     for s in body {
         match &s.kind {
             StmtKind::Var { name, .. } | StmtKind::Const { name, .. } => found.push(name.clone()),
+            StmtKind::Unpack { names, .. } => found.extend(names.iter().cloned()),
             StmtKind::For { name, body, .. } | StmtKind::ForEach { name, body, .. } => {
                 found.push(name.clone());
                 locals(body, found);
@@ -170,6 +171,10 @@ impl Rewrite<'_> {
                     if let Some(v) = value {
                         self.expr(v)?;
                     }
+                }
+                StmtKind::Unpack { names, value } => {
+                    names.iter_mut().for_each(|n| self.rename(n));
+                    self.expr(value)?;
                 }
                 StmtKind::Const { name, value, .. } => {
                     self.rename(name);
@@ -267,7 +272,7 @@ impl Rewrite<'_> {
                     self.expr(value)?;
                 }
             }
-            Expr::Array(items) | Expr::Interpolation(items) => {
+            Expr::Array(items) | Expr::Interpolation(items) | Expr::Tuple(items) => {
                 for item in items {
                     self.expr(item)?;
                 }

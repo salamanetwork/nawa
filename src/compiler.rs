@@ -90,7 +90,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     let empty = Function {
         name: String::new(),
         params: Vec::new(),
-        returns: Type { name: "Self".into(), of: None, nullable: false },
+        returns: Type { name: "Self".into(), of: None, nullable: false, items: Vec::new() },
         contracts: Vec::new(),
         body: Vec::new(),
         line: 0,
@@ -319,7 +319,7 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
                 collect_old(value, found);
             }
         }
-        Expr::Interpolation(items) | Expr::Array(items) => items.iter().for_each(|i| collect_old(i, found)),
+        Expr::Interpolation(items) | Expr::Array(items) | Expr::Tuple(items) => items.iter().for_each(|i| collect_old(i, found)),
         _ => {}
     }
 }
@@ -672,6 +672,18 @@ impl<'a> Compiler<'a> {
                 let slot = self.declare(name, false)?;
                 self.emit(Op::Store(slot));
             }
+            StmtKind::Unpack { names, value } => {
+                self.expression(value)?;
+                let tuple = self.declare(&format!("tuple {}", self.locals.len()), true)?;
+                self.emit(Op::Store(tuple));
+                for (position, name) in names.iter().enumerate() {
+                    self.emit(Op::Load(tuple));
+                    self.constant(Value::Int(position as i64));
+                    self.emit(Op::GetIndex);
+                    let slot = self.declare(name, false)?;
+                    self.emit(Op::Store(slot));
+                }
+            }
             StmtKind::Const { name, value, .. } => {
                 self.expression(value)?;
                 let slot = self.declare(name, true)?;
@@ -988,6 +1000,13 @@ impl<'a> Compiler<'a> {
                 self.patch(skip, self.here());
             }
             Expr::It => {}
+            // A tuple runs as an array that the checker never lets change
+            Expr::Tuple(items) => {
+                for item in items {
+                    self.expression(item)?;
+                }
+                self.emit(Op::NewArray(items.len()));
+            }
             Expr::Is(value, _) => {
                 self.expression(value)?;
                 let test = self.type_test(expression)?;

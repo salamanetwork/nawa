@@ -41,6 +41,7 @@ pub enum Expr {
     // "a?.b": the body is a member or call on "It", which stands for a non-null "a"
     Safe(Box<Expr>, Box<Expr>),
     It,
+    Tuple(Vec<Expr>),
     Is(Box<Expr>, Type), // value is Int
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
@@ -52,6 +53,7 @@ pub struct Type {
     pub name: String,
     pub of: Option<Box<Type>>, // Array of String
     pub nullable: bool,        // String?
+    pub items: Vec<Type>,      // Tuple of (String, Int)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +66,7 @@ pub enum StmtKind {
     If { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     For { name: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
+    Unpack { names: Vec<String>, value: Expr }, // var (a, b) = tuple;
     ForEach { name: String, items: Expr, body: Vec<Stmt> }, // for x in array
     Return(Option<Expr>),
     Break,

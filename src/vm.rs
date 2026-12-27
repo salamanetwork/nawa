@@ -1144,4 +1144,33 @@ mod tests {
             assert!(output(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn tuples_group_values() {
+        let source = "function span(a as Array of Int) as Tuple of (Int, Int) return (a[0], a[a.length - 1]); end \
+            var (low, high) = span([3, 5, 9]); echo! low + high; \
+            var p = (\"Ahmed\", 40); echo! p[0].length; echo! p[1] + 1; \
+            var t as Tuple of (String?, List, Any) = (null, [1, \"a\"], 2.5); echo! t[0] ?? \"none\"; echo! t[1].length; \
+            var many as Array of Tuple of (Int, String) = [(1, \"a\"), (2, \"b\")]; \
+            for row in many do var (n, s) = row; echo! \"${n}${s}\"; end";
+        assert_eq!(output(source).unwrap(), "12\n5\n41\nnone\n2\n1a\n2b\n");
+    }
+
+    #[test]
+    fn tuple_errors() {
+        for bad in [
+            "var p = (1, \"a\"); p[0] = 2;",
+            "var p = (1, \"a\"); p[0] += 2;",
+            "var p = (1, \"a\"); echo! p[2];",
+            "var p = (1, \"a\"); var i = 0; echo! p[i];",
+            "var p = (1, \"a\"); var (a) = p;",
+            "var (a, b) = 5;",
+            "var p as Tuple of (Int, Int) = (1, \"a\");",
+            "var p as Tuple of (Int) = (1, 2);",
+            "var p = (1, null);",
+            "var p = (1, 2); echo! p;",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
 }

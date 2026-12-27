@@ -23,6 +23,7 @@ enum Ty {
     Param,             // "T" inside "extend Array of T"
     Any,               // Some value; "is" tells which type it has
     List,              // Holds "Any?" values
+    Tuple(Vec<Ty>),    // Fixed size, each place has its own type
 }
 
 impl fmt::Display for Ty {
@@ -37,6 +38,10 @@ impl fmt::Display for Ty {
             },
             Ty::Null => write!(f, "null"),
             Ty::Param => write!(f, "T"),
+            Ty::Tuple(items) => {
+                let items: Vec<String> = items.iter().map(Ty::to_string).collect();
+                write!(f, "Tuple of ({})", items.join(", "))
+            }
             other => write!(f, "{other:?}"),
         }
     }
@@ -223,7 +228,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
     }
     let mut taken = std::collections::HashSet::new();
     for class in &program.classes {
-        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List"];
+        let builtin = ["Int", "Float", "Bool", "Char", "String", "Void", "Array", "Self", "Printable", "Number", "Any", "List", "Tuple"];
         if builtin.contains(&class.name.as_str())
             || !taken.insert(class.name.as_str())
         {
@@ -457,6 +462,13 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_base(&self, t: &Type) -> Result<Ty, String> {
+        if !t.items.is_empty() {
+            if t.items.len() < 2 {
+                return Err("a Tuple needs at least two types".into());
+            }
+            let items = t.items.iter().map(|i| self.resolve(i)).collect::<Result<_, _>>()?;
+            return Ok(Ty::Tuple(items));
+        }
         match (t.name.as_str(), &t.of) {
             ("Int", None) => Ok(Ty::Int),
             ("Float", None) => Ok(Ty::Float),
@@ -538,6 +550,13 @@ impl<'a> Checker<'a> {
                 return Err(format!("{what}: expected {expected}, found {found}; {NULL_HINT}"));
             }
         }
+        if let (Ty::Tuple(wanted), Ty::Tuple(given)) = (expected, found) {
+            if wanted.len() == given.len()
+                && wanted.iter().zip(given).all(|(w, g)| self.fits(w, g, what).is_ok())
+            {
+                return Ok(());
+            }
+        }
         if *expected == Ty::Any && !matches!(found, Ty::Void | Ty::Null | Ty::Optional(_)) {
             return Ok(());
         }
@@ -579,6 +598,14 @@ impl<'a> Checker<'a> {
                 self.check_value(element, item, what)?;
             }
             return Ok(());
+        }
+        if let (Ty::Tuple(types), Expr::Tuple(items)) = (plain, e) {
+            if types.len() == items.len() {
+                for (ty, item) in types.iter().zip(items) {
+                    self.check_value(ty, item, what)?;
+                }
+                return Ok(());
+            }
         }
         // "[...]" builds a List when a List or "Any" is expected
         if let (Ty::List | Ty::Any, Expr::Array(items)) = (plain, e) {
@@ -630,7 +657,7 @@ impl<'a> Checker<'a> {
                     found @ Ty::Optional(_) => {
                         return Err(format!("{found} cannot be printed; {NULL_HINT}"));
                     }
-                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List => {
+                    Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List | Ty::Tuple(_) => {
                         return Err("this value cannot be printed".into());
                     }
                     _ => {}
@@ -1095,6 +1122,18 @@ impl<'a> Checker<'a> {
                 }
                 self.declare(name, ty)?;
             }
+            StmtKind::Unpack { names, value } => {
+                let types = match self.type_of(value)? {
+                    Ty::Tuple(types) => types,
+                    other => return Err(format!("only a Tuple can be unpacked, not {other}")),
+                };
+                if types.len() != names.len() {
+                    return Err(format!("the Tuple has {} values, not {}", types.len(), names.len()));
+                }
+                for (name, ty) in names.iter().zip(types) {
+                    self.declare(name, ty)?;
+                }
+            }
             StmtKind::Const { name, ty, value } => {
                 let ty = match ty {
                     Some(t) => {
@@ -1122,6 +1161,11 @@ impl<'a> Checker<'a> {
                     Expr::Name(name) => self.position(name),
                     _ => None,
                 };
+                if let Expr::Index(whole, _) = target {
+                    if matches!(self.type_of(whole)?, Ty::Tuple(_)) {
+                        return Err("a Tuple cannot be changed".into());
+                    }
+                }
                 let target = self.type_of(target)?;
                 // "x = null" is checked against the declared type, not the narrowed one
                 let expected = match (local, op) {
@@ -1253,7 +1297,7 @@ impl<'a> Checker<'a> {
                         found @ Ty::Optional(_) => {
                             return Err(format!("{found} cannot be used in a string; {NULL_HINT}"));
                         }
-                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List => {
+                        Ty::Void | Ty::Null | Ty::Object(_) | Ty::Array(_) | Ty::List | Ty::Tuple(_) => {
                             return Err("this value cannot be used in a string".into());
                         }
                         _ => {}
@@ -1297,6 +1341,13 @@ impl<'a> Checker<'a> {
                 match self.type_of(array)? {
                     Ty::Array(element) => *element,
                     Ty::List => any_or_null(),
+                    Ty::Tuple(types) => match &**index {
+                        // The position decides the type, so it must be written out
+                        Expr::Int(i) => usize::try_from(*i).ok()
+                            .and_then(|i| types.get(i).cloned())
+                            .ok_or(format!("this Tuple has no place {i}"))?,
+                        _ => return Err("a Tuple's index must be a number like 0".into()),
+                    },
                     other @ Ty::Optional(_) => {
                         return Err(format!("{other} cannot be indexed; {NULL_HINT}"));
                     }
@@ -1358,6 +1409,17 @@ impl<'a> Checker<'a> {
                 self.mark(e, &format!("is:{target}"));
                 Ty::Bool
             }
+            Expr::Tuple(items) => {
+                let mut types = Vec::new();
+                for item in items {
+                    let ty = self.type_of(item)?;
+                    if matches!(ty, Ty::Void | Ty::Null) {
+                        return Err("write the Tuple's type to put null in it".into());
+                    }
+                    types.push(ty);
+                }
+                Ty::Tuple(types)
+            }
             Expr::It => self.receivers.borrow().last().map(|(ty, _)| ty.clone())
                 .ok_or("internal error: nothing before '?.'")?,
             Expr::Coalesce(left, right) => {
@@ -1407,8 +1469,8 @@ impl<'a> Checker<'a> {
                     let (a, b) = (plain(&left), plain(&right));
                     let ok = a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
-                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List)
-                            && !matches!(b, Ty::Array(_) | Ty::List)
+                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_))
+                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_))
                             && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
                     if !ok {
                         return Err(format!("cannot compare {left} with {right}"));

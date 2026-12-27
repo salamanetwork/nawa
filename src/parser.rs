@@ -203,7 +203,7 @@ impl Parser {
                     Expr::Bool(_) => "Bool",
                     _ => return Err(self.error("write the type of this constant")),
                 };
-                Type { name: name.into(), of: None, nullable: false }
+                Type { name: name.into(), of: None, nullable: false, items: Vec::new() }
             }
         };
         self.semicolon()?;
@@ -497,12 +497,21 @@ impl Parser {
         let name = self.name()?;
         // "Array? of Int" may be null itself, "Array of Int?" holds nulls
         let nullable = self.eat(T::Question);
-        let of = if self.keyword(K::Of) {
-            Some(Box::new(self.type_name()?))
-        } else {
+        let mut items = Vec::new();
+        let of = if !self.keyword(K::Of) {
             None
+        } else if name == "Tuple" {
+            self.expect(T::LParen, "'('")?;
+            items.push(self.type_name()?);
+            while self.eat(T::Comma) {
+                items.push(self.type_name()?);
+            }
+            self.expect(T::RParen, "')'")?;
+            None
+        } else {
+            Some(Box::new(self.type_name()?))
         };
-        Ok(Type { name, of, nullable })
+        Ok(Type { name, of, nullable, items })
     }
 
     fn optional_type(&mut self) -> Parsed<Option<Type>> {
@@ -515,11 +524,27 @@ impl Parser {
 
     fn var_statement(&mut self) -> Parsed<StmtKind> {
         self.advance();
+        if self.eat(T::LParen) {
+            return self.unpack();
+        }
         let name = self.name()?;
         let ty = self.optional_type()?;
         let value = if self.eat(T::Assign) { Some(self.expression()?) } else { None };
         self.semicolon()?;
         Ok(StmtKind::Var { name, ty, value })
+    }
+
+    // var (name, age) = person;
+    fn unpack(&mut self) -> Parsed<StmtKind> {
+        let mut names = vec![self.name()?];
+        while self.eat(T::Comma) {
+            names.push(self.name()?);
+        }
+        self.expect(T::RParen, "')'")?;
+        self.expect(T::Assign, "'='")?;
+        let value = self.expression()?;
+        self.semicolon()?;
+        Ok(StmtKind::Unpack { names, value })
     }
 
     fn const_statement(&mut self) -> Parsed<StmtKind> {
@@ -866,7 +891,15 @@ impl Parser {
             }
             T::LParen => {
                 self.advance();
-                let inner = self.expression()?;
+                let mut inner = self.expression()?;
+                // A comma makes it a tuple: ("Ahmed", 40)
+                if self.eat(T::Comma) {
+                    let mut items = vec![inner, self.expression()?];
+                    while self.eat(T::Comma) {
+                        items.push(self.expression()?);
+                    }
+                    inner = Expr::Tuple(items);
+                }
                 self.expect(T::RParen, "')'")?;
                 return Ok(inner);
             }
