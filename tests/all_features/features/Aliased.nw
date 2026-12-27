@@ -12,3 +12,10 @@ function total(item as Item) as Int
 end
 record Tag(name as String);
 
+
+// Every file here can also be built on its own
+function aliasedSection() as Void
+    var item = new Item();
+    var cost = total(item);
+    assert cost == 6;
+end
