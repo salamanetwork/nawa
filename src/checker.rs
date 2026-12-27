@@ -1,4 +1,6 @@
 // Static type checker: runs on the AST before any bytecode is generated.
+use crate::bytecode::Value;
+use crate::limits::Limit;
 use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::classes::{self, Classes, Info};
@@ -10,6 +12,8 @@ enum Ty {
     Int,
     Float,
     Decimal,
+    ULong,        // UnsignedInteger64
+    Sized(Limit), // A built-in type with a narrower range
     Bool,
     Char,
     Str,
@@ -33,6 +37,8 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Str => write!(f, "String"),
+            Ty::ULong => write!(f, "UnsignedInteger64"),
+            Ty::Sized(limit) => write!(f, "{}", limit.name()),
             Ty::Object(name) | Ty::Enum(name) => write!(f, "{name}"),
             Ty::Array(inner) => write!(f, "Array of {inner}"),
             Ty::Optional(inner) => match &**inner {
@@ -165,6 +171,7 @@ type Checked = Result<(), String>;
 /// For every "object.member" node: the class of the object.
 /// The keys are only compared, never dereferenced.
 pub type Owners = HashMap<*const Expr, String>;
+pub type Narrows = HashMap<*const Expr, Limit>;
 
 struct Globals<'a> {
     functions: HashMap<&'a str, &'a Function>,
@@ -174,6 +181,7 @@ struct Globals<'a> {
     consts: HashMap<&'a str, &'a Field>,
     decimal: bool, // False if the program has its own type "Decimal"
     owners: RefCell<Owners>,
+    narrows: RefCell<Narrows>, // Values to check on their way into a sized type
     added: Vec<Added<'a>>,
 }
 
@@ -188,6 +196,35 @@ struct Added<'a> {
 // What a List holds
 fn any_or_null() -> Ty {
     Ty::Optional(Box::new(Ty::Any))
+}
+
+// The type a sized one is a narrower form of: what reading it gives
+fn base(limit: Limit) -> Ty {
+    match limit {
+        Limit::Float32 => Ty::Float,
+        Limit::AnsiChar | Limit::WideChar => Ty::Char,
+        Limit::ShortString | Limit::AnsiString => Ty::Str,
+        Limit::UInt64 => Ty::ULong,
+        _ => Ty::Int,
+    }
+}
+
+fn decay(ty: Ty) -> Ty {
+    match ty {
+        Ty::Sized(limit) => base(limit),
+        Ty::Optional(inner) => Ty::Optional(Box::new(decay(*inner))),
+        other => other,
+    }
+}
+
+fn decay_elements(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Array(element) => match &**element {
+            Ty::ULong => Ty::Array(Box::new(Ty::Int)),
+            other => Ty::Array(Box::new(decay(other.clone()))),
+        },
+        other => other.clone(),
+    }
 }
 
 // What the generic names stand for in this call
@@ -299,7 +336,7 @@ fn covered(classes: &Classes, error: &str, list: &[String]) -> bool {
     false
 }
 
-pub fn check(program: &Program) -> Result<Owners, String> {
+pub fn check(program: &Program) -> Result<(Owners, Narrows), String> {
     let mut globals = Globals {
         functions: HashMap::new(),
         classes: Classes::new(),
@@ -312,6 +349,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
                 .chain(program.enums.iter().map(|e| &e.name))
                 .any(|n| n == "Decimal"),
         owners: RefCell::default(),
+        narrows: RefCell::default(),
         added: Vec::new(),
     };
     for f in &program.functions {
@@ -521,7 +559,7 @@ pub fn check(program: &Program) -> Result<Owners, String> {
             ));
         }
     }
-    Ok(globals.owners.into_inner())
+    Ok((globals.owners.into_inner(), globals.narrows.into_inner()))
 }
 
 // The library may declare only what builtins.rs really has
@@ -653,14 +691,14 @@ impl<'a> Checker<'a> {
                 return Err("write the key and value types: Map of (String, Int)".into());
             };
             let (key, value) = (self.resolve(key)?, self.resolve(value)?);
-            if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_) | Ty::Param(_)) {
+            if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_) | Ty::Param(_) | Ty::Sized(_)) {
                 return Err(format!("{key} cannot be a Map key"));
             }
             return Ok(Ty::Map(Box::new(key), Box::new(value)));
         }
         if !t.items.is_empty() {
             if t.name != "Tuple" {
-                return Err(format!("unknown type '{}'", t.name));
+                return Err(format!("unknown type '{}'{}", t.name, crate::types::hint(&t.name)));
             }
             if t.items.len() < 2 {
                 return Err("a Tuple needs at least two types".into());
@@ -670,6 +708,13 @@ impl<'a> Checker<'a> {
         }
         match (t.name.as_str(), &t.of) {
             ("Int", None) => Ok(Ty::Int),
+            (name, None) if crate::types::limit(name).is_some() => {
+                Ok(match crate::types::limit(name) {
+                    Some(Limit::UInt64) => Ty::ULong,
+                    Some(limit) => Ty::Sized(limit),
+                    None => Ty::Void,
+                })
+            }
             ("Float", None) => Ok(Ty::Float),
             ("Decimal", None) if self.globals.decimal && !self.generics.iter().any(|g| g == "Decimal") => {
                 Ok(Ty::Decimal)
@@ -695,7 +740,7 @@ impl<'a> Checker<'a> {
             (name, None) if self.globals.enums.contains_key(name) => {
                 Ok(Ty::Enum(name.to_string()))
             }
-            _ => Err(format!("unknown type '{}'", t.name)),
+            _ => Err(format!("unknown type '{}'{}", t.name, crate::types::hint(&t.name))),
         }
     }
 
@@ -721,7 +766,7 @@ impl<'a> Checker<'a> {
         };
         self.globals.owners.borrow_mut().insert(node as *const Expr, name.clone());
         self.globals.classes.get(name.as_str())
-            .ok_or_else(|| format!("unknown class '{name}'"))
+            .ok_or_else(|| format!("unknown class '{name}'{}", crate::types::hint(name)))
     }
 
     fn private_check(&self, owner: &Class, public: bool, member: &str) -> Checked {
@@ -821,7 +866,33 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let found = self.type_of(e)?;
-        self.fits(expected, &found, what)
+        // Storing into a sized type: the value is checked when the program runs
+        let limit = match plain {
+            Ty::Sized(limit) => Some(*limit),
+            Ty::ULong if matches!(decay(found.clone()), Ty::Int | Ty::Optional(_)) => {
+                Some(Limit::UInt64)
+            }
+            _ => None,
+        };
+        let Some(limit) = limit else {
+            return self.fits(expected, &found, what);
+        };
+        let exact = match (&found, expected) {
+            (Ty::Null, Ty::Optional(_)) => true,
+            (Ty::Optional(value), Ty::Optional(_)) => {
+                **value == base(limit) || (limit == Limit::UInt64 && **value == Ty::Int)
+            }
+            (value, _) => *value == base(limit) || (limit == Limit::UInt64 && *value == Ty::Int),
+        };
+        if !exact {
+            return Err(format!("{what}: expected {expected}, found {found}"));
+        }
+        // A wrong literal is known right away
+        if let Expr::Int(v) = e {
+            limit.fit(Value::Int(*v))?;
+        }
+        self.globals.narrows.borrow_mut().insert(e as *const Expr, limit);
+        Ok(())
     }
 
     // The contents of another object's array cannot be changed either
@@ -1060,6 +1131,9 @@ impl<'a> Checker<'a> {
             .filter(|(_, a)| {
                 a.method.function.name == *name
                     && (a.target == receiver
+                        // Reading methods and "sort" keep the elements as they are
+                        || (a.target == decay_elements(&receiver)
+                            && (!a.method.mutating || *name == "sort"))
                         || (a.target == generic && matches!(receiver, Ty::Array(_)))
                         || matches!((&a.target, &receiver), (Ty::Map(..), Ty::Map(..))))
             })
@@ -1500,7 +1574,7 @@ impl<'a> Checker<'a> {
                         }
                         declared
                     }
-                    (None, Some(v)) => self.type_of(v)?,
+                    (None, Some(v)) => self.declared_type_of(v)?,
                     (None, None) => return Err(format!("'{name}' needs a type or a value")),
                 };
                 if ty == Ty::Null {
@@ -1572,18 +1646,33 @@ impl<'a> Checker<'a> {
                         return Err("a Tuple cannot be changed".into());
                     }
                 }
-                let target = self.type_of(target)?;
+                let place = target;
+                let target = self.declared_type_of(target)?;
                 // "x = null" is checked against the declared type, not the narrowed one
                 let expected = match (local, op) {
                     (Some(i), AssignOp::Set) => self.variables[i].ty.clone(),
                     _ => target.clone(),
                 };
                 // "total += 1": an Int is exact as a Decimal
+                // "b += 5" checks the result, not the 5
+                let sized = match (&expected, op) {
+                    (_, AssignOp::Set) => None,
+                    (Ty::Sized(limit), _) => Some(*limit),
+                    (Ty::ULong, _) => Some(Limit::UInt64),
+                    _ => None,
+                };
+                if let Some(limit) = sized {
+                    let found = self.type_of(value)?;
+                    if found != base(limit) && !(limit == Limit::UInt64 && found == Ty::Int) {
+                        return Err(format!("assignment: expected {}, found {found}", base(limit)));
+                    }
+                    self.globals.narrows.borrow_mut().insert(place as *const Expr, limit);
+                }
                 let counted = expected == Ty::Decimal
                     && matches!(op, AssignOp::Add | AssignOp::Sub | AssignOp::Mul
                         | AssignOp::Div | AssignOp::Rem)
                     && self.type_of(value)? == Ty::Int;
-                if !counted {
+                if !counted && sized.is_none() {
                     self.check_value(&expected, value, "assignment")?;
                 }
                 if let Some(i) = local {
@@ -1594,15 +1683,16 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                let target = decay(target);
                 let allowed = match op {
                     AssignOp::Set => true,
-                    AssignOp::Add => matches!(target, Ty::Int | Ty::Float | Ty::Decimal | Ty::Str),
+                    AssignOp::Add => matches!(target, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal | Ty::Str),
                     AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
-                        matches!(target, Ty::Int | Ty::Float | Ty::Decimal)
+                        matches!(target, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal)
                     }
                     AssignOp::BitOr | AssignOp::BitXor | AssignOp::BitAnd | AssignOp::Shl
-                    | AssignOp::Shr => target == Ty::Int,
-                    AssignOp::Pow => matches!(target, Ty::Int | Ty::Float),
+                    | AssignOp::Shr => matches!(target, Ty::Int | Ty::ULong),
+                    AssignOp::Pow => matches!(target, Ty::Int | Ty::ULong | Ty::Float),
                 };
                 if !allowed {
                     return Err(format!("this operator does not work on {target}"));
@@ -1743,7 +1833,13 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    // What reading the value gives: a Byte is read as an Int
     fn type_of(&self, e: &Expr) -> Result<Ty, String> {
+        self.declared_type_of(e).map(decay)
+    }
+
+    // The same, but a sized variable, field or element keeps its own type
+    fn declared_type_of(&self, e: &Expr) -> Result<Ty, String> {
         Ok(match e {
             Expr::Int(_) => Ty::Int,
             Expr::Float(_) => Ty::Float,
@@ -1877,7 +1973,7 @@ impl<'a> Checker<'a> {
                 match (op, ty) {
                     (UnaryOp::Not, Ty::Bool) => Ty::Bool,
                     (UnaryOp::Neg, t @ (Ty::Int | Ty::Float | Ty::Decimal)) => t,
-                    (UnaryOp::BitNot, Ty::Int) => Ty::Int,
+                    (UnaryOp::BitNot, t @ (Ty::Int | Ty::ULong)) => t,
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
             }
@@ -1904,7 +2000,7 @@ impl<'a> Checker<'a> {
                     return Err(format!("'is' works on Any and on objects, not on {from}"));
                 }
                 let target = self.resolve(ty)?;
-                if !matches!(target, Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str
+                if !matches!(target, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str
                     | Ty::List | Ty::Object(_))
                 {
                     return Err(format!("'is' cannot test for {target}"));
@@ -1987,7 +2083,7 @@ impl<'a> Checker<'a> {
                         other => other.clone(),
                     };
                     let (a, b) = (plain(&left), plain(&right));
-                    let ok = decimal_and_int(&a, &b)
+                    let ok = wider(&a, &b).is_some()
                         || a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
                         || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
@@ -2004,24 +2100,21 @@ impl<'a> Checker<'a> {
                     return Err(format!("this operator does not work on {found}; {NULL_HINT}"));
                 }
                 // An Int joins a Decimal in arithmetic: nothing is lost
-                let (left, right) = if decimal_and_int(&left, &right)
-                    && matches!(op, Add | Sub | Mul | Div | Rem | Less | LessEq | Greater | GreaterEq)
-                {
-                    (Ty::Decimal, Ty::Decimal)
-                } else {
-                    (left, right)
+                let (left, right) = match wider(&left, &right) {
+                    Some(both) if !matches!(op, And | Or) => (both.clone(), both),
+                    _ => (left, right),
                 };
                 same(&left, &right, "both sides")?;
                 let (allowed, result) = match op {
                     And | Or => (left == Ty::Bool, Ty::Bool),
                     Eq | NotEq => (true, Ty::Bool), // Returned above
                     Less | LessEq | Greater | GreaterEq => {
-                        (matches!(left, Ty::Int | Ty::Float | Ty::Decimal | Ty::Char | Ty::Str), Ty::Bool)
+                        (matches!(left, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal | Ty::Char | Ty::Str), Ty::Bool)
                     }
-                    Add => (matches!(left, Ty::Int | Ty::Float | Ty::Decimal | Ty::Str), left.clone()),
-                    Sub | Mul | Div | Rem => (matches!(left, Ty::Int | Ty::Float | Ty::Decimal), left.clone()),
-                    BitOr | BitXor | BitAnd | Shl | Shr => (left == Ty::Int, Ty::Int),
-                    Pow => (matches!(left, Ty::Int | Ty::Float), left.clone()),
+                    Add => (matches!(left, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal | Ty::Str), left.clone()),
+                    Sub | Mul | Div | Rem => (matches!(left, Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal), left.clone()),
+                    BitOr | BitXor | BitAnd | Shl | Shr => (matches!(left, Ty::Int | Ty::ULong), left.clone()),
+                    Pow => (matches!(left, Ty::Int | Ty::ULong | Ty::Float), left.clone()),
                 };
                 if !allowed {
                     return Err(format!("this operator does not work on {left}"));
@@ -2138,6 +2231,32 @@ impl<'a> Checker<'a> {
             Expr::Call(callee, args) if self.is_added_call(callee) => {
                 self.added_call(callee, args)?
             }
+            // "Byte(x)": x must fit; text that is not such a number gives null
+            Expr::Call(callee, args)
+                if matches!(&**callee, Expr::Name(n) if crate::types::limit(n).is_some()) =>
+            {
+                let Expr::Name(name) = &**callee else {
+                    return Err("this cannot be called".into());
+                };
+                let limit = crate::types::limit(name).ok_or("not a type")?;
+                let [arg] = args.as_slice() else {
+                    return Err(format!("'{}(...)' takes one value", limit.name()));
+                };
+                let from = self.type_of(&arg.value)?;
+                let target = if limit == Limit::UInt64 { Ty::ULong } else { Ty::Sized(limit) };
+                let number = matches!(base(limit), Ty::Int | Ty::ULong | Ty::Float);
+                let direct = from == base(limit)
+                    || (from == Ty::Int && matches!(limit, Limit::UInt64 | Limit::Float32));
+                self.mark(callee, "limit");
+                self.globals.narrows.borrow_mut().insert(&**callee as *const Expr, limit);
+                if direct {
+                    target
+                } else if number && from == Ty::Str {
+                    Ty::Optional(Box::new(target))
+                } else {
+                    return Err(format!("cannot convert {from} to {}", limit.name()));
+                }
+            }
             Expr::Call(callee, args)
                 if matches!(&**callee, Expr::Name(n)
                     if is_conversion(n) || (n == "Decimal" && self.globals.decimal
@@ -2160,13 +2279,14 @@ impl<'a> Checker<'a> {
                     self.mark(callee, "decimal");
                 }
                 match (target.as_str(), from) {
-                    ("Int", Ty::Int | Ty::Float | Ty::Decimal) => Ty::Int,
+                    ("Int", Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal) => Ty::Int,
+                    ("Float", Ty::ULong) => Ty::Float,
                     ("Float", Ty::Decimal) => Ty::Float,
                     // Text may not hold a number, so the result can be null
                     ("Int", Ty::Str) => Ty::Optional(Box::new(Ty::Int)),
                     ("Float", Ty::Int | Ty::Float) => Ty::Float,
                     ("Float", Ty::Str) => Ty::Optional(Box::new(Ty::Float)),
-                    ("String", Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str | Ty::Enum(_)) => {
+                    ("String", Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Char | Ty::Str | Ty::Enum(_)) => {
                         Ty::Str
                     }
                     ("Decimal", Ty::Int | Ty::Decimal) => Ty::Decimal,
@@ -2247,8 +2367,14 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn decimal_and_int(a: &Ty, b: &Ty) -> bool {
-    matches!((a, b), (Ty::Decimal, Ty::Int) | (Ty::Int, Ty::Decimal))
+// The type of an Int beside a Decimal or an UnsignedInteger64
+fn wider(a: &Ty, b: &Ty) -> Option<Ty> {
+    match (a, b) {
+        (t @ (Ty::Decimal | Ty::ULong), Ty::Int) | (Ty::Int, t @ (Ty::Decimal | Ty::ULong)) => {
+            Some(t.clone())
+        }
+        _ => None,
+    }
 }
 
 // "Int(x)", "Float(x)" and "String(x)"

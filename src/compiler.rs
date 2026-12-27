@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::bytecode::{Bytecode, Chunk, FunctionCode, Op, TypeTest, Value};
-use crate::checker::{check, order_args, Owners};
+use crate::checker::{check, order_args, Narrows, Owners};
 use crate::decimal::Decimal;
 use crate::classes::{self, Classes, Info};
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ struct Globals<'a> {
     code: HashMap<&'a str, ClassCode>,
     empty: &'a Function, // Constructor of a class that declares none
     owners: Owners,
+    narrows: Narrows,
     sets: std::cell::RefCell<Vec<String>>, // Type names used by "is"
     lambdas: std::cell::RefCell<Vec<FunctionCode>>, // Function values
     first_lambda: usize, // Their index among all functions
@@ -90,7 +91,7 @@ pub struct Compiler<'a> {
 }
 
 pub fn compile(program: &Program) -> Result<Bytecode, String> {
-    let owners = check(program)?; // Type errors stop here, before any code runs
+    let (owners, narrows) = check(program)?; // Type errors stop here, before any code runs
 
     let empty = Function {
         name: String::new(),
@@ -177,7 +178,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         }
     }
     let globals = Globals {
-        functions: signatures, classes, code, empty: &empty, owners, interfaces, names,
+        functions: signatures, classes, code, empty: &empty, owners, narrows, interfaces, names,
         enums, statics, static_methods, consts, added, sets: Default::default(),
         lambdas: Default::default(), first_lambda: next + 1, // After the script
     };
@@ -650,7 +651,8 @@ impl<'a> Compiler<'a> {
         Ok(match name {
             "Int" => TypeTest::Int,
             "Float" => TypeTest::Float,
-            "Decimal" => TypeTest::Decimal,
+            "Decimal" if !globals.classes.contains_key(name) => TypeTest::Decimal,
+            "UnsignedInteger64" if !globals.classes.contains_key(name) => TypeTest::ULong,
             "Bool" => TypeTest::Bool,
             "Char" => TypeTest::Char,
             "String" => TypeTest::Str,
@@ -876,6 +878,7 @@ impl<'a> Compiler<'a> {
                         self.expression(value)?;
                         if let Some(op) = arithmetic {
                             self.emit(op);
+                            self.fit(target);
                         }
                         self.emit(Op::Store(slot));
                     }
@@ -888,6 +891,7 @@ impl<'a> Compiler<'a> {
                         self.expression(value)?;
                         if let Some(op) = arithmetic {
                             self.emit(op);
+                            self.fit(target);
                         }
                         self.emit(Op::StoreStatic(place));
                     }
@@ -901,6 +905,7 @@ impl<'a> Compiler<'a> {
                         self.expression(value)?;
                         if let Some(op) = arithmetic {
                             self.emit(op);
+                            self.fit(target);
                         }
                         self.emit(Op::SetField(index));
                     }
@@ -914,6 +919,7 @@ impl<'a> Compiler<'a> {
                         self.expression(value)?;
                         if let Some(op) = arithmetic {
                             self.emit(op);
+                            self.fit(target);
                         }
                         self.emit(Op::SetIndex);
                     }
@@ -1143,6 +1149,20 @@ impl<'a> Compiler<'a> {
 
     // ---------- expressions ----------
     fn expression(&mut self, expression: &Expr) -> Compiled {
+        self.value_of(expression)?;
+        self.fit(expression);
+        Ok(())
+    }
+
+    // Checks the value on top of the stack, if it goes into a sized type
+    fn fit(&mut self, node: &Expr) {
+        if let Some(limit) = self.globals.narrows.get(&(node as *const Expr)) {
+            let limit = *limit;
+            self.emit(Op::Fit(limit));
+        }
+    }
+
+    fn value_of(&mut self, expression: &Expr) -> Compiled {
         match expression {
             Expr::Int(v) => self.constant(Value::Int(*v)),
             Expr::Float(v) => self.constant(Value::Float(*v)),
@@ -1230,6 +1250,11 @@ impl<'a> Compiler<'a> {
                     BinaryOp::GreaterEq => Op::GreaterEq,
                     BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
                 });
+            }
+            // "Byte(x)"
+            Expr::Call(callee, args) if self.is_marked(callee, "limit") => {
+                self.expression(&args[0].value)?;
+                self.fit(callee);
             }
             Expr::Call(callee, args) if self.is_marked(callee, "charfrom") => {
                 self.expression(&args[0].value)?;

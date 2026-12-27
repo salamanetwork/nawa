@@ -10,6 +10,8 @@ mod expand;
 mod generics;
 mod heap;
 mod lexer;
+mod limits;
+mod types;
 mod loader;
 mod parser;
 mod repl;

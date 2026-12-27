@@ -11,13 +11,14 @@ pub const STRIDE: usize = 1_000_000;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 6] = [
+const STANDARD: [(&str, &str); 7] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
     ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
     ("Nawa.Text", include_str!("../lib/Nawa/Text.nw")),
     ("Nawa.Decimal", include_str!("../lib/Nawa/Decimal.nw")),
+    ("Nawa.Types", include_str!("../lib/Nawa/Types.nw")),
 ];
 
 /// The module a line of the standard library is in
@@ -151,6 +152,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         program.extensions.append(&mut part.extensions);
     }
     crate::expand::expand(program)?;
+    crate::types::rename(program, imports.iter().any(|i| i == "Nawa.Types"));
     crate::generics::expand(program)
 }
 

@@ -1,0 +1,3 @@
+// import Nawa.Types.*;
+// Bit, Short, Word, Int32 and the other sized types are built in; this import
+// only makes their names usable

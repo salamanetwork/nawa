@@ -236,6 +236,10 @@ fn execute(
                 Value::Decimal(v) => stack.push(Value::Decimal(v.negate()?.into())),
                 _ => return Err("'-' needs a number".into()),
             },
+            Op::Fit(limit) => {
+                let value = pop(&mut stack)?;
+                stack.push(limit.fit(value)?);
+            }
             Op::ToDecimal => {
                 let value = match pop(&mut stack)? {
                     Value::Int(v) => Value::Decimal(Decimal::from_int(v).into()),
@@ -250,6 +254,7 @@ fn execute(
                 let value = match pop(&mut stack)? {
                     Value::Float(v) => Value::Int(truncate(v)?),
                     Value::Decimal(v) => Value::Int(v.to_int().ok_or("integer overflow")?),
+                    Value::ULong(v) => Value::Int(i64::try_from(v).map_err(|_| "integer overflow")?),
                     Value::Str(s) => s.trim().parse().map_or(Value::Null, Value::Int),
                     v => v,
                 };
@@ -258,6 +263,7 @@ fn execute(
             Op::ToFloat => {
                 let value = match pop(&mut stack)? {
                     Value::Int(v) => Value::Float(v as f64),
+                    Value::ULong(v) => Value::Float(v as f64),
                     Value::Decimal(v) => v.to_string().parse().map_or(Value::Null, Value::Float),
                     // "inf" and "nan" do not count as numbers here
                     Value::Str(s) => s.trim().parse().ok().filter(|v: &f64| v.is_finite())
@@ -283,6 +289,7 @@ fn execute(
                     (TypeTest::Int, Value::Int(_)) => true,
                     (TypeTest::Float, Value::Float(_)) => true,
                     (TypeTest::Decimal, Value::Decimal(_)) => true,
+                    (TypeTest::ULong, Value::ULong(_)) => true,
                     (TypeTest::Bool, Value::Bool(_)) => true,
                     (TypeTest::Char, Value::Char(_)) => true,
                     (TypeTest::Str, Value::Str(_)) => true,
@@ -597,6 +604,9 @@ fn execute(
                     (Value::Decimal(d), Value::Int(i)) | (Value::Int(i), Value::Decimal(d)) => {
                         **d == Decimal::from_int(*i)
                     }
+                    (Value::ULong(u), Value::Int(i)) | (Value::Int(i), Value::ULong(u)) => {
+                        u64::try_from(*i).map_or(false, |i| i == *u)
+                    }
                     _ => heap.equals(&left, &right),
                 };
                 stack.push(Value::Bool(equal == (op == Op::Eq)));
@@ -623,7 +633,7 @@ fn truncate(v: f64) -> Result<i64, String> {
 
 // No implicit conversion: both sides must have the same type
 fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
-    use Value::{Char, Decimal as Dec, Float, Int, Str};
+    use Value::{Char, Decimal as Dec, Float, Int, Str, ULong};
     let int = |v: Option<i64>| v.map(Int).ok_or_else(|| "integer overflow".to_string());
     match (op, left, right) {
         (Op::Add, Int(a), Int(b)) => int(a.checked_add(b)),
@@ -649,6 +659,9 @@ fn binary(op: Op, left: Value, right: Value) -> Result<Value, String> {
         (Op::Div, Dec(a), Dec(b)) => a.div(*b).map(|d| Dec(d.into())),
         (Op::Rem, Dec(a), Dec(b)) => a.rem(*b).map(|d| Dec(d.into())),
         (op, Dec(a), Dec(b)) => compare(op, *a, *b),
+        (op, ULong(a), ULong(b)) => unsigned(op, a.into(), b.into()),
+        (op, ULong(a), Int(b)) => unsigned(op, a.into(), b.into()),
+        (op, Int(a), ULong(b)) => unsigned(op, a.into(), b.into()),
         (op, Dec(a), Int(b)) => binary(op, Dec(a), Dec(Decimal::from_int(b).into())),
         (op, Int(a), Dec(b)) => binary(op, Dec(Decimal::from_int(a).into()), Dec(b)),
         (Op::Add, Float(a), Float(b)) => Ok(Float(a + b)),
@@ -692,6 +705,30 @@ fn power(mut base: i64, mut exponent: i64) -> Option<i64> {
         }
     }
     Some(result)
+}
+
+// UnsignedInteger64 arithmetic, worked out wide so that nothing wraps around
+fn unsigned(op: Op, a: i128, b: i128) -> Result<Value, String> {
+    let shift = || u32::try_from(b).ok().filter(|n| *n < 64)
+        .ok_or_else(|| format!("cannot shift by {b}: use 0 to 63"));
+    let divisor = || Some(b).filter(|b| *b != 0).ok_or_else(|| "division by zero".to_string());
+    let result = match op {
+        Op::Add => a.checked_add(b),
+        Op::Sub => a.checked_sub(b),
+        Op::Mul => a.checked_mul(b),
+        Op::Div => a.checked_div(divisor()?),
+        Op::Rem => a.checked_rem(divisor()?),
+        Op::BitAnd => Some(a & b),
+        Op::BitOr => Some(a | b),
+        Op::BitXor => Some(a ^ b),
+        Op::Shl => Some((a << shift()?) & u64::MAX as i128),
+        Op::Shr => Some(a >> shift()?),
+        Op::Pow => u32::try_from(b).ok().and_then(|p| a.checked_pow(p)),
+        other => return compare(other, a, b),
+    };
+    result.and_then(|v| u64::try_from(v).ok())
+        .map(Value::ULong)
+        .ok_or_else(|| "UnsignedInteger64 overflow".to_string())
 }
 
 fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
@@ -2004,4 +2041,87 @@ mod tests {
         let own = "function Decimal(n as Int) as Int return n; end echo! Decimal(2); echo! 1.5d + 1;";
         assert_eq!(output(own).unwrap(), "2\n2.5\n");
     }
+
+    #[test]
+    fn other_names_of_the_types() {
+        let source = "var i as Integer = 5; var d as Double = 2.5; var b as Boolean = true; var c as Character = 'x'; \
+            echo! \"${i} ${d} ${b} ${c}\"; echo! Integer(\"7\") ?? 0; echo! Character.from(65) ?? '?'; \
+            var a as Any = i; if a is Integer then echo! a + 1; end";
+        assert_eq!(output(source).unwrap(), "5 2.5 true x\n7\nA\n6\n");
+        let more = "import Nawa.Types.*; var a as Long = 1; var b as Int64 = a; var r as Real = 1.5; \
+            var f as Float64 = r; var s as SignedInteger = b; var w as WideString = \"w\"; echo! \"${s} ${f} ${w}\";";
+        assert_eq!(output(more).unwrap(), "1 1.5 w\n");
+        assert!(output("var a as Short = 1;").unwrap_err().contains("import Nawa.Types.*"));
+        let own = "class Byte public var v as Int = 9; end end echo! new Byte().v;";
+        assert_eq!(output(own).unwrap(), "9\n");
+    }
+
+    #[test]
+    fn sized_types_check_what_is_stored() {
+        let source = "import Nawa.Types.*; var b as Byte = 200; var sum = b + b; echo! sum; b -= 100; echo! b; \
+            var copy = b; echo! copy; var small as Short = -32768; var w as Word = 65535; var bit as Bit = 1; \
+            echo! \"${small} ${w} ${bit}\"; echo! Byte(\"12\") ?? 0; echo! Byte(\"300\") == null; \
+            var list as Array of Byte = [3, 1, 2]; list.add(0); list.sort(); echo! list[0] + list[3]; echo! list.contains(2); \
+            var m as Byte? = null; echo! m == null; m = 7; echo! m ?? 0; \
+            var f as Float32 = 0.1; echo! f == 0.1; echo! f > 0.09; var u as UInt = 0;";
+        let source = source.replace(" var u as UInt = 0;", "");
+        assert_eq!(output(&source).unwrap(),
+            "400\n100\n100\n-32768 65535 1\n12\ntrue\n3\ntrue\ntrue\n7\nfalse\ntrue\n");
+        for (body, message) in [
+            ("var b as Byte = 256;", "does not fit in Byte"),
+            ("var b as Byte = 1; var n = 300; b = n;", "does not fit in Byte"),
+            ("var b as Byte = 200; b += 100;", "does not fit in Byte"),
+            ("var b as Byte = 200; var c = b; c += 100;", "does not fit in Byte"),
+            ("var n = -1; var a as Array of Byte = [1]; a[0] = n;", "does not fit in Byte"),
+            ("var a as Array of Byte = [1]; var n = 999; a.add(n);", "does not fit in Byte"),
+            ("function f(x as Byte) as Int return x; end var n = 256; echo! f(n);", "does not fit in Byte"),
+            ("function f(n as Int) as Byte return n; end echo! f(256);", "does not fit in Byte"),
+            ("var n = 256; echo! Byte(n);", "does not fit in Byte"),
+            ("var b as Byte = 1.5;", "expected Byte"),
+            ("var a as Array of Int = [1]; var b as Array of Byte = a;", "expected Array of Byte"),
+        ] {
+            let error = output(body).unwrap_err();
+            assert!(error.contains(message), "{body}: {error}");
+        }
+        let holders = "class Pixel public var red as Byte = 0; static var count as Byte = 0; \
+            function paint(v as Int) as Void self.red = v; end end end \
+            record P(age as Byte); var p = new Pixel(); p.paint(255); echo! p.red; echo! new P(40).age; var n = 256; p.paint(n);";
+        let error = output(holders).unwrap_err();
+        assert!(error.contains("does not fit in Byte"), "{error}");
+    }
+
+    #[test]
+    fn characters_and_texts_with_limits() {
+        let source = "import Nawa.Types.*; var a as AnsiCharacter = 'A'; var w as WideCharacter = 'ن'; \
+            var s as ShortString = \"abc\"; var t as AnsiString = \"x\"; s += \"d\"; echo! \"${a}${w} ${s} ${t} ${s.length}\";";
+        assert_eq!(output(source).unwrap(), "Aن abcd x 4\n");
+        for (body, message) in [
+            ("var a as AnsiCharacter = 'ن';", "does not fit in AnsiCharacter"),
+            ("var s as ShortString = \"a\".repeat(256);", "at most 255"),
+            ("var s as AnsiString = \"\"; s += \"ن\";", "does not fit in AnsiString"),
+        ] {
+            let error = output(&format!("import Nawa.Types.*; {body}")).unwrap_err();
+            assert!(error.contains(message), "{body}: {error}");
+        }
+    }
+
+    #[test]
+    fn unsigned_sixty_four_bits() {
+        let source = "import Nawa.Types.*; var big = UnsignedInteger64(\"18446744073709551615\") ?? UnsignedInteger64(0); \
+            echo! big; var u as UnsignedInteger = 5; u += 10; u *= 2; echo! u; echo! u / 4; echo! u > 29; echo! u == 30; \
+            echo! big >> 60; echo! Int(u) + 1; var list as Array of UnsignedInteger64 = [u, 1]; list.sort(); echo! list[0]; \
+            var a as Any = u; echo! a is UnsignedInteger64;";
+        assert_eq!(output(source).unwrap(),
+            "18446744073709551615\n30\n7\ntrue\ntrue\n15\n31\n1\ntrue\n");
+        for (body, message) in [
+            ("var u as UnsignedInteger = -1;", "does not fit"),
+            ("var u as UnsignedInteger = 1; u -= 2;", "UnsignedInteger64 overflow"),
+            ("var u as UnsignedInteger = 1; echo! Int(u - 2);", "UnsignedInteger64 overflow"),
+            ("var u as UnsignedInteger = 1; var n as Int = u;", "expected Int"),
+        ] {
+            let error = output(&format!("import Nawa.Types.*; {body}")).unwrap_err();
+            assert!(error.contains(message), "{body}: {error}");
+        }
+    }
+
 }

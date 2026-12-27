@@ -66,6 +66,10 @@ impl Parser {
             };
             let mut path = vec![self.name()?];
             while self.eat(T::Dot) {
+                // "import Nawa.Types.*;"
+                if import && self.eat(T::Star) {
+                    break;
+                }
                 path.push(self.name()?);
             }
             self.semicolon()?;
