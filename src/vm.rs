@@ -1700,4 +1700,15 @@ mod tests {
             assert!(output(&format!("{kind}{bad}")).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn an_extra_end_after_a_split_else_if_is_explained() {
+        let source = "function f(n as Int) as Void\n if n > 0 then\n else\n if n < 0 then\n end\n end\nend";
+        let error = output(source).unwrap_err();
+        assert!(error.contains("'else' and 'if' on line 3 make one 'else if'"), "{error}");
+        // No note when the two words are on one line, or when nothing is wrong
+        let error = output("if true then else if false then end end").unwrap_err();
+        assert!(!error.contains("note"), "{error}");
+        assert_eq!(output("if false then\n else\n if true then echo! 1; end").unwrap(), "1\n");
+    }
 }

@@ -16,11 +16,13 @@ type Parsed<V> = Result<V, ParseError>;
 pub struct Parser {
     tokens: Vec<Token>, // Always ends with Eof
     pos: usize,
+    // Line of an "else" whose "if" is on a later line: easy to mistake for a block
+    split_else_if: Option<usize>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0 }
+        Parser { tokens, pos: 0, split_else_if: None }
     }
 
     /// Parses a list of statements (declarations come in the next step).
@@ -543,7 +545,14 @@ impl Parser {
     fn error(&self, message: impl Into<String>) -> ParseError {
         let token = &self.tokens[self.pos];
         let at_end = token.kind == T::Eof;
-        ParseError { message: message.into(), line: token.line, column: token.column, at_end }
+        let mut message = message.into();
+        if let (Some(line), true) = (self.split_else_if, message.contains("'end'")) {
+            message.push_str(&format!(
+                " (note: 'else' and 'if' on line {} make one 'else if', closed by a single 'end')",
+                line % crate::loader::STRIDE
+            ));
+        }
+        ParseError { message, line: token.line, column: token.column, at_end }
     }
 
     fn eat(&mut self, kind: T) -> bool {
@@ -803,6 +812,10 @@ impl Parser {
                 break;
             }
             // "else if" continues the chain and shares one "end"
+            let else_line = self.tokens[self.pos - 1].line;
+            if *self.peek(0) == T::Keyword(K::If) && self.line() != else_line {
+                self.split_else_if = Some(else_line);
+            }
             if !self.keyword(K::If) {
                 otherwise = self.block()?;
                 break;
