@@ -1204,6 +1204,29 @@ impl<'a> Compiler<'a> {
                     BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
                 });
             }
+            // "Color.from(value)": the value itself if a member has it, or null
+            Expr::Call(callee, args) if self.globals.owners
+                .get(&(&**callee as *const Expr))
+                .map_or(false, |m| m.starts_with("from:")) =>
+            {
+                let globals = self.globals;
+                let owner = globals.owners[&(&**callee as *const Expr)].trim_start_matches("from:");
+                self.expression(&args[0].value)?;
+                let mut found = Vec::new();
+                for (_, value) in &globals.enums[owner].members {
+                    self.emit(Op::Dup);
+                    self.expression(value)?;
+                    self.emit(Op::Eq);
+                    let next = self.emit(Op::JumpIfFalse(0));
+                    found.push(self.emit(Op::Jump(0)));
+                    self.patch(next, self.here());
+                }
+                self.emit(Op::Pop);
+                self.constant(Value::Null);
+                for jump in found {
+                    self.patch(jump, self.here());
+                }
+            }
             Expr::Call(callee, args) if self.is_marked(expression, "value") => {
                 self.expression(callee)?;
                 for a in args {

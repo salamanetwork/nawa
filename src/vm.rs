@@ -1686,4 +1686,18 @@ mod tests {
             assert!(error.contains(wanted), "{bad}: {error}");
         }
     }
+
+    #[test]
+    fn an_enum_is_made_from_its_value() {
+        let source = "enum Kind as String define In as \"in\"; define Out as \"out\"; end \
+            enum Size as Int define S as 1; define L as 9; end \
+            for text in [\"out\", \"up\"] do var k = Kind.from(text); \
+              if k == null then echo! \"no\"; else echo! k == Kind.Out; end end \
+            echo! Size.from(4 + 5) ?? Size.S;";
+        assert_eq!(output(source).unwrap(), "true\nno\n9\n");
+        let kind = "enum Kind as String define In as \"in\"; end ";
+        for bad in ["echo! Kind.from(1);", "var k as Kind = Kind.from(\"in\");", "Kind.from();"] {
+            assert!(output(&format!("{kind}{bad}")).is_err(), "{bad}");
+        }
+    }
 }

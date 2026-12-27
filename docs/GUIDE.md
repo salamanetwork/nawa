@@ -351,6 +351,27 @@ failed
 high: 10
 ```
 
+`Name.from(value)` بتحوّل قيمة لعضو في الـ `enum`، وبترجّع `null` لو مفيش عضو بالقيمة دي.
+
+```nawa
+import Nawa.IO;
+
+enum Kind as String
+    define In as "in";
+    define Out as "out";
+end
+
+function main(args as Array of String) as Void
+    echo! Kind.from("out") ?? Kind.In;
+    echo! Kind.from("up") == null;
+end
+```
+
+```text
+out
+true
+```
+
 ## 10. record
 
 نوع بيانات حقوله بتتحدد مرة واحدة، وبيتقارن ويتطبع بالقيمة.
@@ -707,5 +728,4 @@ end
 
 - المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
 - الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.
-- مفيش تحويل من نص لقيمة `enum`.
 - مفيش مكتبات خارجية ولا مدير حزم.

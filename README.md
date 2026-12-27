@@ -57,7 +57,7 @@ cargo run -- examples/inventory.nw
   also checked when an error leaves a public method
 - Static type checking before execution
 - Classes, single inheritance (`open` / `override`), interfaces, `static`, `const`
-- `enum`, arrays, default and named arguments
+- `enum` (`Color.from(value)` gives `null` for an unknown value), arrays, default and named arguments
 - `match` expressions with ranges, checked to cover every value
 - Null safety: only `T?` accepts `null`, and it must be checked before use
 - Hygienic AST macros (`echo!` is one)

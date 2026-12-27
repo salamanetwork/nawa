@@ -119,14 +119,12 @@ function apply(store as Store, line as String) as Void throws StockError
     var parts = line.split(";");
     if parts.length == 4 and parts[0] == "add" then
         store.add(parts[1], parts[2], number(parts[3]));
-    else if parts.length == 3 and (parts[0] == "in" or parts[0] == "out") then
-        var kind = Kind.In;
-        if parts[0] == "out" then
-            kind = Kind.Out;
+    else
+        var kind = Kind.from(parts[0]);
+        if kind == null or parts.length != 3 then
+            throw new StockError("unknown command '${line}'");
         end
         store.move(new Movement(parts[1], kind, number(parts[2])));
-    else
-        throw new StockError("unknown command '${line}'");
     end
 end
 

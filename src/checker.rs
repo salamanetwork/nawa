@@ -904,6 +904,11 @@ impl<'a> Checker<'a> {
     }
 
     // Is this a call of a function value, not of a declared function?
+    fn is_enum_from(&self, callee: &Expr) -> bool {
+        matches!(callee, Expr::Field(object, name) if name == "from"
+            && self.type_name(object).map_or(false, |o| self.globals.enums.contains_key(o)))
+    }
+
     fn is_value_call(&self, callee: &Expr) -> bool {
         match callee {
             Expr::Name(name) => self.position(name).is_some(),
@@ -2018,6 +2023,23 @@ impl<'a> Checker<'a> {
                     None => return Err(format!("'{class}' takes no arguments")),
                 }
                 Ty::Object(class.clone())
+            }
+            // "Color.from(value)": the value if the enum has it, or null
+            Expr::Call(callee, args) if self.is_enum_from(callee) => {
+                let Expr::Field(object, _) = &**callee else {
+                    return Err("internal error: not an enum".into());
+                };
+                let owner = self.type_name(object).ok_or("internal error: not an enum")?;
+                let base = self.resolve(&self.globals.enums[owner].base)?;
+                let [arg] = args.as_slice() else {
+                    return Err(format!("'{owner}.from' takes one value"));
+                };
+                if arg.name.is_some() {
+                    return Err(format!("'{owner}.from' takes no argument names"));
+                }
+                self.check_value(&base, &arg.value, &format!("'{owner}.from'"))?;
+                self.mark(callee, &format!("from:{owner}"));
+                Ty::Optional(Box::new(Ty::Enum(owner.to_string())))
             }
             Expr::Call(callee, args) if self.is_value_call(callee) => {
                 let (params, returns) = match self.type_of(callee)? {
