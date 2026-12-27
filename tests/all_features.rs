@@ -146,6 +146,37 @@ fn nawa_build_matches_or_refuses_each_section() {
     let _ = fs::remove_dir_all(at);
 }
 
+// Millions of values come and go: what the program computes is what the VM
+// computes, and what it keeps in memory stays small
+#[test]
+fn the_collector_keeps_a_busy_program_small() {
+    let at = scratch("gc");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gc_stress.nw");
+    fs::write(at.join("gc.nw"), read(&source)).unwrap();
+    let program = at.join(if cfg!(windows) { "gc.exe" } else { "gc" });
+    let built = nawa(&["build", "gc.nw", "-o", program.to_str().unwrap()], &at, "");
+    let said = text(&built.stderr);
+    if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+        return;
+    }
+    assert!(built.status.success(), "{said}");
+    let vm = nawa(&["gc.nw"], &at, "");
+    let own = Command::new(&program).env("NAWA_GC_STATS", "1").output().unwrap();
+    assert_eq!(text(&own.stdout), text(&vm.stdout));
+    assert!(own.status.success());
+    // "gc: N collections, M objects left, peak K KB"
+    let report = text(&own.stderr);
+    let numbers: Vec<usize> = report.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let [collections, _, peak] = numbers[..] else {
+        panic!("{report}");
+    };
+    // Without collecting it would take hundreds of megabytes
+    assert!(collections > 10 && peak < 64 * 1024, "{report}");
+    let _ = fs::remove_dir_all(at);
+}
+
 // Fails when the language gains a keyword or a built-in that no section uses
 #[test]
 fn nothing_in_the_language_is_left_out() {

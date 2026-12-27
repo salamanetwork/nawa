@@ -1,0 +1,115 @@
+// A test of the garbage collector: millions of short lived values, cycles,
+// deep trees, long lists and maps whose keys come and go. Run it with
+// "nawa build tests/gc_stress.nw"; the same numbers must come out of the VM.
+// With NAWA_GC_STATS=1 the built program also says what the collector did
+import Nawa.IO;
+
+class Node
+  public
+    var next as Node? = null;
+    var label as String = "";
+
+    function name(text as String) as Void
+        self.label = text;
+    end
+
+    function join(other as Node) as Void
+        self.next = other;
+    end
+end end
+
+class Tree
+  public
+    var left as Tree? = null;
+    var right as Tree? = null;
+    var value as Int = 0;
+
+    function grow(depth as Int) as Void
+        self.value = depth;
+        if depth > 0 then
+            var a = new Tree();
+            a.grow(depth - 1);
+            self.left = a;
+            var b = new Tree();
+            b.grow(depth - 1);
+            self.right = b;
+        end
+    end
+
+    function total() as Int
+        var sum = self.value;
+        var a = self.left;
+        if a != null then sum += a.total(); end
+        var b = self.right;
+        if b != null then sum += b.total(); end
+        return sum;
+    end
+end end
+
+// Pairs that point at each other, dropped at once
+function cycles(count as Int) as Int
+    var made = 0;
+    for i in 0..<count do
+        var a = new Node();
+        var b = new Node();
+        a.name("node ${i}");
+        a.join(b);
+        b.join(a);
+        made += a.label.length;
+    end
+    return made;
+end
+
+// One long chain, kept whole while it is walked
+function chain(length as Int) as Int
+    var first = new Node();
+    for i in 1..length do
+        var node = new Node();
+        node.join(first);
+        first = node;
+    end
+    var count = 0;
+    var at as Node? = first;
+    while at != null do
+        count += 1;
+        var here = at;
+        if here != null then at = here.next; end
+    end
+    return count;
+end
+
+function trees(count as Int) as Int
+    var kept = new Tree();
+    kept.grow(12);
+    var sum = 0;
+    for i in 0..<count do
+        var t = new Tree();
+        t.grow(8);
+        sum += t.total();
+    end
+    return sum + kept.total();
+end
+
+function maps(count as Int) as Int
+    var live as Map of (String, Array of String) = [:];
+    for i in 0..<count do
+        live["k${i}"] = ["v${i}", "w${i}"];
+        if i >= 100 then
+            live.remove("k${i - 100}");
+        end
+    end
+    var letters = 0;
+    for list in live.values() do
+        for text in list do
+            letters += text.length;
+        end
+    end
+    return live.length + letters;
+end
+
+function main() as Void
+    echo! "cycles: ${cycles(500000)}";
+    echo! "chain: ${chain(200000)}";
+    echo! "trees: ${trees(1000)}";
+    echo! "maps: ${maps(100000)}";
+end

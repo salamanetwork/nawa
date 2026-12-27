@@ -164,6 +164,7 @@ struct Heap {
     threshold: usize, // Collect when "used" passes it
     stress: bool,     // Collect at every allocation, and keep what is freed
     collections: u64,
+    peak: usize, // The most bytes in use when a collection started
 }
 
 thread_local! {
@@ -176,6 +177,7 @@ thread_local! {
         threshold: 1 << 20,
         stress: std::env::var_os("NAWA_GC_STRESS").is_some(),
         collections: 0,
+        peak: 0,
     });
 }
 
@@ -201,6 +203,7 @@ impl Heap {
 
     fn collect(&mut self) {
         self.collections += 1;
+        self.peak = self.peak.max(self.used);
         let mut pending: Vec<*mut Header> = self.pinned.clone();
         let mut frame = if self.roots.is_null() { std::ptr::null() } else { unsafe { *self.roots } };
         while !frame.is_null() {
@@ -793,9 +796,9 @@ pub fn map_remove(map: *mut Header, key: u64) -> bool {
 }
 
 /// For NAWA_GC_STATS: collections done, and objects not yet freed
-pub fn statistics() -> (u64, usize) {
+pub fn statistics() -> (u64, usize, usize) {
     THE_HEAP.with(|heap| {
         let heap = heap.borrow();
-        (heap.collections, heap.objects.len())
+        (heap.collections, heap.objects.len(), heap.peak.max(heap.used) / 1024)
     })
 }

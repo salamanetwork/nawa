@@ -117,8 +117,8 @@ pub unsafe extern "C" fn nawa_rt_function(id: i32, name: *const u8, length: usiz
 pub extern "C" fn nawa_rt_finish() {
     let _ = std::io::stdout().flush();
     if std::env::var_os("NAWA_GC_STATS").is_some() {
-        let (collections, objects) = heap::statistics();
-        eprintln!("gc: {collections} collections, {objects} objects left");
+        let (collections, objects, peak) = heap::statistics();
+        eprintln!("gc: {collections} collections, {objects} objects left, peak {peak} KB");
     }
 }
 
