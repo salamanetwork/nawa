@@ -1,0 +1,522 @@
+// Generics.nw: generic classes and functions. Does the job of src/generics.rs.
+//
+// Every "Box of Int" that the program names becomes a real class: a copy of
+// "Box of T" with Int in place of T, named "Box of Int" (a name no program can
+// declare). The copy is checked like any other class, so nothing later needs to
+// know about generics.
+import Nawa.Text;
+import Ast;
+import Walk;
+
+const COPIES = 200;     // "Box of Box of T" inside "Box of T" never ends
+
+// ---------------------------------------------------------------- copies
+// Classes and functions are objects that a walk changes in place, so a copy is
+// made first. The walk builds new lists and nodes, so the parts it walks may
+// be shared with the original
+
+function copyOfFunction(f as FunctionDecl) as FunctionDecl
+    var made = new FunctionDecl();
+    made.name = f.name;
+    made.params = f.params;
+    made.returns = f.returns;
+    made.contracts = f.contracts;
+    made.body = f.body;
+    made.line = f.line;
+    made.isNative = f.isNative;
+    made.generics = f.generics;
+    made.bounds = f.bounds;
+    made.mayThrow = f.mayThrow;
+    made.errors = f.errors;
+    return made;
+end
+
+function copyOfMethods(methods as Array of MethodDecl) as Array of MethodDecl
+    var made as Array of MethodDecl = [];
+    for m in methods do
+        made.add(new MethodDecl(copyOfFunction(m.code), m.visible, m.isOpen, m.overrides,
+                                m.isAbstract));
+    end
+    return made;
+end
+
+function copyOfClass(c as ClassDecl) as ClassDecl
+    var made = new ClassDecl();
+    made.name = c.name;
+    made.line = c.line;
+    made.generics = c.generics;
+    made.isRecord = c.isRecord;
+    made.isStruct = c.isStruct;
+    made.guarded = c.guarded;
+    made.isOpen = c.isOpen;
+    made.isAbstract = c.isAbstract;
+    made.parent = c.parent;
+    made.cases = c.cases;
+    made.interfaces = c.interfaces;
+    made.invariants = c.invariants;
+    made.fields = c.fields;
+    made.statics = c.statics;
+    made.methods = copyOfMethods(c.methods);
+    made.staticMethods = copyOfMethods(c.staticMethods);
+    return made;
+end
+
+// Puts the given types in place of the generic names, inside one copy
+class Substitute inherits Walker
+    private
+        var given as Map of (String, TypeRef) = [:];
+    end
+
+    public
+        function Substitute(names as Array of String, types as Array of TypeRef) as Self
+            super();
+            for i in 0..<names.length do
+                self.given[names[i]] = types[i];
+            end
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            var type_ = self.given[t.name];
+            if type_ != null and t.inner.length == 0 and t.items.length == 0 then
+                return new TypeRef(type_.name, t.nullable or type_.nullable, type_.inner,
+                                   type_.items);
+            end
+            return t;
+        end
+    end
+end
+
+// ---------------------------------------------------------------- names
+// A type as text, part of a copy's name: "Box of Int", "Pair of (String, Int)"
+function shownType(t as TypeRef) as String
+    var text = t.name;
+    if t.nullable then
+        text += "?";
+    end
+    for one in t.inner do
+        text += " of " + shownType(one);
+    end
+    if t.items.length > 0 then
+        var items as Array of String = [];
+        for one in t.items do
+            items.add(shownType(one));
+        end
+        text += " of (" + items.join(", ") + ")";
+    end
+    return text;
+end
+
+function shownTypes(types as Array of TypeRef) as Array of String
+    var made as Array of String = [];
+    for one in types do
+        made.add(shownType(one));
+    end
+    return made;
+end
+
+// "f of Int", "f of (Int, String)"
+function nameOf(template as String, shown as Array of String) as String
+    if shown.length == 1 then
+        return "${template} of ${shown[0]}";
+    end
+    return "${template} of (${shown.join(", ")})";
+end
+
+// Is one of the open generic names a word of one of these types?
+function usesOpen(shown as Array of String, open_ as Set of String) as Bool
+    for one in shown do
+        var plain = one.replace("?", " ").replace("(", " ").replace(")", " ").replace(",", " ");
+        for word in plain.split(" ") do
+            if open_.contains(word) then
+                return true;
+            end
+        end
+    end
+    return false;
+end
+
+// ---------------------------------------------------------------- the walk
+// Every use of a generic class or function makes a copy
+class Instances inherits Walker
+    public
+        property templates as Map of (String, ClassDecl) = [:];     // Generic classes
+        property functions as Map of (String, FunctionDecl) = [:];  // Generic functions
+        property typed as Set of String = new Set of String();      // Need their types written
+        property done as Set of String = new Set of String();       // Each copy is made once
+        property queue as Array of ClassDecl = [];      // Copies still to walk
+        property made as Array of FunctionDecl = [];
+        property open_ as Set of String = new Set of String();  // Generic names walked into
+        property line as Int = 1;
+        property problem as String = "";        // The first mistake
+        property problemLine as Int = 0;
+
+        function Instances() as Self
+            super();
+        end
+
+        // Only the owner may change these, so the outside asks
+        function addTemplate(name as String, c as ClassDecl)
+            self.templates[name] = c;
+        end
+
+        function addGeneric(name as String, f as FunctionDecl)
+            self.functions[name] = f;
+        end
+
+        function addTyped(name as String)
+            self.typed.add(name);
+        end
+
+        // The next copy to walk; the last one asked for comes first
+        function takeClass() as ClassDecl
+            var c = self.queue[self.queue.length - 1];
+            self.queue.removeAt(self.queue.length - 1);
+            return c;
+        end
+
+        function takeFunction() as FunctionDecl
+            var f = self.made[self.made.length - 1];
+            self.made.removeAt(self.made.length - 1);
+            return f;
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        function note(message as String)
+            if self.problem == "" then
+                self.problem = message;
+                self.problemLine = self.line;
+            end
+        end
+
+        // While a class is walked, the generic names of its methods are not types
+        function walkClass(c as ClassDecl)
+            var open_ = new Set of String();
+            for m in c.methods do
+                for one in m.code.generics do
+                    open_.add(one);
+                end
+            end
+            for m in c.staticMethods do
+                for one in m.code.generics do
+                    open_.add(one);
+                end
+            end
+            self.open_ = open_;
+            self.classDecl(c);
+            self.open_ = new Set of String();
+        end
+
+        // The name of the function for "name of types", made if it is new
+        function instanceFunction(name as String, types as Array of TypeRef) as String
+            var full = nameOf(name, shownTypes(types));
+            var template = self.functions[name];
+            if template == null then
+                self.note("'${name}' is not a generic function");
+                return full;
+            end
+            if template.generics.length != types.length then
+                self.note("'${name}' takes ${template.generics.length} type(s)");
+                return full;
+            end
+            var key = "function ${full}";
+            if self.done.length <= COPIES and not self.done.contains(key) then
+                self.done.add(key);
+                var copy = copyOfFunction(template);
+                var names = copy.generics;
+                var none as Array of String = [];
+                copy.generics = none;
+                new Substitute(names, types).functionDecl(copy);
+                copy.name = full;
+                self.made.add(copy);
+            end
+            return full;
+        end
+
+        // The name of the class for "template of types", made if it is new.
+        // The name is given even after a mistake, so the walk can go on
+        function instance(template as String, types as Array of TypeRef) as String
+            var shown = shownTypes(types);
+            var name = nameOf(template, shown);
+            if usesOpen(shown, self.open_) then
+                self.note("a generic function cannot use '${name}'");
+                return name;
+            end
+            var made = self.templates[template];
+            if made == null then
+                return name;
+            end
+            if made.generics.length != types.length then
+                self.note("'${template}' takes ${made.generics.length} type(s)");
+                return name;
+            end
+            if self.done.length > COPIES or self.done.contains(name) then
+                return name;
+            end
+            self.done.add(name);
+            var copy = copyOfClass(made);
+            var names = copy.generics;
+            var none as Array of String = [];
+            copy.generics = none;
+            var again = "";
+            for m in copy.methods do
+                for one in m.code.generics do
+                    if again == "" and names.contains(one) then
+                        again = one;
+                    end
+                end
+            end
+            for m in copy.staticMethods do
+                for one in m.code.generics do
+                    if again == "" and names.contains(one) then
+                        again = one;
+                    end
+                end
+            end
+            if again != "" then
+                self.note("'${again}' is already a generic name of '${template}'");
+            end
+            new Substitute(names, types).classDecl(copy);
+            for m in copy.methods do
+                if m.code.name == template then
+                    m.code.name = name;     // The constructor
+                end
+            end
+            copy.name = name;
+            // An enum's cases are made with it, each a child of this one
+            if copy.parent != "" then
+                var parent = self.templates[copy.parent];
+                if parent != null then
+                    if parent.cases.length > 0 then
+                        copy.parent = copy.parent + name[template.length..<name.length];
+                    end
+                end
+            end
+            // "Option of Int" also needs "Option.Some of Int" and the other cases
+            var cases as Array of String = [];
+            for case_ in copy.cases do
+                cases.add(self.instance(case_, types));
+            end
+            copy.cases = cases;
+            self.queue.add(copy);
+            return name;
+        end
+
+        // "Box of Int" where a type is written becomes the single name of the copy
+        override function atType(t as TypeRef) as TypeRef
+            if not self.templates.has(t.name) then
+                return t;
+            end
+            var types = t.items;
+            var items as Array of TypeRef = [];
+            if t.inner.length > 0 then
+                types = t.inner;
+                items = t.items;
+            end
+            var none as Array of TypeRef = [];
+            if types.length == 0 then
+                self.note("write the type: ${t.name} of ...");
+                return new TypeRef(t.name, t.nullable, none, items);
+            end
+            return new TypeRef(self.instance(t.name, types), t.nullable, none, items);
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case Generic(name, types) then
+                    var none as Array of TypeRef = [];
+                    if usesOpen(shownTypes(types), self.open_) then
+                        self.note("a generic function cannot use '${name} of ...'");
+                        return Expr.Generic(name, none);
+                    end
+                    return Expr.Name(self.instanceFunction(name, types));
+                case Call(callee, args) then
+                    match callee
+                        case Name(name) then
+                            if self.typed.contains(name) then
+                                self.note("write the types: ${name} of ...(...)");
+                            end
+                        else
+                    end
+                case NewObject(owner, args, types) then
+                    if not self.templates.has(owner) then
+                        if types.length > 0 then
+                            self.note("'${owner}' is not generic");
+                        end
+                        return e;
+                    end
+                    if types.length == 0 then
+                        self.note("write the type: new ${owner} of ...(...)");
+                        return e;
+                    end
+                    var none as Array of TypeRef = [];
+                    return Expr.NewObject(self.instance(owner, types), args, none);
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Does the function write a generic class, or a call, with its own "T"?
+class NeedsTypes inherits Walker
+    private
+        var templates as Map of (String, ClassDecl) = [:];
+        var names as Array of String = [];
+    end
+
+    public
+        property found as Bool = false;
+
+        function NeedsTypes(templates as Map of (String, ClassDecl),
+                            names as Array of String) as Self
+            super();
+            self.templates = templates;
+            self.names = names;
+        end
+
+        function mentions(t as TypeRef) as Bool
+            if self.names.contains(t.name) then
+                return true;
+            end
+            return self.any(t.inner) or self.any(t.items);
+        end
+
+        function any(types as Array of TypeRef) as Bool
+            for one in types do
+                if self.mentions(one) then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            if self.templates.has(t.name) and self.mentions(t) then
+                self.found = true;
+            end
+            return t;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case NewObject(owner, args, types) then
+                    if self.templates.has(owner) and self.any(types) then
+                        self.found = true;
+                    end
+                case Generic(name, types) then
+                    if self.any(types) then
+                        self.found = true;
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Walks the whole program; each use of a generic class makes a copy, and the
+// copies are walked until nothing new is asked.
+// Gives "" or the mistake as "<line>:1: <message>"
+function expandGenerics(program as ProgramTree) as String
+    var found = new Instances();
+    var classes as Array of ClassDecl = [];
+    var templates as Array of ClassDecl = [];
+    for c in program.classes do
+        if c.generics.length == 0 then
+            classes.add(c);
+        else
+            templates.add(c);
+        end
+    end
+    program.classes = classes;
+    // Which tasks "spawn" makes is only known once the program is checked
+    for c in templates do
+        // Line numbers of the library start at (4000 + 18) * 1000000 for Tasks
+        if program.task == null and c.name == "Task" and c.line / 1000000 == 4018 then
+            program.task = c;
+        end
+    end
+    for t in templates do
+        if found.templates.has(t.name) then
+            return "${t.line}:1: the name '${t.name}' is taken";
+        end
+        found.addTemplate(t.name, t);
+    end
+
+    // A generic function that makes "Box of T" cannot share its code: each
+    // "f of Int" is a copy, and the function as written goes away
+    for f in program.functions do
+        if f.generics.length > 0 and not f.isNative then
+            var needs = new NeedsTypes(found.templates, f.generics);
+            needs.functionDecl(copyOfFunction(f));
+            if needs.found then
+                found.addTyped(f.name);
+            end
+            found.addGeneric(f.name, copyOfFunction(f));
+        end
+    end
+    var functions as Array of FunctionDecl = [];
+    for f in program.functions do
+        if not found.typed.contains(f.name) then
+            functions.add(f);
+        end
+    end
+    program.functions = functions;
+
+    for c in program.classes do
+        found.walkClass(c);
+    end
+    for f in program.functions do
+        var open_ = new Set of String();
+        for one in f.generics do
+            open_.add(one);
+        end
+        found.open_ = open_;
+        found.functionDecl(f);
+    end
+    found.open_ = new Set of String();
+    for i in program.interfaces do
+        for f in i.methods do
+            found.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for c in program.consts do
+        consts.add(found.fieldDecl(c));
+    end
+    program.consts = consts;
+    program.statements = found.block(program.statements);
+    for f in program.tests do
+        found.functionDecl(f);
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            found.functionDecl(m.code);
+        end
+    end
+    // A copy can name further copies, so this goes on until both lists are empty
+    while true do
+        if found.queue.length > 0 then
+            var c = found.takeClass();
+            found.walkClass(c);
+            program.addClasses(c);
+        else if found.made.length > 0 then
+            var f = found.takeFunction();
+            found.open_ = new Set of String();
+            found.functionDecl(f);
+            program.addFunctions(f);
+        else
+            break;
+        end
+        if found.done.length > COPIES then
+            return "${found.line}:1: a generic class or function keeps making new types";
+        end
+    end
+    if found.problem != "" then
+        return "${found.problemLine}:1: ${found.problem}";
+    end
+    return "";
+end

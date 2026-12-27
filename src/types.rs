@@ -116,7 +116,7 @@ impl Visit for Rename {
 
 // "type A = B; type B = Array of Int;" ends with A being the array
 // Aliases that speak of aliases are followed to the end
-fn aliases(program: &Program) -> Result<HashMap<String, Type>, (usize, String)> {
+fn aliases(program: &Program, more: bool) -> Result<HashMap<String, Type>, (usize, String)> {
     let taken: HashSet<&str> = program.classes.iter().map(|c| c.name.as_str())
         .chain(program.interfaces.iter().map(|i| i.name.as_str()))
         .chain(program.enums.iter().map(|e| e.name.as_str()))
@@ -129,7 +129,8 @@ fn aliases(program: &Program) -> Result<HashMap<String, Type>, (usize, String)> 
     }
     let mut full = HashMap::new();
     for (name, ty, line) in &program.aliases {
-        let mut v = Rename { own: HashSet::new(), aliases: found.clone(), more: false };
+        // "more" so that "type A = Array of Short" means what it says
+        let mut v = Rename { own: HashSet::new(), aliases: found.clone(), more };
         let mut meant = ty.clone();
         // Twenty steps of following; still an alias after that means a circle
         for _ in 0..20 {
@@ -161,7 +162,7 @@ pub fn rename(program: &mut Program, more: bool) -> Result<(), (usize, String)> 
         own.insert(f.name.clone());
         own.extend(f.generics.iter().cloned());
     }
-    let mut v = Rename { own, aliases: aliases(program)?, more };
+    let mut v = Rename { own, aliases: aliases(program, more)?, more };
     program.classes.iter_mut().for_each(|c| visit::class(&mut v, c));
     program.functions.iter_mut().chain(&mut program.tests)
         .for_each(|f| visit::function(&mut v, f));

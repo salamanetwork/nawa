@@ -653,6 +653,8 @@ class ProgramTree
         property functions as Array of FunctionDecl = [];
         property statements as Array of Stmt = [];       // Written outside any function
         property tests as Array of FunctionDecl = [];    // test "name" ... end
+        // "Task of T" of the library, kept for what "spawn" gives (Generics.nw)
+        property task as ClassDecl? = null;
 
         // One line for each declaration
         function addClasses(one as ClassDecl)

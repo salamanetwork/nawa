@@ -238,8 +238,8 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
     crate::desugar::desugar(program)
 }
 
-/// The program as it is once the macros are expanded, for "nawa linked": the
-/// loader written in Nawa (selfhost/Loader.nw) goes this far
+/// The program as far as the loader written in Nawa (selfhost/Loader.nw) takes
+/// it, for "nawa linked": macros expanded, type names and generics done
 pub fn linked(
     path: &str,
     source: &str,
@@ -252,7 +252,11 @@ pub fn linked(
     script(&mut own)?;
     combine(&mut program, vec![(None, own)], read, files)?;
     add_library(&mut program)
-        .and_then(|_| crate::expand::expand(&mut program))
+        .and_then(|types| {
+            crate::expand::expand(&mut program)?;
+            crate::types::rename(&mut program, types)?;
+            crate::generics::expand(&mut program)
+        })
         .map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
 }

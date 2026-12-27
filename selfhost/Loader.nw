@@ -6,9 +6,11 @@
 //   3. apply "as" names between the files     (Namespaces.nw)
 //   4. add the parts of the standard library
 //   5. expand macros                          (Expand.nw)
+//   6. other names of types                   (Types.nw)
+//   7. copies for generic classes             (Generics.nw)
 //
-// The later steps (type names, generics, shorthand forms) are not written in
-// Nawa yet.
+// The last step before the checker (shorthand forms, desugar.rs) is not written
+// in Nawa yet.
 import Nawa.File;
 import Nawa.Text;
 import Lexer;
@@ -16,6 +18,8 @@ import Parser;
 import Ast;
 import Namespaces;
 import Expand;
+import Types;
+import Generics;
 
 // What stops the loading, already written the way it is shown
 class LoadError inherits Error
@@ -231,6 +235,13 @@ class Loader
                 expandMacros(program);
             catch e as MacroError
                 throw new LoadError("${e.line}:1: ${e.message}");
+            end
+            var problem = renameTypes(program, asked.contains("Nawa.Types"));
+            if problem == "" then
+                problem = expandGenerics(program);
+            end
+            if problem != "" then
+                throw new LoadError(problem);
             end
         end
     end

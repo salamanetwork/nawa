@@ -214,6 +214,25 @@ const PROGRAMS: &[&str] = &[
     "import Nawa.IO;\nimport lib as l;\necho! l.missing(1);\n@lib.nw\nfunction f() as Int\n    return 1;\nend\n",
     "import lib;\n@lib.nw\nvar x = 1;\n",
     "import lib;\n",
+    // Other names of types
+    "import Nawa.IO;\nimport Nawa.Types.*;\ntype Shorts = Array of Short;\ntype Grid = Array of Shorts;\n\
+     var g as Grid = [];\nvar b as Byte = Byte(1);\nvar n as Integer = 2;\n",
+    "type A = B;\ntype B = Array of A;\n",
+    "type A = Int;\ntype A = String;\n",
+    // Generic classes and functions, and their mistakes
+    "import Nawa.IO;\nclass Box of T\n    public\n        property item as T;\n        \
+     function Box(item as T) as Self\n            self.item = item;\n        end\n    end\nend\n\
+     function boxed of T(x as T) as Box of T\n    return new Box of T(x);\nend\n\
+     var a = boxed of Int(1);\nvar b as Box of Box of String? = new Box of Box of String?(new Box of String?(null));\n",
+    "enum Option of T\n    define Some(value as T);\n    define None;\nend\nvar a as Option of Int;\n",
+    "class Box of T\nend\nvar a as Box;\n",
+    "class Box of T\nend\nvar a = new Box();\n",
+    "class Box of T\nend\nvar a as Box of (Int, Int);\n",
+    "class Box\nend\nvar a = new Box of Int();\n",
+    "class Box of T\nend\nclass Box of U\nend\n",
+    "class Box of T\n    public\n        property next as Box of Box of T?;\n    end\nend\nvar a as Box of Int?;\n",
+    "class Box of T\nend\nfunction f of T(x as T) as Box of T\n    return new Box of T();\nend\nvar a = f(1);\n",
+    "function f of T(x as T) as T\n    return x;\nend\nvar a = g of Int(1);\n",
 ];
 
 // The loader and the macro expansion in Nawa give the same program as

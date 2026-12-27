@@ -1,0 +1,221 @@
+// Types.nw: the other names of types. Does the job of src/types.rs.
+//
+// "Integer" becomes "Int", a name given by "type A = B;" becomes what it stands
+// for, and a sized type gets a name no program can write ("#Byte"), so later
+// steps need not know whether it was asked for.
+import Nawa.Text;
+import Ast;
+import Walk;
+
+// What may be written, and what it means. Always there
+function coreNames() as Map of (String, String)
+    return ["Integer": "Int", "Double": "Float", "Boolean": "Bool", "Character": "Char",
+            "Byte": "#Byte"];
+end
+
+// Behind "import Nawa.Types.*;"
+function moreNames() as Map of (String, String)
+    return ["Bit": "#Bit", "Short": "#Short", "Word": "#Word", "Real": "Float", "Long": "Int",
+            "Int32": "#Int32", "Int64": "Int", "Float32": "#Float32", "Float64": "Float",
+            "SignedInteger": "Int", "UnsignedInteger": "#UnsignedInteger64",
+            "SignedInteger32": "#Int32", "UnsignedInteger32": "#UnsignedInteger32",
+            "SignedInteger64": "Int", "UnsignedInteger64": "#UnsignedInteger64",
+            "WideCharacter": "#WideCharacter", "AnsiCharacter": "#AnsiCharacter",
+            "ShortString": "#ShortString", "WideString": "String", "AnsiString": "#AnsiString"];
+end
+
+// Renames types everywhere it walks
+class Renamer inherits Walker
+    private
+        var own as Set of String = new Set of String();    // The program's names win
+        var aliases as Map of (String, TypeRef) = [:];
+        var names as Map of (String, String) = [:];         // Written -> meant
+    end
+
+    public
+        function Renamer(own as Set of String, aliases as Map of (String, TypeRef),
+                         more as Bool) as Self
+            super();
+            self.own = own;
+            self.aliases = aliases;
+            self.names = coreNames();
+            if more then
+                var extra = moreNames();
+                for name in extra.keys() do
+                    self.names[name] = extra[name] ?? name;
+                end
+            end
+        end
+
+        function renamed(name as String) as String
+            if self.own.contains(name) then
+                return name;
+            end
+            return self.names[name] ?? name;
+        end
+
+        // "type Name = ...": the type it stands for takes its place
+        function meant(t as TypeRef) as TypeRef
+            var found = self.aliases[t.name];
+            if found != null and t.inner.length == 0 and t.items.length == 0 then
+                return new TypeRef(found.name, t.nullable or found.nullable, found.inner,
+                                   found.items);
+            end
+            return t;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            var made = self.meant(t);
+            return new TypeRef(self.renamed(made.name), made.nullable, made.inner, made.items);
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                // "new Name()" where Name is another name of a class
+                case NewObject(owner, args, types) then
+                    var found = self.aliases[owner];
+                    if found != null and types.length == 0 then
+                        var given as Array of TypeRef = [];
+                        for one in found.inner do
+                            given.add(one);
+                        end
+                        for one in found.items do
+                            given.add(one);
+                        end
+                        return Expr.NewObject(self.renamed(found.name), args, given);
+                    end
+                // "Byte(x)" and "Character.from(65)"
+                case Call(callee, args) then
+                    match callee
+                        case Name(name) then
+                            return Expr.Call(Expr.Name(self.renamed(name)), args);
+                        else
+                    end
+                case Member(owner, field) then
+                    match owner
+                        case Name(name) then
+                            return Expr.Member(Expr.Name(self.renamed(name)), field);
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Does the type mention one of these names anywhere?
+function speaksOf(t as TypeRef, names as Map of (String, TypeRef)) as Bool
+    if names.has(t.name) then
+        return true;
+    end
+    for one in t.inner do
+        if speaksOf(one, names) then
+            return true;
+        end
+    end
+    for one in t.items do
+        if speaksOf(one, names) then
+            return true;
+        end
+    end
+    return false;
+end
+
+// The aliases of a program, each followed to the end: with "type A = B;" and
+// "type B = Array of Int;", A is the array.
+// Gives "" or the mistake as "<line>:1: <message>"; the result goes into "full"
+function collectAliases(program as ProgramTree, more as Bool,
+                        full as Map of (String, TypeRef)) as String
+    var taken = new Set of String();
+    for c in program.classes do
+        taken.add(c.name);
+    end
+    for i in program.interfaces do
+        taken.add(i.name);
+    end
+    for e in program.enums do
+        taken.add(e.name);
+    end
+    var found as Map of (String, TypeRef) = [:];
+    for one in program.aliases do
+        if taken.contains(one.name) or found.has(one.name) then
+            return "${one.line}:1: the name '${one.name}' is taken";
+        end
+        found[one.name] = one.kind;
+    end
+    var follow = new Renamer(new Set of String(), found, more);
+    for one in program.aliases do
+        var meant = one.kind;
+        // Twenty steps of following; still an alias after that means a circle
+        for step_ in 0..<20 do
+            meant = follow.typeRef(meant);
+        end
+        if speaksOf(meant, found) then
+            return "${one.line}:1: 'type ${one.name}' stands for itself";
+        end
+        full[one.name] = meant;
+    end
+    return "";
+end
+
+// Renames every type of the program. "more" is true with "import Nawa.Types.*;".
+// Gives "" or the mistake
+function renameTypes(program as ProgramTree, more as Bool) as String
+    // The program's names (and generic names such as T) are never replaced
+    var own = new Set of String();
+    for c in program.classes do
+        own.add(c.name);
+        for one in c.generics do
+            own.add(one);
+        end
+    end
+    for i in program.interfaces do
+        own.add(i.name);
+    end
+    for e in program.enums do
+        own.add(e.name);
+    end
+    for f in program.functions do
+        own.add(f.name);
+        for one in f.generics do
+            own.add(one);
+        end
+    end
+    var aliases as Map of (String, TypeRef) = [:];
+    var problem = collectAliases(program, more, aliases);
+    if problem != "" then
+        return problem;
+    end
+    var renamer = new Renamer(own, aliases, more);
+    for c in program.classes do
+        renamer.classDecl(c);
+    end
+    for f in program.functions do
+        renamer.functionDecl(f);
+    end
+    for f in program.tests do
+        renamer.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            renamer.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for c in program.consts do
+        consts.add(renamer.fieldDecl(c));
+    end
+    program.consts = consts;
+    program.statements = renamer.block(program.statements);
+    var extensions as Array of ExtensionDecl = [];
+    for x in program.extensions do
+        var target = renamer.typeRef(x.target);
+        for m in x.methods do
+            renamer.functionDecl(m.code);
+        end
+        extensions.add(new ExtensionDecl(target, x.methods, x.line));
+    end
+    program.extensions = extensions;
+    return "";
+end
