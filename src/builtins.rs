@@ -11,6 +11,19 @@ pub enum Builtin {
     Trim,
     ToUpper,
     ToLower,
+    IndexOf,
+    StartsWith,
+    EndsWith,
+    Replace,
+    Repeat,
+    PadLeft,
+    PadRight,
+    Join,
+    IsDigit, // Char
+    IsLetter,
+    Code,
+    CharFrom,
+    ToFixed, // Float
     Add, // Array
     Has, // "contains"
     RemoveAt,
@@ -41,6 +54,18 @@ impl Builtin {
             ("String", "trim") => Trim,
             ("String", "toUpper") => ToUpper,
             ("String", "toLower") => ToLower,
+            ("String", "indexOf") => IndexOf,
+            ("String", "startsWith") => StartsWith,
+            ("String", "endsWith") => EndsWith,
+            ("String", "replace") => Replace,
+            ("String", "repeat") => Repeat,
+            ("String", "padLeft") => PadLeft,
+            ("String", "padRight") => PadRight,
+            ("Array", "join") => Join,
+            ("Char", "isDigit") => IsDigit,
+            ("Char", "isLetter") => IsLetter,
+            ("Char", "code") => Code,
+            ("Float", "toFixed") => ToFixed,
             ("Array" | "List", "add") => Add,
             ("Array" | "List", "contains") => Has,
             ("Array" | "List", "removeAt") => RemoveAt,
@@ -95,6 +120,97 @@ impl Builtin {
             Trim => Value::Str(pop_text(stack)?.trim().into()),
             ToUpper => Value::Str(pop_text(stack)?.to_uppercase().into()),
             ToLower => Value::Str(pop_text(stack)?.to_lowercase().into()),
+            IndexOf => {
+                let part = pop_text(stack)?;
+                let text = pop_text(stack)?;
+                // Counted in characters, like "length"
+                text.find(&*part)
+                    .map_or(Value::Null, |at| Value::Int(text[..at].chars().count() as i64))
+            }
+            StartsWith | EndsWith => {
+                let part = pop_text(stack)?;
+                let text = pop_text(stack)?;
+                Value::Bool(if self == StartsWith {
+                    text.starts_with(&*part)
+                } else {
+                    text.ends_with(&*part)
+                })
+            }
+            Replace => {
+                let new = pop_text(stack)?;
+                let old = pop_text(stack)?;
+                if old.is_empty() {
+                    return Err("'replace' needs some text to look for".into());
+                }
+                let text = pop_text(stack)?;
+                let times = text.matches(&*old).count();
+                room(text.len().saturating_add(times.saturating_mul(new.len())))?;
+                Value::Str(text.replace(&*old, &new).into())
+            }
+            Repeat => {
+                let count = pop_count(stack, "'repeat'")?;
+                let text = pop_text(stack)?;
+                room(text.len().saturating_mul(count))?;
+                Value::Str(text.repeat(count).into())
+            }
+            PadLeft | PadRight => {
+                let fill = match pop(stack)? {
+                    Value::Char(c) => c,
+                    _ => return Err("internal error: not a Char".into()),
+                };
+                let width = match pop(stack)? {
+                    Value::Int(width) => usize::try_from(width).unwrap_or(0),
+                    _ => return Err("internal error: not an Int".into()),
+                };
+                let text = pop_text(stack)?;
+                let missing = width.saturating_sub(text.chars().count());
+                room(missing.saturating_mul(fill.len_utf8()).saturating_add(text.len()))?;
+                let padding: String = std::iter::repeat(fill).take(missing).collect();
+                Value::Str(if self == PadLeft {
+                    format!("{padding}{text}").into()
+                } else {
+                    format!("{text}{padding}").into()
+                })
+            }
+            Join => {
+                let separator = pop_text(stack)?;
+                let mut text = String::new();
+                for (i, part) in heap.fields(pop_array(stack)?)?.iter().enumerate() {
+                    if i > 0 {
+                        text.push_str(&separator);
+                    }
+                    text.push_str(&part.to_string());
+                    room(text.len())?;
+                }
+                Value::Str(text.into())
+            }
+            IsDigit | IsLetter | Code => {
+                let Value::Char(c) = pop(stack)? else {
+                    return Err("internal error: not a Char".into());
+                };
+                match self {
+                    IsDigit => Value::Bool(c.is_ascii_digit()),
+                    IsLetter => Value::Bool(c.is_alphabetic()),
+                    _ => Value::Int(i64::from(u32::from(c))),
+                }
+            }
+            CharFrom => match pop(stack)? {
+                Value::Int(code) => u32::try_from(code).ok()
+                    .and_then(char::from_u32)
+                    .map_or(Value::Null, Value::Char),
+                _ => return Err("internal error: not an Int".into()),
+            },
+            ToFixed => {
+                let digits = match pop(stack)? {
+                    Value::Int(d @ 0..=17) => d as usize,
+                    Value::Int(d) => return Err(format!("'toFixed' takes 0 to 17, not {d}")),
+                    _ => return Err("internal error: not an Int".into()),
+                };
+                let Value::Float(value) = pop(stack)? else {
+                    return Err("internal error: not a Float".into());
+                };
+                Value::Str(format!("{value:.digits$}").into())
+            }
             Add => {
                 let value = pop(stack)?;
                 heap.fields(pop_array(stack)?)?.push(value);
@@ -211,6 +327,21 @@ fn pop_array(stack: &mut Vec<Value>) -> Result<usize, String> {
     match pop(stack)? {
         Value::Object(handle) => Ok(handle),
         _ => Err("internal error: not an array".into()),
+    }
+}
+
+// Text built in one step has a limit, so a wrong number is an error, not a crash
+fn room(bytes: usize) -> Result<(), String> {
+    if bytes > 100_000_000 {
+        return Err("the text would be longer than 100 million bytes".into());
+    }
+    Ok(())
+}
+
+fn pop_count(stack: &mut Vec<Value>, what: &str) -> Result<usize, String> {
+    match pop(stack)? {
+        Value::Int(n) => usize::try_from(n).map_err(|_| format!("{what} takes 0 or more, not {n}")),
+        _ => Err("internal error: not an Int".into()),
     }
 }
 

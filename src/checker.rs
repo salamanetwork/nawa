@@ -547,7 +547,7 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
             _ => Vec::new(),
         };
         let target = c.resolve(&extension.target).map_err(|m| fail(extension.line, m))?;
-        if !matches!(target, Ty::Str | Ty::List | Ty::Array(_) | Ty::Map(..)) {
+        if !matches!(target, Ty::Str | Ty::Char | Ty::Float | Ty::List | Ty::Array(_) | Ty::Map(..)) {
             return Err(fail(extension.line, format!("cannot extend {target}")));
         }
         for method in &extension.methods {
@@ -555,12 +555,14 @@ fn extensions<'a>(globals: &Globals<'a>, program: &'a Program) -> Result<Vec<Add
             if f.name == "length" {
                 return Err(fail(f.line, "'length' is already there".into()));
             }
-            if method.mutating && target == Ty::Str {
-                return Err(fail(f.line, "a String never changes".into()));
+            if method.mutating && matches!(target, Ty::Str | Ty::Char | Ty::Float) {
+                return Err(fail(f.line, format!("a {target} never changes")));
             }
             if f.native {
                 let kind = match target {
                     Ty::Str => "String",
+                    Ty::Char => "Char",
+                    Ty::Float => "Float",
                     Ty::List => "List",
                     Ty::Map(..) => "Map",
                     _ => "Array",
@@ -1017,7 +1019,7 @@ impl<'a> Checker<'a> {
         match callee {
             Expr::Field(object, _) => {
                 self.type_name(object).is_none()
-                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Array(_) | Ty::List | Ty::Map(..)))
+                    && matches!(self.type_of(object), Ok(Ty::Str | Ty::Char | Ty::Float | Ty::Array(_) | Ty::List | Ty::Map(..)))
             }
             _ => false,
         }
@@ -2050,6 +2052,21 @@ impl<'a> Checker<'a> {
                     None => return Err(format!("'{class}' takes no arguments")),
                 }
                 Ty::Object(class.clone())
+            }
+            // "Char.from(code)": the character, or null if there is none
+            Expr::Call(callee, args) if matches!(&**callee, Expr::Field(object, name)
+                if name == "from" && **object == Expr::Name("Char".into())
+                    && self.lookup("Char").is_err()) =>
+            {
+                let [arg] = args.as_slice() else {
+                    return Err("'Char.from' takes one value".into());
+                };
+                if arg.name.is_some() {
+                    return Err("'Char.from' takes no argument names".into());
+                }
+                self.check_value(&Ty::Int, &arg.value, "'Char.from'")?;
+                self.mark(callee, "charfrom");
+                Ty::Optional(Box::new(Ty::Char))
             }
             // "Color.from(value)": the value if the enum has it, or null
             Expr::Call(callee, args) if self.is_enum_from(callee) => {

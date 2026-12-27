@@ -1881,4 +1881,25 @@ mod tests {
         let source = "var n = 2;\nvar s = \"\"\"\n  n is ${n}\n  done\n  \"\"\";\necho! s;";
         assert_eq!(output(source).unwrap(), "n is 2\ndone\n");
     }
+
+    #[test]
+    fn more_string_methods() {
+        let source = "var s = \"نوى lang\"; echo! s.indexOf(\"l\") ?? -1; echo! s.indexOf(\"z\") == null; echo! s.indexOf(\"\") ?? -1; \
+            echo! s.startsWith(\"نو\"); echo! s.endsWith(\"x\"); echo! s.replace(\"a\", \"aa\"); echo! \"ab\".repeat(3); echo! \"x\".repeat(0).length; \
+            echo! \"7\".padLeft(3, '0'); echo! \"a\".padRight(3) + \"|\"; echo! \"abc\".padLeft(2); echo! [\"a\", \"b\"].join(\", \"); \
+            echo! 2.5.toFixed(2); echo! 2.675.toFixed(2);";
+        assert_eq!(output(source).unwrap(),
+                   "4\ntrue\n0\ntrue\nfalse\nنوى laang\nababab\n0\n007\na  |\nabc\na, b\n2.50\n2.67\n");
+        for bad in ["echo! \"a\".replace(\"\", \"b\");", "echo! \"a\".repeat(-1);",
+                    "echo! \"ab\".repeat(100000000);", "echo! 1.0.toFixed(18);", "echo! \"a\".padLeft(999999999);"] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn char_methods() {
+        let source = "echo! '7'.isDigit(); echo! '٧'.isDigit(); echo! 'ن'.isLetter(); echo! 'A'.code(); \
+            echo! Char.from(66) ?? '?'; echo! Char.from(-1) == null; echo! Char.from(55296) == null;";
+        assert_eq!(output(source).unwrap(), "true\nfalse\ntrue\n65\nB\ntrue\ntrue\n");
+    }
 }

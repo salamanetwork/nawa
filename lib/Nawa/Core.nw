@@ -13,6 +13,27 @@ extend String
     native function trim() as String;
     native function toUpper() as String;
     native function toLower() as String;
+    native function indexOf(part as String) as Int?;
+    native function startsWith(part as String) as Bool;
+    native function endsWith(part as String) as Bool;
+    native function replace(old_text as String, new_text as String) as String;
+    native function repeat(count as Int) as String;
+    native function padLeft(width as Int, fill as Char = ' ') as String;
+    native function padRight(width as Int, fill as Char = ' ') as String;
+end
+
+extend Char
+    native function isDigit() as Bool;
+    native function isLetter() as Bool;
+    native function code() as Int;
+end
+
+extend Float
+    native function toFixed(digits as Int) as String;
+end
+
+extend Array of String
+    native function join(separator as String) as String;
 end
 
 // "T" is the element type of the array the method is called on

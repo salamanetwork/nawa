@@ -139,6 +139,8 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         let kind = match extension.target.name.as_str() {
             "String" => "String",
             "List" => "List",
+            "Char" => "Char",
+            "Float" => "Float",
             "Map" => "Map",
             _ => "Array",
         };
@@ -1217,6 +1219,10 @@ impl<'a> Compiler<'a> {
                     BinaryOp::GreaterEq => Op::GreaterEq,
                     BinaryOp::And | BinaryOp::Or => unreachable!("handled above"),
                 });
+            }
+            Expr::Call(callee, args) if self.is_marked(callee, "charfrom") => {
+                self.expression(&args[0].value)?;
+                self.emit(Op::Builtin(Builtin::CharFrom));
             }
             // "Color.from(value)": the value itself if a member has it, or null
             Expr::Call(callee, args) if self.globals.owners
