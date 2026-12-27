@@ -37,6 +37,7 @@ pub enum Expr {
     New { class: String, args: Vec<Arg> },
     Unary(UnaryOp, Box<Expr>),
     Binary(Box<Expr>, BinaryOp, Box<Expr>),
+    Coalesce(Box<Expr>, Box<Expr>), // a ?? b
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<Arg>),
     Index(Box<Expr>, Box<Expr>),

@@ -57,6 +57,7 @@ cargo run -- examples/classes.nw
 - `match` expressions with ranges, checked to cover every value
 - Null safety: only `T?` accepts `null`, and it must be checked before use
 - Hygienic AST macros (`echo!` is one)
+- `??` gives a default for a `T?` value
 - Mark-and-sweep garbage collector
 
 ## Design rules

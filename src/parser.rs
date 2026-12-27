@@ -593,7 +593,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Parsed<Expr> {
-        let left = self.sum()?;
+        let left = self.coalesce()?;
         let op = match self.peek(0) {
             T::Eq => BinaryOp::Eq,
             T::NotEq => BinaryOp::NotEq,
@@ -604,7 +604,16 @@ impl Parser {
             _ => return Ok(left),
         };
         self.advance();
-        Ok(binary(left, op, self.sum()?)) // No chaining: a < b < c is an error
+        Ok(binary(left, op, self.coalesce()?)) // No chaining: a < b < c is an error
+    }
+
+    // "a ?? b ?? c" reads from the right: a ?? (b ?? c)
+    fn coalesce(&mut self) -> Parsed<Expr> {
+        let left = self.sum()?;
+        if self.eat(T::Coalesce) {
+            return Ok(Expr::Coalesce(Box::new(left), Box::new(self.coalesce()?)));
+        }
+        Ok(left)
     }
 
     fn sum(&mut self) -> Parsed<Expr> {

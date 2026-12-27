@@ -1040,6 +1040,31 @@ impl<'a> Checker<'a> {
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
             }
+            Expr::Coalesce(left, right) => {
+                let found = self.type_of(left)?;
+                let Ty::Optional(value) = found else {
+                    return Err(format!("'??' needs a value that may be null, found {found}"));
+                };
+                if **right == Expr::Null {
+                    return Err("'?? null' does nothing".into());
+                }
+                // A literal array takes its element type from the left side
+                if matches!(**right, Expr::Array(_)) {
+                    self.check_value(&value, right, "'??'")?;
+                    return Ok(*value);
+                }
+                match self.type_of(right)? {
+                    other @ Ty::Optional(_) => {
+                        let result = Ty::Optional(value);
+                        self.fits(&result, &other, "'??'")?;
+                        result
+                    }
+                    other => {
+                        self.fits(&value, &other, "'??'")?;
+                        *value
+                    }
+                }
+            }
             Expr::Binary(left, op, right) => {
                 use BinaryOp::*;
                 let condition: &Expr = left;

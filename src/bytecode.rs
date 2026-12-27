@@ -37,6 +37,7 @@ pub enum Op {
     Eq, NotEq, Less, LessEq, Greater, GreaterEq,
     Jump(usize),
     JumpIfFalse(usize),
+    JumpIfNotNull(usize), // Keeps the value and jumps, or drops the null
     CheckBool,
     CheckInt,
     Concat(usize),

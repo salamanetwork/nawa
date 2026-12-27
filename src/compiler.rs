@@ -248,7 +248,7 @@ fn collect_old<'e>(e: &'e Expr, found: &mut Vec<&'e Expr>) {
     match e {
         Expr::Old(inner) => found.push(&**inner),
         Expr::Unary(_, a) | Expr::Field(a, _) => collect_old(a, found),
-        Expr::Binary(a, _, b) | Expr::Index(a, b) => {
+        Expr::Binary(a, _, b) | Expr::Index(a, b) | Expr::Coalesce(a, b) => {
             collect_old(a, found);
             collect_old(b, found);
         }
@@ -538,6 +538,7 @@ impl<'a> Compiler<'a> {
         self.chunk.code[at] = match self.chunk.code[at] {
             Op::Jump(_) => Op::Jump(target),
             Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
+            Op::JumpIfNotNull(_) => Op::JumpIfNotNull(target),
             other => other,
         };
     }
@@ -849,6 +850,13 @@ impl<'a> Compiler<'a> {
                 });
             }
             Expr::Call(callee, args) => self.call(callee, args)?,
+            // The right side runs only when the left one is null
+            Expr::Coalesce(left, right) => {
+                self.expression(left)?;
+                let done = self.emit(Op::JumpIfNotNull(0));
+                self.expression(right)?;
+                self.patch(done, self.here());
+            }
             Expr::SelfRef => {
                 let slot = self.resolve("self")?;
                 self.emit(Op::Load(slot));

@@ -16,6 +16,7 @@ pub enum TokenKind {
     Dot, DotDot, DotDotLess,
     FatArrow, // =>
     Question, // String?
+    Coalesce, // ??
 
     // Punctuation
     Comma, Semicolon, LParen, RParen, LBracket, RBracket,

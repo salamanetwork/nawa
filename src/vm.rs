@@ -81,6 +81,13 @@ fn execute(
                 Value::Bool(true) => {}
                 v => return Err(format!("expected Bool, found '{v}'")),
             },
+            Op::JumpIfNotNull(target) => {
+                if stack.last() == Some(&Value::Null) {
+                    stack.pop();
+                } else {
+                    frame.ip = target;
+                }
+            }
             Op::CheckBool => {
                 if !matches!(stack.last(), Some(Value::Bool(_))) {
                     return Err("expected Bool".into());
@@ -727,6 +734,29 @@ mod tests {
             // A field can change behind our back
             "class C public var s as String? = null; end end \
              var c = new C(); if c.s != null then echo! c.s; end",
+        ] {
+            assert!(output(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn coalesce_gives_a_default() {
+        let source = "var a as String? = null; var b as String? = \"b\"; \
+            echo! a ?? \"none\"; echo! b ?? \"none\"; echo! a ?? b ?? \"c\"; \
+            echo! a ?? \"x\" == \"x\"; var n as Int? = null; echo! n ?? 2 + 3;";
+        assert_eq!(output(source).unwrap(), "none\nb\nb\ntrue\n5\n");
+        // The right side is not run when it is not needed
+        let lazy = "var a as Int? = 1; echo! a ?? 1 / 0;";
+        assert_eq!(output(lazy).unwrap(), "1\n");
+    }
+
+    #[test]
+    fn coalesce_errors() {
+        for bad in [
+            "echo! 1 ?? 2;",
+            "var a as Int? = 1; echo! a ?? \"x\";",
+            "var a as Int? = 1; echo! a ?? null;",
+            "var a as Int? = 1; var b as Int? = null; var c as Int = a ?? b;",
         ] {
             assert!(output(bad).is_err(), "{bad}");
         }
