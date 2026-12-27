@@ -118,3 +118,98 @@ fn calls_fields_and_errors_are_checked() {
     let error = verify::module(&m).unwrap_err();
     assert!(error.contains("used before it is made"), "{error}");
 }
+
+// ---------- lowering ----------
+fn parsed(source: &str) -> crate::ast::Program {
+    let source = format!("import Nawa.IO; {source}");
+    let tokens = crate::lexer::Lexer::new(&source).tokenize().unwrap();
+    let tree = crate::parser::Parser::new(tokens).parse_program().unwrap();
+    crate::loader::load("test.nw", &source, &|_| Err("no files".into()), &mut Vec::new())
+        .unwrap_or(tree)
+}
+
+// Runs the program both ways and gives what the NIR one did
+fn run_both(source: &str) -> Result<String, String> {
+    let tree = parsed(source);
+    let [old, new] = [false, true].map(|nir| {
+        let code = crate::compiler::compile_with(&tree, nir)?;
+        let mut out = Vec::new();
+        crate::vm::run(&code, &[], &mut "".as_bytes(), &mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
+    });
+    assert_eq!(old, new, "NIR differs for: {source}");
+    new
+}
+
+const NUMBERS: &str = "
+    const LIMIT = 30;
+    function fib(n as Int) as Int
+        if n < 2 then return n; end
+        return fib(n - 1) + fib(n - 2);
+    end
+    function primes(limit as Int = LIMIT) as Int
+        var count = 0;
+        var n = 1;
+        while true do
+            n += 1;
+            if n > limit then break; end
+            var prime = true;
+            for d in 2..<n do
+                if n % d == 0 and d > 1 then prime = false; break; end
+            end
+            if not prime then continue; end
+            count += 1;
+        end
+        return count;
+    end
+    function mix(a as Int, b as Int, c as Int) as Int return a * 100 + b * 10 + c; end
+    function say(n as Int) as Int
+        echo! n;
+        return n;
+    end
+    function total(price as Decimal, count as Int) as Decimal
+        var sum = 0d;
+        for i in 1..count do sum += price * i; end
+        return sum;
+    end
+    function main() as Void
+        var t = 0;
+        for i in 1..3 do
+            for j in 1..3 do
+                if j == 3 or i == 3 then continue; end
+                t += i * j;
+            end
+        end
+        echo! t;
+        echo! fib(15);
+        echo! primes();
+        echo! primes(limit = 100);
+        echo! mix(c = say(3), a = say(1), b = say(2));
+        echo! total(2.50d, 4);
+        echo! \"half ${7 / 2} and ${7.0 / 2.0}, ${'x'} ${true and false}\";
+        say(9);
+    end";
+
+#[test]
+fn numbers_loops_and_functions_go_through_nir() {
+    // Constants, named arguments, short circuits
+    let out = run_both(NUMBERS).unwrap();
+    assert!(out.starts_with("9\n610\n10\n25\n3\n1\n2\n123\n25.00\n"), "{out}");
+    let text = crate::compiler::nir_text(&parsed(NUMBERS)).unwrap();
+    for name in ["fib", "primes", "mix", "say", "total", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
+    }
+}
+
+#[test]
+fn errors_are_the_same_through_nir() {
+    for body in [
+        "function main() as Void var a = 1; var b = 0; echo! a / b; end",
+        "function main() as Void var a = 9223372036854775807; a += 1; end",
+        "function main() as Void for i in 9223372036854775806..9223372036854775807 do echo! i; end end",
+        "function f(n as Int) as Int if n > 0 then return n; end end function main() as Void echo! f(0); end",
+        "function f(n as Int) as Int return f(n + 1); end function main() as Void echo! f(0); end",
+    ] {
+        assert!(run_both(body).is_err(), "{body}");
+    }
+}

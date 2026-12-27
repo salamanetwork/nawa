@@ -3,7 +3,11 @@ use super::*;
 use std::fmt::Write;
 
 pub fn module(m: &Module) -> String {
-    m.functions.iter().map(|f| function(m, f)).collect::<Vec<_>>().join("\n")
+    m.functions.iter()
+        .filter(|f| !f.external)
+        .map(|f| function(m, f))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn ty(m: &Module, t: &Type) -> String {
@@ -137,6 +141,7 @@ pub fn function(m: &Module, f: &Function) -> String {
             Some(Terminator::Return(None)) => "ret".into(),
             Some(Terminator::Return(Some(r))) => format!("ret %{}", r.0),
             Some(Terminator::Throw(r)) => format!("throw %{}", r.0),
+            Some(Terminator::MissingReturn) => "missingreturn".into(),
             Some(Terminator::Invoke { result, callee: target, args, ok, error }) => {
                 let out = result.map_or(String::new(), |r| format!("%{} = ", r.0));
                 format!("{out}invoke {}({}) -> ok b{}, error b{}",

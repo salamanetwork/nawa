@@ -4,7 +4,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub fn module(m: &Module) -> Result<(), String> {
-    for f in &m.functions {
+    for f in m.functions.iter().filter(|f| !f.external) {
         function(m, f).map_err(|e| format!("in '{}': {e}", f.name))?;
     }
     Ok(())
@@ -14,7 +14,7 @@ fn targets(end: &Terminator) -> Vec<BlockId> {
     match end {
         Terminator::Jump(b) => vec![*b],
         Terminator::Branch(_, a, b) => vec![*a, *b],
-        Terminator::Return(_) | Terminator::Throw(_) => Vec::new(),
+        Terminator::Return(_) | Terminator::Throw(_) | Terminator::MissingReturn => Vec::new(),
         Terminator::Invoke { ok, error, .. } => vec![*ok, *error],
     }
 }
@@ -458,7 +458,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
 fn check_end(m: &Module, f: &Function, known: &Known, end: &Terminator) -> Result<(), String> {
     let t = Types { m, f, known };
     match end {
-        Terminator::Jump(_) => Ok(()),
+        Terminator::Jump(_) | Terminator::MissingReturn => Ok(()),
         Terminator::Branch(r, _, _) => t.want(*r, &Type::Bool),
         Terminator::Return(None) if f.returns == Type::Void => Ok(()),
         Terminator::Return(Some(r)) if f.returns != Type::Void => t.want(*r, &f.returns),

@@ -752,7 +752,7 @@ fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compiler::compile, lexer::Lexer, parser::Parser};
+    use crate::{compiler::{compile, compile_with}, lexer::Lexer, parser::Parser};
 
     fn output(source: &str) -> Result<String, String> {
         output_with(source, "")
@@ -763,10 +763,16 @@ mod tests {
         let source = &format!("import Nawa.IO; {source}");
         let tokens = Lexer::new(source).tokenize().map_err(|e| e.message)?;
         let tree = Parser::new(tokens).parse_program().map_err(|e| e.message)?;
-        let code = compile(&tree)?;
-        let mut out = Vec::new();
-        run(&code, &[], &mut typed.as_bytes(), &mut out)?;
-        String::from_utf8(out).map_err(|e| e.to_string())
+        // Every test runs both ways: the path through NIR must not differ
+        let both = [false, true].map(|nir| {
+            let code = compile_with(&tree, nir)?;
+            let mut out = Vec::new();
+            run(&code, &[], &mut typed.as_bytes(), &mut out)?;
+            String::from_utf8(out).map_err(|e| e.to_string())
+        });
+        let [old, new] = both;
+        assert_eq!(old, new, "NIR differs for: {source}");
+        old
     }
 
     #[test]

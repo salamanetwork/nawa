@@ -91,6 +91,11 @@ pub struct Compiler<'a> {
 }
 
 pub fn compile(program: &Program) -> Result<Bytecode, String> {
+    compile_with(program, false)
+}
+
+/// With "nir", the functions the new path can lower are compiled through it
+pub fn compile_with(program: &Program, nir: bool) -> Result<Bytecode, String> {
     let (owners, narrows) = check(program)?; // Type errors stop here, before any code runs
 
     let empty = Function {
@@ -219,6 +224,15 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         functions.push(FunctionCode { name, arity, is_method: false, chunk: c.chunk });
     }
 
+    if nir {
+        let module = lowered(&globals, program)?;
+        for (index, f) in module.functions.iter().enumerate() {
+            if !f.external {
+                functions[index].chunk = crate::nir::bytegen::chunk(f)?;
+            }
+        }
+    }
+
     // Top-level statements run first, then main (if there is one)
     let mut script = Compiler::new(&globals, None);
     let statics = set_statics(&mut script, program)?;
@@ -303,6 +317,27 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         })
         .collect();
     Ok(Bytecode { statements, statics, callables, tests, shapes, functions, field_counts, vtables, named, invariants, entry, class_sets })
+}
+
+/// The NIR of the program's own functions, as "nawa ir" shows it
+pub fn nir_text(program: &Program) -> Result<String, String> {
+    let (owners, narrows) = check(program)?;
+    let module = checked_nir(program, &owners, &narrows)?;
+    Ok(crate::nir::print::module(&module))
+}
+
+fn lowered(globals: &Globals, program: &Program) -> Result<crate::nir::Module, String> {
+    checked_nir(program, &globals.owners, &globals.narrows)
+}
+
+fn checked_nir(
+    program: &Program,
+    owners: &Owners,
+    narrows: &Narrows,
+) -> Result<crate::nir::Module, String> {
+    let module = crate::nir::lower::program(program, owners, narrows);
+    crate::nir::verify::module(&module).map_err(|e| format!("internal error: bad NIR {e}"))?;
+    Ok(module)
 }
 
 // Static values are set before anything runs

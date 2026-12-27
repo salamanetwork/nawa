@@ -51,7 +51,8 @@ fn run(
     if !tree.functions.iter().any(|f| f.name == "main") {
         return Err("there is no 'main' function".into());
     }
-    let code = compiler::compile(&tree)?;
+    // NAWA_NIR=1 tries the new path through NIR (docs/NIR.md)
+    let code = compiler::compile_with(&tree, env::var_os("NAWA_NIR").is_some())?;
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
@@ -85,10 +86,11 @@ fn read_source(path: &str) -> String {
 fn main() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let testing = args.first().map_or(false, |a| a == "test");
-    if testing {
+    let showing = args.first().map_or(false, |a| a == "ir");
+    if testing || showing {
         args.remove(0);
     }
-    if !testing && (args.is_empty() || args[0] == "repl") {
+    if !testing && !showing && (args.is_empty() || args[0] == "repl") {
         let result = repl::run(&mut io::stdin().lock(), &mut io::stdout());
         if let Err(e) = result {
             eprintln!("{e}");
@@ -97,13 +99,20 @@ fn main() {
         return;
     }
     if args.is_empty() {
-        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>");
+        eprintln!("usage: nawa [repl]\n       nawa <file.nw> [arguments]\n       nawa test <file.nw>\n       nawa ir <file.nw>");
         process::exit(2);
     }
     let path = args.remove(0);
     let source = read_source(&path);
     let mut files = Vec::new();
-    let result = if testing {
+    let result = if showing {
+        load(&path, &source, &mut files)
+            .and_then(|tree| compiler::nir_text(&tree))
+            .map(|text| {
+                print!("{text}");
+                true
+            })
+    } else if testing {
         test(&path, &source, &mut files)
     } else {
         run(&path, &source, &args, &mut files).map(|()| true)

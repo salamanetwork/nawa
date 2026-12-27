@@ -1,8 +1,10 @@
 // NIR, the typed form between the checker and the backends (docs/NIR.md).
 // A function is a list of blocks; a block is instructions and one terminator.
 // Nothing is implicit: every conversion and check is an instruction.
-#![allow(dead_code)] // Nothing lowers to it until step 2.2 (tests use it)
+#![allow(dead_code)] // Parts are used from step 2.3 on
 
+pub mod bytegen;
+pub mod lower;
 pub mod print;
 pub mod verify;
 #[cfg(test)]
@@ -120,6 +122,7 @@ pub enum Terminator {
     Branch(Reg, BlockId, BlockId),
     Return(Option<Reg>),
     Throw(Reg),
+    MissingReturn, // The end of a function that has to give a value
     // A call inside "try": the result exists only on the way to "ok"
     Invoke { result: Option<Reg>, callee: Callee, args: Vec<Reg>, ok: BlockId, error: BlockId },
 }
@@ -128,6 +131,7 @@ pub enum Terminator {
 pub struct Block {
     pub code: Vec<Inst>,
     pub end: Option<Terminator>, // None only while being built
+    pub line: usize,             // Of the terminator
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +142,7 @@ pub struct Function {
     pub regs: Vec<Type>,               // The type of each register
     pub locals: Vec<(String, Type)>,
     pub blocks: Vec<Block>,            // The first one is where it starts
+    pub external: bool,                // Only the signature: not lowered yet
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +168,7 @@ impl Function {
             regs: params.to_vec(),
             locals: Vec::new(),
             blocks: vec![Block::default()],
+            external: false,
         }
     }
 
