@@ -2,6 +2,7 @@
 // The checker knows their types; here is the list and what they do.
 use crate::bytecode::Value;
 use crate::heap::{Heap, ARRAY};
+use std::io::BufRead;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Builtin {
@@ -17,6 +18,7 @@ pub enum Builtin {
     Min,
     Max,
     Sqrt,
+    ReadLine, // Console
     Copy, // Used by "for x in array", not by programs
 }
 
@@ -37,6 +39,7 @@ impl Builtin {
             ("Math", "min") => Min,
             ("Math", "max") => Max,
             ("Math", "sqrt") => Sqrt,
+            ("Console", "readLine") => ReadLine,
             _ => return None,
         })
     }
@@ -47,7 +50,12 @@ impl Builtin {
     }
 
     /// Takes the receiver and the arguments from the stack, leaves the result
-    pub fn call(self, stack: &mut Vec<Value>, heap: &mut Heap) -> Result<(), String> {
+    pub fn call(
+        self,
+        stack: &mut Vec<Value>,
+        heap: &mut Heap,
+        input: &mut dyn BufRead,
+    ) -> Result<(), String> {
         use Builtin::*;
         let result = match self {
             Contains => {
@@ -107,6 +115,17 @@ impl Builtin {
                 Value::Float(v) => return Err(format!("'sqrt' of a negative number: {v:?}")),
                 _ => return Err("internal error: not a Float".into()),
             },
+            ReadLine => {
+                let mut line = String::new();
+                let read = input.read_line(&mut line)
+                    .map_err(|e| format!("cannot read the input: {e}"))?;
+                if read == 0 {
+                    Value::Null // The input has ended
+                } else {
+                    let line = line.strip_suffix('\n').unwrap_or(&line);
+                    Value::Str(line.strip_suffix('\r').unwrap_or(line).into())
+                }
+            }
             Copy => {
                 let items = heap.fields(pop_array(stack)?)?.clone();
                 let handle = heap.allocate(ARRAY, 0);

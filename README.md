@@ -65,6 +65,7 @@ cargo run -- examples/classes.nw
 - Strings: `length`, `contains`, `split`, `trim`, `toUpper`, `toLower`
 - Arrays: `add`, `contains`, `removeAt`, `sort`
 - `Math`: `approxEqual`, `abs`, `min`, `max`, `sqrt`
+- `Console.readLine()` gives a line, or `null` when the input ends
 - Mark-and-sweep garbage collector
 
 ## Design rules

@@ -175,6 +175,7 @@ pub fn namespace_call(callee: &Expr) -> Option<(&str, &str)> {
     match callee {
         Expr::Field(object, name) => match &**object {
             Expr::Name(space) if space == "Math" => Some((space, name)),
+            Expr::Name(space) if space == "Console" && name != "writeLine" => Some((space, name)),
             _ => None,
         },
         _ => None,

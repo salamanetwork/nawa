@@ -28,7 +28,7 @@ fn run(source: &str, args: &[String]) -> Result<(), String> {
         return Err("there is no 'main' function".into());
     }
     let code = compiler::compile(&tree)?;
-    vm::run(&code, args, &mut io::stdout())
+    vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
 fn main() {

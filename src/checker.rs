@@ -530,6 +530,11 @@ impl<'a> Checker<'a> {
                 self.takes(&full, args, &[Ty::Float])?;
                 Ty::Float
             }
+            // null when there is no more input
+            ("Console", "readLine") => {
+                self.takes(&full, args, &[])?;
+                Ty::Optional(Box::new(Ty::Str))
+            }
             _ => return Err(format!("unknown function '{full}'")),
         })
     }

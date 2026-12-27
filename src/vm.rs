@@ -1,7 +1,7 @@
 use crate::builtins::position;
 use crate::bytecode::{Bytecode, Op, Value};
 use crate::heap::{Heap, ARRAY};
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
     stack.pop().ok_or_else(|| "internal error: empty stack".to_string())
@@ -27,14 +27,20 @@ fn pop_int(stack: &mut Vec<Value>) -> Result<i64, String> {
     }
 }
 
-pub fn run(program: &Bytecode, args: &[String], out: &mut impl Write) -> Result<(), String> {
+pub fn run(
+    program: &Bytecode,
+    args: &[String],
+    input: &mut dyn BufRead,
+    out: &mut impl Write,
+) -> Result<(), String> {
     let mut line = 0;
-    execute(program, args, out, &mut line).map_err(|message| format!("line {line}: {message}"))
+    execute(program, args, input, out, &mut line).map_err(|message| format!("line {line}: {message}"))
 }
 
 fn execute(
     program: &Bytecode,
     args: &[String],
+    input: &mut dyn BufRead,
     out: &mut impl Write,
     line: &mut usize,
 ) -> Result<(), String> {
@@ -132,7 +138,7 @@ fn execute(
                     let locals = frames.iter().flat_map(|f| f.slots.iter());
                     heap.collect(stack.iter().chain(statics.iter()).chain(locals));
                 }
-                builtin.call(&mut stack, &mut heap)?;
+                builtin.call(&mut stack, &mut heap, input)?;
             }
             Op::Concat(count) => {
                 let start = stack.len() - count;
@@ -375,12 +381,17 @@ mod tests {
     use crate::{compiler::compile, lexer::Lexer, parser::Parser};
 
     fn output(source: &str) -> Result<String, String> {
+        output_with(source, "")
+    }
+
+    // Runs a program that reads "typed" from the console
+    fn output_with(source: &str, typed: &str) -> Result<String, String> {
         let source = &format!("import Nawa.IO; {source}");
         let tokens = Lexer::new(source).tokenize().map_err(|e| e.message)?;
         let tree = Parser::new(tokens).parse_program().map_err(|e| e.message)?;
         let code = compile(&tree)?;
         let mut out = Vec::new();
-        run(&code, &[], &mut out)?;
+        run(&code, &[], &mut typed.as_bytes(), &mut out)?;
         String::from_utf8(out).map_err(|e| e.to_string())
     }
 
@@ -966,5 +977,14 @@ mod tests {
             assert!(output(&format!("import Nawa.Math; {bad}")).is_err(), "{bad}");
         }
         assert!(output("echo! Math.abs(1);").is_err());
+    }
+
+    #[test]
+    fn reads_lines_until_the_input_ends() {
+        let source = "var line = Console.readLine(); var sum = 0; \
+            while line != null do sum += Int(line) ?? 0; line = Console.readLine(); end echo! sum;";
+        assert_eq!(output_with(source, "4\r\nx\n\n38").unwrap(), "42\n");
+        assert_eq!(output("echo! Console.readLine() ?? \"end\";").unwrap(), "end\n");
+        assert!(output("var s as String = Console.readLine();").is_err());
     }
 }
