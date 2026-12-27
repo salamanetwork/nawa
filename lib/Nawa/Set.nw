@@ -1,0 +1,74 @@
+// "Set of T": each value once, kept in the order it was added. Always there.
+class Set of T
+    private
+        var index as Map of (T, Bool) = [:];
+    end
+
+    public
+        var length as Int = 0; // Only the methods change it
+
+        // false if it was there already
+        function add(item as T) as Bool
+            if self.index.has(item) then
+                return false;
+            end
+            self.index[item] = true;
+            self.length += 1;
+            return true;
+        end
+
+        // false if it was not there
+        function remove(item as T) as Bool
+            if not self.index.remove(item) then
+                return false;
+            end
+            self.length -= 1;
+            return true;
+        end
+
+        function contains(item as T) as Bool
+            return self.index.has(item);
+        end
+
+        function clear() as Void
+            self.index = [:];
+            self.length = 0;
+        end
+
+        // A copy, for "for item in set.items()"
+        function items() as Array of T
+            return self.index.keys();
+        end
+
+        function union(other as Set of T) as Set of T
+            var combined = new Set of T();
+            for item in self.index.keys() do
+                combined.add(item);
+            end
+            for item in other.items() do
+                combined.add(item);
+            end
+            return combined;
+        end
+
+        function intersect(other as Set of T) as Set of T
+            var combined = new Set of T();
+            for item in self.index.keys() do
+                if other.contains(item) then
+                    combined.add(item);
+                end
+            end
+            return combined;
+        end
+
+        function except(other as Set of T) as Set of T
+            var combined = new Set of T();
+            for item in self.index.keys() do
+                if not other.contains(item) then
+                    combined.add(item);
+                end
+            end
+            return combined;
+        end
+    end
+end

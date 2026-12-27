@@ -11,13 +11,14 @@ pub const STRIDE: usize = 1_000_000;
 pub const LIBRARY: usize = 4_000;
 
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 7] = [
+const STANDARD: [(&str, &str); 8] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
     ("Nawa.File", include_str!("../lib/Nawa/File.nw")),
     ("Nawa.Text", include_str!("../lib/Nawa/Text.nw")),
     ("Nawa.Decimal", include_str!("../lib/Nawa/Decimal.nw")),
+    ("Nawa.Set", include_str!("../lib/Nawa/Set.nw")),
     ("Nawa.Types", include_str!("../lib/Nawa/Types.nw")),
 ];
 
@@ -27,7 +28,7 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 }
 
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 2] = ["Nawa.Text", "Nawa.Decimal"];
+const NEWER: [&str; 3] = ["Nawa.Text", "Nawa.Decimal", "Nawa.Set"];
 
 pub struct SourceFile {
     pub path: String,
@@ -136,7 +137,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
         .collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
         // Core is always there, and so is what the built-in Decimal can do
-        if number > 0 && *name != "Nawa.Decimal" && !imports.iter().any(|i| i == name) {
+        if number > 0 && !["Nawa.Decimal", "Nawa.Set"].contains(name) && !imports.iter().any(|i| i == name) {
             continue;
         }
         let mut part = parse(source, LIBRARY + number).map_err(|e| (1, e))?;

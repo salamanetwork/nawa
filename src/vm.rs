@@ -2124,4 +2124,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sets_hold_each_value_once() {
+        let source = "var s = new Set of Int(); echo! s.add(3); echo! s.add(3); s.add(1); s.add(2); s.remove(1); \
+            echo! s.length; echo! s.contains(2); for x in s.items() do echo! x; end \
+            var t = new Set of Int(); t.add(2); t.add(9); echo! s.union(t).length; echo! s.intersect(t).length; \
+            echo! s.except(t).length; s.clear(); echo! s.length; var names = new Set of String(); names.add(\"a\"); echo! names.length;";
+        assert_eq!(output(source).unwrap(),
+            "true\nfalse\n2\ntrue\n3\n2\n3\n1\n1\n0\n1\n");
+        let own = "class Set public var v as Int = 4; end end echo! new Set().v;";
+        assert_eq!(output(own).unwrap(), "4\n");
+    }
 }
