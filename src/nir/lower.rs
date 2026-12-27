@@ -3,16 +3,25 @@
 use super::*;
 use crate::ast::{self, AssignOp, BinaryOp, Expr, Stmt, StmtKind, UnaryOp};
 use crate::checker::{order_args, Narrows, Owners};
+use crate::classes::{self, Classes};
 use std::collections::HashMap;
 
 // "Not handled yet"
 type Lowered<T> = Option<T>;
 
+type Signature = (Vec<Type>, Type);
+
 struct Context<'a> {
     program: &'a ast::Program,
+    classes: Classes<'a>,
     owners: &'a Owners,
     narrows: &'a Narrows,
-    signatures: Vec<Lowered<(Vec<Type>, Type)>>, // Same order as the functions
+    signatures: Vec<Lowered<Signature>>,  // By function index, as the VM has them
+    constructors: Vec<usize>,             // By class
+    invariants: Vec<Option<usize>>,       // By class
+    vtables: Vec<Vec<usize>>,             // By class
+    statics: Vec<(&'a str, &'a ast::Field)>, // By place
+    static_methods: HashMap<(&'a str, &'a str), usize>,
 }
 
 // The type a name stands for, if it is handled. "bound" gives "T", "K", "V"
@@ -35,15 +44,16 @@ fn resolve(program: &ast::Program, t: &ast::Type, bound: &[(&str, Type)]) -> Low
     } else if let Some((_, ty)) = bound.iter().find(|(n, _)| *n == t.name) {
         ty.clone()
     } else {
-        // A program may have its own type with a built-in name
-        let own = program.classes.iter().map(|c| &c.name)
-            .chain(program.interfaces.iter().map(|i| &i.name))
-            .chain(program.enums.iter().map(|e| &e.name))
-            .any(|n| *n == t.name);
-        if own {
+        // A program's own type wins over a built-in one with its name
+        let class = program.classes.iter().position(|c| c.name == t.name);
+        let listed = program.enums.iter().find(|e| e.name == t.name);
+        if program.interfaces.iter().any(|i| i.name == t.name) {
             return None;
         }
         match t.name.as_str() {
+            _ if class.is_some() => Type::Obj(class?),
+            // A value of an enum is a value of its base type
+            _ if listed.is_some() => resolve(program, &listed?.base, &[])?,
             "Int" => Type::I64,
             "Float" => Type::F64,
             "Bool" => Type::Bool,
@@ -77,7 +87,7 @@ fn plain(t: &Type) -> &Type {
     }
 }
 
-fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<(Vec<Type>, Type)> {
+fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<Signature> {
     if !f.generics.is_empty() || f.native {
         return None;
     }
@@ -85,23 +95,142 @@ fn signature(program: &ast::Program, f: &ast::Function) -> Lowered<(Vec<Type>, T
     Some((params, simple(program, &f.returns)?))
 }
 
-/// One NIR function for each of the program's, in the same order
-pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Module {
-    let signatures = program.functions.iter().map(|f| signature(program, f)).collect();
-    let context = Context { program, owners, narrows, signatures };
-    let functions = program.functions.iter().zip(&context.signatures)
-        .map(|(f, s)| {
-            s.as_ref()
-                .and_then(|(params, returns)| Builder::function(&context, f, params, returns))
-                .unwrap_or_else(|| {
-                    let (params, returns) = s.clone().unwrap_or((Vec::new(), Type::Void));
-                    let mut stub = Function::new(&f.name, &params, returns);
-                    stub.external = true;
-                    stub
-                })
+// What the code of one function index is made from
+enum Unit<'a> {
+    Free(&'a ast::Function),
+    Constructor(usize, &'a ast::Function),
+    Method(usize, &'a ast::Function, &'a [ast::Contract]),
+    Later, // Not lowered yet
+}
+
+/// One NIR function for each that the VM has, in the same order
+pub fn program(program: &ast::Program, owners: &Owners, narrows: &Narrows) -> Result<Module, String> {
+    let classes = classes::build(program)?;
+    let empty = Box::leak(Box::new(ast::Function {
+        name: String::new(),
+        params: Vec::new(),
+        returns: ast::Type { name: "Void".into(), of: None, nullable: false, items: Vec::new() },
+        contracts: Vec::new(),
+        body: Vec::new(),
+        line: 0,
+        native: false,
+        generics: Vec::new(),
+        throws: false,
+        errors: Vec::new(),
+    }));
+    let mut units: Vec<(String, Lowered<Signature>, Unit)> = program.functions.iter()
+        .map(|f| (f.name.clone(), signature(program, f), Unit::Free(f)))
+        .collect();
+    let mut constructors = Vec::new();
+    let mut invariants = Vec::new();
+    let mut methods: HashMap<(&str, &str), usize> = HashMap::new();
+    for (class, def) in program.classes.iter().enumerate() {
+        let info = &classes[def.name.as_str()];
+        let f: &ast::Function = info.constructor().map_or(empty, |m| &m.function);
+        let own = Type::Obj(class);
+        let params = f.params.iter().map(|p| simple(program, &p.ty)).collect::<Lowered<Vec<_>>>();
+        let sig = params.map(|p| ([vec![own.clone()], p].concat(), own.clone()));
+        constructors.push(units.len());
+        units.push((def.name.clone(), sig, Unit::Constructor(class, f)));
+        for m in def.methods.iter().filter(|m| m.function.name != def.name) {
+            let sig = signature(program, &m.function)
+                .map(|(p, r)| ([vec![own.clone()], p].concat(), r));
+            // An override runs with the contracts of the first declaration
+            let (_, slot) = info.slot(&m.function.name).ok_or("internal error: no slot")?;
+            // With invariants, a public method also guards the way out: later
+            let unit = if m.public && !info.invariants.is_empty() {
+                Unit::Later
+            } else {
+                Unit::Method(class, &m.function, &slot.root.function.contracts)
+            };
+            methods.insert((def.name.as_str(), m.function.name.as_str()), units.len());
+            units.push((format!("{}.{}", def.name, m.function.name), sig, unit));
+        }
+        let has = !info.invariants.is_empty();
+        invariants.push(has.then_some(units.len()));
+        if has {
+            let name = format!("{}.invariant", def.name);
+            units.push((name, Some((vec![own], Type::Void)), Unit::Later));
+        }
+    }
+    let mut static_methods = HashMap::new();
+    for def in &program.classes {
+        for m in &def.static_methods {
+            let key = (def.name.as_str(), m.function.name.as_str());
+            static_methods.insert(key, units.len());
+            let name = format!("{}.{}", def.name, m.function.name);
+            units.push((name, signature(program, &m.function), Unit::Free(&m.function)));
+        }
+    }
+    let vtables: Vec<Vec<usize>> = program.classes.iter()
+        .map(|def| {
+            classes[def.name.as_str()].vtable.iter()
+                .map(|s| methods[&(s.owner.name.as_str(), s.method.function.name.as_str())])
+                .collect()
         })
         .collect();
-    Module { functions, ..Module::default() }
+    let statics: Vec<(&str, &ast::Field)> = program.classes.iter()
+        .flat_map(|def| def.statics.iter().map(move |f| (def.name.as_str(), f)))
+        .collect();
+    let (units, signatures): (Vec<_>, Vec<_>) = units.into_iter()
+        .map(|(name, sig, unit)| ((name, unit), sig))
+        .unzip();
+    let context = Context {
+        program, classes, owners, narrows, signatures, constructors, invariants, vtables,
+        statics, static_methods,
+    };
+
+    let mut module = Module::default();
+    for (class, def) in program.classes.iter().enumerate() {
+        let info = &context.classes[def.name.as_str()];
+        module.classes.push(Class {
+            name: def.name.clone(),
+            fields: info.fields.iter()
+                .map(|(f, _)| (f.name.clone(), simple(program, &f.ty).unwrap_or(Type::Void)))
+                .collect(),
+            methods: context.vtables[class].clone(),
+            parent: def.parent.as_ref()
+                .and_then(|p| program.classes.iter().position(|c| c.name == *p)),
+        });
+    }
+    for (class, field) in &context.statics {
+        let ty = simple(program, &field.ty).unwrap_or(Type::Void);
+        module.statics.push((format!("{class}.{}", field.name), ty));
+    }
+    for ((name, unit), sig) in units.into_iter().zip(&context.signatures) {
+        let built = sig.as_ref().and_then(|(params, returns)| {
+            let (class, f, contracts, constructor) = match unit {
+                Unit::Free(f) => (None, f, &f.contracts[..], false),
+                Unit::Constructor(c, f) => (Some(c), f, &f.contracts[..], true),
+                Unit::Method(c, f, contracts) => (Some(c), f, contracts, false),
+                Unit::Later => return None,
+            };
+            let library = match class {
+                Some(c) => program.classes[c].line,
+                None => f.line,
+            } / crate::loader::STRIDE >= crate::loader::LIBRARY;
+            let mut made =
+                Builder::function(&context, &name, f, class, constructor, contracts, params, returns)?;
+            made.library = library;
+            Some(made)
+        });
+        module.functions.push(built.unwrap_or_else(|| {
+            let (params, returns) = sig.clone().unwrap_or((Vec::new(), Type::Void));
+            let mut stub = Function::new(&name, &params, returns);
+            stub.external = true;
+            stub
+        }));
+    }
+    Ok(module)
+}
+
+// What an assignment writes to
+#[derive(Clone, Copy)]
+enum Place {
+    Local(usize),
+    Static(usize),
+    Field(Reg, usize),
+    Index(Reg, Reg),
 }
 
 struct Loop {
@@ -120,12 +249,19 @@ struct Builder<'a> {
     exit: Option<(BlockId, Option<usize>)>, // Block and the local of the result
     result: Option<usize>,                  // What "result" reads in "ensures"
     olds: Vec<(Expr, usize)>,               // old(...) values saved on entry
+    class: Option<usize>,                   // Of a method or constructor
+    it: Option<usize>,                      // What "?." stands for
 }
 
 impl<'a> Builder<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn function(
         context: &'a Context<'a>,
+        name: &str,
         f: &ast::Function,
+        class: Option<usize>,
+        constructor: bool,
+        contracts: &[ast::Contract],
         params: &[Type],
         returns: &Type,
     ) -> Lowered<Function> {
@@ -133,9 +269,11 @@ impl<'a> Builder<'a> {
         if f.throws {
             return None;
         }
+        // A constructor's code returns nothing until the object is given back
+        let gives = !constructor && *returns != Type::Void;
         let mut b = Builder {
             context,
-            f: Function::new(&f.name, params, returns.clone()),
+            f: Function::new(name, params, returns.clone()),
             at: BlockId(0),
             scope: Vec::new(),
             loops: Vec::new(),
@@ -143,17 +281,23 @@ impl<'a> Builder<'a> {
             exit: None,
             result: None,
             olds: Vec::new(),
+            class,
+            it: None,
         };
-        for (number, (p, ty)) in f.params.iter().zip(params).enumerate() {
-            let local = b.declare(&p.name, ty.clone());
+        // "self" comes first, then the parameters
+        let names: Vec<&str> = class.map(|_| "self").into_iter()
+            .chain(f.params.iter().map(|p| p.name.as_str()))
+            .collect();
+        for (number, (name, ty)) in names.iter().zip(params).enumerate() {
+            let local = b.declare(name, ty.clone());
             b.effect(Op::Store(local, Reg(number)));
         }
-        for c in f.contracts.iter().filter(|c| c.requires) {
+        for c in contracts.iter().filter(|c| c.requires) {
             b.line = c.line;
             let holds = b.boolean(&c.condition)?;
             b.effect(Op::Check(Check::Require, holds));
         }
-        let ensures: Vec<&ast::Contract> = f.contracts.iter().filter(|c| !c.requires).collect();
+        let ensures: Vec<&ast::Contract> = contracts.iter().filter(|c| !c.requires).collect();
         if !ensures.is_empty() {
             for c in &ensures {
                 b.line = c.line;
@@ -166,11 +310,18 @@ impl<'a> Builder<'a> {
                     b.olds.push((inner.clone(), local));
                 }
             }
-            let result = (*returns != Type::Void).then(|| b.f.local("result", returns.clone()));
+        }
+        if !ensures.is_empty() || constructor {
+            let result = (gives && !ensures.is_empty())
+                .then(|| b.f.local("result", returns.clone()));
             b.exit = Some((b.f.block(), result));
         }
-        b.block(&f.body)?;
-        if *returns != Type::Void {
+        let mut skip = 0;
+        if let Some(class) = class.filter(|_| constructor) {
+            skip = b.set_up(class, f)?;
+        }
+        b.block(&f.body[skip..])?;
+        if gives {
             b.end(Terminator::MissingReturn);
         } else if let Some((exit, _)) = b.exit {
             b.end(Terminator::Jump(exit));
@@ -179,22 +330,92 @@ impl<'a> Builder<'a> {
         }
         if let Some((exit, result)) = b.exit {
             b.at = exit;
-            b.scope.clear();
-            for (number, p) in f.params.iter().enumerate() {
-                // The parameters are what "ensures" sees, not later locals
-                b.scope.push((p.name.clone(), number));
-            }
+            // "ensures" sees "self" and the parameters, not later locals
+            b.scope = names.iter().enumerate().map(|(n, name)| (name.to_string(), n)).collect();
             b.result = result;
             for c in &ensures {
                 b.line = c.line;
                 let holds = b.boolean(&c.condition)?;
                 b.effect(Op::Check(Check::Ensure, holds));
             }
-            let value = result.map(|local| b.load(local));
+            let value = if constructor {
+                Some(b.load(0)) // "new" gives back the object
+            } else {
+                result.map(|local| b.load(local))
+            };
             b.end(Terminator::Return(value));
         }
         prune(&mut b.f);
         Some(b.f)
+    }
+
+    // A constructor starts with the parent's one, then the field defaults.
+    // Gives how many statements of the body that used up
+    fn set_up(&mut self, class: usize, f: &ast::Function) -> Lowered<usize> {
+        let context = self.context;
+        let def = &context.program.classes[class];
+        let info = &context.classes[def.name.as_str()];
+        let mut skip = 0;
+        if let Some(parent) = &def.parent {
+            let base = &context.classes[parent.as_str()];
+            let mut args: &[ast::Arg] = &[];
+            if let Some(StmtKind::Expr(Expr::Call(callee, given))) = f.body.first().map(|s| &s.kind)
+            {
+                if **callee == Expr::Super {
+                    args = given;
+                    skip = 1;
+                }
+            }
+            let index = context.constructors[base.index];
+            let (params, _) = context.signatures[index].clone()?;
+            let object = self.load(0);
+            let object = self.coerce(object, &Type::Obj(base.index))?;
+            let mut values = vec![object];
+            match base.constructor() {
+                Some(m) => values.extend(self.arguments(&m.function, &params[1..], args)?),
+                None if args.is_empty() => {}
+                None => return None,
+            }
+            let op = Op::Call(Callee::Function(index), values);
+            self.value(Type::Obj(base.index), op);
+        }
+        for field in &def.fields {
+            if let Some(default) = &field.default {
+                let (place, _, _) = info.field(&field.name)?;
+                let ty = simple(context.program, &field.ty)?;
+                let object = self.load(0);
+                // A default sees no local names
+                let hidden = std::mem::take(&mut self.scope);
+                let value = self.expression_as(default, &ty);
+                self.scope = hidden;
+                self.effect(Op::SetField(object, place, value?));
+            }
+        }
+        Some(skip)
+    }
+
+    // "object.name" where "name" is a field: the object, its place and type
+    fn field(&mut self, node: &Expr, object: &Expr, name: &str) -> Lowered<(Reg, usize, Type)> {
+        let context = self.context;
+        let info = context.classes.get(self.mark(node)?)?;
+        let (place, field, _) = info.field(name)?;
+        let ty = simple(context.program, &field.ty)?;
+        let object = self.expression(object)?;
+        let object = self.sure(object);
+        let object = self.coerce(object, &Type::Obj(info.index))?;
+        Some((object, place, ty))
+    }
+
+    // For "Type.member": ("enum" or "static", the type's name)
+    fn type_member(&self, node: &Expr) -> Option<(&'a str, &'a str)> {
+        self.mark(node)?.split_once(':').filter(|(k, _)| matches!(*k, "enum" | "static"))
+    }
+
+    fn static_place(&self, class: &str, name: &str) -> Lowered<(usize, Type)> {
+        let place = self.context.statics.iter()
+            .position(|(c, f)| *c == class && f.name == name)?;
+        let ty = simple(self.context.program, &self.context.statics[place].1.ty)?;
+        Some((place, ty))
     }
 
     fn value(&mut self, ty: Type, op: Op) -> Reg {
@@ -271,8 +492,23 @@ impl<'a> Builder<'a> {
                 self.value(wanted.clone(), Op::Wrap(inside))
             }
             (_, Type::Any) if found != Type::Void => self.value(Type::Any, Op::Wrap(r)),
+            (Type::Obj(child), Type::Obj(parent)) if self.descends(*child, *parent) => {
+                self.value(wanted.clone(), Op::Wrap(r))
+            }
             _ => return None,
         })
+    }
+
+    fn descends(&self, class: usize, from: usize) -> bool {
+        let classes = &self.context.program.classes;
+        let mut current = classes.get(class);
+        while let Some(def) = current {
+            if def.name == classes[from].name {
+                return true;
+            }
+            current = def.parent.as_ref().and_then(|p| classes.iter().find(|c| c.name == *p));
+        }
+        false
     }
 
     // A value that is surely not null
@@ -344,12 +580,21 @@ impl<'a> Builder<'a> {
                 self.define(name, ty.as_ref(), value)?;
             }
             StmtKind::Const { name, ty, value } => self.define(name, ty.as_ref(), value)?,
-            StmtKind::Assign { target: target @ (Expr::Name(_) | Expr::Index(..)), op, value } => {
-                // Where it goes: a local, or a place in something
+            StmtKind::Assign { target, op, value } => {
+                // Where it goes
                 let (place, ty) = match target {
                     Expr::Name(name) => {
                         let local = self.resolve(name)?;
-                        (Err(local), self.f.locals[local].1.clone())
+                        (Place::Local(local), self.f.locals[local].1.clone())
+                    }
+                    Expr::Field(_, name) if self.type_member(target).is_some() => {
+                        let (_, class) = self.type_member(target)?;
+                        let (place, ty) = self.static_place(class, name)?;
+                        (Place::Static(place), ty)
+                    }
+                    Expr::Field(object, name) => {
+                        let (object, place, ty) = self.field(target, object, name)?;
+                        (Place::Field(object, place), ty)
                     }
                     Expr::Index(whole, key) => {
                         let whole = self.expression(whole)?;
@@ -361,7 +606,7 @@ impl<'a> Builder<'a> {
                             _ => return None,
                         };
                         let key = self.expression_as(key, &key_type)?;
-                        (Ok((whole, key)), held)
+                        (Place::Index(whole, key), held)
                     }
                     _ => return None,
                 };
@@ -383,8 +628,12 @@ impl<'a> Builder<'a> {
                     None => self.expression_as(value, &ty)?,
                     Some(op) => {
                         let old = match place {
-                            Err(local) => self.load(local),
-                            Ok((whole, key)) => self.index(whole, key)?,
+                            Place::Local(local) => self.load(local),
+                            Place::Static(at) => self.value(ty.clone(), Op::LoadStatic(at)),
+                            Place::Field(object, at) => {
+                                self.value(ty.clone(), Op::GetField(object, at))
+                            }
+                            Place::Index(whole, key) => self.index(whole, key)?,
                         };
                         let old = self.sure(old);
                         let held = plain(&ty).clone();
@@ -397,9 +646,27 @@ impl<'a> Builder<'a> {
                         self.coerce(result, &ty)?
                     }
                 };
-                match place {
-                    Err(local) => self.effect(Op::Store(local, result)),
-                    Ok((whole, key)) => self.effect(Op::SetIndex(whole, key, result)),
+                self.effect(match place {
+                    Place::Local(local) => Op::Store(local, result),
+                    Place::Static(at) => Op::StoreStatic(at, result),
+                    Place::Field(object, at) => Op::SetField(object, at, result),
+                    Place::Index(whole, key) => Op::SetIndex(whole, key, result),
+                });
+            }
+            // All the values are worked out before any field changes
+            StmtKind::GroupAssign { fields, values } => {
+                let context = self.context;
+                let info = &context.classes[context.program.classes[self.class?].name.as_str()];
+                let mut made = Vec::new();
+                for (name, value) in fields.iter().zip(values) {
+                    let (place, field, _) = info.field(name)?;
+                    let ty = simple(context.program, &field.ty)?;
+                    made.push((place, self.expression_as(value, &ty)?));
+                }
+                for (place, value) in made {
+                    let own = self.resolve("self")?;
+                    let object = self.load(own);
+                    self.effect(Op::SetField(object, place, value));
                 }
             }
             StmtKind::Unpack { names, value } => {
@@ -851,6 +1118,84 @@ impl<'a> Builder<'a> {
                 self.load(result)
             }
             Expr::ResultValue => self.load(self.result?),
+            Expr::SelfRef => {
+                let own = self.resolve("self")?;
+                self.load(own)
+            }
+            Expr::It => self.load(self.it?),
+            Expr::New { class, args, .. } => {
+                let context = self.context;
+                let info = context.classes.get(class.as_str())?;
+                let index = context.constructors[info.index];
+                let (params, _) = context.signatures[index].clone()?;
+                let own = Type::Obj(info.index);
+                let object = self.value(own.clone(), Op::New(info.index));
+                let mut values = vec![object];
+                match info.constructor() {
+                    Some(m) => values.extend(self.arguments(&m.function, &params[1..], args)?),
+                    None if args.is_empty() => {}
+                    None => return None,
+                }
+                let made = self.value(own, Op::Call(Callee::Function(index), values));
+                if let Some(check) = context.invariants[info.index] {
+                    self.effect(Op::Call(Callee::Function(check), vec![made]));
+                }
+                made
+            }
+            Expr::Field(_, name) if self.type_member(e).is_some() => {
+                let (kind, owner) = self.type_member(e)?;
+                if kind == "static" {
+                    let (place, ty) = self.static_place(owner, name)?;
+                    self.value(ty, Op::LoadStatic(place))
+                } else {
+                    let program = self.context.program;
+                    let listed = program.enums.iter().find(|x| x.name == owner)?;
+                    let (_, value) = listed.members.iter().find(|(m, _)| m == name)?;
+                    self.expression(value)?
+                }
+            }
+            Expr::Field(object, name) if self.mark(e) != Some("length") => {
+                let (object, place, ty) = self.field(e, object, name)?;
+                self.value(ty, Op::GetField(object, place))
+            }
+            // "a?.b": "b" runs only when "a" is not null
+            Expr::Safe(object, body) => {
+                let first = self.expression(object)?;
+                let Type::Opt(inner) = self.type_of(first) else {
+                    return None;
+                };
+                let empty = self.constant(Const::Null((*inner).clone()));
+                let null = self.value(Type::Bool, Op::Compare(CmpOp::Eq, first, empty));
+                let (skip, run) = (self.f.block(), self.f.block());
+                let done = self.f.block();
+                self.leave(Terminator::Branch(null, skip, run), run);
+                let kept = self.coerce(first, &inner)?;
+                let it = self.f.local("it", *inner);
+                self.effect(Op::Store(it, kept));
+                let outer = std::mem::replace(&mut self.it, Some(it));
+                let found = self.any(body)?;
+                self.it = outer;
+                let Some(found) = found else {
+                    self.leave(Terminator::Jump(done), skip);
+                    self.leave(Terminator::Jump(done), done);
+                    return Some(None);
+                };
+                let ty = match self.type_of(found) {
+                    ty @ Type::Opt(_) => ty,
+                    ty => Type::Opt(Box::new(ty)),
+                };
+                let result = self.f.local("?.", ty.clone());
+                let found = self.coerce(found, &ty)?;
+                self.effect(Op::Store(result, found));
+                self.leave(Terminator::Jump(done), skip);
+                let Type::Opt(held) = &ty else {
+                    return None;
+                };
+                let nothing = self.constant(Const::Null((**held).clone()));
+                self.effect(Op::Store(result, nothing));
+                self.leave(Terminator::Jump(done), done);
+                self.load(result)
+            }
             Expr::Old(inner) => {
                 let local = self.olds.iter().find(|(e, _)| e == &**inner)?.1;
                 self.load(local)
@@ -903,13 +1248,56 @@ impl<'a> Builder<'a> {
                 Some(self.give(returns, op))
             }
             // "Console.writeLine(x)", "Math.max(a, b)": the runtime library
-            Expr::Field(object, name) if self.mark(callee).map_or(false, |m| m.starts_with("static:")) => {
-                let _ = object;
-                let (_, class) = self.mark(callee)?.split_once(':')?;
+            Expr::Field(_, name) if self.type_member(callee).is_some() => {
+                let (_, class) = self.type_member(callee)?;
                 let def = program.classes.iter().find(|c| c.name == class)?;
                 let f = &def.static_methods.iter().find(|m| m.function.name == *name)?.function;
-                crate::builtins::Builtin::find(class, name).filter(|_| f.native)?;
-                self.native(class, f, Vec::new(), args, &[])
+                if f.native {
+                    crate::builtins::Builtin::find(class, name)?;
+                    return self.native(class, f, Vec::new(), args, &[]);
+                }
+                let index = *self.context.static_methods.get(&(class, name.as_str()))?;
+                let (params, returns) = self.context.signatures[index].clone()?;
+                if f.throws {
+                    return None;
+                }
+                let args = self.arguments(f, &params, args)?;
+                Some(self.give(returns, Op::Call(Callee::Function(index), args)))
+            }
+            // A method of a class
+            Expr::Field(object, name)
+                if self.mark(callee).map_or(false, |m| self.context.classes.contains_key(m)) =>
+            {
+                let context = self.context;
+                let info = context.classes.get(self.mark(callee)?)?;
+                let (number, slot) = info.slot(name)?;
+                let index = context.vtables[info.index][number];
+                let (params, returns) = context.signatures[index].clone()?;
+                let f = &slot.root.function;
+                if f.throws {
+                    return None;
+                }
+                let parent_call = **object == Expr::Super;
+                let receiver = if parent_call {
+                    let own = self.resolve("self")?;
+                    self.load(own)
+                } else {
+                    let value = self.expression(object)?;
+                    self.sure(value)
+                };
+                // "self" is passed as the class the call is made on
+                let receiver = self.coerce(receiver, &Type::Obj(info.index))?;
+                let mut values = vec![receiver];
+                values.extend(self.arguments(f, &params[1..], args)?);
+                // "super.f()" always runs the parent's code
+                let target = if parent_call {
+                    let values_type = params[0].clone();
+                    values[0] = self.coerce(values[0], &values_type)?;
+                    Callee::Function(index)
+                } else {
+                    Callee::Virtual(info.index, number)
+                };
+                Some(self.give(returns, Op::Call(target, values)))
             }
             // A method of the runtime library on a value
             Expr::Field(object, name) => {
@@ -1052,15 +1440,14 @@ impl<'a> Builder<'a> {
         for arg in args {
             let place = ordered.iter()
                 .position(|o| o.map_or(false, |value| std::ptr::eq(value, &arg.value)))?;
-            let value = self.expression(&arg.value)?;
-            given.insert(place, self.coerce(value, &params[place])?);
+            given.insert(place, self.expression_as(&arg.value, &params[place])?);
         }
         for (place, (param, value)) in f.params.iter().zip(&ordered).enumerate() {
             if value.is_none() {
                 let hidden = std::mem::take(&mut self.scope);
-                let value = self.expression(param.default.as_ref()?);
+                let value = self.expression_as(param.default.as_ref()?, &params[place]);
                 self.scope = hidden;
-                given.insert(place, self.coerce(value?, &params[place])?);
+                given.insert(place, value?);
             }
         }
         (0..params.len()).map(|place| given.get(&place).copied()).collect()

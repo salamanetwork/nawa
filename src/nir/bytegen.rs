@@ -9,7 +9,10 @@ use std::collections::HashMap;
 // The values an instruction takes, in the order the VM wants them pushed
 fn operands(op: &Op) -> Result<Vec<Reg>, String> {
     Ok(match op {
-        Op::Const(_) | Op::Load(_) => Vec::new(),
+        Op::Const(_) | Op::Load(_) | Op::LoadStatic(_) | Op::New(_) => Vec::new(),
+        Op::StoreStatic(_, r) | Op::GetField(r, _) => vec![*r],
+        Op::SetField(o, _, v) => vec![*o, *v],
+        Op::Call(Callee::Virtual(..), list) => list.clone(),
         Op::Store(_, r) | Op::Unary(_, r) | Op::Fit(_, r) | Op::Convert(r) | Op::ToString(r) => {
             vec![*r]
         }
@@ -229,6 +232,26 @@ impl Writer<'_> {
             }
             Op::Call(Callee::Function(index), _) => {
                 self.emit(Code::Call(*index), line);
+            }
+            Op::Call(Callee::Virtual(_, slot), args) => {
+                self.emit(Code::Invoke(*slot, args.len()), line);
+            }
+            Op::LoadStatic(place) => {
+                self.emit(Code::LoadStatic(*place), line);
+            }
+            Op::StoreStatic(place, _) => {
+                self.emit(Code::StoreStatic(*place), line);
+                gives = false;
+            }
+            Op::New(class) => {
+                self.emit(Code::New(*class), line);
+            }
+            Op::GetField(_, index) => {
+                self.emit(Code::GetField(*index), line);
+            }
+            Op::SetField(_, index, _) => {
+                self.emit(Code::SetField(*index), line);
+                gives = false;
             }
             // Only the type changes
             Op::Wrap(_) | Op::Unwrap(_) => {}

@@ -227,6 +227,22 @@ fn signature(m: &Module, index: usize) -> Result<(Vec<Type>, Type), String> {
     Ok((params, f.returns.clone()))
 }
 
+fn descends(m: &Module, class: usize, from: usize) -> bool {
+    let mut current = m.classes.get(class);
+    let mut at = class;
+    while let Some(c) = current {
+        if at == from {
+            return true;
+        }
+        let Some(parent) = c.parent else {
+            return false;
+        };
+        at = parent;
+        current = m.classes.get(parent);
+    }
+    false
+}
+
 fn number(t: &Type) -> bool {
     matches!(t, Type::I64 | Type::U64 | Type::F64 | Type::Dec)
 }
@@ -334,6 +350,9 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
                 Some(Type::Opt(wanted)) if **wanted == *inner => result.cloned(),
                 // A map that holds "opt V" is not lowered, so this is exact
                 Some(Type::Opt(wanted)) if **wanted == Type::Any => result.cloned(),
+                Some(Type::Obj(parent)) if matches!(inner, Type::Obj(c) if descends(m, *c, *parent)) => {
+                    result.cloned()
+                }
                 _ => return Err(format!("cannot wrap {}", t.show(inner))),
             }
         }

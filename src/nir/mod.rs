@@ -144,6 +144,7 @@ pub struct Function {
     pub locals: Vec<(String, Type)>,
     pub blocks: Vec<Block>,            // The first one is where it starts
     pub external: bool,                // Only the signature: not lowered yet
+    pub library: bool,                 // From the standard library
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +152,7 @@ pub struct Class {
     pub name: String,
     pub fields: Vec<(String, Type)>,
     pub methods: Vec<usize>, // By slot: the function
+    pub parent: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -170,6 +172,7 @@ impl Function {
             locals: Vec::new(),
             blocks: vec![Block::default()],
             external: false,
+            library: false,
         }
     }
 

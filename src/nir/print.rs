@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 pub fn module(m: &Module) -> String {
     m.functions.iter()
-        .filter(|f| !f.external)
+        .filter(|f| !f.external && !f.library)
         .map(|f| function(m, f))
         .collect::<Vec<_>>()
         .join("\n")

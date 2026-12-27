@@ -1799,21 +1799,24 @@ mod tests {
             assert_eq!(kind, "nawa", "expected a program, found {kind}: {source}");
             let read = |_: &str| Err("no files here".to_string());
             let tree = crate::loader::load("guide.nw", source, &read, &mut Vec::new()).unwrap();
-            let code = compile(&tree).unwrap_or_else(|e| panic!("{e}\n{source}"));
-            let mut out = Vec::new();
-            let result = run(&code, &[], &mut "".as_bytes(), &mut out);
             let (kind, expected) = blocks.next().expect("a result after each program");
-            match kind {
-                "text" => {
-                    result.unwrap_or_else(|e| panic!("{e}\n{source}"));
-                    assert_eq!(String::from_utf8(out).unwrap().trim_end(), expected, "{source}");
+            for nir in [false, true] {
+                let code = compile_with(&tree, nir).unwrap_or_else(|e| panic!("{e}\n{source}"));
+                let mut out = Vec::new();
+                let result = run(&code, &[], &mut "".as_bytes(), &mut out);
+                match kind {
+                    "text" => {
+                        result.unwrap_or_else(|e| panic!("{e}\n{source}"));
+                        let out = String::from_utf8(out).unwrap();
+                        assert_eq!(out.trim_end(), expected, "nir: {nir}\n{source}");
+                    }
+                    "error" => assert!(result.unwrap_err().contains(expected), "{source}"),
+                    other => panic!("unknown result kind {other}"),
                 }
-                "error" => assert!(result.unwrap_err().contains(expected), "{source}"),
-                other => panic!("unknown result kind {other}"),
-            }
-            for (name, entry) in &code.tests {
-                run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new())
-                    .unwrap_or_else(|e| panic!("test {name}: {e}"));
+                for (name, entry) in &code.tests {
+                    run_test(&code, *entry, &mut "".as_bytes(), &mut Vec::new())
+                        .unwrap_or_else(|e| panic!("test {name}: {e}"));
+                }
             }
             count += 1;
         }
@@ -1893,15 +1896,19 @@ mod tests {
             }
             let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             let read = |_: &str| Err("no files here".to_string());
-            let mut out = Vec::new();
-            let result = crate::loader::load("compat.nw", &source, &read, &mut Vec::new())
-                .and_then(|tree| compile(&tree))
-                .and_then(|code| run(&code, &[], &mut "".as_bytes(), &mut out));
-            let mut found = String::from_utf8(out).unwrap();
-            if let Err(error) = result {
-                // Only the first line: the list of calls may grow
-                found.push_str(&format!("error: {}\n", error.lines().next().unwrap_or("")));
-            }
+            let [found, through_nir] = [false, true].map(|nir| {
+                let mut out = Vec::new();
+                let result = crate::loader::load("compat.nw", &source, &read, &mut Vec::new())
+                    .and_then(|tree| compile_with(&tree, nir))
+                    .and_then(|code| run(&code, &[], &mut "".as_bytes(), &mut out));
+                let mut found = String::from_utf8(out).unwrap();
+                if let Err(error) = result {
+                    // Only the first line: the list of calls may grow
+                    found.push_str(&format!("error: {}\n", error.lines().next().unwrap_or("")));
+                }
+                found
+            });
+            assert_eq!(found, through_nir, "NIR differs: {}", path.display());
             let expected = path.with_extension("out");
             if !expected.exists() && std::env::var_os("NAWA_BLESS").is_some() {
                 std::fs::write(&expected, &found).unwrap();

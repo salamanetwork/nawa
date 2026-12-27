@@ -91,6 +91,7 @@ fn calls_fields_and_errors_are_checked() {
         name: "Problem".into(),
         fields: vec![("message".into(), Type::Str)],
         methods: Vec::new(),
+        parent: None,
     });
     let mut risky = Function::new("risky", &[], Type::I64);
     let value = risky.value(BlockId(0), Type::I64, Op::Const(Const::Int(1)), 1);
@@ -317,5 +318,88 @@ fn strings_and_collections_go_through_nir() {
         "var s = \"ab\"; echo! s[0..5];",
     ] {
         assert!(run_both(&format!("function main() as Void {body} end")).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn classes_go_through_nir() {
+    let source = "
+        enum Color as Int
+            define Red as 1;
+            define Green as 2;
+        end
+        open class Animal
+            private
+                var name as String = \"?\";
+                var steps as Int = 0;
+            end
+            public
+                static var born as Int = 0;
+                function Animal(name as String) as Self
+                    self.name = name;
+                    Animal.born += 1;
+                end
+                open function sound() as String
+                    return \"...\";
+                end
+                function walk(n as Int = 1) as Int
+                    requires n > 0
+                    ensures self.steps == old(self.steps) + n
+                    self.steps += n;
+                    return self.steps;
+                end
+                function greet() as String
+                    return \"${self.name} says ${self.sound()}\";
+                end
+                static function count() as Int
+                    return Animal.born;
+                end
+            end
+        end
+        class Dog inherits Animal
+            public
+                var friend as Dog?;
+                function Dog(name as String) as Self
+                    super(name);
+                end
+                override function sound() as String
+                    return \"woof\";
+                end
+                function meet(other as Dog?) as Void
+                    self.friend = other;
+                end
+                function old_sound() as String
+                    return super.sound();
+                end
+            end
+        end
+        record Point(x as Int, y as Int);
+        function speak(a as Animal) as String
+            return a.greet();
+        end
+        function main() as Void
+            var d = new Dog(\"Rex\");
+            echo! speak(d);
+            echo! d.walk();
+            echo! d.walk(n = 4);
+            echo! d.old_sound();
+            d.meet(null);
+            echo! d.friend?.sound() ?? \"none\";
+            d.meet(new Dog(\"Max\"));
+            echo! d.friend?.greet() ?? \"none\";
+            var all as Array of Animal = [d, new Animal(\"It\")];
+            for a in all do echo! a.greet(); end
+            echo! Animal.count() + Animal.born;
+            var p = new Point(1, 2);
+            echo! \"${p} ${p == new Point(1, 2)} ${p.x + p.y}\";
+            var c = Color.Green;
+            echo! c == Color.Red;
+            echo! c;
+        end";
+    run_both(source).unwrap();
+    let text = crate::compiler::nir_text(&parsed(source)).unwrap();
+    for name in ["Animal", "Animal.walk", "Animal.greet", "Animal.count", "Dog", "Dog.sound",
+                 "Dog.old_sound", "Point", "speak", "main"] {
+        assert!(text.contains(&format!("fn {name}(")), "{name} was not lowered:\n{text}");
     }
 }

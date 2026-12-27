@@ -335,7 +335,7 @@ fn checked_nir(
     owners: &Owners,
     narrows: &Narrows,
 ) -> Result<crate::nir::Module, String> {
-    let module = crate::nir::lower::program(program, owners, narrows);
+    let module = crate::nir::lower::program(program, owners, narrows)?;
     crate::nir::verify::module(&module).map_err(|e| format!("internal error: bad NIR {e}"))?;
     Ok(module)
 }
