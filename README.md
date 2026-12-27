@@ -6,7 +6,7 @@ Nawa is a small statically typed, object-oriented language built around
 **Programming by Contract**. It has an interpreter with its own bytecode VM and
 garbage collector, written in Rust with no external crates.
 
-> Version 0.1: a learning project, not ready for production.
+> Version 0.2: a learning project, not ready for production.
 
 The [language guide](docs/GUIDE.md) (in Arabic) explains every feature with examples.
 
@@ -99,13 +99,14 @@ cargo run -- examples/inventory.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- Only three small modules: `Nawa.IO` (`echo!`), `Nawa.Math` and `Nawa.File`.
+- `throws` does not say which errors a function throws.
+- A generic function cannot create a generic class, and a class has no generic methods.
 - A `null` check narrows local variables and parameters only, not fields.
-- No generics or error handling yet.
+- No external libraries or package manager.
 
 ## Layout
 
-`loader` → `lexer` → `parser` → `expand` (macros) → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)
+`loader` → `lexer` → `parser` → `expand` (macros) → `generics` → `checker` → `compiler` → `vm` (+ `heap`, `builtins`)
 
 The standard library is in `lib/`, written in Nawa. Its `native` functions are
 implemented in `src/builtins.rs`.
