@@ -1870,6 +1870,27 @@ mod tests {
     }
 
     #[test]
+    fn an_import_with_as_keeps_names_apart() {
+        use crate::loader::{load, SourceFile};
+        let module = "const n = 3; class Item end function total() as Int return n; end";
+        let run = |main: &str| {
+            let read = |path: &str| {
+                Ok(SourceFile { path: path.into(), source: module.into() })
+            };
+            load("main.nw", main, &read, &mut Vec::new())
+        };
+        let apart = run("import a.B as b; function total() as Int return 1; end \
+            function main() as Void var i as b.Item = new b.Item(); var x = total() + b.total(); end");
+        let names: Vec<String> = apart.unwrap().functions.iter().map(|f| f.name.clone()).collect();
+        assert!(names.contains(&"a.B.total".to_string()), "{names:?}");
+        // Without "as" anywhere the names are shared, and clash as before
+        let shared = run("import a.B; import a.B as b; function main() as Void end").unwrap();
+        assert!(shared.functions.iter().any(|f| f.name == "total"));
+        let error = run("import a.B as b; function main() as Void b.nothing(); end").unwrap_err();
+        assert!(error.contains("module 'a.B' has no 'nothing'"), "{error}");
+    }
+
+    #[test]
     fn what_interfaces_and_abstract_classes_refuse() {
         let refused = |source: &str, why: &str| {
             let error = output(source).unwrap_err();

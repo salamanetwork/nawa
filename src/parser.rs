@@ -72,9 +72,17 @@ impl Parser {
                 }
                 path.push(self.name()?);
             }
+            let mut module = path.join(".");
+            // "import shop.Order as o;" is kept as "shop.Order=o"
+            if import && self.keyword(K::As) {
+                if module.starts_with("Nawa.") {
+                    return Err(self.error("a standard module has no 'as'"));
+                }
+                module = format!("{module}={}", self.name()?);
+            }
             self.semicolon()?;
             if import {
-                program.imports.push(path.join("."));
+                program.imports.push(module);
             }
         }
         while *self.peek(0) != T::Eof {
@@ -114,9 +122,9 @@ impl Parser {
         let name = self.name()?;
         let mut parents = Vec::new();
         if self.keyword(K::Inherits) {
-            parents.push(self.name()?);
+            parents.push(self.qualified()?);
             while self.eat(T::Comma) {
-                parents.push(self.name()?);
+                parents.push(self.qualified()?);
             }
         }
         let mut methods = Vec::new();
@@ -319,12 +327,12 @@ impl Parser {
         self.expect(T::Keyword(K::Class), "'class'")?;
         let name = self.name()?;
         let generics = self.generic_names()?;
-        let parent = if self.keyword(K::Inherits) { Some(self.name()?) } else { None };
+        let parent = if self.keyword(K::Inherits) { Some(self.qualified()?) } else { None };
         let mut implements = Vec::new();
         if self.keyword(K::Implements) {
-            implements.push(self.name()?);
+            implements.push(self.qualified()?);
             while self.eat(T::Comma) {
-                implements.push(self.name()?);
+                implements.push(self.qualified()?);
             }
         }
         let mut invariants = Vec::new();
@@ -459,9 +467,9 @@ impl Parser {
         self.expect(T::RParen, "')'")?;
         let mut implements = Vec::new();
         if self.keyword(K::Implements) {
-            implements.push(self.name()?);
+            implements.push(self.qualified()?);
             while self.eat(T::Comma) {
-                implements.push(self.name()?);
+                implements.push(self.qualified()?);
             }
         }
         let Class { fields, mut methods, .. } = record_class(name.clone(), params, line);
@@ -554,9 +562,9 @@ impl Parser {
                 | T::PowerAssign
         );
         if matches!(self.peek(0), T::Ident(_)) && self.line() == line && !starts_body {
-            errors.push(self.name()?);
+            errors.push(self.qualified()?);
             while self.eat(T::Comma) {
-                errors.push(self.name()?);
+                errors.push(self.qualified()?);
             }
         }
         Ok((true, errors))
@@ -800,6 +808,15 @@ impl Parser {
         Ok(Expr::Lambda(Box::new(Lambda { params, returns, arrow, body, line })))
     }
 
+    // "Item", or "o.Item" from "import shop.Order as o;"
+    fn qualified(&mut self) -> Parsed<String> {
+        let mut name = self.name()?;
+        while self.eat(T::Dot) {
+            name = format!("{name}.{}", self.name()?);
+        }
+        Ok(name)
+    }
+
     // "of Int" or "of (String, Int)", if it is there
     fn type_arguments(&mut self) -> Parsed<Vec<Type>> {
         let mut of = Vec::new();
@@ -821,7 +838,7 @@ impl Parser {
         if *self.peek(0) == T::Keyword(K::Function) {
             return self.function_type();
         }
-        let name = self.name()?;
+        let name = self.qualified()?;
         // "Array? of Int" may be null itself, "Array of Int?" holds nulls
         let nullable = self.eat(T::Question);
         let mut items = Vec::new();
@@ -1158,7 +1175,14 @@ impl Parser {
         let mut expr = self.primary()?;
         loop {
             if self.eat(T::Dot) {
-                expr = Expr::Field(Box::new(expr), self.name()?);
+                let name = self.name()?;
+                // "o.make of Int(1)": a generic function of an imported module
+                expr = match &expr {
+                    Expr::Name(alias) if *self.peek(0) == T::Keyword(K::Of) => {
+                        Expr::Generic(format!("{alias}.{name}"), self.type_arguments()?)
+                    }
+                    _ => Expr::Field(Box::new(expr), name),
+                };
             } else if self.eat(T::QuestionDot) {
                 let mut body = Expr::Field(Box::new(Expr::It), self.name()?);
                 if self.eat(T::LParen) {
@@ -1336,7 +1360,7 @@ impl Parser {
             T::Keyword(K::Function) => return self.lambda(),
             T::Keyword(K::New) => {
                 self.advance();
-                let class = self.name()?;
+                let class = self.qualified()?;
                 let of = self.type_arguments()?;
                 self.expect(T::LParen, "'('")?;
                 let args = self.arguments(T::RParen)?;

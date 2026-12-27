@@ -18,6 +18,7 @@ mod text;
 mod text_ops;
 mod types;
 mod loader;
+mod namespaces;
 mod numbers;
 mod parser;
 mod repl;

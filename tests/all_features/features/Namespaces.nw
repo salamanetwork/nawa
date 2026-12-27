@@ -1,0 +1,14 @@
+// "import a.b as c;"
+import Nawa.IO;
+import features.Aliased as shop;
+
+function total() as Int
+    return 1;
+end
+
+function namespacesSection() as Void
+    var item as shop.Item = new shop.Item();
+    echo! shop.total(item);
+    echo! total() + shop.factor;
+    echo! new shop.Tag("new");
+end

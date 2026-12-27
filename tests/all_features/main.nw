@@ -24,6 +24,7 @@ import features.Cleanup;
 import features.Interfaces;
 import features.Enums;
 import features.Generics;
+import features.Namespaces;
 import Nawa.IO;
 
 function title(name as String) as Void
@@ -77,6 +78,8 @@ function main(args as Array of String) as Void
     enumsSection();
     title("Generics");
     genericsSection();
+    title("Namespaces");
+    namespacesSection();
 end
 
 test "functions"

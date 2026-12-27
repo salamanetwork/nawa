@@ -3,9 +3,11 @@
 // and all declarations share one set of names.
 use crate::ast::Program;
 use crate::lexer::Lexer;
+use crate::namespaces::{self, Module};
 use crate::parser::Parser;
 
 pub use crate::sources::{SourceFile, STRIDE};
+use std::collections::HashMap;
 /// File numbers from here on belong to the standard library
 pub const LIBRARY: usize = 4_000;
 
@@ -40,26 +42,57 @@ pub fn load(
     files: &mut Vec<SourceFile>,
 ) -> Result<Program, String> {
     files.push(SourceFile { path: path.into(), source: source.into() });
-    let mut program = parse(source, 0)?;
-    let mut wanted = std::mem::take(&mut program.imports);
-    let mut seen: Vec<String> = Vec::new();
-    let mut next = 0;
-    while next < wanted.len() {
-        let module = wanted[next].clone();
-        next += 1;
-        if seen.contains(&module) {
-            continue;
-        }
-        seen.push(module.clone());
-        // The standard modules are added by "link"
-        if module.starts_with("Nawa.") {
-            program.imports.push(module);
-            continue;
-        }
-        wanted.append(&mut import(&module, &mut program, read, files)?);
-    }
+    let mut program = Program::default();
+    let parts = vec![(None, parse(source, 0)?)];
+    combine(&mut program, parts, read, files)?;
     link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
+}
+
+type Imports = Vec<(String, Option<String>)>; // (module, the name after "as")
+
+// Reads every file that "parts" import, then puts them all into "program"
+fn combine(
+    program: &mut Program,
+    mut parts: Vec<(Option<String>, Program)>,
+    read: &dyn Fn(&str) -> Result<SourceFile, String>,
+    files: &mut Vec<SourceFile>,
+) -> Result<(), String> {
+    let mut imports: Vec<Imports> = Vec::new();
+    let mut modules: HashMap<String, Module> = HashMap::new();
+    let mut next = 0;
+    while next < parts.len() {
+        let mut wanted = Imports::new();
+        for written in std::mem::take(&mut parts[next].1.imports) {
+            // The standard modules are added by "link"
+            if written.starts_with("Nawa.") {
+                program.imports.push(written);
+                continue;
+            }
+            let (module, alias) = match written.split_once('=') {
+                Some((m, a)) => (m.to_string(), Some(a.to_string())),
+                None => (written, None),
+            };
+            if !modules.contains_key(&module) {
+                let part = import(&module, read, files)?;
+                let info = Module { names: namespaces::declared(&part), apart: true };
+                modules.insert(module.clone(), info);
+                parts.push((Some(module.clone()), part));
+            }
+            if alias.is_none() {
+                modules.get_mut(&module).unwrap().apart = false;
+            }
+            wanted.push((module, alias));
+        }
+        imports.push(wanted);
+        next += 1;
+    }
+    for ((module, mut part), wanted) in parts.into_iter().zip(imports) {
+        namespaces::resolve(&mut part, module.as_deref(), &wanted, &modules)
+            .map_err(|(line, message)| format!("{line}:1: {message}"))?;
+        append(program, part);
+    }
+    Ok(())
 }
 
 /// The inputs of a REPL session, in order. Files that an input imports are
@@ -72,26 +105,19 @@ pub fn load_session(
     let mut program = Program::default();
     // A session may use the whole standard library without asking
     program.imports = STANDARD.iter().map(|(name, _)| name.to_string()).collect();
-    let mut seen: Vec<String> = Vec::new();
+    let mut parts = Vec::new();
     for input in inputs {
         let number = files.len();
         files.push(SourceFile { path: "input".into(), source: input.clone() });
-        let mut wanted = append(&mut program, parse(input, number)?);
-        while let Some(module) = wanted.pop() {
-            if module.starts_with("Nawa.") {
-                program.imports.push(module);
-            } else if !seen.contains(&module) {
-                seen.push(module.clone());
-                wanted.append(&mut import(&module, &mut program, read, files)?);
-            }
-        }
+        parts.push((None, parse(input, number)?));
     }
+    combine(&mut program, parts, read, files)?;
     link(&mut program).map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)
 }
 
-// Adds one file's declarations and statements; gives back what it imports
-fn append(program: &mut Program, mut part: Program) -> Vec<String> {
+// Adds one file's declarations and statements
+fn append(program: &mut Program, mut part: Program) {
     program.functions.append(&mut part.functions);
     program.classes.append(&mut part.classes);
     program.interfaces.append(&mut part.interfaces);
@@ -101,16 +127,14 @@ fn append(program: &mut Program, mut part: Program) -> Vec<String> {
     program.extensions.append(&mut part.extensions);
     program.tests.append(&mut part.tests);
     program.statements.append(&mut part.statements);
-    part.imports
 }
 
 // Loads "a.b" from a/b.nw, which may hold declarations only
 fn import(
     module: &str,
-    program: &mut Program,
     read: &dyn Fn(&str) -> Result<SourceFile, String>,
     files: &mut Vec<SourceFile>,
-) -> Result<Vec<String>, String> {
+) -> Result<Program, String> {
     let name = format!("{}.nw", module.replace('.', "/"));
     let file = read(&name).map_err(|e| format!("cannot load module '{module}': {e}"))?;
     // Listed before it is read, so that a mistake in it can be shown
@@ -120,7 +144,7 @@ fn import(
     if let Some(statement) = part.statements.first() {
         return Err(format!("line {}: statements must be inside a function", statement.line));
     }
-    Ok(append(program, part))
+    Ok(part)
 }
 
 /// Adds the standard library the program asks for, then expands the macros

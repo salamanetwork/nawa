@@ -1,0 +1,14 @@
+// Imported with "as" by Namespaces.nw: its names do not meet anyone else's
+const factor = 3;
+
+class Item
+    public
+        var price as Int = 2;
+end
+end
+
+function total(item as Item) as Int
+    return item.price * factor;
+end
+record Tag(name as String);
+

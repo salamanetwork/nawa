@@ -212,3 +212,7 @@ failed: 7 is odd
 nawa!
 4
 -1
+== Namespaces
+6
+4
+features.Aliased.Tag(name: new)
