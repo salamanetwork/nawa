@@ -1,0 +1,489 @@
+// Serial.nw: does the job of src/serial.rs.
+//
+// "implements Serializable" writes "toJson" and "fromJson" for a class or a
+// record. Instead of reading fields while running, the methods are written as
+// Nawa source text and parsed, so the checker and both backends need nothing
+// special.
+import Nawa.Text;
+import Token;
+import Lexer;
+import Parser;
+import Ast;
+
+// A field or property that goes into the JSON
+record Member(
+    name as String,
+    kind as TypeRef,
+    fallback as Array of Expr,      // Its default, if it has one
+    set as Bool                     // A method of the class may give it a value
+)
+end
+
+// A type as it is written in code
+function codeType(t as TypeRef) as String
+    var mark = "";
+    if t.nullable then
+        mark = "?";
+    end
+    for one in t.inner do
+        return "${t.name}${mark} of ${codeType(one)}";
+    end
+    if t.items.length > 0 then
+        var items as Array of String = [];
+        for one in t.items do
+            items.add(codeType(one));
+        end
+        return "${t.name}${mark} of (${items.join(", ")})";
+    end
+    return "${t.name}${mark}";
+end
+
+function notNull(t as TypeRef) as TypeRef
+    return new TypeRef(t.name, false, t.inner, t.items);
+end
+
+// "${value}" written into the code: a raw string does not read "${"
+function inHole(value as String) as String
+    return r"${" + value + "}";
+end
+
+// The text of the code being written
+class Writer
+    private
+        var serial as Set of String = new Set of String();   // Serializable classes
+        var enums as Map of (String, String) = [:];          // With the type of their values
+        var next as Int = 0;
+    end
+
+    public
+        property code as Array of String = [];
+
+        function Writer(serial as Set of String, enums as Map of (String, String)) as Self
+            self.serial = serial;
+            self.enums = enums;
+        end
+
+        function fresh() as String
+            self.next += 1;
+            return "j${self.next}";
+        end
+
+        function line(text as String)
+            self.code.add(text);
+        end
+
+        // Code that leaves a Json made of "value" in the name it gives back;
+        // "" when the type has no Json form
+        function to(value as String, t as TypeRef) as String
+            var out = self.fresh();
+            if t.nullable then
+                var held = self.fresh();
+                self.line("var ${out} = Json.nothing();");
+                self.line("var ${held} = ${value};");
+                self.line("if ${held} != null then");
+                var inner = self.to(held, notNull(t));
+                if inner == "" then
+                    return "";
+                end
+                self.line("${out} = ${inner};");
+                self.line("end");
+                return out;
+            end
+            var plain = t.inner.length == 0;
+            if plain and t.name == "Int" then
+                self.line("var ${out} = Json.ofInt(${value});");
+            else if plain and t.name == "Float" then
+                self.line("var ${out} = Json.ofFloat(${value});");
+            else if plain and t.name == "Bool" then
+                self.line("var ${out} = Json.ofBool(${value});");
+            else if plain and t.name == "String" then
+                self.line("var ${out} = Json.ofText(${value});");
+            else if plain and t.name == "Json" then
+                self.line("var ${out} = ${value};");
+            else if not plain and t.name == "Array" then
+                var list = self.fresh();
+                var item = self.fresh();
+                self.line("var ${list} as Array of Json = [];");
+                self.line("for ${item} in ${value} do");
+                var inner = self.to(item, t.inner[0]);
+                if inner == "" then
+                    return "";
+                end
+                self.line("${list}.add(${inner});");
+                self.line("end");
+                self.line("var ${out} = Json.ofList(${list});");
+            else if plain and t.name == "Map" and t.items.length == 2 and t.items[0].name == "String" then
+                var map = self.fresh();
+                var key = self.fresh();
+                var item = self.fresh();
+                self.line("var ${map} as Map of (String, Json) = [:];");
+                self.line("for ${key}, ${item} in ${value} do");
+                var inner = self.to(item, t.items[1]);
+                if inner == "" then
+                    return "";
+                end
+                self.line("${map}[${key}] = ${inner};");
+                self.line("end");
+                self.line("var ${out} = Json.ofObject(${map});");
+            else if plain and self.serial.contains(t.name) then
+                self.line("var ${out} = ${value}.toJson();");
+            else if plain and (self.enums[t.name] ?? "") == "String" then
+                var hole = inHole(value);
+                self.line("var ${out} = Json.ofText(\"${hole}\");");
+            else if plain and (self.enums[t.name] ?? "") == "Int" then
+                var hole = inHole(value);
+                self.line("var ${out} = Json.ofInt(Int(\"${hole}\") ?? 0);");
+            else
+                return "";
+            end
+            return out;
+        end
+
+        // Code that leaves what the Json "value" holds in the name it gives back
+        function from(value as String, t as TypeRef) as String
+            var out = self.fresh();
+            if t.nullable then
+                self.line("var ${out} as ${codeType(t)} = null;");
+                self.line("if not ${value}.isNull() then");
+                var inner = self.from(value, notNull(t));
+                if inner == "" then
+                    return "";
+                end
+                self.line("${out} = ${inner};");
+                self.line("end");
+                return out;
+            end
+            var plain = t.inner.length == 0;
+            if plain and t.name == "Int" then
+                self.line("var ${out} = ${value}.asInt();");
+            else if plain and t.name == "Float" then
+                self.line("var ${out} = ${value}.asFloat();");
+            else if plain and t.name == "Bool" then
+                self.line("var ${out} = ${value}.asBool();");
+            else if plain and t.name == "String" then
+                self.line("var ${out} = ${value}.asText();");
+            else if plain and t.name == "Json" then
+                self.line("var ${out} = ${value};");
+            else if not plain and t.name == "Array" then
+                var item = self.fresh();
+                self.line("var ${out} as ${codeType(t)} = [];");
+                self.line("for ${item} in ${value}.list() do");
+                var inner = self.from(item, t.inner[0]);
+                if inner == "" then
+                    return "";
+                end
+                self.line("${out}.add(${inner});");
+                self.line("end");
+            else if plain and t.name == "Map" and t.items.length == 2 and t.items[0].name == "String" then
+                var key = self.fresh();
+                var item = self.fresh();
+                self.line("var ${out} as ${codeType(t)} = [:];");
+                self.line("for ${key} in ${value}.names() do");
+                self.line("var ${item} = ${value}.need(${key});");
+                var inner = self.from(item, t.items[1]);
+                if inner == "" then
+                    return "";
+                end
+                self.line("${out}[${key}] = ${inner};");
+                self.line("end");
+            else if plain and self.serial.contains(t.name) then
+                self.line("var ${out} = ${t.name}.fromJson(${value});");
+            else if plain and self.enums.has(t.name) then
+                var base = self.enums[t.name] ?? "";
+                var ask = "asText";
+                if base == "Int" then
+                    ask = "asInt";
+                else if base != "String" then
+                    return "";
+                end
+                var held = self.fresh();
+                var raw = self.fresh();
+                self.line("var ${raw} = ${value}.${ask}();");
+                self.line("var ${held} = ${t.name}.from(${raw});");
+                self.line("if ${held} == null then");
+                var hole = inHole(raw);
+                self.line("throw new JsonError(\"there is no '${hole}' in ${t.name}\");");
+                self.line("end");
+                self.line("var ${out} as ${t.name} = ${held};");
+            else
+                return "";
+            end
+            return out;
+        end
+    end
+end
+
+function hasMethod(methods as Array of MethodDecl, name as String) as Bool
+    for m in methods do
+        if m.code.name == name then
+            return true;
+        end
+    end
+    return false;
+end
+
+// The fields and properties of a class that go into the JSON
+function membersOf(c as ClassDecl) as Array of Member
+    var constructed = hasMethod(c.methods, c.name);
+    var found as Array of Member = [];
+    for f in c.fields do
+        if f.visible and not f.name.endsWith("#") then
+            var set = not c.isRecord or c.isStruct or not constructed;
+            found.add(new Member(f.name, f.kind, f.fallback, set));
+        end
+    end
+    // A property is a pair of methods "get#name" and "set#name"
+    for method in c.methods do
+        if not method.code.name.startsWith("get#") or not method.visible then
+            continue;
+        end
+        var name = method.code.name[4..<method.code.name.length];
+        var fallback as Array of Expr = [];
+        for f in c.fields do
+            if f.name == "${name}#" then
+                fallback = f.fallback;
+                break;
+            end
+        end
+        var set = false;
+        for m in c.methods do
+            if m.visible and m.code.name == "set#${name}" then
+                set = true;
+            end
+        end
+        found.add(new Member(name, method.code.returns[0], fallback, set));
+    end
+    return found;
+end
+
+function memberNamed(all as Array of Member, name as String) as Member?
+    for m in all do
+        if m.name == name then
+            return m;
+        end
+    end
+    return null;
+end
+
+function cannot(c as ClassDecl, m as Member) as String
+    return "'${c.name}' cannot be Serializable: '${m.name}' is ${codeType(m.kind)}";
+end
+
+// The methods for one class, written as a class of their own into "w".
+// "defaults" collects the constructor's default values. Gives "" or the mistake
+function writeCode(c as ClassDecl, w as Writer, defaults as Array of Expr) as String
+    var all = membersOf(c);
+    w.line("class Generated");
+    w.line("public");
+    if not hasMethod(c.methods, "toJson") and not hasMethod(c.staticMethods, "toJson") then
+        w.line("function toJson() as Json");
+        w.line("var all as Map of (String, Json) = [:];");
+        for member in all do
+            var value = w.to("self.${member.name}", member.kind);
+            if value == "" then
+                return cannot(c, member);
+            end
+            w.line("all[\"${member.name}\"] = ${value};");
+        end
+        w.line("return Json.ofObject(all);");
+        w.line("end");
+    end
+    // What the constructor asks for must all be among the members
+    var asked as Array of ParamDecl = [];
+    for m in c.methods do
+        if m.code.name == c.name then
+            asked = m.code.params;
+            break;
+        end
+    end
+    var known = true;
+    var askedNames = new Set of String();
+    for p in asked do
+        askedNames.add(p.name);
+        if memberNamed(all, p.name) == null then
+            known = false;
+        end
+    end
+    var later as Array of Member = [];
+    for m in all do
+        if m.set and not askedNames.contains(m.name) then
+            later.add(m);
+        end
+    end
+    var hasFrom = hasMethod(c.methods, "fromJson") or hasMethod(c.staticMethods, "fromJson");
+    if known and not hasFrom then
+        if later.length > 0 then
+            w.line("function fillFromJson(source as Json) as Void throws JsonError");
+            for member in later do
+                var found = w.fresh();
+                w.line("var ${found} = source.get(\"${member.name}\");");
+                // What is not there keeps the value it has
+                if member.fallback.length > 0 or member.kind.nullable then
+                    w.line("if ${found} != null then");
+                else
+                    w.line("if ${found} == null then");
+                    w.line("source.need(\"${member.name}\");");
+                    w.line("else");
+                end
+                var value = w.from(found, member.kind);
+                if value == "" then
+                    return cannot(c, member);
+                end
+                w.line("self.${member.name} = ${value};");
+                w.line("end");
+            end
+            w.line("end");
+        end
+        w.line("static function fromJson(source as Json) as ${c.name} throws JsonError");
+        w.line("source.mustBeObject();");
+        var args as Array of String = [];
+        for param in asked do
+            var held = w.fresh();
+            var found = w.fresh();
+            if param.fallback.length > 0 then
+                // The value is put in once the text has been read
+                w.line("var ${held} as ${codeType(param.kind)} = keep${defaults.length};");
+                defaults.add(param.fallback[0]);
+                w.line("var ${found} = source.get(\"${param.name}\");");
+                w.line("if ${found} != null then");
+            else if param.kind.nullable then
+                w.line("var ${held} as ${codeType(param.kind)} = null;");
+                w.line("var ${found} = source.get(\"${param.name}\");");
+                w.line("if ${found} != null then");
+            else
+                var value = w.fresh();
+                w.line("var ${value} = source.need(\"${param.name}\");");
+                var member = memberNamed(all, param.name);
+                if member != null then
+                    var read = w.from(value, param.kind);
+                    if read == "" then
+                        return cannot(c, member);
+                    end
+                    args.add("${param.name} = ${read}");
+                end
+                continue;
+            end
+            var member = memberNamed(all, param.name);
+            if member != null then
+                var read = w.from(found, param.kind);
+                if read == "" then
+                    return cannot(c, member);
+                end
+                w.line("${held} = ${read};");
+                w.line("end");
+                args.add("${param.name} = ${held}");
+            end
+        end
+        w.line("var made = new ${c.name}(${args.join(", ")});");
+        if later.length > 0 then
+            w.line("made.fillFromJson(source);");
+        end
+        w.line("return made;");
+        w.line("end");
+    end
+    w.line("end");
+    w.line("end");
+    return "";
+end
+
+// Puts the constructor's defaults where "keepN" stands
+function restore(body as Array of Stmt, defaults as Array of Expr) as Array of Stmt
+    var made as Array of Stmt = [];
+    for s in body do
+        var kept = s;
+        match s.kind
+            case VarDecl(name, type_, value) then
+                for one in value do
+                    match one
+                        case Name(n) then
+                            if n.startsWith("keep") then
+                                var place = Int(n[4..<n.length]);
+                                if place != null then
+                                    if place < defaults.length then
+                                        var found = [defaults[place]];
+                                        kept = new Stmt(s.line, StmtKind.VarDecl(name, type_, found));
+                                    end
+                                end
+                            end
+                        else
+                    end
+                end
+            else
+        end
+        made.add(kept);
+    end
+    return made;
+end
+
+// Parses the written text. Every token gets the class's line, so a mistake in
+// what was written is reported there
+function parseAt(text as String, line as Int) as ProgramTree throws ParseError, LexError
+    var tokens as Array of Token = [];
+    for t in new Lexer(text).tokenize() do
+        tokens.add(new Token(t.kind, line, t.column));
+    end
+    return new Parser(tokens).file();
+end
+
+// Writes the JSON methods the program asks for. Gives "" or the mistake as
+// "<line>:1: <message>"
+function writeSerial(program as ProgramTree) as String
+    var declared = false;
+    for i in program.interfaces do
+        if i.name == "Serializable" then
+            declared = true;
+        end
+    end
+    if not declared then
+        return "";
+    end
+    var serial = new Set of String();
+    var enums as Map of (String, String) = [:];
+    var parents = new Set of String();
+    for c in program.classes do
+        if c.interfaces.contains("Serializable") then
+            serial.add(c.name);
+        end
+        if c.parent != "" then
+            parents.add(c.parent);
+        end
+    end
+    for e in program.enums do
+        enums[e.name] = e.base.name;
+    end
+    for c in program.classes do
+        if not c.interfaces.contains("Serializable") then
+            continue;
+        end
+        if c.parent != "" or parents.contains(c.name) or c.generics.length > 0 then
+            return "${c.line}:1: '${c.name}': 'Serializable' is for a class or record with no parent, no children and no 'of'";
+        end
+        var defaults as Array of Expr = [];
+        var w = new Writer(serial, enums);
+        var problem = writeCode(c, w, defaults);
+        if problem != "" then
+            return "${c.line}:1: ${problem}";
+        end
+        var made = new ProgramTree();
+        try
+            made = parseAt(w.code.join("\n") + "\n", c.line);
+        catch e as ParseError
+            return "${c.line}:1: ${e.message}";
+        catch e as LexError
+            return "${c.line}:1: ${e.message}";
+        end
+        if made.classes.length == 0 then
+            continue;
+        end
+        var generated = made.classes[made.classes.length - 1];
+        for method in generated.methods do
+            method.visible = true;
+            c.addMethods(method);
+        end
+        for method in generated.staticMethods do
+            method.code.body = restore(method.code.body, defaults);
+            c.addStaticMethods(method);
+        end
+    end
+    return "";
+end

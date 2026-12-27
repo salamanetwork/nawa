@@ -1,0 +1,639 @@
+// Desugar.nw: does the job of src/desugar.rs. It removes what later steps
+// should not have to know. In order:
+//
+//   Serial.nw   writes the JSON methods that a program asks for
+//   "params"    the extra arguments of a call are packed into an array
+//   Boxing.nw   variables that a lambda changes become shared boxes
+//   templates   functions that are copied for each call are set aside
+//   interfaces  inheritance, default methods and contracts
+import Nawa.Text;
+import Ast;
+import Walk;
+import Parser;
+import Serial;
+import Boxing;
+import Generics;
+
+// ---------------------------------------------------------------- "params"
+// "sum(1, 2, 3)" of a function with "params" is "sum([1, 2, 3])"
+class Rest inherits Walker
+    private
+        var names as Map of (String, Int) = [:];    // Name, and how many come before
+        var library as Bool = false;                // The library means its own names
+    end
+
+    public
+        function Rest(names as Map of (String, Int)) as Self
+            super();
+            self.names = names;
+        end
+
+        override function atLine(line as Int)
+            self.library = line / 1000000 >= 4000;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            // The library is left alone: a program's "params" function may share
+            // a name with one of the library's calls
+            if self.library then
+                return e;
+            end
+            match e
+                case Call(callee, args) then
+                    match callee
+                        case Name(name) then
+                            var before = self.names[name];
+                            if before == null then
+                                return e;
+                            end
+                            for a in args do
+                                if a.name != "" then
+                                    return e;
+                                end
+                            end
+                            if args.length < before then
+                                return e;
+                            end
+                            var made as Array of Arg = [];
+                            var extra as Array of Expr = [];
+                            for i in 0..<args.length do
+                                if i < before then
+                                    made.add(args[i]);
+                                else
+                                    extra.add(args[i].value);
+                                end
+                            end
+                            made.add(new Arg("", joined(extra)));
+                            return Expr.Call(callee, made);
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+function hasRest(f as FunctionDecl) as Bool
+    for p in f.params do
+        if p.rest then
+            return true;
+        end
+    end
+    return false;
+end
+
+// Only functions outside a class may have "params": a method call is found by
+// the type of the object, which is not known yet
+function gatherParams(program as ProgramTree) as String
+    var members as Array of FunctionDecl = [];
+    for c in program.classes do
+        for m in c.methods do
+            members.add(m.code);
+        end
+        for m in c.staticMethods do
+            members.add(m.code);
+        end
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            members.add(m.code);
+        end
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            members.add(f);
+        end
+    end
+    for f in members do
+        if hasRest(f) then
+            return "${f.line}:1: 'params' is for functions outside a class";
+        end
+    end
+    var rest as Map of (String, Int) = [:];
+    for f in program.functions do
+        if f.params.length > 0 then
+            if f.params[f.params.length - 1].rest then
+                rest[f.name] = f.params.length - 1;
+            end
+        end
+    end
+    if rest.keys().length == 0 then
+        return "";
+    end
+    var v = new Rest(rest);
+    for c in program.classes do
+        v.classDecl(c);
+    end
+    for f in program.functions do
+        v.functionDecl(f);
+    end
+    for f in program.tests do
+        v.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            v.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for c in program.consts do
+        consts.add(v.fieldDecl(c));
+    end
+    program.consts = consts;
+    program.statements = v.block(program.statements);
+    for x in program.extensions do
+        for m in x.methods do
+            v.functionDecl(m.code);
+        end
+    end
+    return "";
+end
+
+// ---------------------------------------------------------------- interfaces
+// One method a class owes because it implements an interface
+class Wanted
+    public
+        property signature as FunctionDecl;     // Without a body
+        property contracts as Array of Contract = [];
+        property fallback as String = "";       // The interface whose body it is, or ""
+
+        function Wanted(signature as FunctionDecl, contracts as Array of Contract,
+                        fallback as String) as Self
+            self.signature = signature;
+            self.contracts = contracts;
+            self.fallback = fallback;
+        end
+
+        function addContract(c as Contract)
+            self.contracts.add(c);
+        end
+
+        function copy() as Wanted
+            var contracts as Array of Contract = [];
+            for c in self.contracts do
+                contracts.add(c);
+            end
+            return new Wanted(self.signature, contracts, self.fallback);
+        end
+    end
+end
+
+// An interface worked out: what it inherits from, and everything it asks for
+record Inherited(ancestors as Array of String, methods as Array of Wanted)
+end
+
+// "self" in a default body is just the first parameter of a plain function
+class SelfName inherits Walker
+    public
+        function SelfName() as Self
+            super();
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case SelfRef then
+                    return Expr.Name("self");
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Two parents may ask for one method only if the whole signature agrees
+function sameSignature(a as FunctionDecl, b as FunctionDecl) as Bool
+    if a.returns[0].describe() != b.returns[0].describe() or a.params.length != b.params.length then
+        return false;
+    end
+    for i in 0..<a.params.length do
+        if a.params[i].name != b.params[i].name
+                or a.params[i].kind.describe() != b.params[i].kind.describe() then
+            return false;
+        end
+    end
+    return true;
+end
+
+class Interfaces
+    private
+        var program as ProgramTree;
+        var chain as Array of String = [];     // The path walked, to catch a circle
+    end
+
+    public
+        property done as Map of (String, Inherited) = [:];
+        property problem as String = "";
+
+        function Interfaces(program as ProgramTree) as Self
+            self.program = program;
+        end
+
+        function take(name as String) as Inherited?
+            var found = self.done[name];
+            self.done.remove(name);
+            return found;
+        end
+
+        // All that "name" asks for, its own declarations before what it inherits
+        function inherit(name as String)
+            if self.problem != "" or self.done.has(name) then
+                return;
+            end
+            var found as InterfaceDecl? = null;
+            for i in self.program.interfaces do
+                if i.name == name then
+                    found = i;
+                    break;
+                end
+            end
+            if found == null then
+                return;     // Reported by whoever names it
+            end
+            var line = found.line;
+            if self.chain.contains(name) then
+                self.problem = "${line}:1: '${name}' inherits from itself";
+                return;
+            end
+            self.chain.add(name);
+            var ancestors as Array of String = [];
+            var methods as Array of Wanted = [];
+            var own = new Set of String();
+            for number in 0..<found.methods.length do
+                var method = found.methods[number];
+                if own.contains(method.name) then
+                    self.problem = "${method.line}:1: '${method.name}' is declared twice";
+                    return;
+                end
+                own.add(method.name);
+                var signature = copyOfFunction(method);
+                var noBody as Array of Stmt = [];
+                var noContracts as Array of Contract = [];
+                signature.body = noBody;
+                signature.contracts = noContracts;
+                var fallback = "";
+                if found.hasBody[number] then
+                    fallback = name;
+                end
+                methods.add(new Wanted(signature, method.contracts, fallback).copy());
+            end
+            for parent in found.parents do
+                var known = false;
+                for i in self.program.interfaces do
+                    if i.name == parent then
+                        known = true;
+                    end
+                end
+                if not known then
+                    self.problem = "${line}:1: unknown interface '${parent}'";
+                    return;
+                end
+                self.inherit(parent);
+                var above_ = self.done[parent];
+                if self.problem != "" or above_ == null then
+                    return;
+                end
+                if not ancestors.contains(parent) then
+                    ancestors.add(parent);
+                end
+                for a in above_.ancestors do
+                    if not ancestors.contains(a) then
+                        ancestors.add(a);
+                    end
+                end
+                for wanted in above_.methods do
+                    var method = wanted.signature.name;
+                    var mine as Wanted? = null;
+                    for m in methods do
+                        if m.signature.name == method then
+                            mine = m;
+                            break;
+                        end
+                    end
+                    if mine == null then
+                        methods.add(wanted.copy());
+                        continue;
+                    end
+                    if not sameSignature(mine.signature, wanted.signature) then
+                        self.problem = "${line}:1: '${name}' gets two different '${method}'";
+                        return;
+                    end
+                    // What a parent promised still holds
+                    for c in wanted.contracts do
+                        var there = false;
+                        for have in mine.contracts do
+                            if have.line == c.line then
+                                there = true;
+                            end
+                        end
+                        if not there then
+                            mine.addContract(c);
+                        end
+                    end
+                    if not own.contains(method) and mine.fallback != wanted.fallback then
+                        if mine.fallback == "" then
+                            mine.fallback = wanted.fallback;
+                        else if wanted.fallback != "" then
+                            var a = mine.fallback;
+                            var b = wanted.fallback;
+                            self.problem = "${line}:1: '${name}' gets '${method}' from '${a}' and from '${b}': declare it in '${name}'";
+                            return;
+                        end
+                    end
+                end
+            end
+            self.chain.removeAt(self.chain.length - 1);
+            self.done[name] = new Inherited(ancestors, methods);
+        end
+    end
+end
+
+function classNamed(classes as Array of ClassDecl, name as String) as ClassDecl?
+    if name == "" then
+        return null;
+    end
+    for c in classes do
+        if c.name == name then
+            return c;
+        end
+    end
+    return null;
+end
+
+// The nearest parent class that has a method of this name
+function aboveWith(classes as Array of ClassDecl, c as ClassDecl, method as String) as ClassDecl?
+    var current = c;
+    for step_ in 0..<classes.length do
+        var parent = classNamed(classes, current.parent);
+        if parent == null then
+            return null;
+        end
+        current = parent;
+        for m in current.methods do
+            if m.code.name == method then
+                return current;
+            end
+        end
+    end
+    return null;
+end
+
+// The interface that really wrote the body "name" has for this method. It was
+// copied with its line, so the one that declares it there wrote it
+function writerOf(name as String, method as FunctionDecl,
+                  interfaces as Map of (String, InterfaceDecl)) as String
+    var found = interfaces[name];
+    if found == null then
+        return name;
+    end
+    var i = found.parents.length - 1;
+    while i >= 0 do
+        var theirs = interfaces[found.parents[i]];
+        if theirs != null then
+            for n in 0..<theirs.methods.length do
+                var m = theirs.methods[n];
+                if theirs.hasBody[n] and m.name == method.name and m.line == method.line then
+                    return found.parents[i];
+                end
+            end
+        end
+        i -= 1;
+    end
+    return name;
+end
+
+// The class gets "function f(a) return Interface.f(self, a); end"
+function forwarder(wanted as FunctionDecl, source as String, line as Int) as MethodDecl
+    var args = [new Arg("", Expr.SelfRef)];
+    for p in wanted.params do
+        args.add(new Arg("", Expr.Name(p.name)));
+    end
+    var call = Expr.Call(Expr.Name(source), args);
+    var kind = StmtKind.ReturnWith([call]);
+    if wanted.returns[0].name == "Void" then
+        kind = StmtKind.Evaluate(call);
+    end
+    var f = copyOfFunction(wanted);
+    f.line = line;
+    f.body = [new Stmt(line, kind)];
+    return new MethodDecl(f, true, true, false, false);
+end
+
+// For each class: add the ancestors to what it implements, add a forwarding
+// method where the body comes from an interface, and attach inherited contracts
+function implementAll(program as ProgramTree) as String
+    var interfaces as Map of (String, InterfaceDecl) = [:];
+    for i in program.interfaces do
+        interfaces[i.name] = i;
+    end
+    // Parents first: what a class inherits is already in them
+    var classes = program.classes;
+    var depths as Array of Int = [];
+    var deepest = 0;
+    for c in classes do
+        var current = c;
+        var steps = 0;
+        while true do
+            var parent = classNamed(classes, current.parent);
+            if parent == null then
+                break;
+            end
+            steps += 1;
+            if steps > classes.length then
+                break;      // A circle, reported later
+            end
+            current = parent;
+        end
+        depths.add(steps);
+        if steps > deepest then
+            deepest = steps;
+        end
+    end
+    for depth in 0..deepest do
+        for at in 0..<classes.length do
+            if depths[at] != depth then
+                continue;
+            end
+            var c = classes[at];
+            var all as Array of String = [];
+            for name in c.interfaces do
+                if not all.contains(name) then
+                    all.add(name);
+                end
+                var found = interfaces[name];
+                if found != null then
+                    for a in found.parents do
+                        if not all.contains(a) then
+                            all.add(a);
+                        end
+                    end
+                end
+            end
+            c.interfaces = all;
+            // To report two interfaces that each give a body for the same method
+            var given as Map of (String, String) = [:];
+            for name in all do
+                var i = interfaces[name];
+                if i == null then
+                    continue;
+                end
+                for number in 0..<i.methods.length do
+                    var wanted = i.methods[number];
+                    var method = wanted.name;
+                    var own as MethodDecl? = null;
+                    for m in c.methods do
+                        if m.code.name == method then
+                            own = m;
+                            break;
+                        end
+                    end
+                    var inherited = aboveWith(classes, c, method);
+                    var missing = "'${method}' of the parent does not have the contracts of '${name}': write 'implements ${name}' on the parent";
+                    if own != null then
+                        var other = given[method];
+                        if other != null then
+                            var body = "${writerOf(name, wanted, interfaces)}.${method}";
+                            if i.hasBody[number] and other != body then
+                                return "${c.line}:1: '${c.name}' gets '${method}' from two interfaces: write it";
+                            end
+                        end
+                        if wanted.contracts.length == 0 then
+                            continue;
+                        end
+                        // The parent already checks these contracts, and an override
+                        // keeps them; adding them again would check them twice
+                        if own.overrides then
+                            var has = false;
+                            if inherited != null then
+                                has = inherited.interfaces.contains(name);
+                            end
+                            if not has then
+                                return "${own.code.line}:1: ${missing}";
+                            end
+                        else
+                            // A new list: the old one may be shared with another copy
+                            var contracts as Array of Contract = [];
+                            for one in own.code.contracts do
+                                contracts.add(one);
+                            end
+                            for one in wanted.contracts do
+                                contracts.add(one);
+                            end
+                            own.code.contracts = contracts;
+                        end
+                    else if inherited != null then
+                        if wanted.contracts.length > 0 and not inherited.interfaces.contains(name) then
+                            return "${c.line}:1: ${missing}";
+                        end
+                    else if i.hasBody[number] then
+                        var source = "${writerOf(name, wanted, interfaces)}.${method}";
+                        given[method] = source;
+                        c.addMethods(forwarder(wanted, source, c.line));
+                    end
+                end
+            end
+        end
+    end
+    return "";
+end
+
+// ---------------------------------------------------------------- all of it
+// Gives "" or the mistake as "<line>:1: <message>"
+function desugarProgram(program as ProgramTree) as String
+    var problem = writeSerial(program);
+    if problem != "" then
+        return problem;
+    end
+    problem = gatherParams(program);
+    if problem != "" then
+        return problem;
+    end
+    for f in program.functions do
+        boxFunction(f);
+    end
+    for f in program.tests do
+        boxFunction(f);
+    end
+    for c in program.classes do
+        for m in c.methods do
+            boxFunction(m.code);
+        end
+        for m in c.staticMethods do
+            boxFunction(m.code);
+        end
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            boxFunction(m.code);
+        end
+    end
+    // A function with constraints or untyped parameters cannot be checked once
+    // for all types, so it leaves the list; the checker copies it for each call
+    var templates as Array of FunctionDecl = [];
+    var plain as Array of FunctionDecl = [];
+    for f in program.functions do
+        var untyped = f.bounds.length > 0;
+        for p in f.params do
+            if p.kind.name == "" then
+                untyped = true;
+            end
+        end
+        if untyped then
+            templates.add(f);
+        else
+            plain.add(f);
+        end
+    end
+    program.templates = templates;
+    program.functions = plain;
+    // Each interface is worked out once: its ancestors and all its methods
+    var work = new Interfaces(program);
+    for i in program.interfaces do
+        work.inherit(i.name);
+    end
+    if work.problem != "" then
+        return work.problem;
+    end
+    // The default bodies, each as a function of its own. "Interface.method" has
+    // a dot, so no user function can collide with it
+    var none as Array of Expr = [];
+    var noTypes as Array of TypeRef = [];
+    for i in program.interfaces do
+        for number in 0..<i.methods.length do
+            if not i.hasBody[number] then
+                continue;
+            end
+            var f = copyOfFunction(i.methods[number]);
+            f.name = "${i.name}.${f.name}";
+            var noContracts as Array of Contract = [];
+            f.contracts = noContracts;
+            var self_ = new TypeRef(i.name, false, noTypes, noTypes);
+            var params = [new ParamDecl("self", self_, none, false)];
+            for p in f.params do
+                params.add(p);
+            end
+            f.params = params;
+            f.body = new SelfName().block(f.body);
+            program.addFunctions(f);
+        end
+    end
+    var made as Array of InterfaceDecl = [];
+    for i in program.interfaces do
+        var found = work.take(i.name);
+        var ancestors as Array of String = [];
+        var methods as Array of FunctionDecl = [];
+        var bodies as Array of Bool = [];
+        if found != null then
+            ancestors = found.ancestors;
+            for m in found.methods do
+                var f = copyOfFunction(m.signature);
+                f.contracts = m.contracts;
+                methods.add(f);
+                bodies.add(m.fallback != "");
+            end
+        end
+        made.add(new InterfaceDecl(i.name, ancestors, methods, bodies, i.line));
+    end
+    program.interfaces = made;
+    return implementAll(program);
+end

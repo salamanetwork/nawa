@@ -8,9 +8,9 @@
 //   5. expand macros                          (Expand.nw)
 //   6. other names of types                   (Types.nw)
 //   7. copies for generic classes             (Generics.nw)
+//   8. shorthand forms, interfaces            (Desugar.nw)
 //
-// The last step before the checker (shorthand forms, desugar.rs) is not written
-// in Nawa yet.
+// What comes out is what the checker reads.
 import Nawa.File;
 import Nawa.Text;
 import Lexer;
@@ -20,6 +20,7 @@ import Namespaces;
 import Expand;
 import Types;
 import Generics;
+import Desugar;
 
 // What stops the loading, already written the way it is shown
 class LoadError inherits Error
@@ -239,6 +240,9 @@ class Loader
             var problem = renameTypes(program, asked.contains("Nawa.Types"));
             if problem == "" then
                 problem = expandGenerics(program);
+            end
+            if problem == "" then
+                problem = desugarProgram(program);
             end
             if problem != "" then
                 throw new LoadError(problem);

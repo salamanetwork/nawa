@@ -655,6 +655,8 @@ class ProgramTree
         property tests as Array of FunctionDecl = [];    // test "name" ... end
         // "Task of T" of the library, kept for what "spawn" gives (Generics.nw)
         property task as ClassDecl? = null;
+        // Functions copied for the types of each call (Desugar.nw)
+        property templates as Array of FunctionDecl = [];
 
         // One line for each declaration
         function addClasses(one as ClassDecl)
@@ -734,6 +736,9 @@ class ProgramTree
                 lines.add(one.describe());
             end
             for one in self.tests do
+                lines.add(one.describe());
+            end
+            for one in self.templates do
                 lines.add(one.describe());
             end
             var made = new StringBuilder();

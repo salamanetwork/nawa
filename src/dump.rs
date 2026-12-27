@@ -272,5 +272,6 @@ pub fn program(p: &Program) -> String {
     lines.extend(p.functions.iter().map(function));
     lines.extend(p.statements.iter().map(stmt));
     lines.extend(p.tests.iter().map(function));
+    lines.extend(p.templates.iter().map(function));
     lines.join("\n")
 }

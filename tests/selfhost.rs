@@ -233,6 +233,34 @@ const PROGRAMS: &[&str] = &[
     "class Box of T\n    public\n        property next as Box of Box of T?;\n    end\nend\nvar a as Box of Int?;\n",
     "class Box of T\nend\nfunction f of T(x as T) as Box of T\n    return new Box of T();\nend\nvar a = f(1);\n",
     "function f of T(x as T) as T\n    return x;\nend\nvar a = g of Int(1);\n",
+    // "params", shared variables and functions copied for each call
+    "import Nawa.IO;\nfunction sum(start as Int, params rest as Array of Int) as Int\n    return start;\nend\n\
+     function add(a, b)\n    return a + b;\nend\nfunction outer(n as Int) as Int\n    var total = 0;\n    \
+     var f = function () as Void\n        total += n;\n        n += 1;\n    end;\n    f();\n    return total + n;\nend\n\
+     echo! sum(1, 2, 3);\necho! sum(1);\necho! add(1, 2);\n",
+    "class A\n    public\n        function f(params x as Array of Int) as Void\n        end\n    end\nend\n",
+    // Interfaces: inheritance, default bodies, contracts and their mistakes
+    "interface A\n    function f(x as Int) as Int\n        requires x > 0;\nend\n\
+     interface B inherits A\n    function g() as Int\n        return self.f(1);\n    end\n    function h() as Void\n    end\nend\n\
+     class C implements B\n    public\n        function f(x as Int) as Int\n            return x;\n        end\n    end\nend\n\
+     class D inherits C\nend\n",
+    "interface A inherits B\nend\ninterface B inherits A\nend\n",
+    "interface A inherits Z\nend\n",
+    "interface A\n    function f() as Int;\n    function f() as Int;\nend\n",
+    "interface A\n    function f() as Int;\nend\ninterface B\n    function f() as String;\nend\ninterface C inherits A, B\nend\n",
+    "interface A\n    function f() as Int\n        return 1;\n    end\nend\ninterface B\n    function f() as Int\n        return 2;\n    end\nend\n\
+     interface C inherits A, B\nend\n",
+    "interface A\n    function f() as Int\n        return 1;\n    end\nend\ninterface B\n    function f() as Int\n        return 2;\n    end\nend\n\
+     class C implements A, B\nend\n",
+    "interface A\n    function f(x as Int) as Void\n        requires x > 0;\nend\n\
+     open class P\n    public\n        open function f(x as Int) as Void\n        end\n    end\nend\n\
+     class C inherits P implements A\nend\n",
+    // What "Serializable" writes, and when it refuses
+    "import Nawa.Json;\nenum Color as String\n    define Red as \"r\";\nend\nrecord P(name as String, tags as Array of String?, \
+     color as Color, extra as Map of (String, Int), n as Int = 3) implements Serializable\nend\n\
+     class Q implements Serializable\n    public\n        property inner as P?;\n        property x as Float = 1.0;\n    end\nend\n",
+    "import Nawa.Json;\nclass Q implements Serializable\n    public\n        property f as Array of Set of Int? = null;\n    end\nend\n",
+    "import Nawa.Json;\nopen class P\nend\nclass Q inherits P implements Serializable\nend\n",
 ];
 
 // The loader and the macro expansion in Nawa give the same program as

@@ -239,7 +239,7 @@ pub fn link(program: &mut Program) -> Result<(), (usize, String)> {
 }
 
 /// The program as far as the loader written in Nawa (selfhost/Loader.nw) takes
-/// it, for "nawa linked": macros expanded, type names and generics done
+/// it, for "nawa linked": everything that happens before the checker
 pub fn linked(
     path: &str,
     source: &str,
@@ -255,7 +255,8 @@ pub fn linked(
         .and_then(|types| {
             crate::expand::expand(&mut program)?;
             crate::types::rename(&mut program, types)?;
-            crate::generics::expand(&mut program)
+            crate::generics::expand(&mut program)?;
+            crate::desugar::desugar(&mut program)
         })
         .map_err(|(line, message)| format!("{line}:1: {message}"))?;
     Ok(program)

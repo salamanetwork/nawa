@@ -1,0 +1,213 @@
+// Boxing.nw: does the job of src/boxing.rs.
+//
+// A function value may change a variable of the function around it. Such a
+// variable is kept in an array of one item, which both then share:
+// "var n = 0;" is "var n = [0];" and each "n" is "n[0]".
+import Nawa.Text;
+import Ast;
+import Walk;
+
+// First walk: who declares what, and which names a function value assigns
+class Found inherits Walker
+    public
+        property variables as Set of String = new Set of String();  // "var" with a value
+        property others as Set of String = new Set of String();     // Declared another way
+        property assigned as Set of String = new Set of String();
+        property shared as Set of String = new Set of String();     // Changed by a lambda inside
+
+        function Found() as Self
+            super();
+        end
+
+        override function statement(s as Stmt) as Stmt
+            var made = super.statement(s);
+            match s.kind
+                case VarDecl(name, type_, value) then
+                    if value.length > 0 then
+                        self.variables.add(name);
+                    else
+                        self.others.add(name);
+                    end
+                case ConstDecl(name, type_, value) then
+                    self.others.add(name);
+                case Unpack(names, value) then
+                    for name in names do
+                        self.others.add(name);
+                    end
+                case ForRange(name, from, to, step, inclusive, body) then
+                    self.others.add(name);
+                case ForEachIn(name, items, body) then
+                    self.others.add(name);
+                case TryCatch(body, catches) then
+                    for c in catches do
+                        self.others.add(c.name);
+                    end
+                case MatchBlocks(subject, cases, otherwise) then
+                    for one in cases do
+                        self.patterns_(one.patterns);
+                    end
+                case Assign(target, op, value) then
+                    match target
+                        case Name(name) then
+                            self.assigned.add(name);
+                        else
+                    end
+                else
+            end
+            return made;
+        end
+
+        // "case Shape.Circle(r)" declares "r"
+        function patterns_(items as Array of Pattern)
+            for pattern in items do
+                match pattern
+                    case Value(value) then
+                        match value
+                            case Call(callee, args) then
+                                for arg in args do
+                                    match arg.value
+                                        case Name(name) then
+                                            self.others.add(name);
+                                        else
+                                    end
+                                end
+                            else
+                        end
+                    else
+                end
+            end
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case MatchOf(subject, arms, otherwise) then
+                    for arm in arms do
+                        self.patterns_(arm.patterns);
+                    end
+                case Lambda(params, returns, arrow, body, own, line) then
+                    var inside = new Found();
+                    inside.block(body);
+                    var mine = new Set of String();
+                    for p in params do
+                        mine.add(p.name);
+                    end
+                    for name in inside.variables.items() do
+                        mine.add(name);
+                    end
+                    for name in inside.others.items() do
+                        mine.add(name);
+                    end
+                    for name in inside.assigned.items() do
+                        if not mine.contains(name) then
+                            self.shared.add(name);
+                        end
+                    end
+                    for name in inside.shared.items() do
+                        if not mine.contains(name) then
+                            self.shared.add(name);
+                        end
+                    end
+                    for p in params do
+                        self.others.add(p.name);
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// "name[0]": the one item of the box
+function firstOf(name as String) as Expr
+    return Expr.Index(Expr.Name(name), Expr.IntValue(0));
+end
+
+// Second walk: every use of a shared variable goes through its box
+class Share inherits Walker
+    public
+        property variables as Set of String = new Set of String();
+        property params as Set of String = new Set of String();
+
+        function Share() as Self
+            super();
+        end
+
+        function addVariable(name as String)
+            self.variables.add(name);
+        end
+
+        function addParam(name as String)
+            self.params.add(name);
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e
+                case Name(name) then
+                    if self.variables.contains(name) then
+                        return firstOf(name);
+                    end
+                    if self.params.contains(name) then
+                        // The box of a parameter; the parameter keeps its name for callers
+                        return firstOf("${name}#");
+                    end
+                else
+            end
+            return e;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            var made = super.statement(s);
+            match made.kind
+                case VarDecl(name, type_, value) then
+                    if value.length > 0 and self.variables.contains(name) then
+                        var kind as Array of TypeRef = [];
+                        var none as Array of TypeRef = [];
+                        for one in type_ do
+                            kind.add(new TypeRef("Array", false, [one], none));
+                        end
+                        var held = Expr.ListOf([value[0]]);
+                        return new Stmt(made.line, StmtKind.VarDecl(name, kind, [held]));
+                    end
+                else
+            end
+            return made;
+        end
+    end
+end
+
+// A name declared in several ways is left alone: boxing it could change
+// another variable
+function boxFunction(f as FunctionDecl)
+    var found = new Found();
+    found.block(f.body);
+    if found.shared.length == 0 then
+        return;
+    end
+    var own = new Set of String();
+    for p in f.params do
+        own.add(p.name);
+    end
+    var share = new Share();
+    for name in found.shared.items() do
+        if found.variables.contains(name) and not found.others.contains(name)
+                and not own.contains(name) then
+            share.addVariable(name);
+        end
+        if own.contains(name) and not found.others.contains(name)
+                and not found.variables.contains(name) then
+            share.addParam(name);
+        end
+    end
+    f.body = share.block(f.body);
+    var none as Array of TypeRef = [];
+    for p in f.params do
+        if share.params.contains(p.name) then
+            var value = Expr.ListOf([Expr.Name(p.name)]);
+            var body = [new Stmt(f.line, StmtKind.VarDecl("${p.name}#", none, [value]))];
+            for s in f.body do
+                body.add(s);
+            end
+            f.body = body;
+        end
+    end
+end
