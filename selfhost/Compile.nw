@@ -6,25 +6,28 @@ import Lower;
 import Llvm;
 import Nir;
 import Ast;
+import Report;
 
-// "ir" is the whole program; when it is empty, "mistake" says why
+// "ir" is the whole program; when it is empty, "mistake" says why, as a report
+// with the line of code
 record Compiled(ir as String, mistake as String);
 
 // "library" is the folder of the standard library's files
 function compileToIr(library as String, file as String) as Compiled
+    var loader = new Loader(library);
     try
-        var loader = new Loader(library);
         var program = loader.load(file);
-        var mistake = prepare(program);
-        if mistake != "" then
-            return new Compiled("", "error " + mistake);
-        end
+        // As "nawa": this is said before any mistake of types
         var starts = false;
         for f in program.functions do
             starts = starts or f.name == "main";
         end
         if not starts then
-            return new Compiled("", "${file}: error: there is no 'main' function");
+            return new Compiled("", report(file, loader.paths, "there is no 'main' function"));
+        end
+        var mistake = prepare(program);
+        if mistake != "" then
+            return new Compiled("", report(file, loader.paths, mistake));
         end
         var sources as Array of String = [];
         for path in loader.paths do
@@ -34,8 +37,8 @@ function compileToIr(library as String, file as String) as Compiled
         var codes = lowerCodes(program, true, shapes);
         return new Compiled(llvmModule(codes, shapes, loader.paths, sources), "");
     catch e as LoadError
-        return new Compiled("", "error " + e.message);
+        return new Compiled("", report(file, loader.paths, e.message));
     catch e as NotYet
-        return new Compiled("", e.message);
+        return new Compiled("", report(file, loader.paths, e.message));
     end
 end

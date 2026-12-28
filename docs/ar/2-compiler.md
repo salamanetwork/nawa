@@ -200,6 +200,7 @@ flowchart TD
 | بعد الفحص | `templates.rs` | `Prepare.nw` |
 | NIR | `nir/lower.rs` و `nir/mod.rs` | `Lower.nw` و `Nir.nw` |
 | LLVM | `llvm/mod.rs` | `Llvm.nw` |
+| رسائل الأخطاء | `diagnostics.rs` | `Report.nw` |
 | التشغيل | `vm.rs` و `nir/bytegen.rs` | مفيش |
 
 ## لما نضيف ميزة جديدة، بنلمس إيه؟

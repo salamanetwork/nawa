@@ -1855,8 +1855,25 @@ fn nawac_makes_a_program_in_one_step() {
     std::fs::write(scratch.join("bad.nw"), wrong).unwrap();
     let failed = run(&["bad.nw"]);
     assert_eq!(failed.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&failed.stderr).contains("line 2"));
+    assert!(String::from_utf8_lossy(&failed.stderr).starts_with("bad.nw:2:"));
     assert!(!scratch.join(format!("bad{}", std::env::consts::EXE_SUFFIX)).exists());
+    // The reports are those of "nawa", to the letter
+    let mistakes = include_str!("mistakes.txt").replace("\r\n", "\n");
+    let mut wrong: Vec<String> = mistakes.split("\n---\n").map(String::from).collect();
+    wrong.push("function main() as Void\n    var x = (1 + ;\nend\n".into());
+    wrong.push("function main() as Void\n\tvar x as Int = \"a\";\nend\n".into());
+    wrong.push("\u{feff}function main() as Void\r\n    var x as Int = \"a\";\r\nend\r\n".into());
+    for text in &wrong {
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let by_nawa = Command::new(nawa).arg("wrong.nw").current_dir(&scratch).output().unwrap();
+        let by_nawac = run(&["--fast", "wrong.nw"]);
+        assert_eq!(
+            String::from_utf8_lossy(&by_nawac.stderr).replace("\r\n", "\n"),
+            String::from_utf8_lossy(&by_nawa.stderr).replace("\r\n", "\n"),
+            "{text}"
+        );
+    }
+
     for entry in std::fs::read_dir(&scratch).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         assert!(!name.ends_with(".nawac"), "{name} was left");

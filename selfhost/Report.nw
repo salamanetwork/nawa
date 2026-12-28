@@ -1,0 +1,146 @@
+// Report.nw: does the job of src/diagnostics.rs, for mistakes found before the
+// program runs. A mistake is one line of text up to here:
+//
+//   line 7: message          the line is known, the column is not
+//   7:12: message            both are known
+//   message                  nowhere in particular
+//
+// The report adds the file's name, the line of code, and a mark under it:
+//
+//   a.nw:2:5: error: message
+//     |
+//   2 |     var y = 1;
+//     |     ~~~~~~~~~~
+import Nawa.File;
+import Nawa.Text;
+import Loader;
+
+// Where a mistake is; "column" is 0 when only the line is known
+record Place(line as Int, column as Int, message as String);
+
+// "path" is the file that was asked for, "paths" every file read, by number
+function report(path as String, paths as Array of String, mistake as String) as String
+    return readable(reportAsWritten(path, paths, mistake));
+end
+
+function reportAsWritten(path as String, paths as Array of String, mistake as String) as String
+    var plain = "${path}: error: ${mistake}";
+    var place = locate(mistake);
+    if place == null then
+        return plain;
+    end
+    // The line number says which file it is in
+    var number = place.line / STRIDE;
+    var line = place.line % STRIDE;
+    if number >= LIBRARY then
+        var modules = standardModules();
+        if number - LIBRARY < modules.length then
+            return "Nawa.${modules[number - LIBRARY]}:${line}: error: ${place.message}";
+        end
+        return plain;
+    end
+    if number >= paths.length then
+        return plain;
+    end
+    var file = paths[number];
+    var lines = File.lines(file);
+    if lines == null or line < 1 or line > lines.length then
+        return plain;
+    end
+    var text = lines[line - 1];
+    // The first line of a file may start with the mark some editors write
+    if line == 1 and text.startsWith("\u{FEFF}") then
+        text = text[1..<text.length];
+    end
+
+    // Without an exact column, underline the whole statement
+    var column = place.column;
+    var mark = "^";
+    if column == 0 then
+        var spaces = 0;
+        while spaces < text.length and text[spaces].isWhitespace() do
+            spaces += 1;
+        end
+        column = spaces + 1;
+        var wide = text.trim().length;
+        if wide < 1 then
+            wide = 1;
+        end
+        mark = "~".repeat(wide);
+    end
+    // Tabs are kept, so the mark stays under the right character
+    var padding = new StringBuilder();
+    var at = 0;
+    while at < column - 1 and at < text.length do
+        if text[at] == '\t' then
+            padding.add("\t");
+        else
+            padding.add(" ");
+        end
+        at += 1;
+    end
+    var gutter = " ".repeat(String(line).length);
+    return "${file}:${line}:${column}: error: ${place.message}\n" + "${gutter} |\n"
+        + "${line} | ${text}\n" + "${gutter} | ${padding.toString()}${mark}";
+end
+
+// Takes the line and the column back out of the message; null when it has none
+function locate(mistake as String) as Place?
+    var colon = mistake.indexOf(": ");
+    if colon == null then
+        return null;
+    end
+    var before = mistake[0..<colon];
+    var message = mistake[(colon + 2)..<mistake.length];
+    if before.startsWith("line ") then
+        var line = Int(before[5..<before.length]);
+        if line == null then
+            return null;
+        end
+        return new Place(line, 0, message);
+    end
+    var parts = before.split(":");
+    if parts.length != 2 then
+        return null;
+    end
+    var line = Int(parts[0]);
+    var column = Int(parts[1]);
+    if line == null or column == null then
+        return null;
+    end
+    return new Place(line, column, message);
+end
+
+// Names the compiler made up, in words. No program can write "#"
+function readable(text as String) as String
+    var made = text.replace("get#", "get ").replace("set#", "set ")
+        .replace("#anonymous", "#a");
+    if not made.contains("#") then
+        return made;
+    end
+    var out = new StringBuilder();
+    var at = 0;
+    while at < made.length do
+        var c = made[at];
+        // "#a12_3" is a class written in place
+        if c == '#' and at + 1 < made.length and made[at + 1] == 'a' then
+            out.add("new class");
+            at += 2;
+            while at < made.length and (made[at].isDigit() or made[at] == '_') do
+                at += 1;
+            end
+            continue;
+        end
+        // "add#0" is a copy of "add", and "n#" the box of a parameter "n"
+        if c == '#' and at > 0 and (made[at - 1].isAlphanumeric() or made[at - 1] == '_') then
+            at += 1;
+            while at < made.length and made[at].isDigit() do
+                at += 1;
+            end
+            continue;
+        end
+        out.add(c);
+        at += 1;
+    end
+    return out.toString();
+end
