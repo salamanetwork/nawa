@@ -105,6 +105,9 @@ class Lowering
         property extensions as Array of ExtensionDecl = [];
         property classes as Map of (String, LoweredClass) = [:];
         property known as Set of String = new Set of String();   // Their names
+        // By "Class.name": the types of the static fields and the static methods
+        property statics as Map of (String, TypeRef) = [:];
+        property staticCalls as Map of (String, FunctionDecl) = [:];
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -126,6 +129,21 @@ class Lowering
         function leave(ending as Ending, next as Int)
             self.f.blocks[self.at].ending = ending;
             self.at = next;
+        end
+
+        // "Class.name" when "owner.name" is a static member, or ""
+        function staticKey(owner as Expr, name as String) as String
+            match owner
+                case Name(word) then
+                    for one in self.scope do
+                        if one.name == word then
+                            return "";
+                        end
+                    end
+                    return word + "." + name;
+                else
+                    return "";
+            end
         end
 
         function declare(name as String, kind as String) as Int
@@ -448,6 +466,24 @@ class Lowering
             return self.value(returns, op);
         end
 
+        function assignStatic(name as String, kind as String, op as String, value as Expr)
+                as Void throws NotYet
+            var answer = -1;
+            if op == "Set" then
+                answer = self.expressionAs(value, kind);
+            else
+                var before = self.sure(self.value(kind, Op.LoadStatic(name)));
+                var held = plainKind(kind);
+                var added = self.expressionAs(value, held);
+                if held != "i64" and held != "f64" and held != "str" then
+                    throw new NotYet("'${op}=' on a ${held}");
+                end
+                var combined = self.value(held, Op.Binary(op.toLower(), before, added));
+                answer = self.fits(combined, kind);
+            end
+            self.effect(Op.StoreStatic(name, answer));
+        end
+
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
             // The value comes first: the name is not in it yet
             var answer = -1;
@@ -483,6 +519,12 @@ class Lowering
                     end
                     key = self.expressionAs(at_, "i64");
                 case Member(owner, name) then
+                    var key_ = self.staticKey(owner, name);
+                    var written = self.statics[key_];
+                    if written != null then
+                        self.assignStatic(key_, kindName(written, self.known), op, value);
+                        return;
+                    end
                     object = self.sure(self.expression(owner));
                     var on = self.classOf(self.kindOf(object));
                     layout = on;
@@ -689,6 +731,11 @@ class Lowering
                     end
                     return self.value(kind, Op.Slice(whole, start, last, inclusive));
                 case Member(owner, name) then
+                    var key_ = self.staticKey(owner, name);
+                    var written = self.statics[key_];
+                    if written != null then
+                        return self.value(kindName(written, self.known), Op.LoadStatic(key_));
+                    end
                     var object = self.sure(self.expression(owner));
                     var kind = self.kindOf(object);
                     if kind.startsWith("obj ") then
@@ -918,6 +965,20 @@ class Lowering
                     if owner == Expr.Name("Console") and name == "writeLine" then
                         self.effect(Op.Native("Console.writeLine", self.values(args)));
                         return -1;
+                    end
+                    var key_ = self.staticKey(owner, name);
+                    var found = self.staticCalls[key_];
+                    if found != null then
+                        var made = self.given(found, args);
+                        var returns = kindName(found.returns[0], self.known);
+                        if not found.isNative then
+                            return self.callOn(returns, Op.Call(key_, made), key_, made, found.mayThrow);
+                        end
+                        if returns == "void" then
+                            self.effect(Op.Native(key_, made));
+                            return -1;
+                        end
+                        return self.value(returns, Op.Native(key_, made));
                     end
                     return self.send(owner, name, args);
                 else
@@ -1438,9 +1499,9 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     if made[one.name] != null then
         return;
     end
-    if one.generics.length > 0 or one.isRecord or one.isStruct or one.isAbstract
+    if one.generics.length > 0 or one.isStruct or one.isAbstract
             or one.cases.length > 0 or one.interfaces.length > 0 or one.invariants.length > 0
-            or one.statics.length > 0 or one.staticMethods.length > 0 then
+            then
         throw new NotYet("a class like '${one.name}'");
     end
     var layout = new LoweredClass();
@@ -1522,12 +1583,26 @@ function lower(program as ProgramTree) as String throws NotYet
     for f in program.functions do
         functions[f.name] = f;
     end
+    var statics as Map of (String, TypeRef) = [:];
+    var staticCalls as Map of (String, FunctionDecl) = [:];
+    for one in program.classes do
+        for field in one.statics do
+            if one.line < 4000000000 then
+                statics["${one.name}.${field.name}"] = field.kind;
+            end
+        end
+        for m in one.staticMethods do
+            staticCalls["${one.name}.${m.code.name}"] = m.code;
+        end
+    end
     var texts as Array of String = [];
     var shared = function(code as Code) as Lowering
         var lowering = new Lowering(functions, code);
         lowering.extensions = program.extensions;
         lowering.classes = layouts;
         lowering.known = known;
+        lowering.statics = statics;
+        lowering.staticCalls = staticCalls;
         return lowering;
     end;
     for decl in program.functions do
@@ -1557,6 +1632,15 @@ function lower(program as ProgramTree) as String throws NotYet
             method.returns = kindName(m.code.returns[0], known);
             shared(method).member(layout, m.code, m.visible);
             texts.add(trimLast(method.describe()));
+        end
+    end
+    // The static methods come after all the classes
+    for one in own do
+        for m in one.staticMethods do
+            var code = new Code("${one.name}.${m.code.name}");
+            code.returns = kindName(m.code.returns[0], known);
+            shared(code).whole(m.code);
+            texts.add(trimLast(code.describe()));
         end
     end
     var made = new StringBuilder();

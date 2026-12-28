@@ -731,6 +731,46 @@ function main() as Void
     defer echo! "bye";
     echo! "end";
 end"##,
+    r##"import Nawa.IO;
+
+record Point(x as Int, y as Int)
+    function sum() as Int
+        return self.x + self.y;
+    end
+end
+
+class Tally
+    public
+        static var count as Int = 0;
+        static const LIMIT = 10;
+
+        static function add(n as Int) as Int
+            Tally.count += n;
+            Tally.count += 1;
+            return Tally.count;
+        end
+    end
+
+    public
+        function show() as Int
+            return Tally.count + Tally.LIMIT;
+        end
+    end
+end
+
+function main() as Void
+    var p = new Point(1, 2);
+    var q = new Point(x = 1, y = 2);
+    echo! p.x + q.y;
+    echo! p.sum();
+    echo! p == q;
+    echo! p != q;
+    echo! p;
+    echo! "at ${p}";
+    echo! Tally.add(3);
+    echo! Tally.count;
+    echo! new Tally().show();
+end"##,
 ];
 
 #[test]

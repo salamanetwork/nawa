@@ -31,6 +31,8 @@ enum Op
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Caught;                                   // The error that arrived
+    define LoadStatic(name as String);               // "Class.field"
+    define StoreStatic(name as String, value as Int);
     define HoldTrace;
     define RestoreTrace;
     define IsA(value as Int, kind as String);        // x is Dog
@@ -195,6 +197,8 @@ class Code
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Caught => "caught";
+                case LoadStatic(name) => "loadstatic ${name}";
+                case StoreStatic(name, value) => "storestatic ${name}, %${value}";
                 case HoldTrace => "hold trace";
                 case RestoreTrace => "restore trace";
                 case IsA(value, kind) => "is %${value}, ${kind}";
