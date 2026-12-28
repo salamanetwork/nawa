@@ -483,6 +483,134 @@ end"##,
      super(\"Rex\"); end override function eat(n as Int) as Int return n * 2; end end end \
      function main() as Void var a as Animal = new Dog(); echo! a.intro(); echo! a.eat(); \
      var n = a.eat(3); assert n > 1; assert n == 6; end",
+    r##"import Nawa.IO;
+
+open class Box
+    public
+        property label as String? = null;
+        property value as Int = 0;
+
+        function show() as String
+            return self.label ?? "none";
+        end
+    end
+end
+
+function find(n as Int) as Int?
+    if n > 0 then
+        return n;
+    end
+    return null;
+end
+
+function pick(a as String?, b as String?) as String
+    var c = a ?? b;
+    return c ?? "x";
+end
+
+function main() as Void
+    var x = find(3);
+    var y as Int? = find(-1);
+    echo! x ?? 0;
+    if x != null then
+        echo! x + 1;
+        echo! "x is ${x}";
+        x += 2;
+        x = null;
+    end
+    if null == y then
+        y = 5;
+    end
+    var b as Box? = new Box();
+    echo! b?.show() ?? "no box";
+    echo! b?.value ?? 0;
+    var names as Array of String? = ["a", null];
+    for one in names do
+        echo! one ?? "-";
+    end
+    echo! pick(null, "q");
+    var t as String? = "hi";
+    if t != null then
+        echo! t.length;
+    end
+    echo! y == 5;
+    echo! x == null;
+end"##,
+    r##"import Nawa.IO;
+
+open class Animal
+    public
+        open function sound() as String
+            return "...";
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        property friend as Animal? = null;
+        property tags as Array of String? = [];
+        property age as Int? = null;
+
+        override function sound() as String
+            return "Woof";
+        end
+
+        function older(by as Int? = null) as Int?
+            var a = self.age;
+            if a == null then
+                return by;
+            end
+            return a + (by ?? 1);
+        end
+    end
+end
+
+function talk(a as Animal? = null) as Void
+    echo! a?.sound() ?? "nobody";
+    if a != null then
+        echo! a.sound();
+    end
+end
+
+function main() as Void
+    var d = new Dog();
+    talk();
+    talk(d);
+    talk(null);
+    d.friend = new Dog();
+    d.age = 3;
+    d.age = d.older(2);
+    echo! d.older() ?? -1;
+    var f = d.friend;
+    if f != null then
+        echo! f.sound() + "!";
+        talk(f);
+    end
+    var tags = d.tags;
+    echo! tags.length;
+    d.tags = ["a", "b"];
+    tags = d.tags;
+    if tags.length > 0 then
+        for t in tags do
+            echo! t ?? "?";
+        end
+        echo! tags[0] ?? "?";
+        tags[1] = "z";
+        echo! tags.length;
+    end
+    var list as Array of Int? = [1, null, 3];
+    var total = 0;
+    for n in list do
+        total += n ?? 0;
+    end
+    echo! total;
+    var u as String? = "go";
+    var v as String? = null;
+    echo! (u ?? v) ?? "none";
+    echo! v ?? u ?? "both";
+    d.friend?.sound();
+end"##,
 ];
 
 #[test]

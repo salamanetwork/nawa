@@ -90,6 +90,7 @@ class Lowering
         var answerSlot as Int = -1;              // And the local it leaves the value in
         var olds as Array of Before = [];
         var entry as Int = 0;                    // Names that "ensures" sees
+        var it as Int = -1;                      // The local of the "a" of "a?.b"
     end
 
     public
@@ -148,29 +149,58 @@ class Lowering
             return self.f.kinds[r];
         end
 
-        // The types have to be the same, but a child may go where its parent does
+        // The value as "wanted". The checker has accepted the program, so an
+        // "opt T" where a T goes is one that was checked against null
         function fits(r as Int, wanted as String) as Int throws NotYet
-            if self.kindOf(r) != wanted and self.descends(self.kindOf(r), wanted) then
+            var found = self.kindOf(r);
+            if found == wanted then
+                return r;
+            end
+            if found.startsWith("opt ") then
+                var inside = self.sure(r);
+                return self.fits(inside, wanted);
+            end
+            if wanted.startsWith("opt ") then
+                var held = self.fits(r, plainKind(wanted));
+                return self.value(wanted, Op.Wrap(held));
+            end
+            if self.descends(found, wanted) then
                 return self.value(wanted, Op.Wrap(r));
             end
-            if self.kindOf(r) != wanted then
-                throw new NotYet("a ${self.kindOf(r)} where a ${wanted} goes");
+            throw new NotYet("a ${found} where a ${wanted} goes");
+        end
+
+        // A value that is surely not null
+        function sure(r as Int) as Int
+            var kind = self.kindOf(r);
+            if kind.startsWith("opt ") then
+                return self.value(plainKind(kind), Op.Unwrap(r));
             end
             return r;
+        end
+
+        function nothing(held as String) as Int
+            return self.value("opt " + held, Op.Nothing(held));
         end
 
         // A value on its way to a known type: "[]" takes its type from there
         function expressionAs(e as Expr, wanted as String) as Int throws NotYet
             match e
                 case ListOf(items) then
-                    var item = itemKind(wanted);
+                    var item = itemKind(plainKind(wanted));
                     if item != "" then
                         var made as Array of Int = [];
                         for one in items do
                             made.add(self.expressionAs(one, item));
                         end
-                        return self.value(wanted, Op.NewArray(made));
+                        var array = self.value(plainKind(wanted), Op.NewArray(made));
+                        return self.fits(array, wanted);
                     end
+                case NullValue then
+                    if not wanted.startsWith("opt ") then
+                        throw new NotYet("null where a ${wanted} goes");
+                    end
+                    return self.nothing(plainKind(wanted));
                 else
             end
             return self.fits(self.expression(e), wanted);
@@ -304,14 +334,14 @@ class Lowering
                     slot = self.find(name);
                     kind = self.f.localKinds[slot];
                 case Index(of_, at_) then
-                    whole = self.expression(of_);
+                    whole = self.sure(self.expression(of_));
                     kind = itemKind(self.kindOf(whole));
                     if kind == "" then
                         throw new NotYet("assigning into a ${self.kindOf(whole)}");
                     end
                     key = self.expressionAs(at_, "i64");
                 case Member(owner, name) then
-                    object = self.expression(owner);
+                    object = self.sure(self.expression(owner));
                     var on = self.classOf(self.kindOf(object));
                     layout = on;
                     field = name;
@@ -342,11 +372,14 @@ class Lowering
                 else
                     before = self.value(kind, Op.Index(whole, key));
                 end
-                var added = self.fits(self.expression(value), kind);
-                if kind != "i64" and kind != "f64" and kind != "str" then
-                    throw new NotYet("'${op}=' on a ${kind}");
+                before = self.sure(before);
+                var held = plainKind(kind);
+                var added = self.expressionAs(value, held);
+                if held != "i64" and held != "f64" and held != "str" then
+                    throw new NotYet("'${op}=' on a ${held}");
                 end
-                answer = self.value(kind, Op.Binary(op.toLower(), before, added));
+                var combined = self.value(held, Op.Binary(op.toLower(), before, added));
+                answer = self.fits(combined, kind);
             end
             if slot >= 0 then
                 self.effect(Op.Store(slot, answer));
@@ -364,7 +397,7 @@ class Lowering
         // "for x in items": the items are copied, then counted through
         function through(name as String, items as Expr, body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            var all = self.expression(items);
+            var all = self.sure(self.expression(items));
             var kind = self.kindOf(all);
             var item = itemKind(kind);
             var copy = all;
@@ -414,7 +447,7 @@ class Lowering
         function countThrough(name as String, from as Expr, to as Expr, inclusive as Bool,
                               body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            var start = self.fits(self.expression(from), "i64");
+            var start = self.fits(self.sure(self.expression(from)), "i64");
             var limit = self.fits(self.expression(to), "i64");
             // A space in the name means user code can never reach it
             var end_ = self.declare("for end", "i64");
@@ -463,7 +496,7 @@ class Lowering
                 case Interpolation(parts) then
                     var texts as Array of Int = [];
                     for part in parts do
-                        var r = self.expression(part);
+                        var r = self.sure(self.expression(part));
                         if self.kindOf(r) != "str" then
                             r = self.value("str", Op.AsText(r));
                         end
@@ -471,7 +504,7 @@ class Lowering
                     end
                     return self.value("str", Op.Concat(texts));
                 case Unary(op, inner) then
-                    var r = self.expression(inner);
+                    var r = self.sure(self.expression(inner));
                     return self.value(self.kindOf(r), Op.Unary(op.toLower(), r));
                 case Binary(left, op, right) then
                     if op == "And" or op == "Or" then
@@ -494,7 +527,7 @@ class Lowering
                     end
                     return self.value("array " + item, Op.NewArray(made));
                 case Index(of_, at_) then
-                    var whole = self.expression(of_);
+                    var whole = self.sure(self.expression(of_));
                     var item = itemKind(self.kindOf(whole));
                     if self.kindOf(whole) == "str" then
                         item = "char";
@@ -505,7 +538,7 @@ class Lowering
                     var key = self.expressionAs(at_, "i64");
                     return self.value(item, Op.Index(whole, key));
                 case Slice(of_, from, to, inclusive) then
-                    var whole = self.expression(of_);
+                    var whole = self.sure(self.expression(of_));
                     var start = self.expressionAs(from, "i64");
                     var last = self.expressionAs(to, "i64");
                     var kind = self.kindOf(whole);
@@ -514,7 +547,7 @@ class Lowering
                     end
                     return self.value(kind, Op.Slice(whole, start, last, inclusive));
                 case Member(owner, name) then
-                    var object = self.expression(owner);
+                    var object = self.sure(self.expression(owner));
                     var kind = self.kindOf(object);
                     if kind.startsWith("obj ") then
                         return self.read(object, name);
@@ -537,6 +570,15 @@ class Lowering
                         end
                     end
                     throw new NotYet("'old' here");
+                case OrElse(left, right) then
+                    return self.orElse(left, right);
+                case Safe(value, body) then
+                    return self.safely(value, body);
+                case It then
+                    if self.it < 0 then
+                        throw new NotYet("'?.' here");
+                    end
+                    return self.load(self.it);
                 case NewObject(owner, args, types) then
                     if types.length > 0 then
                         throw new NotYet("a generic class");
@@ -579,8 +621,38 @@ class Lowering
         end
 
         function binary(left as Expr, op as String, right as Expr) as Int throws NotYet
-            var a = self.expression(left);
-            var b = self.fits(self.expression(right), self.kindOf(a));
+            var equality = op == "Eq" or op == "NotEq";
+            var a = -1;
+            var b = -1;
+            if equality and right == Expr.NullValue then
+                a = self.expression(left);
+                var held = "opt " + plainKind(self.kindOf(a));
+                a = self.fits(a, held);
+                b = self.expressionAs(right, held);
+            else if equality and left == Expr.NullValue then
+                // "null == x" is "x == null"
+                a = self.expression(right);
+                var held = "opt " + plainKind(self.kindOf(a));
+                a = self.fits(a, held);
+                b = self.expressionAs(left, held);
+            else
+                a = self.expression(left);
+                b = self.expression(right);
+                var x = self.kindOf(a);
+                var y = self.kindOf(b);
+                if equality and x == "opt " + y then
+                    b = self.fits(b, x);      // "==" may compare with what is null
+                else if equality and y == "opt " + x then
+                    a = self.fits(a, y);
+                else if not equality or x != y then
+                    if equality and x.startsWith("obj ") and y.startsWith("obj ") then
+                        throw new NotYet("comparing objects of two classes");
+                    end
+                    a = self.sure(a);
+                    b = self.sure(b);
+                    b = self.fits(b, self.kindOf(a));
+                end
+            end
             var kind = self.kindOf(a);
             var name = match op
                 case "Eq" => "eq";
@@ -595,6 +667,85 @@ class Lowering
                 return self.value("bool", Op.Binary(name, a, b));
             end
             return self.value(kind, Op.Binary(op.toLower(), a, b));
+        end
+
+        // "a ?? b": "b" runs only when "a" is null
+        function orElse(left as Expr, right as Expr) as Int throws NotYet
+            var first = self.expression(left);
+            var kind = self.kindOf(first);
+            if not kind.startsWith("opt ") then
+                throw new NotYet("'??' on a ${kind}");
+            end
+            var held = plainKind(kind);
+            var empty = self.nothing(held);
+            var missing = self.value("bool", Op.Binary("eq", first, empty));
+            var useRight = self.f.block();
+            var useLeft = self.f.block();
+            var done = self.f.block();
+            // The local's type is known once the right side is lowered
+            var answer = self.f.local("??", "void");
+            self.leave(Ending.Branch(missing, useRight, useLeft), useRight);
+            var wanted = held;
+            if self.mayBeNull(right) then
+                wanted = "opt " + held;
+            end
+            var second = self.expressionAs(right, wanted);
+            var made = self.kindOf(second);
+            self.f.retype(answer, made);
+            self.effect(Op.Store(answer, second));
+            self.leave(Ending.Jump(done), useLeft);
+            var kept = self.fits(first, made);
+            self.effect(Op.Store(answer, kept));
+            self.leave(Ending.Jump(done), done);
+            return self.load(answer);
+        end
+
+        function mayBeNull(e as Expr) as Bool throws NotYet
+            match e
+                case NullValue then
+                    return true;
+                case Name(name) then
+                    return self.f.localKinds[self.find(name)].startsWith("opt ");
+                else
+                    return false;
+            end
+        end
+
+        // "a?.b": "b" runs only when "a" is not null
+        function safely(value as Expr, body as Expr) as Int throws NotYet
+            var first = self.expression(value);
+            var kind = self.kindOf(first);
+            if not kind.startsWith("opt ") then
+                throw new NotYet("'?.' on a ${kind}");
+            end
+            var held = plainKind(kind);
+            var empty = self.nothing(held);
+            var missing = self.value("bool", Op.Binary("eq", first, empty));
+            var skip = self.f.block();
+            var run = self.f.block();
+            var done = self.f.block();
+            self.leave(Ending.Branch(missing, skip, run), run);
+            var kept = self.fits(first, held);
+            var slot = self.f.local("it", held);
+            self.effect(Op.Store(slot, kept));
+            var outer = self.it;
+            self.it = slot;
+            var found = self.any(body);
+            self.it = outer;
+            if found < 0 then
+                self.leave(Ending.Jump(done), skip);
+                self.leave(Ending.Jump(done), done);
+                return -1;
+            end
+            var made = "opt " + plainKind(self.kindOf(found));
+            var answer = self.f.local("?.", made);
+            found = self.fits(found, made);
+            self.effect(Op.Store(answer, found));
+            self.leave(Ending.Jump(done), skip);
+            var none = self.nothing(plainKind(made));
+            self.effect(Op.Store(answer, none));
+            self.leave(Ending.Jump(done), done);
+            return self.load(answer);
         end
 
         function values(args as Array of Arg) as Array of Int throws NotYet
@@ -818,7 +969,7 @@ class Lowering
                     var own = self.classOf(self.kindOf(receiver));
                     layout = self.classes[own.parent];
                 else
-                    receiver = self.expression(owner);
+                    receiver = self.sure(self.expression(owner));
                     if not self.kindOf(receiver).startsWith("obj ") then
                         return self.method(receiver, name, args);
                     end
@@ -1059,10 +1210,13 @@ end
 
 // The NIR name of a written type
 function kindName(t as TypeRef, known as Set of String) as String throws NotYet
-    if not t.nullable and t.name == "Array" and t.inner.length == 1 then
+    if t.nullable then
+        return "opt " + kindName(new TypeRef(t.name, false, t.inner, t.items), known);
+    end
+    if t.name == "Array" and t.inner.length == 1 then
         return "array " + kindName(t.inner[0], known);
     end
-    if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
+    if t.inner.length == 0 and t.items.length == 0 then
         match t.name
             case "Int" then
                 return "i64";
@@ -1090,6 +1244,14 @@ function kindOrNothing(t as TypeRef, known as Set of String) as String
     catch e as NotYet
         return "";
     end
+end
+
+// The "T" of "opt T", or the type itself
+function plainKind(kind as String) as String
+    if kind.startsWith("opt ") then
+        return kind[4..<kind.length];
+    end
+    return kind;
 end
 
 // The type of one element of an array, or "" for what is not an array

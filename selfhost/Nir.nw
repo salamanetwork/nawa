@@ -26,7 +26,9 @@ enum Op
     define GetField(object as Int, place as Int);
     define SetField(object as Int, place as Int, value as Int);
     define Virtual(name as String, place as Int, args as Array of Int);
-    define Wrap(value as Int);                       // Into the parent's type
+    define Wrap(value as Int);                       // Into the parent's type, or "T?"
+    define Unwrap(value as Int);                     // What "T?" holds
+    define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Check(kind as String, value as Int);      // "require", "ensure", "assert"
     define CheckEqual(left as Int, right as Int);
@@ -80,6 +82,11 @@ class Code
             self.localNames.add(name);
             self.localKinds.add(kind);
             return self.localNames.length - 1;
+        end
+
+        // For a local whose type is known only after it was made
+        function retype(local as Int, kind as String)
+            self.localKinds[local] = kind;
         end
 
         function block() as Int
@@ -154,6 +161,8 @@ class Code
                 case Virtual(name, place, args) =>
                     "call virtual ${name} #${place}(" + registers(args) + ")";
                 case Wrap(value) => "wrap.${self.kinds[target].replace(" ", ".")} %${value}";
+                case Unwrap(value) => "unwrap.${self.kinds[target].replace(" ", ".")} %${value}";
+                case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Check(kind, value) => "${kind} %${value}";
                 case CheckEqual(left, right) => "asserteq %${left}, %${right}";

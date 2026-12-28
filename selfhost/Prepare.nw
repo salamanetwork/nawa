@@ -207,6 +207,29 @@ function writtenAs(t as TypeRef) as String
     return t.name + mark;
 end
 
+// "add#0" is a copy of "add", and "n#" the box of a property "n": a message
+// shows the name as the program wrote it
+function withoutCopies(message as String) as String
+    var made = new StringBuilder();
+    var i = 0;
+    var named = false;              // The character before is part of a name
+    while i < message.length do
+        var c = message[i];
+        if c == '#' and named then
+            i += 1;
+            while i < message.length and message[i].isDigit() do
+                i += 1;
+            end
+            named = false;
+            continue;
+        end
+        named = c.isAlphanumeric() or c == '_';
+        made.add(String(c));
+        i += 1;
+    end
+    return made.toString();
+end
+
 // Checks the program, making the copies it asks for. Gives "" or the first
 // mistake; "program" is left as the one to translate
 function prepare(program as ProgramTree) as String
@@ -231,7 +254,7 @@ function prepare(program as ProgramTree) as String
                     end
                 end
             end
-            return failed;
+            return withoutCopies(failed);
         end
         var changes as Array of Change = [];
         var tasks as Array of Request = [];
