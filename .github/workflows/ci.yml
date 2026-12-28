@@ -1,5 +1,8 @@
 name: CI
 on: [push, pull_request]
+# The tests only read the code; they get no right to change anything
+permissions:
+  contents: read
 jobs:
   test:
     strategy:

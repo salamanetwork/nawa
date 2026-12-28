@@ -33,18 +33,20 @@ class Hygiene inherits Walker
         var known as Set of String = new Set of String();   // Names a body may use freely
         var line as Int = 0;        // Every copied statement gets the call's line
         var loops as Int = 0;       // The loops opened INSIDE the macro
+        var dry as Bool = false;    // Trying a macro out: its arguments stand for nothing
     end
 
     public
         property problem as String = "";
 
         function Hygiene(given as Map of (String, Expr), renames as Map of (String, String),
-                         known as Set of String, line as Int) as Self
+                         known as Set of String, line as Int, dry as Bool) as Self
             super();
             self.given = given;
             self.renames = renames;
             self.known = known;
             self.line = line;
+            self.dry = dry;
         end
 
         function note(message as String)
@@ -95,6 +97,19 @@ class Hygiene inherits Walker
                 case ForEachIn(name, items, body) then
                     var over = self.expr(items);
                     return StmtKind.ForEachIn(self.renamed(name), over, self.looped(body));
+                case Assign(target, op, value) then
+                    var to = self.expr(target);
+                    // An argument may have taken the place of the name
+                    var place = match to
+                        case Name(name) => true;
+                        case Member(owner, name) => true;
+                        case Index(whole, at) => true;
+                        else => false;
+                    end;
+                    if not place and not self.dry then
+                        self.note("cannot assign to this expression");
+                    end
+                    return StmtKind.Assign(to, op, self.expr(value));
                 // "break" may leave only a loop the macro itself opened: leaving
                 // a loop of the caller would be a jump the reader cannot see
                 case BreakLoop then
@@ -223,9 +238,13 @@ class Expander
         var types as Set of String = new Set of String();
         var active as Array of String = [];     // Macros being expanded, to stop recursion
         var counter as Int = 0;                 // Makes the names of macro locals unique
+        var dry as Bool = true;                 // The definitions are only being tried out
     end
 
     public
+        function tryingIsOver()
+            self.dry = false;
+        end
         function Expander(macros as Map of (String, MacroDecl), types as Set of String) as Self
             self.macros = macros;
             self.types = types;
@@ -321,7 +340,7 @@ class Expander
             for i in 0..<args.length do
                 given[definition.params[i]] = args[i].value;
             end
-            var hygiene = new Hygiene(given, renames, self.types, line);
+            var hygiene = new Hygiene(given, renames, self.types, line, self.dry);
             var body = hygiene.block(definition.body);
             if hygiene.problem != "" then
                 throw new MacroError(hygiene.problem, line);
@@ -404,6 +423,7 @@ function expandMacros(program as ProgramTree) as Void throws MacroError
         end
         expander.call(m.name, dummy, m.line);
     end
+    expander.tryingIsOver();
 
     program.statements = expander.block(program.statements);
     for f in program.tests do

@@ -25,14 +25,40 @@ fn targets(end: &Terminator) -> Vec<BlockId> {
 // What is surely there at some point: registers made and locals stored
 #[derive(Clone, PartialEq)]
 struct Known {
-    regs: BTreeSet<Reg>,
-    locals: BTreeSet<usize>,
+    regs: Bits,
+    locals: Bits,
 }
 
 impl Known {
     fn meet(&mut self, other: &Known) {
-        self.regs.retain(|r| other.regs.contains(r));
-        self.locals.retain(|l| other.locals.contains(l));
+        self.regs.meet(&other.regs);
+        self.locals.meet(&other.locals);
+    }
+}
+
+// A set of small numbers, one bit for each. Every block keeps one, so a long
+// function needs it to be this small (a tree of numbers took gigabytes)
+#[derive(Clone, PartialEq)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn empty(size: usize) -> Bits {
+        Bits(vec![0; size.div_ceil(64)])
+    }
+
+    fn insert(&mut self, n: usize) {
+        if let Some(word) = self.0.get_mut(n / 64) {
+            *word |= 1 << (n % 64);
+        }
+    }
+
+    fn contains(&self, n: usize) -> bool {
+        self.0.get(n / 64).is_some_and(|word| word & (1 << (n % 64)) != 0)
+    }
+
+    // Keeps only what is in both
+    fn meet(&mut self, other: &Bits) {
+        self.0.iter_mut().zip(&other.0).for_each(|(a, b)| *a &= b);
     }
 }
 
@@ -71,7 +97,9 @@ fn function(m: &Module, f: &Function) -> Result<(), String> {
         for inst in &block.code {
             check_inst(m, f, &known, inst)
                 .map_err(|e| format!("b{number}, line {}: {e}", inst.line))?;
-            known.regs.extend(inst.result);
+            if let Some(made) = inst.result {
+                known.regs.insert(made.0);
+            }
             if let Op::Store(local, _) | Op::Clear(local) = inst.op {
                 known.locals.insert(local);
             }
@@ -87,7 +115,14 @@ fn function(m: &Module, f: &Function) -> Result<(), String> {
 // What is known on entry to each block that can be reached
 fn flow(f: &Function) -> Vec<Option<Known>> {
     let mut entry: Vec<Option<Known>> = vec![None; f.blocks.len()];
-    entry[0] = Some(Known { regs: f.params.iter().copied().collect(), locals: BTreeSet::new() });
+    // As many bits as the largest number a local has
+    let locals = f.blocks.iter().flat_map(|b| &b.code).filter_map(|i| match i.op {
+        Op::Store(local, _) | Op::Clear(local) => Some(local + 1),
+        _ => None,
+    });
+    let mut first = Known { regs: Bits::empty(f.regs.len()), locals: Bits::empty(locals.max().unwrap_or(0)) };
+    f.params.iter().for_each(|r| first.regs.insert(r.0));
+    entry[0] = Some(first);
     let mut work = vec![0];
     while let Some(number) = work.pop() {
         let Some(mut out) = entry[number].clone() else {
@@ -95,7 +130,9 @@ fn flow(f: &Function) -> Vec<Option<Known>> {
         };
         let block = &f.blocks[number];
         for inst in &block.code {
-            out.regs.extend(inst.result);
+            if let Some(made) = inst.result {
+                out.regs.insert(made.0);
+            }
             if let Op::Store(local, _) | Op::Clear(local) = inst.op {
                 out.locals.insert(local);
             }
@@ -107,7 +144,9 @@ fn flow(f: &Function) -> Vec<Option<Known>> {
             let mut arriving = out.clone();
             if let Terminator::Invoke { result, ok, .. } = end {
                 if *ok == to {
-                    arriving.regs.extend(*result);
+                    if let Some(made) = result {
+                        arriving.regs.insert(made.0);
+                    }
                 }
             }
             let next = match &entry[to.0] {
@@ -135,7 +174,7 @@ struct Types<'a> {
 
 impl Types<'_> {
     fn of(&self, r: Reg) -> Result<&Type, String> {
-        if !self.known.regs.contains(&r) {
+        if !self.known.regs.contains(r.0) {
             return Err(format!("%{} is used before it is made", r.0));
         }
         self.f.regs.get(r.0).ok_or_else(|| format!("%{} has no type", r.0))
@@ -271,7 +310,7 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
         }),
         Op::Load(l) => {
             let (name, ty) = f.locals.get(*l).ok_or("no such local")?;
-            if !known.locals.contains(l) {
+            if !known.locals.contains(*l) {
                 return Err(format!("${name} is read before it is stored"));
             }
             Some(ty.clone())

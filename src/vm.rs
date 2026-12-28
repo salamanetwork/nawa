@@ -1200,6 +1200,9 @@ mod tests {
         ] {
             assert!(output(&format!("{SWAP}{bad}")).is_err(), "{bad}");
         }
+        // An argument that cannot be assigned to is the program's mistake, not ours
+        let said = output(&format!("{SWAP}var x = 1; swap! x, 2;")).unwrap_err();
+        assert!(said.to_string().contains("cannot assign"), "{said}");
     }
 
     #[test]

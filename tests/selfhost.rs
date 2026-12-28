@@ -180,6 +180,7 @@ const PROGRAMS: &[&str] = &[
     "import Nawa.IO;\nboom! 1;\n",
     "echo! 1;\n",
     "import Nawa.IO;\nmacro a!(x as Expr)\n    a! x;\nend\n",
+    "import Nawa.IO;\nmacro set!(a as Expr, b as Expr)\n    a = b;\nend\nvar x = 1;\nset! x, 2;\nset! 1, x;\n",
     "import Nawa.IO;\nmacro a!(x as Expr)\n    echo! x;\nend\na! 1, 2;\n",
     "import Nawa.IO;\nmacro a!(x as Expr)\n    var x = 1;\nend\n",
     "import Nawa.IO;\nmacro a!()\n    echo! y;\nend\n",

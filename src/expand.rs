@@ -16,6 +16,7 @@ type Error = (usize, String); // Line and message
 type Expanded = Result<(), Error>;
 
 struct Expander {
+    dry: bool, // Trying a macro out: its arguments stand for nothing
     macros: HashMap<String, Macro>,
     types: HashSet<String>, // Names a macro body may use freely
     active: Vec<String>,    // Macros being expanded, to stop recursion
@@ -25,6 +26,7 @@ struct Expander {
 // "a" is the lifetime of borrowed names: they live as long as the macro definition
 // What to change inside one copy of a macro body
 struct Rewrite<'a> {
+    dry: bool, // Trying a macro out: its arguments stand for nothing
     args: HashMap<&'a str, Expr>,
     renames: HashMap<String, String>,
     types: &'a HashSet<String>,
@@ -48,7 +50,7 @@ pub fn expand(program: &mut Program) -> Expanded {
         }
     }
 
-    let mut expander = Expander { macros, types, active: Vec::new(), counter: 0 };
+    let mut expander = Expander { macros, types, active: Vec::new(), counter: 0, dry: true };
 
     // A macro that is never called would never be looked at, and a mistake in it
     // would hide until the day someone calls it. So each one is expanded once with
@@ -58,6 +60,7 @@ pub fn expand(program: &mut Program) -> Expanded {
         let dummy = vec![Arg { name: None, value: Expr::Bool(false) }; count];
         expander.call(&name, &dummy, line)?;
     }
+    expander.dry = false;
 
     expander.block(&mut program.statements)?;
     for test in &mut program.tests {
@@ -193,6 +196,7 @@ impl Expander {
             renames,
             types: &self.types,
             line,
+            dry: self.dry,
         };
         copy.block(&mut body, 0)?;
         drop(copy);
@@ -305,6 +309,11 @@ impl Rewrite<'_> {
                 }
                 StmtKind::Assign { target, value, .. } => {
                     self.expr(target)?;
+                    // An argument may have taken the place of the name
+                    let place = matches!(target, Expr::Name(_) | Expr::Field(..) | Expr::Index(..));
+                    if !place && !self.dry {
+                        return self.fail("cannot assign to this expression");
+                    }
                     self.expr(value)?;
                 }
                 StmtKind::Expr(e) => self.expr(e)?,
