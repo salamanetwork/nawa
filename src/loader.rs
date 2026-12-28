@@ -48,6 +48,18 @@ const STANDARD: [(&str, &str); 19] = [
     ("Nawa.Tasks", include_str!("../lib/Nawa/Tasks.nw")),
 ];
 
+/// Writes the files of the standard library into "folder", for a compiler that
+/// reads them from disk (selfhost/nawac.nw)
+pub fn write_library(folder: &std::path::Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
+    std::fs::create_dir_all(folder).map_err(fail)?;
+    for (module, text) in STANDARD {
+        let name = module.trim_start_matches("Nawa.");
+        std::fs::write(folder.join(format!("{name}.nw")), text).map_err(fail)?;
+    }
+    Ok(())
+}
+
 /// The module a line of the standard library is in
 pub fn library_name(line: usize) -> Option<&'static str> {
     (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()

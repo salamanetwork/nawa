@@ -281,10 +281,11 @@ const USAGE: &str = "usage: nawa [repl]
        nawa tokens <file.nw>
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
+       nawa library <folder>          (writes the standard library's files)
        nawa --version";
 
 // "nawa link file.ll -o name": IR that is already written, to clang with the
-// runtime. The compiler written in Nawa (selfhost/build.nw) ends here
+// runtime. The compiler written in Nawa (selfhost/build.nw, nawac.nw) ends here
 fn link(args: &[String]) {
     let [source, flag, output] = args else {
         eprintln!("usage: nawa link <file.ll> -o name");
@@ -309,6 +310,13 @@ fn tool() {
     let building = args.first().map_or(false, |a| a == "build");
     if args.first().map_or(false, |a| a == "link") {
         return link(&args[1..]);
+    }
+    if args.first().map_or(false, |a| a == "library") && args.len() == 2 {
+        if let Err(message) = loader::write_library(Path::new(&args[1])) {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+        return;
     }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);

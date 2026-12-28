@@ -1796,3 +1796,49 @@ fn the_compiler_in_nawa_builds_itself() {
     assert!(second == third, "the compiler built by itself writes something else");
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+// nawac: the compiler in Nawa as one command, from a .nw file to a program
+#[test]
+fn nawac_makes_a_program_in_one_step() {
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = env!("CARGO_MANIFEST_DIR");
+    let scratch = std::env::temp_dir().join(format!("nawac-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let nawac = scratch.join(format!("nawac{}", std::env::consts::EXE_SUFFIX));
+    let built = Command::new(nawa)
+        .args(["build", "selfhost/nawac.nw", "-o"])
+        .arg(&nawac)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = |args: &[&str]| {
+        Command::new(&nawac).args(args).env("NAWA", nawa).current_dir(&scratch).output().unwrap()
+    };
+
+    let text = "import Nawa.IO;\nfunction main() as Void\n    echo! \"from nawac\";\nend\n";
+    std::fs::write(scratch.join("hello.nw"), text).unwrap();
+    let made = run(&["hello.nw"]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let program = scratch.join(format!("hello{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&program).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), "from nawac\n");
+
+    // A mistake is told, and no program or work folder is left
+    let wrong = "function main() as Void\n    var x as Int = \"a\";\nend\n";
+    std::fs::write(scratch.join("bad.nw"), wrong).unwrap();
+    let failed = run(&["bad.nw"]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("line 2"));
+    assert!(!scratch.join(format!("bad{}", std::env::consts::EXE_SUFFIX)).exists());
+    for entry in std::fs::read_dir(&scratch).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(!name.ends_with(".nawac"), "{name} was left");
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}

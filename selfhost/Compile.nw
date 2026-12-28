@@ -1,0 +1,41 @@
+// Compile.nw: a program's file in, its LLVM IR out. build.nw and nawac.nw use it.
+import Nawa.File;
+import Loader;
+import Prepare;
+import Lower;
+import Llvm;
+import Nir;
+import Ast;
+
+// "ir" is the whole program; when it is empty, "mistake" says why
+record Compiled(ir as String, mistake as String);
+
+// "library" is the folder of the standard library's files
+function compileToIr(library as String, file as String) as Compiled
+    try
+        var loader = new Loader(library);
+        var program = loader.load(file);
+        var mistake = prepare(program);
+        if mistake != "" then
+            return new Compiled("", "error " + mistake);
+        end
+        var starts = false;
+        for f in program.functions do
+            starts = starts or f.name == "main";
+        end
+        if not starts then
+            return new Compiled("", "${file}: error: there is no 'main' function");
+        end
+        var sources as Array of String = [];
+        for path in loader.paths do
+            sources.add(File.read(path) ?? "");
+        end
+        var shapes as Array of Shape = [];
+        var codes = lowerCodes(program, true, shapes);
+        return new Compiled(llvmModule(codes, shapes, loader.paths, sources), "");
+    catch e as LoadError
+        return new Compiled("", "error " + e.message);
+    catch e as NotYet
+        return new Compiled("", e.message);
+    end
+end

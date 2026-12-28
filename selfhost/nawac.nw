@@ -1,0 +1,112 @@
+// nawac: the compiler written in Nawa, as a command of its own.
+//
+//   nawa build selfhost/nawac.nw -o nawac       (once)
+//   nawac program.nw                            makes "program"
+//   nawac program.nw -o name                    makes "name"
+//
+// The compiler is all here up to LLVM IR. The last step, which gives the IR and
+// the runtime to clang, is "nawa link": so "nawa" and clang have to be there.
+// NAWA says where "nawa" is when it is not on the PATH.
+import Nawa.IO;
+import Nawa.Env;
+import Nawa.File;
+import Nawa.Path;
+import Nawa.Process;
+import Nawa.Directory;
+import Compile;
+
+// "program.nw" makes "program", or "program.exe" on Windows
+function outputFor(file as String) as String
+    var name = file;
+    if name.endsWith(".nw") then
+        name = name[0..<(name.length - 3)];
+    end
+    if Env.get("OS") == "Windows_NT" then
+        name = name + ".exe";
+    end
+    return name;
+end
+
+// A new folder beside the output, for what is only needed while building. It is
+// not the folder all users share, where another one could put files in it
+function workFolder(output as String) as String
+    var number = 0;
+    var folder = output + ".nawac";
+    while Directory.exists(folder) or File.exists(folder) do
+        number += 1;
+        folder = output + ".nawac${number}";
+    end
+    return folder;
+end
+
+function removeWork(folder as String)
+    for name in Directory.list(folder) ?? [] do
+        File.delete(Path.join(folder, name));
+    end
+    Directory.delete(folder);
+end
+
+// Runs "nawa"; what went wrong, or "" when nothing did
+function tool(nawa as String, args as Array of String) as String
+    var ran = Process.run(nawa, args);
+    if ran == null then
+        return "cannot run '${nawa}': put nawa on the PATH, or set NAWA to where it is";
+    end
+    if ran.code != 0 then
+        var said = ran.errors.trim();
+        // An empty text would read as "all went well"
+        if said == "" then
+            return "'${nawa} ${args[0]}' failed with code ${ran.code}";
+        end
+        return said;
+    end
+    return "";
+end
+
+// Everything that happens inside the work folder; what went wrong, or ""
+function buildIn(folder as String, file as String, output as String) as String
+    var nawa = Env.get("NAWA") ?? "nawa";
+    var library = Path.join(folder, "library");
+    var wrong = tool(nawa, ["library", library]);
+    if wrong != "" then
+        return wrong;
+    end
+    var made = compileToIr(library, file);
+    if made.mistake != "" then
+        return made.mistake;
+    end
+    var ir = Path.join(folder, "program.ll");
+    if not File.write(ir, made.ir) then
+        return "cannot write ${ir}";
+    end
+    return tool(nawa, ["link", ir, "-o", output]);
+end
+
+function main(args as Array of String) as Void
+    var output = "";
+    if args.length == 1 then
+        output = outputFor(args[0]);
+    else if args.length == 3 and args[1] == "-o" then
+        output = args[2];
+    else
+        Console.error("usage: nawac <file.nw> [-o name]");
+        Env.exit(2);
+    end
+    var file = args[0];
+    if output == file then
+        Console.error("'${output}' is the program itself; choose another name with -o");
+        Env.exit(2);
+    end
+    var folder = workFolder(output);
+    if not Directory.create(folder) then
+        Console.error("cannot make ${folder}");
+        Env.exit(1);
+    end
+    var wrong = buildIn(folder, file, output);
+    removeWork(Path.join(folder, "library"));
+    removeWork(folder);
+    if wrong != "" then
+        Console.error(wrong);
+        Env.exit(1);
+    end
+end
