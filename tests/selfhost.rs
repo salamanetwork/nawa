@@ -1090,6 +1090,22 @@ function main() as Void
  echo! "  q ".trim();
  echo! Decimal(3) + (Decimal("1.5") ?? 0d);
 end"##,
+    r##"import Nawa.IO;
+
+enum K as String
+    define A as "a";
+    define B as "b";
+end
+
+function main() as Void
+    var k = K.from("b");
+    echo! k == K.B;
+    var c = Char.from(65);
+    echo! c ?? 'x';
+    echo! '\0';
+    echo! '\'';
+    echo! "tab\t\"q\"";
+end"##,
 ];
 
 #[test]
@@ -1137,9 +1153,11 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     }
 
     let mut files = Vec::new();
-    // The first step of the compiler handles a part of the language only, so it
-    // is not run on the programs of the project
-    if command != "ir" {
+    // The first step of the compiler handles a part of the language only, so
+    // of the project it is run on its own source: the compiler compiles itself
+    if command == "ir" {
+        files.push(root.join("selfhost/ir.nw"));
+    } else {
         for folder in ["examples", "tests", "bench", "selfhost"] {
             nawa_files(&root.join(folder), &mut files);
         }

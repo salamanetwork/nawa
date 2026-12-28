@@ -941,6 +941,28 @@ class Lowering
             self.f.prune();
         end
 
+        // "Color.from(value)": the value itself if a member has it, or null
+        function memberFrom(listed as EnumDecl, given_ as Expr) as Int throws NotYet
+            var base = kindName(listed.base, self.known);
+            var value = self.expressionAs(given_, base);
+            var answer = self.f.local("from", "opt " + base);
+            var found = self.f.block();
+            var done = self.f.block();
+            for one in listed.values do
+                var member = self.expressionAs(one, base);
+                var same = self.value("bool", Op.Binary("eq", value, member));
+                var next = self.f.block();
+                self.leave(Ending.Branch(same, found, next), next);
+            end
+            var nothing = self.nothing(base);
+            self.effect(Op.Store(answer, nothing));
+            self.leave(Ending.Jump(done), found);
+            var kept = self.fits(value, "opt " + base);
+            self.effect(Op.Store(answer, kept));
+            self.leave(Ending.Jump(done), done);
+            return self.load(answer);
+        end
+
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
             // The value comes first: the name is not in it yet
             var answer = -1;
@@ -1530,6 +1552,20 @@ class Lowering
                         return -1;
                     end
                     var key_ = self.staticKey(owner, name);
+                    if name == "from" and args.length == 1 and key_ == "Char.from" then
+                        var code = self.expressionAs(args[0].value, "i64");
+                        return self.value("opt char", Op.Native("charfrom", [code]));
+                    end
+                    if name == "from" and args.length == 1 then
+                        match owner
+                            case Name(word) then
+                                var listed = self.enums[word];
+                                if listed != null and key_ != "" then
+                                    return self.memberFrom(listed, args[0].value);
+                                end
+                            else
+                        end
+                    end
                     if self.classes[key_] != null then
                         return self.makeCase(key_, args);
                     end
@@ -2382,16 +2418,48 @@ end
 
 // A Char as it is written in NIR
 function quotedChar(text as String) as String
-    var made = text.replace("\\", "\\\\").replace("'", "\\'");
-    made = made.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
-    return "'" + made + "'";
+    return "'" + escaped(text, '\'') + "'";
 end
 
 // A text as it is written in NIR
 function quoted(text as String) as String
-    var made = text.replace("\\", "\\\\").replace("\"", "\\\"");
-    made = made.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
-    return "\"" + made + "\"";
+    return "\"" + escaped(text, '"') + "\"";
+end
+
+// As Rust writes it, so that the two compilers can be compared: "mark" is the
+// quote around it, and what cannot be seen is written as \u{...}
+function escaped(text as String, mark as Char) as String
+    var made = new StringBuilder();
+    for c in text do
+        var code = c.code();
+        if c == mark or c == '\\' then
+            made.add("\\" + String(c));
+        else if code == 10 then
+            made.add("\\n");
+        else if code == 13 then
+            made.add("\\r");
+        else if code == 9 then
+            made.add("\\t");
+        else if code == 0 then
+            made.add("\\0");
+        else if code < 32 or (code >= 127 and code < 160) or code == 65279 then
+            made.add("\\u{" + hexOf(code) + "}");
+        else
+            made.add(String(c));
+        end
+    end
+    return made.toString();
+end
+
+function hexOf(number as Int) as String
+    var digits = "0123456789abcdef";
+    var made = "";
+    var left = number;
+    while left > 0 do
+        made = String(digits[left % 16]) + made;
+        left = left / 16;
+    end
+    return made;
 end
 
 // Adds the layout of "one" and of its parents to "made"
