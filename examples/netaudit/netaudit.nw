@@ -1,0 +1,170 @@
+// NetAudit: reads simple network settings files, finds mistakes in the
+// addresses, and writes a report as JSON.
+//
+//   nawa examples/netaudit/netaudit.nw <file.conf> [more files]
+//
+// The exit code is 0 when nothing is wrong, 1 when something is, and 2 when the
+// program could not do its work.
+import Nawa.IO;
+import Nawa.Env;
+import Nawa.File;
+import Nawa.Json;
+import Nawa.Set;
+import Nawa.Text;
+import Ipv4;
+
+// One interface line that could be read
+record Interface(file as String, line as Int, device as String, name as String,
+    ip as Int, prefix as Int);
+
+record Problem(file as String, line as Int, kind as String, message as String)
+    implements Serializable;
+
+// The words of a line, without its comment
+function words(text as String) as Array of String
+    var note = text.indexOf("#");
+    var code = text;
+    if note != null then
+        code = text[0..<note];
+    end
+    return code.replace("\t", " ").split(" ").filter(function(word) => word.length > 0);
+end
+
+class Audit
+    private
+        var interfaces as Array of Interface = [];
+        var problems as Array of Problem = [];
+        var devices as Set of String = new Set of String();
+    end
+
+    public
+        function problem(file as String, line as Int, kind as String, message as String) as Void
+            self.problems.add(new Problem(file, line, kind, message));
+        end
+
+        // "address/prefix", or an address and a mask
+        function readInterface(file as String, line as Int, device as String,
+                parts as Array of String) as Void
+            if parts.length < 3 or parts.length > 4 then
+                self.problem(file, line, "syntax", "expected: interface NAME ADDRESS/PREFIX");
+                return;
+            end
+            var text = parts[2];
+            var prefix as Int? = null;
+            if parts.length == 4 then
+                prefix = prefixOfMask(parts[3]);
+            else
+                var split = parts[2].split("/");
+                if split.length == 2 then
+                    text = split[0];
+                    prefix = number(split[1], 32);
+                end
+            end
+            var ip = address(text);
+            if ip == null then
+                self.problem(file, line, "address", "'${text}' is not an IPv4 address");
+                return;
+            end
+            if prefix == null then
+                self.problem(file, line, "mask", "no valid mask or prefix for ${text}");
+                return;
+            end
+            self.add(new Interface(file, line, device, parts[1], ip, prefix));
+        end
+
+        // Checks a new interface against itself and the ones before it
+        function add(one as Interface) as Void
+            var size = blockSize(one.prefix);
+            var first = one.ip - one.ip % size;
+            // A /31 or /32 has no network or broadcast address of its own
+            if one.prefix < 31 and one.ip == first then
+                self.problem(one.file, one.line, "network-address",
+                    "${dotted(one.ip)}/${one.prefix} is the address of the network itself");
+            end
+            if one.prefix < 31 and one.ip == first + size - 1 then
+                self.problem(one.file, one.line, "broadcast-address",
+                    "${dotted(one.ip)}/${one.prefix} is the broadcast address");
+            end
+            for other in self.interfaces do
+                if other.device == one.device and other.name == one.name then
+                    self.problem(one.file, one.line, "duplicate-interface",
+                        "${one.device} already has ${one.name} at line ${other.line}");
+                end
+                var larger = blockSize(other.prefix);
+                if larger < size then
+                    larger = size;
+                end
+                if other.ip == one.ip then
+                    self.problem(one.file, one.line, "duplicate-address",
+                        "${dotted(one.ip)} is also on ${other.device} ${other.name}");
+                else if other.device == one.device
+                        and one.ip - one.ip % larger == other.ip - other.ip % larger then
+                    self.problem(one.file, one.line, "overlap",
+                        "${one.name} and ${other.name} of ${one.device} share a network");
+                end
+            end
+            self.interfaces.add(one);
+        end
+
+        function read(file as String, lines as Array of String) as Void
+            var device = "";
+            var number = 0;
+            for text in lines do
+                number += 1;
+                var parts = words(text);
+                if parts.length == 0 then
+                    continue;
+                end
+                if parts[0] == "device" and parts.length == 2 then
+                    device = parts[1];
+                    if self.devices.contains(device) then
+                        self.problem(file, number, "duplicate-device", "'${device}' is named twice");
+                    end
+                    self.devices.add(device);
+                else if parts[0] == "interface" then
+                    if device == "" then
+                        self.problem(file, number, "syntax", "an interface before any device");
+                    else
+                        self.readInterface(file, number, device, parts);
+                    end
+                else
+                    self.problem(file, number, "syntax", "unknown line: ${parts[0]}");
+                end
+            end
+        end
+
+        function report() as Json
+            var found = self.problems.map(function(one) => one.toJson());
+            return Json.ofObject([
+                "devices": Json.ofInt(self.devices.length),
+                "interfaces": Json.ofInt(self.interfaces.length),
+                "problems": Json.ofList(found)
+            ]);
+        end
+
+        function clean() as Bool
+            return self.problems.length == 0;
+        end
+    end
+end
+
+function main(args as Array of String) as Void
+    if args.length == 0 then
+        Console.error("usage: netaudit <file.conf> [more files]");
+        Env.exit(2);
+    end
+    var audit = new Audit();
+    for path in args do
+        var lines = File.lines(path);
+        if lines == null then
+            Console.error("cannot read ${path}");
+            Env.exit(2);
+        else
+            audit.read(path, lines);
+        end
+    end
+    echo! audit.report().pretty();
+    if not audit.clean() then
+        Env.exit(1);
+    end
+end

@@ -1,0 +1,42 @@
+{
+  "devices": 2,
+  "interfaces": 8,
+  "problems": [
+    {
+      "file": "fixtures/site.conf",
+      "line": 8,
+      "kind": "duplicate-address",
+      "message": "192.168.10.1 is also on core-sw1 vlan10"
+    },
+    {
+      "file": "fixtures/site.conf",
+      "line": 10,
+      "kind": "network-address",
+      "message": "172.16.0.0/24 is the address of the network itself"
+    },
+    {
+      "file": "fixtures/site.conf",
+      "line": 11,
+      "kind": "broadcast-address",
+      "message": "172.16.1.255/24 is the broadcast address"
+    },
+    {
+      "file": "fixtures/site.conf",
+      "line": 12,
+      "kind": "mask",
+      "message": "no valid mask or prefix for 172.16.2.1"
+    },
+    {
+      "file": "fixtures/site.conf",
+      "line": 13,
+      "kind": "address",
+      "message": "'192.168.300.1' is not an IPv4 address"
+    },
+    {
+      "file": "fixtures/site.conf",
+      "line": 14,
+      "kind": "overlap",
+      "message": "wide and lan of router1 share a network"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+// IPv4 addresses and masks, as plain numbers from 0 to 4294967295.
+import Nawa.Text;
+
+// A part such as "192" or "24": digits only, and not above "most".
+// Null when it is not that
+function number(text as String, most as Int) as Int?
+    if text.length == 0 or text.length > 3 then
+        return null;
+    end
+    var value = 0;
+    for c in text do
+        var digit = "0123456789".indexOf("${c}");
+        if digit == null then
+            return null;
+        end
+        value = value * 10 + digit;
+    end
+    if value > most then
+        return null;
+    end
+    return value;
+end
+
+// "192.168.1.10" as one number. Null when it is not an address
+function address(text as String) as Int?
+    var parts = text.split(".");
+    if parts.length != 4 then
+        return null;
+    end
+    var value = 0;
+    for part in parts do
+        var one = number(part, 255);
+        if one == null then
+            return null;
+        end
+        value = value * 256 + one;
+    end
+    return value;
+end
+
+function dotted(value as Int) as String
+    return "${value / 16777216}.${value / 65536 % 256}.${value / 256 % 256}.${value % 256}";
+end
+
+// How many addresses a prefix holds: /24 holds 256
+function blockSize(prefix as Int) as Int
+    var size = 1;
+    for i in prefix..<32 do
+        size *= 2;
+    end
+    return size;
+end
+
+// The prefix a mask such as "255.255.255.0" stands for. Null when the text is
+// not a mask: its one bits must all be at the start
+function prefixOfMask(text as String) as Int?
+    var mask = address(text);
+    if mask == null then
+        return null;
+    end
+    for prefix in 0..32 do
+        if 4294967296 - blockSize(prefix) == mask then
+            return prefix;
+        end
+    end
+    return null;
+end

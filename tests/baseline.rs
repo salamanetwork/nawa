@@ -17,6 +17,53 @@ fn told(run: &Output) -> String {
     said
 }
 
+// The program the language is tried on (examples/netaudit): what it reports for
+// its sample files, and its exit codes, on the VM and as a native program
+#[test]
+fn netaudit_reports_the_same_on_the_vm_and_native() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/netaudit");
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let expected = std::fs::read_to_string(folder.join("fixtures/site.expected.json"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let built = std::env::temp_dir().join(format!(
+        "nawa-netaudit-{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
+    let made = Command::new(nawa)
+        .current_dir(&folder)
+        .arg("build").arg("netaudit.nw").arg("-o").arg(&built)
+        .output().unwrap();
+    let said = String::from_utf8_lossy(&made.stderr);
+    let native = !said.contains("cannot run 'clang'")
+        || std::env::var_os("NAWA_REQUIRE_CLANG").is_some();
+    if native {
+        assert!(made.status.success(), "{said}");
+    }
+    let mut ways = vec![(Path::new(nawa), Some("netaudit.nw"))];
+    if native {
+        ways.push((built.as_path(), None));
+    }
+    for (program, script) in ways {
+        let run = |files: &[&str]| {
+            Command::new(program)
+                .current_dir(&folder)
+                .args(script)
+                .args(files)
+                .output().unwrap()
+        };
+        let found = run(&["fixtures/site.conf"]);
+        assert_eq!(found.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&found.stdout).replace("\r\n", "\n"), expected);
+        assert_eq!(run(&["fixtures/clean.conf"]).status.code(), Some(0));
+        let missing = run(&["fixtures/none.conf"]);
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read fixtures/none.conf"));
+    }
+    let _ = std::fs::remove_file(&built);
+}
+
 #[test]
 fn every_program_does_what_is_written_down() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/baseline");
