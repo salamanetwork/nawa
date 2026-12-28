@@ -84,6 +84,7 @@ class LoweredClass
         property slots as Array of LoweredSlot = [];
         property interfaces as Array of String = [];
         property invariants as Array of Kept = [];
+        property isStruct as Bool = false;
         property builder as Array of FunctionDecl = []; // The constructor, if written
 
         function fieldAt(name as String) as Int
@@ -493,6 +494,22 @@ class Lowering
                     self.unwind(round.waiting);
                     var dead = self.f.block();
                     self.leave(Ending.Jump(round.again), dead);
+                // All the values are worked out before any field changes
+                case GroupAssign(fields, values) then
+                    var own = self.find("self");
+                    var layout = self.classOf(self.f.localKinds[own]);
+                    var places as Array of Int = [];
+                    var made as Array of Int = [];
+                    for i in 0..<fields.length do
+                        var place = layout.fieldAt(fields[i]);
+                        places.add(place);
+                        var kind = kindName(layout.fields[place].kind, self.known);
+                        made.add(self.expressionAs(values[i], kind));
+                    end
+                    for i in 0..<places.length do
+                        var object = self.load(own);
+                        self.effect(Op.SetField(object, places[i], made[i]));
+                    end
                 case Unpack(names, value) then
                     var whole = self.expression(value);
                     var parts = tupleKinds(self.kindOf(whole));
@@ -979,6 +996,29 @@ class Lowering
             var setter = -1;
             var layout as LoweredClass? = null;
             var field = "";
+            // "p.x = v" on a struct: "p" gets a copy, and the copy is changed
+            var copyOf = -1;
+            var held_ = "";
+            var struct_ = self.structVariable(target);
+            if struct_ != "" then
+                copyOf = self.find(struct_);
+                var previous = self.sure(self.load(copyOf));
+                var on = self.classOf(self.kindOf(previous));
+                held_ = on.name;
+                object = self.value("obj " + on.name, Op.NewOf(on.name));
+                for i in 0..<on.fields.length do
+                    var one = kindName(on.fields[i].kind, self.known);
+                    var part = self.value(one, Op.GetField(previous, i));
+                    self.effect(Op.SetField(object, i, part));
+                end
+                match target
+                    case Member(owner, name) then
+                        place = on.fieldAt(name);
+                        field = name;
+                    else
+                end
+                kind = kindName(on.fields[place].kind, self.known);
+            end
             match target
                 case Name(name) then
                     slot = self.find(name);
@@ -997,6 +1037,7 @@ class Lowering
                     end
                     key = self.expressionAs(at_, wanted);
                 case Member(owner, name) then
+                    if copyOf < 0 then
                     var key_ = self.staticKey(owner, name);
                     var written = self.statics[key_];
                     if written != null then
@@ -1016,6 +1057,7 @@ class Lowering
                             throw new NotYet("assigning to '${name}'");
                         end
                         kind = kindName(on.slots[setter].code.params[0].kind, self.known);
+                    end
                     end
                 else
                     throw new NotYet("assigning to this");
@@ -1060,6 +1102,51 @@ class Lowering
             else
                 self.effect(Op.SetIndex(whole, key, answer));
             end
+            // The copy is checked like a new one, then takes the old one's place
+            if copyOf >= 0 then
+                if self.invariantsOf(held_) > 0 then
+                    self.effect(Op.Call("${held_}.invariant", [object]));
+                end
+                var whole_ = self.fits(object, self.f.localKinds[copyOf]);
+                self.effect(Op.Store(copyOf, whole_));
+            end
+        end
+
+        // The name of the variable in "name.field = v" when it holds a struct
+        function structVariable(target as Expr) as String throws NotYet
+            match target
+                case Member(owner, member) then
+                    match owner
+                        case Name(word) then
+                            if self.isLocal(word) then
+                                var held = plainKind(self.f.localKinds[self.find(word)]);
+                                if held.startsWith("obj ") then
+                                    if self.isStructClass(held[4..<held.length]) then
+                                        return word;
+                                    end
+                                end
+                            end
+                        else
+                    end
+                else
+            end
+            return "";
+        end
+
+        function isStructClass(name as String) as Bool
+            var layout = self.classes[name];
+            if layout == null then
+                return false;
+            end
+            return layout.isStruct;
+        end
+
+        function invariantsOf(name as String) as Int
+            var layout = self.classes[name];
+            if layout == null then
+                return 0;
+            end
+            return layout.invariants.length;
         end
 
         // "for x in items": the items are copied, then counted through
@@ -1658,6 +1745,10 @@ class Lowering
                     end
                     var found = self.staticCalls[key_];
                     if found != null then
+                        if found.isNative and found.params.length > 0
+                            and found.params[0].kind.name == "Number" then
+                            return self.numbers(key_, args);
+                        end
                         var made = self.given(found, args);
                         var returns = kindName(found.returns[0], self.known);
                         if not found.isNative then
@@ -1673,6 +1764,26 @@ class Lowering
                 else
                     throw new NotYet("this call");
             end
+        end
+
+        // "Math.max(a, b)": "Number" is the type of the first value, for the
+        // whole call and its result
+        function numbers(name as String, args as Array of Arg) as Int throws NotYet
+            var values as Array of Int = [];
+            var kind = "";
+            for one in args do
+                if one.name != "" then
+                    throw new NotYet("named arguments");
+                end
+                if kind == "" then
+                    var first = self.sure(self.expression(one.value));
+                    kind = self.kindOf(first);
+                    values.add(first);
+                else
+                    values.add(self.expressionAs(one.value, kind));
+                end
+            end
+            return self.value(kind, Op.Native(name, values));
         end
 
         // "value.name(...)": a method of the runtime library on a text or an array
@@ -1725,8 +1836,8 @@ class Lowering
                 end
                 return self.shared_(receiver, found, args);
             end
-            if args.length != found.params.length then
-                throw new NotYet("default or missing arguments");
+            if args.length > found.params.length then
+                throw new NotYet("too many arguments");
             end
             var values = [receiver];
             for i in 0..<args.length do
@@ -1736,6 +1847,18 @@ class Lowering
                 var wanted = memberKind(found.params[i].kind, item, self.known,
                                         keyKind(kind), valueKind(kind));
                 values.add(self.expressionAs(args[i].value, wanted));
+            end
+            for i in args.length..<found.params.length do
+                if found.params[i].fallback.length == 0 then
+                    throw new NotYet("a missing argument");
+                end
+                var wanted = memberKind(found.params[i].kind, item, self.known,
+                                        keyKind(kind), valueKind(kind));
+                // A default sees no local names
+                var hidden = self.scope;
+                self.scope = [];
+                values.add(self.expressionAs(found.params[i].fallback[0], wanted));
+                self.scope = hidden;
             end
             var returns = memberKind(found.returns[0], item, self.known, keyKind(kind), valueKind(kind));
             var op = Op.Native("${target}.${name}", values);
@@ -2581,13 +2704,14 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     if made[one.name] != null then
         return;
     end
-    if one.generics.length > 0 or one.isStruct
+    if one.generics.length > 0
             
             then
         throw new NotYet("a class like '${one.name}'");
     end
     var layout = new LoweredClass();
     layout.name = one.name;
+    layout.isStruct = one.isStruct;
     layout.parent = one.parent;
     var fields as Array of FieldDecl = [];
     var slots as Array of LoweredSlot = [];
