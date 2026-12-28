@@ -74,7 +74,8 @@ record Kept(owner as String, condition as Expr)
 end
 
 // A copy of a method that "extend" adds, still to be written at extras[at]
-record CopyAsked(at as Int, name as String, code as FunctionDecl, own as String)
+record CopyAsked(at as Int, name as String, code as FunctionDecl, own as String,
+                 bound as Map of (String, String), owner as String, visible as Bool)
 end
 
 record LoweredSlot(name as String, code as FunctionDecl, owner as String, visible as Bool)
@@ -147,6 +148,88 @@ class Lowering
         property pending as Array of CopyAsked = [];
         property selfAs as String = "";          // The class a contract speaks of
         property narrows as Map of (String, String) = [:];  // Sized types to check
+        property bound as Map of (String, String) = [:];    // What "T" is in a copy
+
+        function typed(t as TypeRef) as String throws NotYet
+            return boundKind(t, self.bound, self.known);
+        end
+
+        function none_() as Map of (String, String)
+            var empty as Map of (String, String) = [:];
+            return empty;
+        end
+
+        // A call of "function f of T(...)": what the values are says what "T"
+        // is, and a copy of the code is written for those types. "receiver"
+        // is "self" for a method, else -1
+        function genericCall(found as FunctionDecl, args as Array of Arg, name as String,
+                             receiver as Int, owner as String, visible as Bool)
+                as Int throws NotYet
+            var bound_ as Map of (String, String) = [:];
+            var given_ as Array of Int = [];
+            for param in found.params do
+                given_.add(-1);
+            end
+            for position in 0..<args.length do
+                var place = position;
+                if args[position].name != "" then
+                    for i in 0..<found.params.length do
+                        if found.params[i].name == args[position].name then
+                            place = i;
+                        end
+                    end
+                end
+                var written = found.params[place].kind;
+                if namesGeneric(written, found.generics) then
+                    var value = self.expression(args[position].value);
+                    bindFrom(written, self.kindOf(value), found.generics, bound_);
+                    given_[place] = value;
+                else
+                    given_[place] = self.expressionAs(args[position].value, self.typed(written));
+                end
+            end
+            var types = new StringBuilder();
+            var first = true;
+            for one in found.generics do
+                var kind = bound_[one];
+                if kind == null then
+                    throw new NotYet("the type ${one} of '${found.name}'");
+                end
+                if not first then
+                    types.add(", ");
+                end
+                first = false;
+                types.add(kind);
+            end
+            var called = "${name}<${types.toString()}>";
+            var own = "";
+            if receiver >= 0 then
+                own = self.kindOf(receiver);
+            end
+            if not self.copied.contains(called) then
+                self.copied.add(called);
+                self.pending.add(new CopyAsked(self.extras.length, called, found, own, bound_,
+                                               owner, visible));
+                self.extras.add("");
+            end
+            var values as Array of Int = [];
+            if receiver >= 0 then
+                values.add(receiver);
+            end
+            for i in 0..<found.params.length do
+                var kind = boundKind(found.params[i].kind, bound_, self.known);
+                if given_[i] >= 0 then
+                    values.add(self.fits(given_[i], kind));
+                else
+                    var hidden = self.scope;
+                    self.scope = [];
+                    values.add(self.expressionAs(found.params[i].fallback[0], kind));
+                    self.scope = hidden;
+                end
+            end
+            var returns = boundKind(found.returns[0], bound_, self.known);
+            return self.callOn(returns, Op.Call(called, values), called, values, found.mayThrow);
+        end
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -434,7 +517,7 @@ class Lowering
                         if kind.length == 0 then
                             throw new NotYet("a variable without a type or a value");
                         end
-                        var empty = self.declare(name, kindName(kind[0], self.known));
+                        var empty = self.declare(name, self.typed(kind[0]));
                         self.effect(Op.Clear(empty));
                         return;
                     end
@@ -517,7 +600,7 @@ class Lowering
                     for i in 0..<fields.length do
                         var place = layout.fieldAt(fields[i]);
                         places.add(place);
-                        var kind = kindName(layout.fields[place].kind, self.known);
+                        var kind = self.typed(layout.fields[place].kind);
                         made.add(self.expressionAs(values[i], kind));
                     end
                     for i in 0..<places.length do
@@ -587,7 +670,7 @@ class Lowering
             self.leave(Ending.Jump(done), caught);
             var error = self.value("obj Error", Op.Caught);
             for one in catches do
-                var wanted = kindName(one.kind, self.known);
+                var wanted = self.typed(one.kind);
                 var holds = self.value("bool", Op.IsA(error, wanted));
                 var inside = self.f.block();
                 var next = self.f.block();
@@ -740,7 +823,7 @@ class Lowering
                     if bound == "_" then
                         continue;
                     end
-                    var held = kindName(layout.fields[place].kind, self.known);
+                    var held = self.typed(layout.fields[place].kind);
                     var part = self.value(held, Op.GetField(object, place));
                     var local = self.declare(bound, held);
                     self.effect(Op.Store(local, part));
@@ -838,9 +921,6 @@ class Lowering
                 passed.add(self.expressionAs(args[i].value, shape[i]));
             end
             var gives = shape[shape.length - 1];
-            if self.handler >= 0 then
-                throw new NotYet("calling a function value inside 'try'");
-            end
             var op = Op.CallValue(function_, passed);
             if gives == "void" then
                 self.effect(op);
@@ -897,7 +977,7 @@ class Lowering
                     end
                     kind = known[i];
                 else
-                    kind = kindName(params[i].kind[0], self.known);
+                    kind = self.typed(params[i].kind[0]);
                 end
                 kinds.add(kind);
                 own.add(kind);
@@ -905,7 +985,7 @@ class Lowering
             end
             var declared = "";
             if returns.length > 0 then
-                declared = kindName(returns[0], self.known);
+                declared = self.typed(returns[0]);
             end
             var shown = "function value at line ${line % 1000000}";
             var code = new Code(shown);
@@ -975,7 +1055,7 @@ class Lowering
 
         // "Color.from(value)": the value itself if a member has it, or null
         function memberFrom(listed as EnumDecl, given_ as Expr) as Int throws NotYet
-            var base = kindName(listed.base, self.known);
+            var base = self.typed(listed.base);
             var value = self.expressionAs(given_, base);
             var answer = self.f.local("from", "opt " + base);
             var found = self.f.block();
@@ -999,7 +1079,7 @@ class Lowering
             // The value comes first: the name is not in it yet
             var answer = -1;
             if kind.length > 0 then
-                answer = self.expressionAs(value, kindName(kind[0], self.known));
+                answer = self.expressionAs(value, self.typed(kind[0]));
             else
                 answer = self.expression(value);
             end
@@ -1029,7 +1109,7 @@ class Lowering
                 held_ = on.name;
                 object = self.value("obj " + on.name, Op.NewOf(on.name));
                 for i in 0..<on.fields.length do
-                    var one = kindName(on.fields[i].kind, self.known);
+                    var one = self.typed(on.fields[i].kind);
                     var part = self.value(one, Op.GetField(previous, i));
                     self.effect(Op.SetField(object, i, part));
                 end
@@ -1039,7 +1119,7 @@ class Lowering
                         field = name;
                     else
                 end
-                kind = kindName(on.fields[place].kind, self.known);
+                kind = self.typed(on.fields[place].kind);
             end
             match target
                 case Name(name) then
@@ -1063,7 +1143,7 @@ class Lowering
                     var key_ = self.staticKey(owner, name);
                     var written = self.statics[key_];
                     if written != null then
-                        self.assignStatic(key_, kindName(written, self.known), op, value);
+                        self.assignStatic(key_, self.typed(written), op, value);
                         return;
                     end
                     object = self.sure(self.expression(owner));
@@ -1072,13 +1152,13 @@ class Lowering
                     field = name;
                     place = on.fieldAt(name);
                     if place >= 0 then
-                        kind = kindName(on.fields[place].kind, self.known);
+                        kind = self.typed(on.fields[place].kind);
                     else
                         setter = on.slotAt("set#" + name);
                         if setter < 0 then
                             throw new NotYet("assigning to '${name}'");
                         end
-                        kind = kindName(on.slots[setter].code.params[0].kind, self.known);
+                        kind = self.typed(on.slots[setter].code.params[0].kind);
                     end
                     end
                 else
@@ -1288,9 +1368,9 @@ class Lowering
                     if top != null and not self.isLocal(name) then
                         var params as Array of String = [];
                         for one in top.params do
-                            params.add(kindName(one.kind, self.known));
+                            params.add(self.typed(one.kind));
                         end
-                        var shape = writtenFunction(params, kindName(top.returns[0], self.known));
+                        var shape = writtenFunction(params, self.typed(top.returns[0]));
                         return self.value(shape, Op.Closure(name, []));
                     end
                     var fixed = self.consts[name];
@@ -1387,7 +1467,7 @@ class Lowering
                     var key_ = self.staticKey(owner, name);
                     var written = self.statics[key_];
                     if written != null then
-                        return self.value(kindName(written, self.known), Op.LoadStatic(key_));
+                        return self.value(self.typed(written), Op.LoadStatic(key_));
                     end
                     if self.classes[key_] != null then
                         return self.makeCase(key_, []);
@@ -1458,7 +1538,7 @@ class Lowering
                     if r < 0 then
                         r = self.expression(value);
                     end
-                    return self.value("bool", Op.IsA(r, kindName(kind, self.known)));
+                    return self.value("bool", Op.IsA(r, self.typed(kind)));
                 case Lambda(params, returns, arrow, body, own, line) then
                     if own != "" then
                         throw new NotYet("a local function");
@@ -1510,7 +1590,7 @@ class Lowering
                 return value;
             end
             var none as Array of TypeRef = [];
-            var kind = kindName(new TypeRef(name, false, none, none), self.known);
+            var kind = self.typed(new TypeRef(name, false, none, none));
             var held = self.sure(value);
             if self.kindOf(held) == kind then
                 return held;
@@ -1743,8 +1823,11 @@ class Lowering
                     if found == null then
                         throw new NotYet("a call of '${name}'");
                     end
+                    if found.generics.length > 0 then
+                        return self.genericCall(found, args, name, -1, "", false);
+                    end
                     var made = self.given(found, args);
-                    var returns = kindName(found.returns[0], self.known);
+                    var returns = self.typed(found.returns[0]);
                     return self.callOn(returns, Op.Call(name, made), name, made, found.mayThrow);
                 case Member(owner, name) then
                     if owner == Expr.Name("Console") and name == "writeLine" then
@@ -1784,8 +1867,11 @@ class Lowering
                             and found.params[0].kind.name == "Number" then
                             return self.numbers(key_, args);
                         end
+                        if found.generics.length > 0 and not found.isNative then
+                            return self.genericCall(found, args, name, -1, "", false);
+                        end
                         var made = self.given(found, args);
-                        var returns = kindName(found.returns[0], self.known);
+                        var returns = self.typed(found.returns[0]);
                         if not found.isNative then
                             return self.callOn(returns, Op.Call(key_, made), key_, made, found.mayThrow);
                         end
@@ -1805,7 +1891,7 @@ class Lowering
         function attempted(name as String, inner as Expr) as Int throws NotYet
             var base = self.classOf("obj " + name);
             var ok = self.classOf("obj " + base.cases[0]);
-            var held = kindName(ok.fields[0].kind, self.known);
+            var held = self.typed(ok.fields[0].kind);
             var own = "obj " + name;
             var local = self.declare("for try", own);
             var handler_ = self.f.block();
@@ -1837,13 +1923,25 @@ class Lowering
         // on an array is written for the kind of its items, the first time
         function addedCall(receiver as Int, target as String, found as FunctionDecl,
                            args as Array of Arg) as Int throws NotYet
+            var own = self.kindOf(receiver);
+            var letters = self.none_();
+            if target == "Array" then
+                letters["T"] = itemKind(own);
+            else if target == "Map" then
+                letters["K"] = keyKind(own);
+                letters["V"] = valueKind(own);
+            end
+            // The parameters and the result may speak of the letters
+            var outer = self.bound;
+            self.bound = letters;
             var made = self.given(found, args);
+            var returns = self.typed(found.returns[0]);
+            self.bound = outer;
             var values = [receiver];
             for one in made do
                 values.add(one);
             end
             var called = "${target}.${found.name}";
-            var own = self.kindOf(receiver);
             if target == "Array" then
                 called = "Array.${found.name}<${itemKind(own)}>";
             else if target == "Map" then
@@ -1852,10 +1950,9 @@ class Lowering
             // Its code is written once, at the first call
             if not self.copied.contains(called) then
                 self.copied.add(called);
-                self.pending.add(new CopyAsked(self.extras.length, called, found, own));
+                self.pending.add(new CopyAsked(self.extras.length, called, found, own, letters, "", false));
                 self.extras.add("");
             end
-            var returns = kindName(found.returns[0], self.known);
             return self.callOn(returns, Op.Call(called, values), called, values, found.mayThrow);
         end
 
@@ -2107,7 +2204,7 @@ class Lowering
         // Calls the method in place "place" of the object's table
         function virtualCall(layout as LoweredClass, place as Int, values as Array of Int)
                 as Int throws NotYet
-            var returns = kindName(layout.slots[place].code.returns[0], self.known);
+            var returns = self.typed(layout.slots[place].code.returns[0]);
             var op = Op.Virtual(layout.name, place, values);
             var called = "virtual ${layout.name} #${place}";
             return self.callOn(returns, op, called, values, layout.slots[place].code.mayThrow);
@@ -2135,7 +2232,7 @@ class Lowering
                 if target >= places.length then
                     throw new NotYet("too many arguments");
                 end
-                var kind = kindName(code.params[target].kind, self.known);
+                var kind = self.typed(code.params[target].kind);
                 places[target] = self.expressionAs(args[position].value, kind);
             end
             for i in 0..<places.length do
@@ -2143,7 +2240,7 @@ class Lowering
                     if code.params[i].fallback.length == 0 then
                         throw new NotYet("a missing argument");
                     end
-                    var kind = kindName(code.params[i].kind, self.known);
+                    var kind = self.typed(code.params[i].kind);
                     // A default sees no local names
                     var hidden = self.scope;
                     self.scope = [];
@@ -2159,7 +2256,7 @@ class Lowering
             var layout = self.classOf(self.kindOf(object));
             var place = layout.fieldAt(name);
             if place >= 0 then
-                var kind = kindName(layout.fields[place].kind, self.known);
+                var kind = self.typed(layout.fields[place].kind);
                 return self.value(kind, Op.GetField(object, place));
             end
             var getter = layout.slotAt("get#" + name);
@@ -2214,7 +2311,7 @@ class Lowering
                         for one in self.given(asked, args) do
                             passed.add(one);
                         end
-                        var gives = kindName(asked.returns[0], self.known);
+                        var gives = self.typed(asked.returns[0]);
                         return self.callOn(gives, Op.Interface(name, passed), "interface ${name}",
                                            passed, asked.mayThrow);
                     end
@@ -2232,6 +2329,10 @@ class Lowering
             end
             var slot = layout.slots[place];
             receiver = self.fits(receiver, "obj " + layout.name);
+            if slot.code.generics.length > 0 then
+                return self.genericCall(slot.code, args, "${slot.owner}.${name}", receiver,
+                                        slot.owner, slot.visible);
+            end
             var values = [receiver];
             for one in self.given(slot.code, args) do
                 values.add(one);
@@ -2241,7 +2342,7 @@ class Lowering
             end
             // "super.f()" always runs the parent's code
             values[0] = self.fits(values[0], "obj " + slot.owner);
-            var returns = kindName(slot.code.returns[0], self.known);
+            var returns = self.typed(slot.code.returns[0]);
             var called = "${slot.owner}.${name}";
             return self.callOn(returns, Op.Call(called, values), called, values, slot.code.mayThrow);
         end
@@ -2294,7 +2395,7 @@ class Lowering
             for field in own do
                 if field.fallback.length > 0 then
                     var place = layout.fieldAt(field.name);
-                    var kind = kindName(field.kind, self.known);
+                    var kind = self.typed(field.kind);
                     var object = self.load(0);
                     // The checker sees a default outside any statement
                     self.here = [];
@@ -2413,7 +2514,7 @@ class Lowering
                 first = 1;
             end
             for i in 0..<params.length do
-                var kind = kindName(params[i].kind, self.known);
+                var kind = self.typed(params[i].kind);
                 self.f.register(kind);
                 var slot = self.declare(params[i].name, kind);
                 self.effect(Op.Store(slot, i + first));
@@ -2713,23 +2814,101 @@ end
 // letters stand for
 function boundKind(t as TypeRef, bound as Map of (String, String), known as Set of String)
         as String throws NotYet
-    if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
+    if bound.keys().length == 0 then
+        return kindName(t, known);
+    end
+    if t.nullable then
+        var held = boundKind(new TypeRef(t.name, false, t.inner, t.items), bound, known);
+        if held.startsWith("opt ") then
+            return held;
+        end
+        return "opt " + held;
+    end
+    if t.inner.length == 0 and t.items.length == 0 then
         var stands = bound[t.name];
         if stands != null then
             return stands;
         end
     end
-    if not t.nullable and t.name == "Array" and t.inner.length == 1 then
+    if t.name == "Array" and t.inner.length == 1 then
         return "array " + boundKind(t.inner[0], bound, known);
     end
-    if not t.nullable and t.name == "function" and t.inner.length == 1 then
+    if t.name == "Map" and t.items.length == 2 then
+        var key = boundKind(t.items[0], bound, known);
+        return "map ${key} " + boundKind(t.items[1], bound, known);
+    end
+    if t.name == "function" and t.inner.length == 1 then
         var params as Array of String = [];
         for one in t.items do
             params.add(boundKind(one, bound, known));
         end
         return writtenFunction(params, boundKind(t.inner[0], bound, known));
     end
+    if t.name == "Tuple" and t.items.length > 0 then
+        var made = new StringBuilder();
+        for i in 0..<t.items.length do
+            if i > 0 then
+                made.add(", ");
+            end
+            made.add(boundKind(t.items[i], bound, known));
+        end
+        return "tuple (" + made.toString() + ")";
+    end
     return kindName(t, known);
+end
+
+// Does the written type speak of "T"?
+function namesGeneric(t as TypeRef, generics as Array of String) as Bool
+    if generics.contains(t.name) then
+        return true;
+    end
+    for one in t.inner do
+        if namesGeneric(one, generics) then
+            return true;
+        end
+    end
+    for one in t.items do
+        if namesGeneric(one, generics) then
+            return true;
+        end
+    end
+    return false;
+end
+
+// Finds what "T" is by holding the written type against a value's type
+function bindFrom(t as TypeRef, found as String, generics as Array of String,
+               bound as Map of (String, String))
+    var held = found;
+    if t.nullable then
+        held = plainKind(found);
+    end
+    if generics.contains(t.name) then
+        if bound[t.name] == null then
+            bound[t.name] = held;
+        end
+        return;
+    end
+    if held.startsWith("array ") and t.inner.length == 1 then
+        bindFrom(t.inner[0], itemKind(held), generics, bound);
+    else if held.startsWith("map ") and t.name == "Map" and t.items.length == 2 then
+        bindFrom(t.items[0], keyKind(held), generics, bound);
+        bindFrom(t.items[1], valueKind(held), generics, bound);
+    else if held.startsWith("tuple (") then
+        var parts = tupleKinds(held);
+        for i in 0..<parts.length do
+            if i < t.items.length then
+                bindFrom(t.items[i], parts[i], generics, bound);
+            end
+        end
+    else if held.startsWith("fn (") and t.inner.length == 1 then
+        var parts = functionKinds(held);
+        for i in 0..<t.items.length do
+            if i < parts.length - 1 then
+                bindFrom(t.items[i], parts[i], generics, bound);
+            end
+        end
+        bindFrom(t.inner[0], parts[parts.length - 1], generics, bound);
+    end
 end
 
 // The type of what an extension method gives or takes, where "T" is "item"
@@ -2844,7 +3023,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
         fields.add(field);
     end
     for m in one.methods do
-        if m.code.generics.length > 0 then
+        if m.code.generics.length > 0 and m.isAbstract then
             throw new NotYet("a method like '${m.code.name}'");
         end
         if m.code.name == one.name then
@@ -2969,7 +3148,7 @@ function lower(program as ProgramTree) as String throws NotYet
     end;
     for decl in program.functions do
         // The standard library is not written out
-        if decl.line >= 4000000000 or decl.isNative then
+        if decl.line >= 4000000000 or decl.isNative or decl.generics.length > 0 then
             continue;
         end
         var code = new Code(decl.name);
@@ -2987,7 +3166,7 @@ function lower(program as ProgramTree) as String throws NotYet
         shared(code).construct(layout, one.fields);
         texts.add(trimLast(code.describe()));
         for m in one.methods do
-            if m.code.name == one.name then
+            if m.code.name == one.name or m.code.generics.length > 0 then
                 continue;
             end
             var method = new Code("${one.name}.${m.code.name}");
@@ -3004,6 +3183,9 @@ function lower(program as ProgramTree) as String throws NotYet
     // The static methods come after all the classes
     for one in own do
         for m in one.staticMethods do
+            if m.code.generics.length > 0 then
+                continue;
+            end
             var code = new Code("${one.name}.${m.code.name}");
             code.returns = kindName(m.code.returns[0], known);
             shared(code).whole(m.code);
@@ -3015,8 +3197,19 @@ function lower(program as ProgramTree) as String throws NotYet
     while done < pending.length do
         var next = pending[done];
         var code = new Code(next.name);
-        code.returns = kindName(next.code.returns[0], known);
-        shared(code).extends_(next.code, next.own);
+        code.returns = boundKind(next.code.returns[0], next.bound, known);
+        var copier = shared(code);
+        copier.bound = next.bound;
+        if next.owner != "" then
+            var layout = layouts[next.owner];
+            if layout != null then
+                copier.member(layout, next.code, next.visible);
+            end
+        else if next.own != "" then
+            copier.extends_(next.code, next.own);
+        else
+            copier.whole(next.code);
+        end
         extras[next.at] = trimLast(code.describe());
         done += 1;
     end
