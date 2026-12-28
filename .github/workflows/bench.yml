@@ -1,0 +1,41 @@
+name: Bench
+# Times the two compilers on Linux and Windows. It never fails a change: the
+# numbers are read in the log and in the summary of the run
+on:
+  push:
+    paths: ["tools/**", "selfhost/**", "src/**", "runtime/**", "lib/**", ".github/workflows/bench.yml"]
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # "nawa build" is tested with the LLVM that docs/FOUNDATIONS.md names
+      - name: Install LLVM 23 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 23
+          echo "NAWA_CLANG=clang-23" >> "$GITHUB_ENV"
+      - name: Install LLVM 23.1.7 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-win64.msi"
+          Invoke-WebRequest $url -OutFile llvm.msi
+          $done = Start-Process msiexec -ArgumentList '/i llvm.msi /qn INSTALL_ROOT=C:\llvm23' -Wait -PassThru
+          if ($done.ExitCode -ne 0) { exit $done.ExitCode }
+          $clang = Get-ChildItem C:\llvm23, 'C:\Program Files\LLVM' -Recurse -Filter clang.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $version = & $clang.FullName --version
+          $version
+          # An older LLVM already on the runner must not be used instead
+          if ("$version" -notmatch 'version 23\.') { exit 1 }
+          "NAWA_CLANG=$($clang.FullName)" >> $env:GITHUB_ENV
+      - run: cargo build --release
+      - run: python tools/bench.py target/release/nawa
+        shell: bash
