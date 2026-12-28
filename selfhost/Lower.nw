@@ -73,6 +73,10 @@ end
 record Kept(owner as String, condition as Expr)
 end
 
+// A copy of a method that "extend" adds, still to be written at extras[at]
+record CopyAsked(at as Int, name as String, code as FunctionDecl, own as String)
+end
+
 record LoweredSlot(name as String, code as FunctionDecl, owner as String, visible as Bool)
 end
 
@@ -137,6 +141,9 @@ class Lowering
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
         property extras as Array of String = [];    // The function values' code
+        // The copies of generic methods: which are asked for, and which wait
+        property copied as Set of String = new Set of String();
+        property pending as Array of CopyAsked = [];
         property selfAs as String = "";          // The class a contract speaks of
         property narrows as Map of (String, String) = [:];  // Sized types to check
 
@@ -941,6 +948,8 @@ class Lowering
             made.consts = self.consts;
             made.interfaces = self.interfaces;
             made.extras = self.extras;
+            made.copied = self.copied;
+            made.pending = self.pending;
             made.narrows = self.narrows;
             return made;
         end
@@ -1766,6 +1775,32 @@ class Lowering
             end
         end
 
+        // A method the program adds with "extend": the receiver is "self". One
+        // on an array is written for the kind of its items, the first time
+        function addedCall(receiver as Int, target as String, found as FunctionDecl,
+                           args as Array of Arg) as Int throws NotYet
+            var made = self.given(found, args);
+            var values = [receiver];
+            for one in made do
+                values.add(one);
+            end
+            var called = "${target}.${found.name}";
+            var own = self.kindOf(receiver);
+            if target == "Array" then
+                called = "Array.${found.name}<${itemKind(own)}>";
+            else if target == "Map" then
+                called = "Map.${found.name}<${keyKind(own)}, ${valueKind(own)}>";
+            end
+            // Its code is written once, at the first call
+            if not self.copied.contains(called) then
+                self.copied.add(called);
+                self.pending.add(new CopyAsked(self.extras.length, called, found, own));
+                self.extras.add("");
+            end
+            var returns = kindName(found.returns[0], self.known);
+            return self.callOn(returns, Op.Call(called, values), called, values, found.mayThrow);
+        end
+
         // "Math.max(a, b)": "Number" is the type of the first value, for the
         // whole call and its result
         function numbers(name as String, args as Array of Arg) as Int throws NotYet
@@ -1831,10 +1866,13 @@ class Lowering
                 throw new NotYet("the method '${name}'");
             end
             if not found.isNative then
-                if target != "Array" or found.line < 4000000000 then
+                if found.line >= 4000000000 and target == "Array" then
+                    return self.shared_(receiver, found, args);
+                end
+                if found.line >= 4000000000 or found.generics.length > 0 then
                     throw new NotYet("the method '${name}'");
                 end
-                return self.shared_(receiver, found, args);
+                return self.addedCall(receiver, target, found, args);
             end
             if args.length > found.params.length then
                 throw new NotYet("too many arguments");
@@ -2325,6 +2363,14 @@ class Lowering
             self.f.params = params.length + first;
         end
 
+        // A method that "extend" adds: a function whose first value is "self"
+        function extends_(decl as FunctionDecl, own as String) as Void throws NotYet
+            self.arrive(decl.params, own);
+            self.opening(decl.contracts, false, false);
+            self.block(decl.body);
+            self.closing(decl.contracts, false, false);
+        end
+
         // The function "Class.invariant": every condition, in turn
         function checks(layout as LoweredClass) as Void throws NotYet
             self.arrive([], "obj " + layout.name);
@@ -2739,7 +2785,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
         fields.add(field);
     end
     for m in one.methods do
-        if m.code.generics.length > 0 or m.isAbstract then
+        if m.code.generics.length > 0 then
             throw new NotYet("a method like '${m.code.name}'");
         end
         if m.code.name == one.name then
@@ -2843,6 +2889,8 @@ function lower(program as ProgramTree) as String throws NotYet
     end
     var texts as Array of String = [];
     var extras as Array of String = [];
+    var copied = new Set of String();
+    var pending as Array of CopyAsked = [];
     var shared = function(code as Code) as Lowering
         var lowering = new Lowering(functions, code);
         lowering.extensions = program.extensions;
@@ -2854,6 +2902,8 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.consts = consts;
         lowering.interfaces = interfaces;
         lowering.extras = extras;
+        lowering.copied = copied;
+        lowering.pending = pending;
         lowering.narrows = program.narrows;
         return lowering;
     end;
@@ -2899,6 +2949,16 @@ function lower(program as ProgramTree) as String throws NotYet
             shared(code).whole(m.code);
             texts.add(trimLast(code.describe()));
         end
+    end
+    // A copy may ask for another, which then waits its turn
+    var done = 0;
+    while done < pending.length do
+        var next = pending[done];
+        var code = new Code(next.name);
+        code.returns = kindName(next.code.returns[0], known);
+        shared(code).extends_(next.code, next.own);
+        extras[next.at] = trimLast(code.describe());
+        done += 1;
     end
     for one in extras do
         texts.add(one);

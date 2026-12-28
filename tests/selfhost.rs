@@ -1171,6 +1171,60 @@ var t as List = [[i], "s"]; if t.length != 2 then echo! "bad"; end end"##,
     r##"import Nawa.IO; class P private var a as Int; var b as Int; end public function P(x as Int) as Self self.(a, b) = (x, x * 2); end function sum() as Int return self.a + self.b; end end end var kept = new P(1); for i in 1..10000 do var t = new P(i); end echo! kept.sum();"##,
     r##"import Nawa.IO; import Nawa.Math; echo! Math.abs(-4) + Math.min(3, 9) + Math.max(3, 9); echo! Math.abs(-1.5); echo! Math.max(1.0, 2.5); echo! Math.sqrt(16.0);"##,
     r##"import Nawa.IO; var s = "نوى lang"; echo! s.indexOf("l") ?? -1; echo! s.indexOf("z") == null; echo! s.indexOf("") ?? -1; echo! s.startsWith("نو"); echo! s.endsWith("x"); echo! s.replace("a", "aa"); echo! "ab".repeat(3); echo! "x".repeat(0).length; echo! "7".padLeft(3, '0'); echo! "a".padRight(3) + "|"; echo! "abc".padLeft(2); echo! ["a", "b"].join(", "); echo! 2.5.toFixed(2); echo! 2.675.toFixed(2);"##,
+    r##"import Nawa.IO;
+
+function free() as Int
+    return 1;
+end
+
+extend String
+    function shout() as String
+        return self + "!";
+    end
+
+    function longerThan(n as Int = 3) as Bool
+        return self.length > n;
+    end
+end
+
+extend Array of Int
+    function total() as Int
+        var sum = 0;
+        for x in self do
+            sum += x;
+        end
+        return sum;
+    end
+
+    mutating function addTwice(x as Int) as Void
+        self.add(x);
+        self.add(x);
+    end
+end
+
+class A
+    public
+        static function make() as Int
+            return 2;
+        end
+
+        function name() as String
+            return "a".shout();
+        end
+    end
+end
+
+function main() as Void
+    echo! "hi".shout();
+    echo! "hello".longerThan();
+    echo! "hello".longerThan(n = 9);
+    var list = [1, 2];
+    list.addTwice(3);
+    echo! list.total();
+    echo! new A().name();
+    var f = function(x as Int) => x + 1;
+    echo! f(A.make() + free());
+end"##,
 ];
 
 #[test]
