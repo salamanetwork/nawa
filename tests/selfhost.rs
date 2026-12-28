@@ -991,6 +991,49 @@ function main() as Void
     later = 4;
     echo! later;
 end"##,
+    r##"import Nawa.IO;
+
+interface Named
+    function name() as String;
+end
+
+interface Speaker inherits Named
+    function speak() as String;
+
+    function hello() as String
+        return "hi " + self.name();
+    end
+end
+
+class Dog implements Speaker
+    public
+        function name() as String
+            return "rex";
+        end
+
+        function speak() as String
+            return "woof";
+        end
+    end
+end
+
+function greet(s as Speaker) as String
+    echo! s is Named;
+    return s.hello() + " " + s.speak();
+end
+
+function main() as Void
+    var d = new Dog();
+    echo! greet(d);
+    var all as Array of Named = [d];
+    for one in all do
+        echo! one.name();
+    end
+    var t = (1, "a");
+    echo! t[0];
+    var (x, y) = t;
+    echo! y;
+end"##,
 ];
 
 #[test]

@@ -42,6 +42,23 @@ class Olds inherits Walker
     end
 end
 
+// Finds an "is": after it the checker may see a narrower type, which this
+// stage does not know yet
+class SeeksIs inherits Walker
+    public
+        property found as Bool = false;
+
+        override function expr(e as Expr) as Expr
+            match e
+                case IsType(value, kind) then
+                    self.found = true;
+                else
+            end
+            return self.parts(e);
+        end
+    end
+end
+
 // Where "continue" and "break" of a loop go
 // "waiting": how many "defer" were waiting when the loop was entered
 record Round(again as Int, out as Int, waiting as Int)
@@ -66,6 +83,7 @@ class LoweredClass
         property parent as String = "";
         property fields as Array of FieldDecl = [];  // The parent's first
         property slots as Array of LoweredSlot = [];
+        property interfaces as Array of String = [];
         property invariants as Array of Kept = [];
         property builder as Array of FunctionDecl = []; // The constructor, if written
 
@@ -116,6 +134,7 @@ class Lowering
         property staticCalls as Map of (String, FunctionDecl) = [:];
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
+        property interfaces as Map of (String, InterfaceDecl) = [:];
         property selfAs as String = "";          // The class a contract speaks of
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
@@ -226,6 +245,9 @@ class Lowering
                 var held = self.fits(r, plainKind(wanted));
                 return self.value(wanted, Op.Wrap(held));
             end
+            if wanted.startsWith("iface ") and self.meets(found, wanted[6..<wanted.length]) then
+                return self.value(wanted, Op.Wrap(r));
+            end
             if self.descends(found, wanted) or (wanted == "any" and found != "void") then
                 return self.value(wanted, Op.Wrap(r));
             end
@@ -243,6 +265,16 @@ class Lowering
 
         function nothing(held as String) as Int
             return self.value("opt " + held, Op.Nothing(held));
+        end
+
+        // A value that decides which way to go
+        function condition_(e as Expr) as Int throws NotYet
+            var finder = new SeeksIs();
+            finder.expr(e);
+            if finder.found then
+                throw new NotYet("a type narrowed by 'is'");
+            end
+            return self.fits(self.expression(e), "bool");
         end
 
         // A value on its way to a known type: "[]" takes its type from there
@@ -385,7 +417,7 @@ class Lowering
                 case IfChain(branches, otherwise) then
                     var done = self.f.block();
                     for one in branches do
-                        var test_ = self.fits(self.expression(one.condition), "bool");
+                        var test_ = self.condition_(one.condition);
                         var yes = self.f.block();
                         var next = self.f.block();
                         self.leave(Ending.Branch(test_, yes, next), yes);
@@ -399,7 +431,7 @@ class Lowering
                     var inside = self.f.block();
                     var out = self.f.block();
                     self.leave(Ending.Jump(head), head);
-                    var test_ = self.fits(self.expression(condition), "bool");
+                    var test_ = self.condition_(condition);
                     self.leave(Ending.Branch(test_, inside, out), inside);
                     self.loops.add(new Round(head, out, self.waiting.length));
                     self.block(body);
@@ -447,6 +479,17 @@ class Lowering
                     self.unwind(round.waiting);
                     var dead = self.f.block();
                     self.leave(Ending.Jump(round.again), dead);
+                case Unpack(names, value) then
+                    var whole = self.expression(value);
+                    var parts = tupleKinds(self.kindOf(whole));
+                    if parts.length != names.length then
+                        throw new NotYet("taking apart a ${self.kindOf(whole)}");
+                    end
+                    for i in 0..<names.length do
+                        var part = self.value(parts[i], Op.TupleGet(whole, i));
+                        var slot = self.declare(names[i], parts[i]);
+                        self.effect(Op.Store(slot, part));
+                    end
                 case ThrowError(value) then
                     var error = self.sure(self.expression(value));
                     var dead = self.f.block();
@@ -478,7 +521,7 @@ class Lowering
                             end
                         else
                     end
-                    var holds = self.fits(self.expression(value), "bool");
+                    var holds = self.condition_(value);
                     self.effect(Op.Check("assert", holds));
                 case Evaluate(value) then
                     self.any(value);
@@ -653,7 +696,7 @@ class Lowering
                 end
             end
             for condition in guard do
-                var holds = self.fits(self.expression(condition), "bool");
+                var holds = self.condition_(condition);
                 var passed = self.f.block();
                 self.leave(Ending.Branch(holds, passed, next), passed);
             end
@@ -989,6 +1032,15 @@ class Lowering
                     if self.kindOf(whole) == "str" then
                         item = "char";
                     end
+                    var parts = tupleKinds(self.kindOf(whole));
+                    if parts.length > 0 then
+                        match at_
+                            case IntValue(place) then
+                                return self.value(parts[place], Op.TupleGet(whole, place));
+                            else
+                                throw new NotYet("a place in a tuple");
+                        end
+                    end
                     var wanted = "i64";
                     var mapped = self.kindOf(whole);
                     if keyKind(mapped) != "" then
@@ -1059,6 +1111,21 @@ class Lowering
                     throw new NotYet("'old' here");
                 case MatchOf(subject, arms, otherwise) then
                     return self.choose(subject, arms, otherwise, "");
+                case TupleOf(items) then
+                    var made as Array of Int = [];
+                    var kinds = new StringBuilder();
+                    for i in 0..<items.length do
+                        var r = self.expression(items[i]);
+                        made.add(r);
+                        if i > 0 then
+                            kinds.add(", ");
+                        end
+                        kinds.add(self.kindOf(r));
+                    end
+                    return self.value("tuple (" + kinds.toString() + ")", Op.NewTuple(made));
+                case IsType(value, kind) then
+                    var r = self.expression(value);
+                    return self.value("bool", Op.IsA(r, kindName(kind, self.known)));
                 case OrElse(left, right) then
                     return self.orElse(left, right);
                 case Safe(value, body) then
@@ -1088,7 +1155,7 @@ class Lowering
 
         // The right side runs only when the left one does not decide
         function shortCircuit(left as Expr, both as Bool, right as Expr) as Int throws NotYet
-            var first = self.fits(self.expression(left), "bool");
+            var first = self.condition_(left);
             var answer = self.f.local("and/or", "bool");
             var more = self.f.block();
             var decided = self.f.block();
@@ -1380,6 +1447,62 @@ class Lowering
             return false;
         end
 
+        // Whether what is of this kind has all that the interface asks
+        function meets(kind as String, name as String) as Bool
+            if kind.startsWith("obj ") then
+                var layout = self.classes[kind[4..<kind.length]];
+                while layout != null do
+                    for one in layout.interfaces do
+                        if self.isOrInherits(one, name) then
+                            return true;
+                        end
+                    end
+                    layout = self.classes[layout.parent];
+                end
+                return false;
+            end
+            if kind.startsWith("iface ") then
+                return self.isOrInherits(kind[6..<kind.length], name);
+            end
+            return false;
+        end
+
+        function isOrInherits(one as String, name as String) as Bool
+            if one == name then
+                return true;
+            end
+            var found = self.interfaces[one];
+            if found == null then
+                return false;
+            end
+            for parent in found.parents do
+                if self.isOrInherits(parent, name) then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // The method "name" of an interface or of one it inherits
+        function promised(on as String, name as String) as FunctionDecl?
+            var found = self.interfaces[on];
+            if found == null then
+                return null;
+            end
+            for one in found.methods do
+                if one.name == name then
+                    return one;
+                end
+            end
+            for parent in found.parents do
+                var theirs = self.promised(parent, name);
+                if theirs != null then
+                    return theirs;
+                end
+            end
+            return null;
+        end
+
         function classOf(kind as String) as LoweredClass throws NotYet
             if kind.startsWith("obj ") then
                 var found = self.classes[kind[4..<kind.length]];
@@ -1490,6 +1613,20 @@ class Lowering
                     layout = self.classes[own.parent];
                 else
                     receiver = self.sure(self.expression(owner));
+                    var shape = self.kindOf(receiver);
+                    if shape.startsWith("iface ") then
+                        var asked = self.promised(shape[6..<shape.length], name);
+                        if asked == null then
+                            throw new NotYet("the method '${name}' of ${shape}");
+                        end
+                        var passed = [receiver];
+                        for one in self.given(asked, args) do
+                            passed.add(one);
+                        end
+                        var gives = kindName(asked.returns[0], self.known);
+                        return self.callOn(gives, Op.Interface(name, passed), "interface ${name}",
+                                           passed, asked.mayThrow);
+                    end
                     if not self.kindOf(receiver).startsWith("obj ") then
                         return self.method(receiver, name, args);
                     end
@@ -1536,20 +1673,7 @@ class Lowering
                 var args as Array of Arg = [];
                 if body.length > 0 then
                     match body[0].kind
-                        case AssertThat(value) then
-                    match value
-                        case Binary(left, op, right) then
-                            if op == "Eq" then
-                                var a = self.expression(left);
-                                var b = self.fits(self.expression(right), self.kindOf(a));
-                                self.effect(Op.CheckEqual(a, b));
-                                return;
-                            end
-                        else
-                    end
-                    var holds = self.fits(self.expression(value), "bool");
-                    self.effect(Op.Check("assert", holds));
-                case Evaluate(value) then
+                        case Evaluate(value) then
                             match value
                                 case Call(callee, passed) then
                                     if callee == Expr.SuperRef then
@@ -1782,6 +1906,20 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
         end
         return "map ${key} " + kindName(t.items[1], known);
     end
+    if t.name == "Tuple" and t.items.length > 0 then
+        var parts as Array of String = [];
+        for one in t.items do
+            parts.add(kindName(one, known));
+        end
+        var made = new StringBuilder();
+        for i in 0..<parts.length do
+            if i > 0 then
+                made.add(", ");
+            end
+            made.add(parts[i]);
+        end
+        return "tuple (" + made.toString() + ")";
+    end
     if t.inner.length == 1 and known.contains("${t.name} of ${t.inner[0].name}") then
         return "obj ${t.name} of ${t.inner[0].name}";
     end
@@ -1806,6 +1944,9 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
             else
                 if known.contains(t.name) then
                     return "obj " + t.name;
+                end
+                if known.contains(t.name + " as interface") then
+                    return "iface " + t.name;
                 end
                 if known.contains(t.name + " as Int") then
                     return "i64";
@@ -1855,6 +1996,29 @@ function valueKind(kind as String) as String
         return "";
     end
     return kind[5 + key.length..<kind.length];
+end
+
+// The types inside "tuple (a, b)"
+function tupleKinds(kind as String) as Array of String
+    var found as Array of String = [];
+    if not kind.startsWith("tuple (") then
+        return found;
+    end
+    var depth = 0;
+    var start = 7;
+    for i in 7..<kind.length - 1 do
+        var c = kind[i];
+        if c == '(' then
+            depth += 1;
+        else if c == ')' then
+            depth -= 1;
+        else if c == ',' and depth == 0 then
+            found.add(kind[start..<i]);
+            start = i + 2;
+        end
+    end
+    found.add(kind[start..<kind.length - 1]);
+    return found;
 end
 
 // The type of one element of an array, or "" for what is not an array
@@ -1910,7 +2074,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
         return;
     end
     if one.generics.length > 0 or one.isStruct
-            or one.interfaces.length > 0
+            
             then
         throw new NotYet("a class like '${one.name}'");
     end
@@ -1968,6 +2132,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     layout.fields = fields;
     layout.slots = slots;
     layout.invariants = inherited;
+    layout.interfaces = one.interfaces;
     made[one.name] = layout;
 end
 
@@ -2021,6 +2186,13 @@ function lower(program as ProgramTree) as String throws NotYet
             known.add("${listed.name} as ${listed.base.name}");
         end
     end
+    var interfaces as Map of (String, InterfaceDecl) = [:];
+    for one in program.interfaces do
+        if one.line < 4000000000 then
+            interfaces[one.name] = one;
+            known.add(one.name + " as interface");
+        end
+    end
     var consts as Map of (String, FieldDecl) = [:];
     for one in program.consts do
         consts[one.name] = one;
@@ -2047,6 +2219,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.staticCalls = staticCalls;
         lowering.enums = enums;
         lowering.consts = consts;
+        lowering.interfaces = interfaces;
         return lowering;
     end;
     for decl in program.functions do

@@ -31,6 +31,9 @@ enum Op
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Caught;                                   // The error that arrived
+    define Interface(name as String, args as Array of Int);
+    define NewTuple(items as Array of Int);
+    define TupleGet(tuple as Int, place as Int);
     define Clear(slot as Int);                       // "var x as Int;"
     define NewMap(pairs as Array of Int);            // Key, value, key, value...
     define LoadStatic(name as String);               // "Class.field"
@@ -199,6 +202,9 @@ class Code
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Caught => "caught";
+                case Interface(name, args) => "call interface ${name}(" + registers(args) + ")";
+                case NewTuple(items) => "newtuple (" + registers(items) + ")";
+                case TupleGet(tuple, place) => "tupleget %${tuple}, #${place}";
                 case Clear(slot) => "clear $" + self.localNames[slot];
                 case NewMap(pairs) => "newmap [" + mapped(pairs) + "]";
                 case LoadStatic(name) => "loadstatic ${name}";
