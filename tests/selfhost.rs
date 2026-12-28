@@ -905,6 +905,72 @@ function main() as Void
     echo! 7 / 2;
     echo! -f;
 end"##,
+    r##"import Nawa.IO;
+
+open class Account
+    invariant self.balance >= 0
+    invariant self.balance <= self.cap and self.cap > 0
+
+    public
+        var balance as Int = 0;
+        var cap as Int = 100;
+        function add(n as Int) as Void
+            self.balance += n;
+        end
+
+        function get() as Int
+            return self.balance;
+        end
+    end
+end
+
+class Saver inherits Account
+    invariant self.cap < 1000
+end
+
+function main() as Void
+    var a = new Saver();
+    a.add(5);
+    echo! a.get();
+    echo! a.balance;
+end"##,
+    r##"import Nawa.IO;
+
+open class Base
+    protected
+        var total as Int = 0;
+    end
+
+    public
+        open function add(n as Int) as Int
+            requires n > self.total - 100
+            ensures self.total >= old(self.total)
+
+            self.total += n;
+            return self.total;
+        end
+    end
+end
+
+class Child inherits Base
+    public
+        override function add(n as Int) as Int
+            self.total += n * 2;
+            return self.total;
+        end
+    end
+end
+
+record Span(low as Int, high as Int)
+    invariant self.low <= self.high
+end
+
+function main() as Void
+    var c = new Child();
+    echo! c.add(3);
+    var s = new Span(1, 2);
+    echo! s.low;
+end"##,
 ];
 
 #[test]

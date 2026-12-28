@@ -53,6 +53,10 @@ end
 
 // A method in the table of a class: "code" is the first declaration, which
 // gives the signature, and "owner" the class whose body runs
+// An invariant and the class that wrote it: "self" is seen as that class
+record Kept(owner as String, condition as Expr)
+end
+
 record LoweredSlot(name as String, code as FunctionDecl, owner as String, visible as Bool)
 end
 
@@ -62,6 +66,7 @@ class LoweredClass
         property parent as String = "";
         property fields as Array of FieldDecl = [];  // The parent's first
         property slots as Array of LoweredSlot = [];
+        property invariants as Array of Kept = [];
         property builder as Array of FunctionDecl = []; // The constructor, if written
 
         function fieldAt(name as String) as Int
@@ -96,6 +101,7 @@ class Lowering
         var olds as Array of Before = [];
         var entry as Int = 0;                    // Names that "ensures" sees
         var it as Int = -1;                      // The local of the "a" of "a?.b"
+        var writer as String = "";               // Who wrote the contracts in use
         var handler as Int = -1;                 // Catches what is thrown here
         var cleanup as Int = -1;                 // Where a public method checks on the way out
         var waiting as Array of Waiting = [];
@@ -110,6 +116,7 @@ class Lowering
         property staticCalls as Map of (String, FunctionDecl) = [:];
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
+        property selfAs as String = "";          // The class a contract speaks of
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -1021,7 +1028,11 @@ class Lowering
                     end
                     return self.value("i64", Op.Length(object));
                 case SelfRef then
-                    return self.load(self.find("self"));
+                    var own = self.load(self.find("self"));
+                    if self.selfAs != "" and self.kindOf(own) != self.selfAs then
+                        return self.fits(own, self.selfAs);
+                    end
+                    return own;
                 case ResultRef then
                     if self.answerSlot < 0 then
                         throw new NotYet("'result' here");
@@ -1439,7 +1450,11 @@ class Lowering
                 throw new NotYet("arguments for no constructor");
             end
             var mayThrow = layout.builder.length > 0 and layout.builder[0].mayThrow;
-            return self.callOn("obj " + name, Op.Call(name, values), name, values, mayThrow);
+            var made = self.callOn("obj " + name, Op.Call(name, values), name, values, mayThrow);
+            if layout.invariants.length > 0 then
+                self.effect(Op.Call("${name}.invariant", [made]));
+            end
+            return made;
         end
 
         // "object.name(...)", on an object or on "super"
@@ -1568,6 +1583,7 @@ class Lowering
             if visible then
                 self.effect(Op.CheckInvariant);
             end
+            self.selfAs = self.writer;
             var after = false;
             for c in contracts do
                 if c.requiresIt then
@@ -1589,6 +1605,7 @@ class Lowering
                     end
                 end
             end
+            self.selfAs = "";
             if after or builds or visible then
                 if not builds and self.f.returns != "void" then
                     self.answerSlot = self.f.local("result", self.f.returns);
@@ -1624,12 +1641,14 @@ class Lowering
                 self.at = self.exit;
                 // "ensures" sees "self" and the parameters, not later locals
                 self.forget(self.entry);
+                self.selfAs = self.writer;
                 for c in contracts do
                     if not c.requiresIt then
                         var holds = self.fits(self.expression(c.condition), "bool");
                         self.effect(Op.Check("ensure", holds));
                     end
                 end
+                self.selfAs = "";
                 if visible then
                     self.effect(Op.CheckInvariant);
                 end
@@ -1662,11 +1681,37 @@ class Lowering
             self.f.params = params.length + first;
         end
 
+        // The function "Class.invariant": every condition, in turn
+        function checks(layout as LoweredClass) as Void throws NotYet
+            self.arrive([], "obj " + layout.name);
+            for kept in layout.invariants do
+                self.selfAs = "obj " + kept.owner;
+                var holds = self.fits(self.expression(kept.condition), "bool");
+                self.effect(Op.Check("invariant", holds));
+            end
+            self.selfAs = "";
+            self.f.blocks[self.at].ending = Ending.Give(-1);
+            self.f.prune();
+        end
+
         // A method. A public one checks the invariants on the way in and out
         function member(layout as LoweredClass, decl as FunctionDecl, visible as Bool)
                 as Void throws NotYet
             // An override runs with the contracts of the first declaration
             var contracts = layout.slots[layout.slotAt(decl.name)].code.contracts;
+            var root = layout.name;
+            var above = layout.parent;
+            while above != "" do
+                var base = self.classes[above];
+                if base == null or base.slotAt(decl.name) < 0 then
+                    break;
+                end
+                root = above;
+                above = base.parent;
+            end
+            if root != layout.name then
+                self.writer = "obj " + root;
+            end
             self.arrive(decl.params, "obj " + layout.name);
             self.opening(contracts, visible, false);
             self.block(decl.body);
@@ -1843,7 +1888,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
         return;
     end
     if one.generics.length > 0 or one.isStruct
-            or one.interfaces.length > 0 or one.invariants.length > 0
+            or one.interfaces.length > 0
             then
         throw new NotYet("a class like '${one.name}'");
     end
@@ -1852,6 +1897,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     layout.parent = one.parent;
     var fields as Array of FieldDecl = [];
     var slots as Array of LoweredSlot = [];
+    var inherited as Array of Kept = [];
     if one.parent != "" then
         var parent = all[one.parent];
         if parent == null then
@@ -1865,6 +1911,9 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
             end
             for slot in base.slots do
                 slots.add(slot);
+            end
+            for kept in base.invariants do
+                inherited.add(kept);
             end
         end
     end
@@ -1891,8 +1940,12 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
             slots.add(new LoweredSlot(m.code.name, m.code, one.name, m.visible));
         end
     end
+    for contract in one.invariants do
+        inherited.add(new Kept(one.name, contract.condition));
+    end
     layout.fields = fields;
     layout.slots = slots;
+    layout.invariants = inherited;
     made[one.name] = layout;
 end
 
@@ -2001,6 +2054,11 @@ function lower(program as ProgramTree) as String throws NotYet
             method.returns = kindName(m.code.returns[0], known);
             shared(method).member(layout, m.code, m.visible);
             texts.add(trimLast(method.describe()));
+        end
+        if layout.invariants.length > 0 then
+            var check_ = new Code("${one.name}.invariant");
+            shared(check_).checks(layout);
+            texts.add(trimLast(check_.describe()));
         end
     end
     // The static methods come after all the classes
