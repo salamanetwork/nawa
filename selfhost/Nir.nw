@@ -28,6 +28,8 @@ enum Op
     define Virtual(name as String, place as Int, args as Array of Int);
     define Wrap(value as Int);                       // Into the parent's type
     define CheckInvariant;
+    define Check(kind as String, value as Int);      // "require", "ensure", "assert"
+    define CheckEqual(left as Int, right as Int);
 end
 
 // "target" is a register, or -1 for an instruction that only does something
@@ -153,6 +155,8 @@ class Code
                     "call virtual ${name} #${place}(" + registers(args) + ")";
                 case Wrap(value) => "wrap.${self.kinds[target].replace(" ", ".")} %${value}";
                 case CheckInvariant => "checkinvariant";
+                case Check(kind, value) => "${kind} %${value}";
+                case CheckEqual(left, right) => "asserteq %${left}, %${right}";
             end;
         end
 

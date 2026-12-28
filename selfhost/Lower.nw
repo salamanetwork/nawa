@@ -8,6 +8,7 @@
 import Nawa.Text;
 import Ast;
 import Nir;
+import Walk;
 
 class NotYet inherits Error
     public
@@ -19,6 +20,26 @@ end
 
 // A name seen here, and its local
 record Seen(name as String, slot as Int)
+end
+
+// What "old(x)" was when the function started, and the local that keeps it
+record Before(inner as Expr, slot as Int)
+end
+
+// Finds every "old(x)" of a condition
+class Olds inherits Walker
+    public
+        property found as Array of Expr = [];
+
+        override function expr(e as Expr) as Expr
+            match e
+                case Old(inner) then
+                    self.found.add(inner);
+                else
+            end
+            return self.parts(e);
+        end
+    end
 end
 
 // Where "continue" and "break" of a loop go
@@ -67,6 +88,8 @@ class Lowering
         var loops as Array of Round = [];
         var exit as Int = -1;                    // Where "return" goes, if not out
         var answerSlot as Int = -1;              // And the local it leaves the value in
+        var olds as Array of Before = [];
+        var entry as Int = 0;                    // Names that "ensures" sees
     end
 
     public
@@ -231,6 +254,19 @@ class Lowering
                 case ContinueLoop then
                     var dead = self.f.block();
                     self.leave(Ending.Jump(self.loops[self.loops.length - 1].again), dead);
+                case AssertThat(value) then
+                    match value
+                        case Binary(left, op, right) then
+                            if op == "Eq" then
+                                var a = self.expression(left);
+                                var b = self.fits(self.expression(right), self.kindOf(a));
+                                self.effect(Op.CheckEqual(a, b));
+                                return;
+                            end
+                        else
+                    end
+                    var holds = self.fits(self.expression(value), "bool");
+                    self.effect(Op.Check("assert", holds));
                 case Evaluate(value) then
                     self.any(value);
                 case BlockOf(body) then
@@ -489,6 +525,18 @@ class Lowering
                     return self.value("i64", Op.Length(object));
                 case SelfRef then
                     return self.load(self.find("self"));
+                case ResultRef then
+                    if self.answerSlot < 0 then
+                        throw new NotYet("'result' here");
+                    end
+                    return self.load(self.answerSlot);
+                case Old(inner) then
+                    for one in self.olds do
+                        if one.inner.describe() == inner.describe() then
+                            return self.load(one.slot);
+                        end
+                    end
+                    throw new NotYet("'old' here");
                 case NewObject(owner, args, types) then
                     if types.length > 0 then
                         throw new NotYet("a generic class");
@@ -570,16 +618,7 @@ class Lowering
                     if found == null then
                         throw new NotYet("a call of '${name}'");
                     end
-                    if args.length != found.params.length then
-                        throw new NotYet("default or missing arguments");
-                    end
-                    var made as Array of Int = [];
-                    for i in 0..<args.length do
-                        if args[i].name != "" then
-                            throw new NotYet("named arguments");
-                        end
-                        made.add(self.expressionAs(args[i].value, kindName(found.params[i].kind, self.known)));
-                    end
+                    var made = self.given(found, args);
                     var returns = kindName(found.returns[0], self.known);
                     if returns == "void" then
                         self.effect(Op.Call(name, made));
@@ -694,19 +733,45 @@ class Lowering
             return self.value(returns, op);
         end
 
-        // The values of the arguments, as the parameters of "code" want them
+        // The values of the arguments, in the order of the parameters of "code".
+        // They are worked out as written; what was left out takes its default
         function given(code as FunctionDecl, args as Array of Arg) as Array of Int throws NotYet
-            if args.length != code.params.length then
-                throw new NotYet("default or missing arguments");
-            end
-            var made as Array of Int = [];
-            for i in 0..<args.length do
-                if args[i].name != "" then
-                    throw new NotYet("named arguments");
+            var places as Array of Int = [];
+            for param in code.params do
+                if param.rest then
+                    throw new NotYet("any number of arguments");
                 end
-                made.add(self.expressionAs(args[i].value, kindName(code.params[i].kind, self.known)));
+                places.add(-1);
             end
-            return made;
+            for position in 0..<args.length do
+                var target = position;
+                if args[position].name != "" then
+                    for i in 0..<code.params.length do
+                        if code.params[i].name == args[position].name then
+                            target = i;
+                        end
+                    end
+                end
+                if target >= places.length then
+                    throw new NotYet("too many arguments");
+                end
+                var kind = kindName(code.params[target].kind, self.known);
+                places[target] = self.expressionAs(args[position].value, kind);
+            end
+            for i in 0..<places.length do
+                if places[i] < 0 then
+                    if code.params[i].fallback.length == 0 then
+                        throw new NotYet("a missing argument");
+                    end
+                    var kind = kindName(code.params[i].kind, self.known);
+                    // A default sees no local names
+                    var hidden = self.scope;
+                    self.scope = [];
+                    places[i] = self.expressionAs(code.params[i].fallback[0], kind);
+                    self.scope = hidden;
+                end
+            end
+            return places;
         end
 
         // "object.name": a field, or a property, which is a method "get#name"
@@ -791,21 +856,33 @@ class Lowering
             var name = layout.name;
             var params as Array of ParamDecl = [];
             var body as Array of Stmt = [];
+            var contracts as Array of Contract = [];
             if layout.builder.length > 0 then
                 params = layout.builder[0].params;
                 body = layout.builder[0].body;
-                if layout.builder[0].contracts.length > 0 then
-                    throw new NotYet("requires and ensures");
-                end
+                contracts = layout.builder[0].contracts;
             end
             self.arrive(params, "obj " + name);
-            self.exit = self.f.block();
+            self.opening(contracts, false, true);
             var skip = 0;
             if layout.parent != "" then
                 var args as Array of Arg = [];
                 if body.length > 0 then
                     match body[0].kind
-                        case Evaluate(value) then
+                        case AssertThat(value) then
+                    match value
+                        case Binary(left, op, right) then
+                            if op == "Eq" then
+                                var a = self.expression(left);
+                                var b = self.fits(self.expression(right), self.kindOf(a));
+                                self.effect(Op.CheckEqual(a, b));
+                                return;
+                            end
+                        else
+                    end
+                    var holds = self.fits(self.expression(value), "bool");
+                    self.effect(Op.Check("assert", holds));
+                case Evaluate(value) then
                             match value
                                 case Call(callee, passed) then
                                     if callee == Expr.SuperRef then
@@ -847,10 +924,82 @@ class Lowering
             for i in skip..<body.length do
                 self.statement(body[i]);
             end
-            self.f.blocks[self.at].ending = Ending.Jump(self.exit);
-            self.at = self.exit;
-            var made = self.load(0);
-            self.f.blocks[self.at].ending = Ending.Give(made);
+            self.closing(contracts, false, true);
+        end
+
+        // What runs before the body: the invariants of a public method, the
+        // "requires", and the values "old" asks for
+        function opening(contracts as Array of Contract, visible as Bool, builds as Bool)
+                as Void throws NotYet
+            self.entry = self.scope.length;
+            if visible then
+                self.effect(Op.CheckInvariant);
+            end
+            var after = false;
+            for c in contracts do
+                if c.requiresIt then
+                    var holds = self.fits(self.expression(c.condition), "bool");
+                    self.effect(Op.Check("require", holds));
+                else
+                    after = true;
+                end
+            end
+            for c in contracts do
+                if not c.requiresIt then
+                    var finder = new Olds();
+                    finder.expr(c.condition);
+                    for inner in finder.found do
+                        var value = self.expression(inner);
+                        var slot = self.f.local("old", self.kindOf(value));
+                        self.effect(Op.Store(slot, value));
+                        self.olds.add(new Before(inner, slot));
+                    end
+                end
+            end
+            if after or builds or visible then
+                if not builds and self.f.returns != "void" then
+                    self.answerSlot = self.f.local("result", self.f.returns);
+                end
+                self.exit = self.f.block();
+            end
+        end
+
+        // What runs after it: the one way out, where "ensures" is checked
+        function closing(contracts as Array of Contract, visible as Bool, builds as Bool)
+                as Void throws NotYet
+            if not builds and self.f.returns != "void" then
+                self.f.blocks[self.at].ending = Ending.MissingReturn;
+            else if self.exit >= 0 then
+                self.f.blocks[self.at].ending = Ending.Jump(self.exit);
+            else
+                self.f.blocks[self.at].ending = Ending.Give(-1);
+            end
+            if visible then
+                // The way out of an error is not reached yet (nothing throws
+                // here), but its value still takes a number
+                self.f.register("obj Error");
+            end
+            if self.exit >= 0 then
+                self.at = self.exit;
+                // "ensures" sees "self" and the parameters, not later locals
+                self.forget(self.entry);
+                for c in contracts do
+                    if not c.requiresIt then
+                        var holds = self.fits(self.expression(c.condition), "bool");
+                        self.effect(Op.Check("ensure", holds));
+                    end
+                end
+                if visible then
+                    self.effect(Op.CheckInvariant);
+                end
+                var value = -1;
+                if builds then
+                    value = self.load(0);        // "new" gives back the object
+                else if self.answerSlot >= 0 then
+                    value = self.load(self.answerSlot);
+                end
+                self.f.blocks[self.at].ending = Ending.Give(value);
+            end
             self.f.prune();
         end
 
@@ -875,39 +1024,12 @@ class Lowering
         // A method. A public one checks the invariants on the way in and out
         function member(layout as LoweredClass, decl as FunctionDecl, visible as Bool)
                 as Void throws NotYet
-            if decl.contracts.length > 0 then
-                throw new NotYet("requires and ensures");
-            end
+            // An override runs with the contracts of the first declaration
+            var contracts = layout.slots[layout.slotAt(decl.name)].code.contracts;
             self.arrive(decl.params, "obj " + layout.name);
-            var gives = self.f.returns != "void";
-            if visible then
-                self.effect(Op.CheckInvariant);
-                if gives then
-                    self.answerSlot = self.f.local("result", self.f.returns);
-                end
-                self.exit = self.f.block();
-            end
+            self.opening(contracts, visible, false);
             self.block(decl.body);
-            if gives then
-                self.f.blocks[self.at].ending = Ending.MissingReturn;
-            else if visible then
-                self.f.blocks[self.at].ending = Ending.Jump(self.exit);
-            else
-                self.f.blocks[self.at].ending = Ending.Give(-1);
-            end
-            if visible then
-                // The way out of an error is not reached yet (nothing throws
-                // here), but its value still takes a number
-                self.f.register("obj Error");
-                self.at = self.exit;
-                self.effect(Op.CheckInvariant);
-                var value = -1;
-                if self.answerSlot >= 0 then
-                    value = self.load(self.answerSlot);
-                end
-                self.f.blocks[self.at].ending = Ending.Give(value);
-            end
-            self.f.prune();
+            self.closing(contracts, visible, false);
         end
 
         function convert(name as String, args as Array of Arg) as Int throws NotYet
@@ -927,17 +1049,10 @@ class Lowering
 
         // The whole of one function
         function whole(decl as FunctionDecl) as Void throws NotYet
-            if decl.contracts.length > 0 then
-                throw new NotYet("requires and ensures");
-            end
             self.arrive(decl.params, "");
+            self.opening(decl.contracts, false, false);
             self.block(decl.body);
-            if self.f.returns == "void" then
-                self.f.blocks[self.at].ending = Ending.Give(-1);
-            else
-                self.f.blocks[self.at].ending = Ending.MissingReturn;
-            end
-            self.f.prune();
+            self.closing(decl.contracts, false, false);
         end
     end
 end

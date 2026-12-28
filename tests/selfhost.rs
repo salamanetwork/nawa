@@ -471,6 +471,18 @@ function main() as Void
     var e = new Empty();
     echo! leaf.log;
 end"##,
+    "import Nawa.IO; function half(n as Int, d as Int = 2) as Int requires d != 0 \
+     ensures result * d <= n and old(n) == n return n / d; end \
+     function greet(name as String = \"you\", times as Int = 1) as Void for i in 1..times do \
+     echo! name; end end function main() as Void echo! half(10); var q = half(d = 3, n = 9); echo! q; \
+     greet(); greet(times = 2); assert half(8) == 4; end",
+    "import Nawa.IO; open class Animal private var name as String; end public \
+     function Animal(name as String = \"x\") as Self requires name != \"\" self.name = name; end \
+     open function intro() as String return self.name; end open function eat(n as Int = 1) as Int \
+     requires n > 0 return n; end end end class Dog inherits Animal public function Dog() as Self \
+     super(\"Rex\"); end override function eat(n as Int) as Int return n * 2; end end end \
+     function main() as Void var a as Animal = new Dog(); echo! a.intro(); echo! a.eat(); \
+     var n = a.eat(3); assert n > 1; assert n == 6; end",
 ];
 
 #[test]
