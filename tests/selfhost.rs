@@ -1078,6 +1078,18 @@ function main() as Void
     end;
     echo! pick(1);
 end"##,
+    r##"import Nawa.IO;
+function main() as Void
+ var a = ["x","y"];
+ echo! a.join(",");
+ var b = a.copy();
+ echo! b.length;
+ var n = [1,2,3];
+ echo! n.map(function(v) => v * 2).join("-");
+ echo! n.filter(function(v) => v > 1).length;
+ echo! "  q ".trim();
+ echo! Decimal(3) + (Decimal("1.5") ?? 0d);
+end"##,
 ];
 
 #[test]

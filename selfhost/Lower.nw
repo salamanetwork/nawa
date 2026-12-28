@@ -1509,7 +1509,8 @@ class Lowering
                     if self.isLocal(name) then
                         return self.callValue(self.load(self.find(name)), args);
                     end
-                    if name == "Int" or name == "Float" or name == "String" then
+                    var converts = name == "Int" or name == "Float" or name == "String" or name == "Decimal";
+                    if converts and self.functions[name] == null then
                         return self.convert(name, args);
                     end
                     var found = self.functions[name];
@@ -1562,6 +1563,8 @@ class Lowering
                 target = "Char";
             else if kind == "f64" then
                 target = "Float";
+            else if kind == "dec" then
+                target = "Decimal";
             else if item != "" then
                 target = "Array";
             else if keyKind(kind) != "" then
@@ -1588,8 +1591,14 @@ class Lowering
                     end
                 end
             end
-            if found == null or not found.isNative then
+            if found == null then
                 throw new NotYet("the method '${name}'");
+            end
+            if not found.isNative then
+                if target != "Array" or found.line < 4000000000 then
+                    throw new NotYet("the method '${name}'");
+                end
+                return self.shared_(receiver, found, args);
             end
             if args.length != found.params.length then
                 throw new NotYet("default or missing arguments");
@@ -1610,6 +1619,61 @@ class Lowering
                 return -1;
             end
             return self.value(returns, op);
+        end
+
+        // A method of the library written in Nawa: one copy serves all types,
+        // and the call names the types it is used with
+        function shared_(receiver as Int, found as FunctionDecl, args as Array of Arg)
+                as Int throws NotYet
+            if args.length != found.params.length then
+                throw new NotYet("default or missing arguments");
+            end
+            var item = itemKind(self.kindOf(receiver));
+            var bound as Map of (String, String) = [:];
+            bound["T"] = item;
+            var passed = [receiver];
+            for i in 0..<args.length do
+                if args[i].name != "" then
+                    throw new NotYet("named arguments");
+                end
+                var written = found.params[i].kind;
+                var value = -1;
+                match args[i].value
+                    case Lambda(params, returns, arrow, body, own, line) then
+                        // What the lambda gives back says what "U" is
+                        if written.name != "function" or own != "" then
+                            throw new NotYet("this function value");
+                        end
+                        var wanted as Array of String = [];
+                        for one in written.items do
+                            wanted.add(boundKind(one, bound, self.known));
+                        end
+                        value = self.lambda(params, returns, arrow, body, line,
+                                            writtenFunction(wanted, "?"));
+                        var made = functionKinds(self.kindOf(value));
+                        var gives = written.inner[0];
+                        if found.generics.contains(gives.name) then
+                            bound[gives.name] = made[made.length - 1];
+                        end
+                    else
+                        value = self.expressionAs(args[i].value, boundKind(written, bound, self.known));
+                end
+                passed.add(value);
+            end
+            var types = new StringBuilder();
+            types.add(item);
+            for one in found.generics do
+                if one != "T" then
+                    var kind = bound[one];
+                    if kind == null then
+                        throw new NotYet("the type ${one} of '${found.name}'");
+                    end
+                    types.add(", " + kind);
+                end
+            end
+            var returns = boundKind(found.returns[0], bound, self.known);
+            var called = "Array.${found.name}<${types.toString()}>";
+            return self.callOn(returns, Op.Call(called, passed), called, passed, found.mayThrow);
         end
 
         function descends(kind as String, from as String) as Bool
@@ -2051,6 +2115,12 @@ class Lowering
             if name == "String" then
                 return self.value("str", Op.AsText(value));
             end
+            if name == "Decimal" then
+                if from == "str" then
+                    return self.value("opt dec", Op.Convert(value));
+                end
+                return self.value("dec", Op.Convert(value));
+            end
             if from == "str" then
                 // A text may not be a number: the answer is "Int?" or "Float?"
                 if name == "Int" then
@@ -2261,6 +2331,29 @@ function itemKind(kind as String) as String
         return kind[6..<kind.length];
     end
     return "";
+end
+
+// The type written in a method of the library, where "bound" says what the
+// letters stand for
+function boundKind(t as TypeRef, bound as Map of (String, String), known as Set of String)
+        as String throws NotYet
+    if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
+        var stands = bound[t.name];
+        if stands != null then
+            return stands;
+        end
+    end
+    if not t.nullable and t.name == "Array" and t.inner.length == 1 then
+        return "array " + boundKind(t.inner[0], bound, known);
+    end
+    if not t.nullable and t.name == "function" and t.inner.length == 1 then
+        var params as Array of String = [];
+        for one in t.items do
+            params.add(boundKind(one, bound, known));
+        end
+        return writtenFunction(params, boundKind(t.inner[0], bound, known));
+    end
+    return kindName(t, known);
 end
 
 // The type of what an extension method gives or takes, where "T" is "item"
