@@ -43,7 +43,12 @@ class Olds inherits Walker
 end
 
 // Where "continue" and "break" of a loop go
-record Round(again as Int, out as Int)
+// "waiting": how many "defer" were waiting when the loop was entered
+record Round(again as Int, out as Int, waiting as Int)
+end
+
+// A "defer": its statement, the names it sees and what catches around it
+record Waiting(later as Stmt, scope as Array of Seen, handler as Int)
 end
 
 // A method in the table of a class: "code" is the first declaration, which
@@ -91,6 +96,9 @@ class Lowering
         var olds as Array of Before = [];
         var entry as Int = 0;                    // Names that "ensures" sees
         var it as Int = -1;                      // The local of the "a" of "a?.b"
+        var handler as Int = -1;                 // Catches what is thrown here
+        var cleanup as Int = -1;                 // Where a public method checks on the way out
+        var waiting as Array of Waiting = [];
     end
 
     public
@@ -209,10 +217,75 @@ class Lowering
         // ------------------------------------------------ statements
         function block(body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            for one in body do
-                self.statement(one);
+            for i in 0..<body.length do
+                match body[i].kind
+                    case Deferred(later) then
+                        // The rest of the block is inside it
+                        self.deferred(later, body, i + 1);
+                        break;
+                    else
+                        self.statement(body[i]);
+                end
             end
             self.forget(outer);
+        end
+
+        // The statements from "first" on, then "later", also when an error
+        // leaves them. The "defer" code is lowered again at every way out
+        function deferred(later as Stmt, body as Array of Stmt, first as Int) as Void throws NotYet
+            var cleanup = self.f.block();
+            var done = self.f.block();
+            var outer = self.handler;
+            self.handler = cleanup;
+            var names as Array of Seen = [];
+            for one in self.scope do
+                names.add(one);
+            end
+            self.waiting.add(new Waiting(later, names, outer));
+            var rest as Array of Stmt = [];
+            for i in first..<body.length do
+                rest.add(body[i]);
+            end
+            self.block(rest);
+            self.handler = outer;
+            var at_ = self.waiting.length - 1;
+            self.runDeferred(at_);
+            self.leave(Ending.Jump(done), cleanup);
+            var error = self.value("obj Error", Op.Caught);
+            var local = self.declare("for error", "obj Error");
+            self.effect(Op.Store(local, error));
+            self.effect(Op.HoldTrace);
+            self.runDeferred(at_);
+            self.effect(Op.RestoreTrace);
+            var again = self.load(local);
+            self.leave(Ending.Rethrow(again, outer), done);
+            self.forget(self.scope.length - 1);
+            self.waiting.removeAt(at_);
+        end
+
+        function runDeferred(at_ as Int) as Void throws NotYet
+            var one = self.waiting[at_];
+            var scope = self.scope;
+            var handler = self.handler;
+            var there as Array of Seen = [];
+            for name in one.scope do
+                there.add(name);
+            end
+            self.scope = there;
+            self.handler = one.handler;
+            self.statement(one.later);
+            self.scope = scope;
+            self.handler = handler;
+        end
+
+        // What a jump out runs on its way: those put off after "from", the
+        // last first
+        function unwind(from as Int) as Void throws NotYet
+            var at_ = self.waiting.length - 1;
+            while at_ >= from do
+                self.runDeferred(at_);
+                at_ -= 1;
+            end
         end
 
         // The names declared since "mark" are gone
@@ -252,7 +325,7 @@ class Lowering
                     self.leave(Ending.Jump(head), head);
                     var test_ = self.fits(self.expression(condition), "bool");
                     self.leave(Ending.Branch(test_, inside, out), inside);
-                    self.loops.add(new Round(head, out));
+                    self.loops.add(new Round(head, out, self.waiting.length));
                     self.block(body);
                     self.loops.removeAt(self.loops.length - 1);
                     self.leave(Ending.Jump(head), out);
@@ -268,6 +341,16 @@ class Lowering
                     if value.length > 0 then
                         answer = self.expressionAs(value[0], self.f.returns);
                     end
+                    // The result is worked out before what was put off runs
+                    if answer >= 0 and self.waiting.length > 0 then
+                        var local = self.declare("for result", self.kindOf(answer));
+                        self.effect(Op.Store(local, answer));
+                        self.unwind(0);
+                        self.forget(self.scope.length - 1);
+                        answer = self.load(local);
+                    else
+                        self.unwind(0);
+                    end
                     // What follows a jump is never run, but has to go somewhere
                     var dead = self.f.block();
                     if self.exit >= 0 then
@@ -279,11 +362,21 @@ class Lowering
                         self.leave(Ending.Give(answer), dead);
                     end
                 case BreakLoop then
+                    var round = self.loops[self.loops.length - 1];
+                    self.unwind(round.waiting);
                     var dead = self.f.block();
-                    self.leave(Ending.Jump(self.loops[self.loops.length - 1].out), dead);
+                    self.leave(Ending.Jump(round.out), dead);
                 case ContinueLoop then
+                    var round = self.loops[self.loops.length - 1];
+                    self.unwind(round.waiting);
                     var dead = self.f.block();
-                    self.leave(Ending.Jump(self.loops[self.loops.length - 1].again), dead);
+                    self.leave(Ending.Jump(round.again), dead);
+                case ThrowError(value) then
+                    var error = self.sure(self.expression(value));
+                    var dead = self.f.block();
+                    self.leave(Ending.Throw(error, self.handler), dead);
+                case TryCatch(body, catches) then
+                    self.attempt(body, catches);
                 case AssertThat(value) then
                     match value
                         case Binary(left, op, right) then
@@ -304,6 +397,55 @@ class Lowering
                 else
                     throw new NotYet("this statement");
             end
+        end
+
+        function attempt(body as Array of Stmt, catches as Array of Catch) as Void throws NotYet
+            var caught = self.f.block();
+            var done = self.f.block();
+            var outer = self.handler;
+            self.handler = caught;
+            self.block(body);
+            self.handler = outer;
+            self.leave(Ending.Jump(done), caught);
+            var error = self.value("obj Error", Op.Caught);
+            for one in catches do
+                var wanted = kindName(one.kind, self.known);
+                var holds = self.value("bool", Op.IsA(error, wanted));
+                var inside = self.f.block();
+                var next = self.f.block();
+                self.leave(Ending.Branch(holds, inside, next), inside);
+                var mark = self.scope.length;
+                var held = error;
+                if wanted != "obj Error" then
+                    held = self.value(wanted, Op.Unwrap(error));
+                end
+                var local = self.declare(one.name, wanted);
+                self.effect(Op.Store(local, held));
+                self.block(one.body);
+                self.forget(mark);
+                self.leave(Ending.Jump(done), next);
+            end
+            self.leave(Ending.Rethrow(error, outer), done);
+        end
+
+        // A call of code that may throw: inside "try" it has two ways on.
+        // "called" is how the call is written
+        function callOn(returns as String, op as Op, called as String,
+                        values as Array of Int, mayThrow as Bool) as Int
+            if self.handler >= 0 and mayThrow then
+                var answer = -1;
+                if returns != "void" then
+                    answer = self.f.register(returns);
+                end
+                var ok = self.f.block();
+                self.leave(Ending.Invoke(answer, called, values, ok, self.handler), ok);
+                return answer;
+            end
+            if returns == "void" then
+                self.effect(op);
+                return -1;
+            end
+            return self.value(returns, op);
         end
 
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
@@ -431,7 +573,7 @@ class Lowering
             var place = self.load(index);
             var found = self.value(item, Op.Index(held, place));
             self.effect(Op.Store(slot, found));
-            self.loops.add(new Round(step, out));
+            self.loops.add(new Round(step, out, self.waiting.length));
             self.block(body);
             self.loops.removeAt(self.loops.length - 1);
             self.leave(Ending.Jump(step), step);
@@ -467,7 +609,7 @@ class Lowering
             end
             var more = self.value("bool", Op.Binary(test_, now, last));
             self.leave(Ending.Branch(more, inside, out), inside);
-            self.loops.add(new Round(step, out));
+            self.loops.add(new Round(step, out, self.waiting.length));
             self.block(body);
             self.loops.removeAt(self.loops.length - 1);
             self.leave(Ending.Jump(step), step);
@@ -771,11 +913,7 @@ class Lowering
                     end
                     var made = self.given(found, args);
                     var returns = kindName(found.returns[0], self.known);
-                    if returns == "void" then
-                        self.effect(Op.Call(name, made));
-                        return -1;
-                    end
-                    return self.value(returns, Op.Call(name, made));
+                    return self.callOn(returns, Op.Call(name, made), name, made, found.mayThrow);
                 case Member(owner, name) then
                     if owner == Expr.Name("Console") and name == "writeLine" then
                         self.effect(Op.Native("Console.writeLine", self.values(args)));
@@ -877,11 +1015,8 @@ class Lowering
                 as Int throws NotYet
             var returns = kindName(layout.slots[place].code.returns[0], self.known);
             var op = Op.Virtual(layout.name, place, values);
-            if returns == "void" then
-                self.effect(op);
-                return -1;
-            end
-            return self.value(returns, op);
+            var called = "virtual ${layout.name} #${place}";
+            return self.callOn(returns, op, called, values, layout.slots[place].code.mayThrow);
         end
 
         // The values of the arguments, in the order of the parameters of "code".
@@ -954,7 +1089,8 @@ class Lowering
             else if args.length > 0 then
                 throw new NotYet("arguments for no constructor");
             end
-            return self.value("obj " + name, Op.Call(name, values));
+            var mayThrow = layout.builder.length > 0 and layout.builder[0].mayThrow;
+            return self.callOn("obj " + name, Op.Call(name, values), name, values, mayThrow);
         end
 
         // "object.name(...)", on an object or on "super"
@@ -994,12 +1130,8 @@ class Lowering
             // "super.f()" always runs the parent's code
             values[0] = self.fits(values[0], "obj " + slot.owner);
             var returns = kindName(slot.code.returns[0], self.known);
-            var op = Op.Call("${slot.owner}.${name}", values);
-            if returns == "void" then
-                self.effect(op);
-                return -1;
-            end
-            return self.value(returns, op);
+            var called = "${slot.owner}.${name}";
+            return self.callOn(returns, Op.Call(called, values), called, values, slot.code.mayThrow);
         end
 
         // A constructor: the parent's one first, then the field defaults
@@ -1057,7 +1189,8 @@ class Lowering
                         values.add(one);
                     end
                 end
-                self.value("obj " + base.name, Op.Call(base.name, values));
+                var mayThrow = base.builder.length > 0 and base.builder[0].mayThrow;
+                self.callOn("obj " + base.name, Op.Call(base.name, values), base.name, values, mayThrow);
             end
             for field in own do
                 if field.fallback.length > 0 then
@@ -1113,6 +1246,12 @@ class Lowering
                 end
                 self.exit = self.f.block();
             end
+            // An error that leaves a public method must not leave a broken
+            // object: the invariants are checked on that way out too
+            if visible then
+                self.cleanup = self.f.block();
+                self.handler = self.cleanup;
+            end
         end
 
         // What runs after it: the one way out, where "ensures" is checked
@@ -1125,10 +1264,12 @@ class Lowering
             else
                 self.f.blocks[self.at].ending = Ending.Give(-1);
             end
-            if visible then
-                // The way out of an error is not reached yet (nothing throws
-                // here), but its value still takes a number
-                self.f.register("obj Error");
+            self.handler = -1;
+            if self.cleanup >= 0 then
+                self.at = self.cleanup;
+                var error = self.value("obj Error", Op.Caught);
+                self.effect(Op.CheckInvariant);
+                self.leave(Ending.Rethrow(error, -1), self.cleanup);
             end
             if self.exit >= 0 then
                 self.at = self.exit;
@@ -1365,7 +1506,15 @@ function lower(program as ProgramTree) as String throws NotYet
             own.add(one);
         end
     end
+    // "Error" is the one library class that is used: the parent of the others
     var layouts as Map of (String, LoweredClass) = [:];
+    for one in program.classes do
+        if one.name == "Error" then
+            all[one.name] = one;
+            known.add(one.name);
+            layOut(one, all, layouts);
+        end
+    end
     for one in own do
         layOut(one, all, layouts);
     end

@@ -611,6 +611,126 @@ function main() as Void
     echo! v ?? u ?? "both";
     d.friend?.sound();
 end"##,
+    r##"import Nawa.IO;
+class Bad inherits Error
+    public
+        function Bad(m as String) as Self
+            super(m);
+        end
+    end
+end
+function f(n as Int) as Int throws Bad
+    if n < 0 then
+        throw new Bad("neg");
+    end
+    return n;
+end
+function main() as Void
+    try
+        echo! f(1);
+    catch e as Bad
+        echo! e.message;
+    end
+end"##,
+    r##"import Nawa.IO;
+
+class Bad inherits Error
+    public
+        function Bad(m as String) as Self
+            super(m);
+        end
+    end
+end
+
+class Empty inherits Error
+    public
+        property size as Int = 0;
+
+        function Empty(size as Int) as Self throws Bad
+            super("empty");
+            if size < 0 then
+                throw new Bad("size");
+            end
+            self.size = size;
+        end
+    end
+end
+
+open class Stock
+    private
+        var count as Int = 0;
+    end
+
+    public
+        function take(n as Int) as Int throws Error
+            defer echo! "taken";
+            if n > 10 then
+                throw new Bad("many");
+            end
+            self.count += n;
+            return self.count;
+        end
+
+        function safe(n as Int) as Int
+            try
+                return self.take(n);
+            catch e as Error
+                echo! e.message;
+            end
+            return -1;
+        end
+    end
+end
+
+function check(n as Int) as Void throws Bad, Empty
+    if n == 1 then
+        throw new Bad("one");
+    end
+    if n == 2 then
+        throw new Empty(2);
+    end
+end
+
+function outer() as Int throws Error
+    for i in 0..<3 do
+        defer echo! "step ${i}";
+        if i == 1 then
+            continue;
+        end
+        check(i);
+        if i == 2 then
+            break;
+        end
+    end
+    var s = new Stock();
+    defer echo! "leaving";
+    return s.take(2);
+end
+
+function main() as Void
+    try
+        check(1);
+        echo! outer();
+    catch e as Bad
+        echo! "bad " + e.message;
+    catch e as Empty
+        echo! "empty ${e.size}";
+    catch e as Error
+        echo! "other " + e.message;
+    end
+    try
+        try
+            var s = new Stock();
+            echo! s.safe(3);
+        catch e as Error
+            throw e;
+        end
+    catch x as Error
+        echo! x.message;
+    end
+    defer echo! "bye";
+    echo! "end";
+end"##,
 ];
 
 #[test]

@@ -30,6 +30,10 @@ enum Op
     define Unwrap(value as Int);                     // What "T?" holds
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
+    define Caught;                                   // The error that arrived
+    define HoldTrace;
+    define RestoreTrace;
+    define IsA(value as Int, kind as String);        // x is Dog
     define Check(kind as String, value as Int);      // "require", "ensure", "assert"
     define CheckEqual(left as Int, right as Int);
 end
@@ -45,6 +49,11 @@ enum Ending
     define Branch(cond as Int, yes as Int, no as Int);
     define Give(value as Int);                       // -1: gives nothing
     define MissingReturn;
+    // "to" is the block that catches it here, or -1
+    define Throw(value as Int, to as Int);
+    define Rethrow(value as Int, to as Int);         // No "catch" took it
+    // A call of code that may throw, inside "try": it has two ways on
+    define Invoke(answer as Int, called as String, args as Array of Int, ok as Int, failed as Int);
 end
 
 class Block
@@ -114,6 +123,17 @@ class Code
                     case Branch(cond, yes, no) then
                         work.add(no);
                         work.add(yes);
+                    case Invoke(answer, called, args, ok, failed) then
+                        work.add(failed);
+                        work.add(ok);
+                    case Throw(value, to) then
+                        if to >= 0 then
+                            work.add(to);
+                        end
+                    case Rethrow(value, to) then
+                        if to >= 0 then
+                            work.add(to);
+                        end
                     else
                 end
             end
@@ -131,6 +151,16 @@ class Code
                         one.ending = Ending.Jump(numbers[to]);
                     case Branch(cond, yes, no) then
                         one.ending = Ending.Branch(cond, numbers[yes], numbers[no]);
+                    case Invoke(answer, called, args, ok, failed) then
+                        one.ending = Ending.Invoke(answer, called, args, numbers[ok], numbers[failed]);
+                    case Throw(value, to) then
+                        if to >= 0 then
+                            one.ending = Ending.Throw(value, numbers[to]);
+                        end
+                    case Rethrow(value, to) then
+                        if to >= 0 then
+                            one.ending = Ending.Rethrow(value, numbers[to]);
+                        end
                     else
                 end
             end
@@ -164,6 +194,10 @@ class Code
                 case Unwrap(value) => "unwrap.${self.kinds[target].replace(" ", ".")} %${value}";
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
+                case Caught => "caught";
+                case HoldTrace => "hold trace";
+                case RestoreTrace => "restore trace";
+                case IsA(value, kind) => "is %${value}, ${kind}";
                 case Check(kind, value) => "${kind} %${value}";
                 case CheckEqual(left, right) => "asserteq %${left}, %${right}";
             end;
@@ -198,6 +232,10 @@ class Code
                     case Jump(to) => "jump b${to}";
                     case Branch(cond, yes, no) => "branch %${cond} ? b${yes} : b${no}";
                     case Give(value) => given(value);
+                    case Throw(value, to) => "throw %${value}" + towards(to);
+                    case Rethrow(value, to) => "rethrow %${value}" + towards(to);
+                    case Invoke(answer, called, args, ok, failed) =>
+                        invoked(answer, called, args) + " -> ok b${ok}, error b${failed}";
                     case MissingReturn => "missingreturn";
                 end;
                 text.add("  " + ending + "\n");
@@ -212,6 +250,21 @@ function dots(inclusive as Bool) as String
         return "..";
     end
     return "..<";
+end
+
+function towards(block as Int) as String
+    if block < 0 then
+        return "";
+    end
+    return " -> b${block}";
+end
+
+function invoked(answer as Int, called as String, args as Array of Int) as String
+    var text = "invoke ${called}(" + registers(args) + ")";
+    if answer >= 0 then
+        return "%${answer} = " + text;
+    end
+    return text;
 end
 
 function given(value as Int) as String
