@@ -150,7 +150,8 @@ class Lowering
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
-        property extras as Array of Code = [];    // The function values' code
+        property extras as Array of Code = [];
+        property withLibrary as Bool = false;   // A backend needs the library's copies too    // The function values' code
         // The copies of generic methods: which are asked for, and which wait
         property copied as Set of String = new Set of String();
         property pending as Array of CopyAsked = [];
@@ -216,7 +217,7 @@ class Lowering
                 own = self.kindOf(receiver);
             end
             // The code of the library is not written out
-            if found.line < 4000000000 and not self.copied.contains(called) then
+            if (self.withLibrary or found.line < 4000000000) and not self.copied.contains(called) then
                 self.copied.add(called);
                 self.pending.add(new CopyAsked(self.extras.length, called, found, own, bound_,
                                                owner, visible));
@@ -1111,6 +1112,7 @@ class Lowering
             made.consts = self.consts;
             made.interfaces = self.interfaces;
             made.extras = self.extras;
+            made.withLibrary = self.withLibrary;
             made.copied = self.copied;
             made.pending = self.pending;
             made.narrows = self.narrows;
@@ -2349,6 +2351,12 @@ class Lowering
             end
             var returns = boundKind(found.returns[0], bound, self.known);
             var called = "Array.${found.name}<${types.toString()}>";
+            if self.withLibrary and not self.copied.contains(called) then
+                self.copied.add(called);
+                var own = self.kindOf(receiver);
+                self.pending.add(new CopyAsked(self.extras.length, called, found, own, bound, "", false));
+                self.extras.add(new Code(""));
+            end
             return self.callOn(returns, Op.Call(called, passed), called, passed, found.mayThrow);
         end
 
@@ -3295,7 +3303,7 @@ end
 // The text of the NIR of every function of the program itself. "program" is
 // what prepare() (Prepare.nw) left
 // Every function of the program, in the order "nawa ir" writes them
-function lowerCodes(program as ProgramTree) as Array of Code throws NotYet
+function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Code throws NotYet
     // The classes of the program itself; those of the library are not used yet
     var all as Map of (String, ClassDecl) = [:];
     var known = new Set of String();
@@ -3386,6 +3394,7 @@ function lowerCodes(program as ProgramTree) as Array of Code throws NotYet
         lowering.consts = consts;
         lowering.interfaces = interfaces;
         lowering.extras = extras;
+        lowering.withLibrary = withLibrary;
         lowering.copied = copied;
         lowering.pending = pending;
         lowering.narrows = program.narrows;
@@ -3467,7 +3476,7 @@ end
 
 function lower(program as ProgramTree) as String throws NotYet
     var made = new StringBuilder();
-    var codes = lowerCodes(program);
+    var codes = lowerCodes(program, false);
     for i in 0..<codes.length do
         if i > 0 then
             made.add("\n\n");

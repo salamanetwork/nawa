@@ -32,7 +32,7 @@ function main(args as Array of String) as Void
         for path in loader.paths do
             sources.add(File.read(path) ?? "");
         end
-        var ir = llvmModule(lowerCodes(program), loader.paths, sources);
+        var ir = llvmModule(lowerCodes(program, true), loader.paths, sources);
         if not File.write(args[2], ir) then
             Console.error("cannot write ${args[2]}");
             Env.exit(1);

@@ -1565,6 +1565,101 @@ function main() as Void
     echo! "one";
     echo! "two";
 end"##,
+    r##"import Nawa.IO;
+function greet(name as String, n as Int) as String
+    var text = "hi " + name;
+    for i in 0..<n do
+        text += "!";
+    end
+    return text;
+end
+function main() as Void
+    var all = "";
+    for i in 0..<3000 do
+        var a = greet("x${i}", i % 4);
+        var b = greet("y", 2);
+        if i % 500 == 0 then
+            all += a + " " + b + "; ";
+        end
+    end
+    echo! all;
+    echo! all.length;
+    var s = "Nawa لغة";
+    echo! s[0];
+    echo! s[5..<8];
+    echo! s.toUpper();
+    echo! "  t  ".trim() + "|";
+    echo! s.contains("لغة");
+    echo! s.startsWith("x") or s.endsWith("x");
+    echo! s.replace("Nawa", "نوا");
+    echo! "-".repeat(5);
+    echo! "7".padLeft(3, '0');
+    echo! "7".padRight(3, '.');
+    echo! 3.14159.toFixed(2);
+    echo! '5'.isDigit();
+    echo! 'a'.isLetter();
+    echo! 'a'.code();
+    for c in "ab" do
+        echo! c;
+        echo! c == 'a';
+    end
+    echo! "${1} ${2.5} ${true} ${'c'} ${s}";
+    echo! "abc" < "abd";
+    echo! s == "Nawa لغة";
+    echo! s != "x";
+    echo! s[20];
+end"##,
+    r##"import Nawa.IO;
+function fill(n as Int) as Array of String
+    var a as Array of String = [];
+    for i in 0..<n do
+        a.add("item ${i % 7}");
+    end
+    return a;
+end
+function find(a as Array of Int, x as Int) as Int?
+    for i in 0..<a.length do
+        if a[i] == x then return i; end
+    end
+    return null;
+end
+function main(args as Array of String) as Void
+    var keep = fill(2000);
+    for i in 0..<300 do
+        var t = fill(20);
+        keep[i] = t[i % 20] + "!";
+    end
+    echo! keep.length;
+    echo! keep[0..<4];
+    echo! keep.contains("item 3");
+    keep.sort();
+    echo! [keep[0], keep[keep.length - 1]].join(" ~ ");
+    var nums = [5, 3, 9, 1];
+    nums.sort();
+    nums.add(10);
+    echo! nums;
+    echo! nums.removeAt(0);
+    echo! nums;
+    for n in nums do echo! n * 2; end
+    var at = find(nums, 9);
+    echo! at != null;
+    if at != null then echo! at + 1; end
+    echo! find(nums, 100) ?? -1;
+    var grid = [[1.5, 2.0], [3.0]];
+    echo! grid;
+    echo! grid[1][0];
+    var flags = [true, false];
+    echo! "${flags} ${['a','b']}";
+    var words = "a,b,c".split(",");
+    echo! words.length;
+    var maybe as String? = null;
+    echo! maybe == null;
+    echo! maybe ?? "none";
+    maybe = "yes";
+    echo! maybe ?? "none";
+    echo! args.length;
+    echo! nums[99];
+end"##,
 ];
 
 // The compiler written in Nawa writes LLVM IR; what clang makes of it must do
@@ -1596,7 +1691,8 @@ fn programs_built_by_the_compiler_in_nawa_do_as_in_the_vm() {
         assert_eq!(wrote.0, Some(0), "{program}\n{}{}", wrote.1, wrote.2);
         let linked = ran(Command::new(nawa).args(["link", "p.ll", "-o", "p.exe"]));
         assert_eq!(linked.0, Some(0), "{program}\n{}", linked.2);
-        let built = ran(&mut Command::new(folder.join("p.exe")));
+        // Collecting at every allocation shows a value the collector was not told of
+        let built = ran(Command::new(folder.join("p.exe")).env("NAWA_GC_STRESS", "1"));
         let vm = ran(Command::new(nawa).arg(&file));
         assert_eq!(built, vm, "{program}");
     }
