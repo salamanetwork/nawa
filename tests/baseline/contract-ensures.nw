@@ -1,0 +1,10 @@
+import Nawa.IO;
+function twice(n as Int) as Int
+    ensures result == n + n
+
+    return n * n;
+end
+function main() as Void
+    echo! twice(2);
+    echo! twice(3);
+end

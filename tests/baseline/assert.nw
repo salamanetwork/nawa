@@ -1,0 +1,6 @@
+import Nawa.IO;
+function main() as Void
+    assert 1 + 1 == 2;
+    echo! "first";
+    assert 1 > 2;
+end

@@ -1,0 +1,42 @@
+import Nawa.IO;
+class Node
+    public
+        var value as Int = 0;
+        var next as Node? = null;
+
+        function link(value as Int, next as Node) as Void
+            self.value = value;
+            self.next = next;
+        end
+    end
+end
+function chain(length as Int) as Node
+    var head = new Node();
+    for i in 1..<length do
+        var made = new Node();
+        made.link(i, head);
+        head = made;
+    end
+    return head;
+end
+function sum(from as Node) as Int
+    var total = 0;
+    var at as Node? = from;
+    while at != null do
+        var here = at;
+        if here != null then
+            total += here.value;
+            at = here.next;
+        end
+    end
+    return total;
+end
+function main() as Void
+    // Kept alive while much garbage is made and collected
+    var kept = chain(200000);
+    for round in 1..30 do
+        var garbage = chain(20000);
+        var text = "r${garbage.value}" + "x";
+    end
+    echo! sum(kept);
+end

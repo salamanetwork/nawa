@@ -30,7 +30,8 @@ use std::fmt::Write;
 // What the runtime and LLVM give
 const DECLARATIONS: &str = "\
 declare void @nawa_rt_start()
-declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)
+declare void @nawa_rt_stack(ptr, ptr, ptr, ptr, ptr)
+declare ptr @llvm.stacksave.p0()
 declare void @nawa_rt_print_error(ptr)
 declare ptr @nawa_rt_dir_list(ptr)
 declare ptr @nawa_rt_env_get(ptr)
@@ -290,6 +291,7 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         out,
         "\n@nawa_at = internal global i64 0\n\
          @nawa_depth = internal global i64 1\n\
+         @nawa_floor = internal global i64 0\n\
          @nawa_ids = internal global [{DEPTH} x i32] zeroinitializer\n\
          @nawa_lines = internal global [{DEPTH} x i64] zeroinitializer\n\
          @nawa_selves = internal global [{DEPTH} x ptr] zeroinitializer\n\
@@ -326,7 +328,7 @@ pub fn emit(module: &Module, entry: usize, files: &[SourceFile]) -> Built<String
         );
     }
     out.push_str(
-        "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n",
+        "  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at, ptr @nawa_floor)\n",
     );
     out.push_str("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
     let _ = writeln!(
@@ -589,7 +591,13 @@ impl Writer<'_> {
     // Puts the call on the stack of calls around "text", which makes it
     fn call(&mut self, to: &str, object: Option<&str>, text: &str, line: usize) {
         let depth = self.temporary("load i64, ptr @nawa_depth");
-        let full = self.temporary(&format!("icmp sge i64 {depth}, {DEPTH}"));
+        // Too many calls, or too little of the stack left for one more
+        let deep = self.temporary(&format!("icmp sge i64 {depth}, {DEPTH}"));
+        let top = self.temporary("call ptr @llvm.stacksave.p0()");
+        let here = self.temporary(&format!("ptrtoint ptr {top} to i64"));
+        let floor = self.temporary("load i64, ptr @nawa_floor");
+        let low = self.temporary(&format!("icmp ult i64 {here}, {floor}"));
+        let full = self.temporary(&format!("or i1 {deep}, {low}"));
         self.fail_if(&full, "stack overflow", line);
         let caller = self.temporary(&format!("sub i64 {depth}, 1"));
         let at = self.temporary(&format!("getelementptr i64, ptr @nawa_lines, i64 {caller}"));

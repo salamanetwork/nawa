@@ -17,7 +17,8 @@ const LLVM_DEPTH = 10000;
 function llvmDeclarations() as String
     var all = [
         "declare void @nawa_rt_start()",
-        "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)",
+        "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr, ptr)",
+        "declare ptr @llvm.stacksave.p0()",
         "declare void @nawa_rt_print_error(ptr)",
         "declare ptr @nawa_rt_dir_list(ptr)",
         "declare ptr @nawa_rt_env_get(ptr)",
@@ -1006,7 +1007,13 @@ class LlvmFunction
         // "stack overflow" and the calls an error shows
         function call(to as String, object as String, text as String)
             var depth = self.temporary("load i64, ptr @nawa_depth");
-            var full = self.temporary("icmp sge i64 ${depth}, ${LLVM_DEPTH}");
+            // Too many calls, or too little of the stack left for one more
+            var deep = self.temporary("icmp sge i64 ${depth}, ${LLVM_DEPTH}");
+            var top = self.temporary("call ptr @llvm.stacksave.p0()");
+            var here = self.temporary("ptrtoint ptr ${top} to i64");
+            var floor = self.temporary("load i64, ptr @nawa_floor");
+            var low = self.temporary("icmp ult i64 ${here}, ${floor}");
+            var full = self.temporary("or i1 ${deep}, ${low}");
             self.failIf(full, "stack overflow");
             var caller = self.temporary("sub i64 ${depth}, 1");
             var place = self.temporary("getelementptr i64, ptr @nawa_lines, i64 ${caller}");
@@ -2602,6 +2609,7 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
 
     out.add("\n@nawa_at = internal global i64 0\n");
     out.add("@nawa_depth = internal global i64 1\n");
+    out.add("@nawa_floor = internal global i64 0\n");
     out.add("@nawa_ids = internal global [${LLVM_DEPTH} x i32] zeroinitializer\n");
     out.add("@nawa_lines = internal global [${LLVM_DEPTH} x i64] zeroinitializer\n");
     out.add("@nawa_selves = internal global [${LLVM_DEPTH} x ptr] zeroinitializer\n");
@@ -2629,7 +2637,7 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
         var source = texts.bytes(sources[i]);
         out.add("  call void @nawa_rt_source(ptr ${path}, i64 ${byteLength(paths[i])}, ptr ${source}, i64 ${byteLength(sources[i])})\n");
     end
-    out.add("  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n");
+    out.add("  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at, ptr @nawa_floor)\n");
     out.add("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
     out.add("  call void @nawa_rt_tasks(ptr @nawa_selves, ptr @nawa_error, ptr @nawa_roots, i64 ptrtoint (ptr ${oldest} to i64))\n");
     for number in 0..<count do

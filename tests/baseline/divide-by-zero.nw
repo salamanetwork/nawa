@@ -1,0 +1,6 @@
+import Nawa.IO;
+function main() as Void
+    var zero = 0;
+    echo! 7 / 2;
+    echo! 7 / zero;
+end

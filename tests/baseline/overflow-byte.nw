@@ -1,0 +1,8 @@
+import Nawa.IO;
+function main() as Void
+    var b as Byte = 250;
+    b += 5;
+    echo! b;
+    b += 1;
+    echo! b;
+end

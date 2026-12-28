@@ -1850,6 +1850,17 @@ fn nawac_makes_a_program_in_one_step() {
     let out = Command::new(&program).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "9990", "{}", out.status);
 
+    // In a task the stack is smaller and ends before the count of calls does:
+    // that must be reported, not crash
+    let text = include_str!("baseline/deep-recursion-task.nw");
+    std::fs::write(scratch.join("task.nw"), text).unwrap();
+    let made = run(&["--fast", "task.nw"]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let program = scratch.join(format!("task{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&program).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", out.status);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("error: stack overflow"));
+
     // A mistake is told, and no program or work folder is left
     let wrong = "function main() as Void\n    var x as Int = \"a\";\nend\n";
     std::fs::write(scratch.join("bad.nw"), wrong).unwrap();

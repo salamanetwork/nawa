@@ -1,0 +1,12 @@
+import Nawa.IO;
+function find(wanted as Int) as String?
+    if wanted == 1 then return "one"; end
+    return null;
+end
+function main() as Void
+    var a = find(1);
+    if a != null then echo! a.length; end
+    var b = find(2);
+    echo! b ?? "nothing";
+    echo! b?.length ?? -1;
+end

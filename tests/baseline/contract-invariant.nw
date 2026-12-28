@@ -1,0 +1,18 @@
+import Nawa.IO;
+class Tank
+    invariant self.level <= 100
+
+    public
+        var level as Int = 0;
+        function fill(amount as Int) as Void
+            self.level += amount;
+        end
+    end
+end
+function main() as Void
+    var t = new Tank();
+    t.fill(60);
+    echo! t.level;
+    t.fill(60);
+    echo! t.level;
+end

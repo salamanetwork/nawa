@@ -27,6 +27,7 @@ struct Kept {
     roots: usize,
     thrown: (i64, String),
     held: Vec<(i64, String)>,
+    floor: usize, // The lowest address for calls on the task's own stack
 }
 
 // "context" is the task's own machine stack (see context.rs).
@@ -99,6 +100,7 @@ fn keep(s: &State) -> Kept {
             roots: *(s.roots as *const usize),
             thrown: crate::lock(&crate::THROWN).clone(),
             held: crate::lock(&crate::HELD).clone(),
+            floor: *crate::FLOOR.load(Ordering::Relaxed),
         }
     }
 }
@@ -113,6 +115,7 @@ fn bring_back(s: &State, kept: &Kept) {
         std::ptr::copy_nonoverlapping(kept.selves.as_ptr(), selves, kept.selves.len());
         *(s.error as *mut usize) = kept.error;
         *at = kept.at;
+        *crate::FLOOR.load(Ordering::Relaxed) = kept.floor;
         *(s.roots as *mut usize) = kept.roots;
     }
     *crate::lock(&crate::THROWN) = kept.thrown.clone();
@@ -216,6 +219,9 @@ fn run() {
         // The first call, which reports leave out as they do the script
         *ids = id;
         *depth = 1;
+        // This stack starts here
+        *crate::FLOOR.load(Ordering::Relaxed) =
+            crate::floor_of(crate::context::STACK, crate::SPARE / 2);
         let code: extern "C" fn(*mut heap::Header) = std::mem::transmute(code);
         code(closure);
         let error = *(state(|s| s.error) as *const *const heap::Header);

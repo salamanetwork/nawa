@@ -2,7 +2,7 @@
 // Windows, ucontext with mmap on Linux. No outside crates.
 
 /// How much each task can use; only what it touches takes memory
-const STACK: usize = 16 * 1024 * 1024;
+pub const STACK: usize = 16 * 1024 * 1024;
 
 // ---- Windows: "fibers", a stack that the program switches by itself ----
 #[cfg(windows)]

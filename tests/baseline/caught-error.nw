@@ -1,0 +1,15 @@
+import Nawa.IO;
+function risky(n as Int) as Int throws
+    defer echo! "leaving ${n}";
+    if n > 1 then throw new Error("too big: ${n}"); end
+    return n;
+end
+function main() as Void
+    for i in 1..3 do
+        try
+            echo! risky(i);
+        catch e as Error
+            echo! e.message;
+        end
+    end
+end

@@ -1,0 +1,9 @@
+import Nawa.IO;
+function down(n as Int) as Int
+    if n == 0 then return 0; end
+    return down(n - 1) + 1;
+end
+function main() as Void
+    echo! down(5000);
+    echo! down(1000000);
+end

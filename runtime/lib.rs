@@ -162,6 +162,51 @@ fn grow_stack() {
 #[cfg(not(target_os = "linux"))]
 fn grow_stack() {}
 
+// Counting calls is not enough: a call with many locals is large, so the stack
+// can end long before 10000 calls, above all the 16 MB stack of a task. The
+// program also keeps the lowest address a call may be made from, and this file
+// writes it: here for the script, and green.rs for each task.
+static FLOOR: AtomicPtr<usize> = AtomicPtr::new(std::ptr::null_mut());
+
+// Room left below the floor, for the last frame and for the runtime itself
+const SPARE: usize = 1 << 20;
+
+// The lowest address for calls on a stack of "room" bytes that is in use from
+// its top down to about here
+fn floor_of(room: usize, spare: usize) -> usize {
+    let mark = 0u8;
+    let here = std::hint::black_box(&mark) as *const u8 as usize;
+    here.saturating_sub(room.saturating_sub(spare))
+}
+
+// The size of the stack the script runs on
+#[cfg(target_os = "linux")]
+fn script_stack() -> usize {
+    #[repr(C)]
+    struct Limit {
+        current: u64,
+        most: u64,
+    }
+    extern "C" {
+        fn getrlimit(what: i32, limit: *mut Limit) -> i32;
+    }
+    let mut limit = Limit { current: 0, most: 0 };
+    if unsafe { getrlimit(3, &mut limit) } != 0 {
+        return 8 << 20;
+    }
+    limit.current.min(64 << 20) as usize // "unlimited" is a very large number
+}
+
+#[cfg(windows)]
+fn script_stack() -> usize {
+    64 << 20 // Given to the linker (llvm/link.rs)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn script_stack() -> usize {
+    8 << 20
+}
+
 // The line of the program that is in the runtime now
 static AT: AtomicPtr<i64> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -175,7 +220,11 @@ pub fn check_memory() {
 }
 
 #[no_mangle]
-pub extern "C" fn nawa_rt_stack(depth: *mut i64, ids: *mut i32, lines: *mut i64, at: *mut i64) {
+pub extern "C" fn nawa_rt_stack(
+    depth: *mut i64, ids: *mut i32, lines: *mut i64, at: *mut i64, floor: *mut usize,
+) {
+    unsafe { *floor = floor_of(script_stack(), SPARE) };
+    FLOOR.store(floor, Ordering::Relaxed);
     AT.store(at, Ordering::Relaxed);
     DEPTH.store(depth, Ordering::Relaxed);
     IDS.store(ids, Ordering::Relaxed);

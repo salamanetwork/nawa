@@ -1,0 +1,5 @@
+import Nawa.IO;
+function main() as Void
+    var big = 4000000000;
+    echo! big * big;
+end
