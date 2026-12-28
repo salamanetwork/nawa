@@ -250,6 +250,31 @@ function floatBits(number as Float) as String
         + hexDigit(exponent % 16) + digits;
 end
 
+// The text as written between the quotes of an LLVM constant
+function llvmEscaped(text as String) as String
+    var rare = false;    // A control character other than the usual three
+    for c in text do
+        var code = c.code();
+        rare = rare or code == 127 or (code < 32 and code != 9 and code != 10 and code != 13);
+    end
+    // Without one, whole runs are replaced at once: this is quicker than going
+    // one character at a time through the source files
+    if not rare then
+        return text.replace("\\", "\\5C").replace("\"", "\\22").replace("\n", "\\0A")
+            .replace("\r", "\\0D").replace("\t", "\\09");
+    end
+    var made = new StringBuilder();
+    for c in text do
+        var code = c.code();
+        if code < 32 or code == 127 or c == '"' or c == '\\' then
+            made.add("\\" + hexDigit(code / 16) + hexDigit(code % 16));
+        else
+            made.add(String(c));
+        end
+    end
+    return made.toString();
+end
+
 // The constant texts of the program, each made once
 class LlvmTexts
     private
@@ -270,16 +295,7 @@ class LlvmTexts
             end
             var name = "@s${self.count}";
             self.count += 1;
-            var made = new StringBuilder();
-            for c in text do
-                var code = c.code();
-                if code < 32 or code == 127 or c == '"' or c == '\\' then
-                    made.add("\\" + hexDigit(code / 16) + hexDigit(code % 16));
-                else
-                    made.add(String(c));
-                end
-            end
-            self.defined.add("${name} = private unnamed_addr constant [${byteLength(text)} x i8] c\"${made.toString()}\"");
+            self.defined.add("${name} = private unnamed_addr constant [${byteLength(text)} x i8] c\"${llvmEscaped(text)}\"");
             self.names[text] = name;
             return name;
         end
@@ -453,6 +469,9 @@ class LlvmWorld
         property closures as Array of String = [];       // "number captured"
         property waiting as Array of Int = [];           // Functions to write
         property anyInvariants as Bool = false;
+        // Answers that take a look at the whole program are worked out once
+        property reached as Map of (String, Array of Int) = [:];  // By call
+        property late as Map of (Int, Array of Bool) = [:];       // By class
 
         function LlvmWorld(codes as Array of Code, shapes as Array of Shape) as Self
             self.codes = codes;
@@ -613,6 +632,17 @@ class LlvmWorld
         // The functions that a call can reach. "how" is "function", "virtual",
         // "interface" or "value"
         function targets(how as String, name as String, place as Int) as Array of Int
+            var key_ = "${how} ${name} ${place}";
+            var known = self.reached[key_];
+            if known != null then
+                return known;
+            end
+            var found = self.findTargets(how, name, place);
+            self.reached[key_] = found;
+            return found;
+        end
+
+        function findTargets(how as String, name as String, place as Int) as Array of Int
             var found as Array of Int = [];
             if how == "function" then
                 var number = self.numbers[name];
@@ -845,6 +875,16 @@ class LlvmWorld
         // For each field, whether it can be read before it has a value: in its
         // own class or in any that inherits it, so all agree on where it is
         function lateFields(number as Int) as Array of Bool
+            var known = self.late[number];
+            if known != null then
+                return known;
+            end
+            var found = self.findLate(number);
+            self.late[number] = found;
+            return found;
+        end
+
+        function findLate(number as Int) as Array of Bool
             var late as Array of Bool = [];
             for field in 0..<self.shapes[number].fields.length do
                 var first = number;

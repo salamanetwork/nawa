@@ -118,7 +118,7 @@ function gatherParams(program as ProgramTree) as String
             end
         end
     end
-    if rest.keys().length == 0 then
+    if rest.length == 0 then
         return "";
     end
     var v = new Rest(rest);

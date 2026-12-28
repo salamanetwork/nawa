@@ -982,7 +982,7 @@ class Checker inherits Rules
         // ------------------------------------------------ statements
         function statement(s as Stmt) as Void throws CheckError
             var outer = self.here;
-            self.here = [s];
+            self.here = [new Said(s)];
             self.statementIn(s);
             self.here = outer;
         end

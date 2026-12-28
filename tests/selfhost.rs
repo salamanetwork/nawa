@@ -1764,3 +1764,35 @@ fn the_compiler_in_nawa_builds_every_feature() {
     }
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+// Bootstrapping: the compiler in Nawa builds itself, and what that program
+// writes when it builds the compiler again is the same, byte for byte
+#[test]
+fn the_compiler_in_nawa_builds_itself() {
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = env!("CARGO_MANIFEST_DIR");
+    let selfhost = format!("{root}/selfhost");
+    let library = format!("{root}/lib/Nawa");
+    let scratch = std::env::temp_dir().join(format!("nawa-bootstrap-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let at = |name: &str| scratch.join(name).to_str().unwrap().to_string();
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).current_dir(&selfhost).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    };
+    // The first compiler is built by the one in Rust; it builds the second
+    run(nawa, &["build", "build.nw", "-o", &at("first.exe")]);
+    run(&at("first.exe"), &[&library, "build.nw", &at("second.ll")]);
+    run(nawa, &["link", &at("second.ll"), "-o", &at("second.exe")]);
+    run(&at("second.exe"), &[&library, "build.nw", &at("third.ll")]);
+    let second = std::fs::read(at("second.ll")).unwrap();
+    let third = std::fs::read(at("third.ll")).unwrap();
+    assert!(second == third, "the compiler built by itself writes something else");
+    let _ = std::fs::remove_dir_all(&scratch);
+}

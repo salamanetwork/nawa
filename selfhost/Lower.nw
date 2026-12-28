@@ -135,7 +135,7 @@ class Lowering
         var entry as Int = 0;                    // Names that "ensures" sees
         var it as Int = -1;                      // The local of the "a" of "a?.b"
         var writer as String = "";               // Who wrote the contracts in use
-        var here as Array of Stmt = [];          // The statement being translated
+        var here as Array of Said = [];          // The statement being translated
         var handler as Int = -1;                 // Catches what is thrown here
         var cleanup as Int = -1;                 // Where a public method checks on the way out
         var waiting as Array of Waiting = [];
@@ -462,7 +462,7 @@ class Lowering
             var outer = self.scope.length;
             var around = self.here;
             for i in 0..<body.length do
-                self.here = [body[i]];
+                self.here = [new Said(body[i])];
                 match body[i].kind
                     case Deferred(later) then
                         // The rest of the block is inside it
@@ -1556,7 +1556,7 @@ class Lowering
         // A register, or -1 for a call that gives nothing
         function any(e as Expr) as Int throws NotYet
             // A case of an "enum" with data, as the checker found it
-            if self.narrows.keys().length > 0 then
+            if self.narrows.length > 0 then
                 var named = self.narrows["case " + narrowKey(self.here, e)] ?? "";
                 if named != "" then
                     var args as Array of Arg = [];
@@ -1632,7 +1632,7 @@ class Lowering
                     var made = "map ${self.kindOf(key)} ${self.kindOf(held)}";
                     return self.value(made, Op.NewMap(pairs));
                 case ListOf(items) then
-                    if self.narrows.keys().length > 0
+                    if self.narrows.length > 0
                         and self.narrows["list " + narrowKey(self.here, e)] != null then
                         return self.expressionAs(e, "list");
                     end
@@ -1780,7 +1780,7 @@ class Lowering
 
         // The sized type this expression goes into, or ""
         function limitOn(e as Expr) as String
-            if self.narrows.keys().length == 0 then
+            if self.narrows.length == 0 then
                 return "";
             end
             return self.narrows[narrowKey(self.here, e)] ?? "";
@@ -1788,7 +1788,7 @@ class Lowering
 
         // The same for the target of "+=", which is checked once computed
         function fitTarget(target as Expr, value as Int) as Int
-            if self.narrows.keys().length == 0 then
+            if self.narrows.length == 0 then
                 return value;
             end
             var limit = self.narrows["target " + narrowKey(self.here, target)] ?? "";
@@ -1797,7 +1797,7 @@ class Lowering
 
         // A variable that "is" has shown to be of one type is taken out as that
         function narrowed(e as Expr, value as Int) as Int throws NotYet
-            if self.narrows.keys().length == 0 then
+            if self.narrows.length == 0 then
                 return value;
             end
             var name = self.narrows["narrowed " + narrowKey(self.here, e)] ?? "";
@@ -2676,7 +2676,7 @@ class Lowering
                 end
             end
             for i in skip..<body.length do
-                self.here = [body[i]];
+                self.here = [new Said(body[i])];
                 self.statement(body[i]);
             end
             self.closing(contracts, false, true);
@@ -3124,7 +3124,7 @@ end
 // letters stand for
 function boundKind(t as TypeRef, bound as Map of (String, String), known as Set of String)
         as String throws NotYet
-    if bound.keys().length == 0 then
+    if bound.length == 0 then
         return kindName(t, known);
     end
     if t.nullable then

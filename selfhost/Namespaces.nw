@@ -307,7 +307,7 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         end
     end
     // The usual case: no "as" anywhere, so nothing to do
-    if own.keys().length == 0 and aliases.keys().length == 0 then
+    if own.length == 0 and aliases.length == 0 then
         return "";
     end
     var names = new Names(own, aliases, modules);
