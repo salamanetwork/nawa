@@ -503,6 +503,20 @@ open class Rules
             return v.narrowed ?? v.ty;
         end
 
+        // For the lowering to NIR: where "is" has shown a variable to be of a
+        // narrower type than it was declared with
+        function noteNarrowed(e as Expr, name as String, now as Ty)
+            var at = self.position(name);
+            if at < 0 then
+                return;
+            end
+            var declared = self.variables[at].ty.unwrapped();
+            var plain = now.unwrapped();
+            if not sameTy(declared, plain) then
+                self.globals.narrow("narrowed " + narrowKey(self.here, e), plain.show());
+            end
+        end
+
         // Is there a variable of this name? Reading it this way counts as a use
         function hasVariable(name as String) as Bool
             var at = self.position(name);

@@ -1393,6 +1393,7 @@ class Checker inherits Rules
                     end
                     // "[...]" builds a List when a List or "Any" is expected
                     if oneOf(plain, ["List", "Any"]) then
+                        self.globals.narrow("list " + narrowKey(self.here, e), "List");
                         for item in items do
                             self.checkValue(anyOrNull(), item, what);
                         end
@@ -2277,7 +2278,9 @@ class Checker inherits Rules
             end
             var problem = "";
             try
-                return self.lookup(name);
+                var found = self.lookup(name);
+                self.noteNarrowed(Expr.Name(name), name, found);
+                return found;
             catch e as CheckError
                 problem = e.message;
             end

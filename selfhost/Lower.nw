@@ -42,23 +42,6 @@ class Olds inherits Walker
     end
 end
 
-// Finds an "is": after it the checker may see a narrower type, which this
-// stage does not know yet
-class SeeksIs inherits Walker
-    public
-        property found as Bool = false;
-
-        override function expr(e as Expr) as Expr
-            match e
-                case IsType(value, kind) then
-                    self.found = true;
-                else
-            end
-            return self.parts(e);
-        end
-    end
-end
-
 // The names a function value reads, in the order it reads them
 class Reads inherits Walker
     public
@@ -288,11 +271,6 @@ class Lowering
 
         // A value that decides which way to go
         function condition_(e as Expr) as Int throws NotYet
-            var finder = new SeeksIs();
-            finder.expr(e);
-            if finder.found then
-                throw new NotYet("a type narrowed by 'is'");
-            end
             return self.fits(self.expression(e), "bool");
         end
 
@@ -310,8 +288,14 @@ class Lowering
                 case MatchOf(subject, arms, otherwise) then
                     return self.choose(subject, arms, otherwise, wanted);
                 case ListOf(items) then
-                    if plainKind(wanted) == "any" then
-                        throw new NotYet("an array that goes into Any");
+                    if plainKind(wanted) == "any" or plainKind(wanted) == "list" then
+                        // What goes where a List or "Any" is expected builds a List
+                        var mixed as Array of Int = [];
+                        for one in items do
+                            mixed.add(self.expressionAs(one, "opt any"));
+                        end
+                        var built = self.value("list", Op.NewList(mixed));
+                        return self.fits(built, wanted);
                     end
                     var item = itemKind(plainKind(wanted));
                     if item != "" then
@@ -1052,6 +1036,11 @@ class Lowering
                 end
                 before = self.sure(before);
                 var held = plainKind(kind);
+                // What is "Any" was checked with "is"
+                if held == "any" then
+                    before = self.narrowed(target, before);
+                    held = self.kindOf(before);
+                end
                 var added = self.expressionAs(value, held);
                 if held != "i64" and held != "u64" and held != "f64" and held != "str" and held != "dec" then
                     throw new NotYet("'${op}=' on a ${held}");
@@ -1186,7 +1175,7 @@ class Lowering
                     if fixed != null and not self.isLocal(name) then
                         return self.constantOf(fixed);
                     end
-                    return self.load(self.find(name));
+                    return self.narrowed(e, self.load(self.find(name)));
                 case Interpolation(parts) then
                     var texts as Array of Int = [];
                     for part in parts do
@@ -1223,6 +1212,10 @@ class Lowering
                     var made = "map ${self.kindOf(key)} ${self.kindOf(held)}";
                     return self.value(made, Op.NewMap(pairs));
                 case ListOf(items) then
+                    if self.narrows.keys().length > 0
+                        and self.narrows["list " + narrowKey(self.here, e)] != null then
+                        return self.expressionAs(e, "list");
+                    end
                     if items.length == 0 then
                         throw new NotYet("an empty array of no known type");
                     end
@@ -1331,7 +1324,18 @@ class Lowering
                     end
                     return self.value("tuple (" + kinds.toString() + ")", Op.NewTuple(made));
                 case IsType(value, kind) then
-                    var r = self.expression(value);
+                    // What is asked about is the value as it was declared
+                    var r = -1;
+                    match value
+                        case Name(word) then
+                            if self.isLocal(word) then
+                                r = self.load(self.find(word));
+                            end
+                        else
+                    end
+                    if r < 0 then
+                        r = self.expression(value);
+                    end
                     return self.value("bool", Op.IsA(r, kindName(kind, self.known)));
                 case Lambda(params, returns, arrow, body, own, line) then
                     if own != "" then
@@ -1372,6 +1376,24 @@ class Lowering
             end
             var limit = self.narrows["target " + narrowKey(self.here, target)] ?? "";
             return self.fitted(limit, value);
+        end
+
+        // A variable that "is" has shown to be of one type is taken out as that
+        function narrowed(e as Expr, value as Int) as Int throws NotYet
+            if self.narrows.keys().length == 0 then
+                return value;
+            end
+            var name = self.narrows["narrowed " + narrowKey(self.here, e)] ?? "";
+            if name == "" then
+                return value;
+            end
+            var none as Array of TypeRef = [];
+            var kind = kindName(new TypeRef(name, false, none, none), self.known);
+            var held = self.sure(value);
+            if self.kindOf(held) == kind then
+                return held;
+            end
+            return self.value(kind, Op.Unwrap(held));
         end
 
         // Checks a value on its way into a sized type, as the checker asked
@@ -1606,7 +1628,12 @@ class Lowering
                     if owner == Expr.Name("Console") and name == "writeLine" then
                         var shown as Array of Int = [];
                         for one in self.values(args) do
-                            shown.add(self.sure(one));
+                            // A "Any?" is printed as it is, null and all
+                            if self.kindOf(one) == "opt any" then
+                                shown.add(one);
+                            else
+                                shown.add(self.sure(one));
+                            end
                         end
                         self.effect(Op.Native("Console.writeLine", shown));
                         return -1;
@@ -1661,6 +1688,8 @@ class Lowering
                 target = "Float";
             else if kind == "dec" then
                 target = "Decimal";
+            else if kind == "list" then
+                target = "List";
             else if item != "" then
                 target = "Array";
             else if keyKind(kind) != "" then
@@ -2312,6 +2341,8 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
                 return "dec";
             case "Any" then
                 return "any";
+            case "List" then
+                return "list";
             case "String" then
                 return "str";
             case "Void" then
@@ -2442,6 +2473,9 @@ end
 
 // The type of one element of an array, or "" for what is not an array
 function itemKind(kind as String) as String
+    if kind == "list" then
+        return "opt any";
+    end
     if kind.startsWith("array ") then
         return kind[6..<kind.length];
     end

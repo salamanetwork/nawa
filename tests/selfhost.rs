@@ -1157,6 +1157,16 @@ function main() as Void
     echo! box.put(4);
 end"##,
     r##"import Nawa.IO; record P(age as Byte); echo! new P(40).age;"##,
+    r##"import Nawa.IO; function depth(x as Any?) as Int if x is List then
+var d = 0; for item in x do
+var n = depth(item); if n > d then d = n; end end return d + 1; end return 0; end
+var items as List = [1, "two", true, null, [3, [4.5, []]]]; echo! items.length; echo! depth(items); items.add('c'); items[0] = 10;
+var x = items[0]; if x is Int then echo! x + 1; end for item in items do if not (item is List) then echo! item; end end echo! items.contains("two"); echo! items.removeAt(1);
+var inner = items[3]; if inner is List then echo! inner.length; end
+var a = [1];
+var any as Any = a; echo! any is List; for i in 0..300 do
+var t as List = [[i], "s"]; if t.length != 2 then echo! "bad"; end end"##,
+    r##"import Nawa.IO; var l as List = [1]; echo! l[5];"##,
 ];
 
 #[test]
