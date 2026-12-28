@@ -14,6 +14,7 @@ enum Op
     define Unary(name as String, value as Int);
     define Convert(value as Int);                    // To the type of the target
     define AsText(value as Int);
+    define Fit(limit as String, value as Int);       // Fails unless in the range
     define Concat(parts as Array of Int);
     define Call(name as String, args as Array of Int);
     define Native(name as String, args as Array of Int);
@@ -190,6 +191,7 @@ class Code
                 case Unary(name, value) => "${name}.${self.kinds[value].replace(" ", ".")} %${value}";
                 case Convert(value) => "convert.${self.kinds[target].replace(" ", ".")} %${value}";
                 case AsText(value) => "tostring %${value}";
+                case Fit(limit, value) => "fit ${limit}, %${value}";
                 case Concat(parts) => "concat " + registers(parts);
                 case Call(name, args) => "call ${name}(" + registers(args) + ")";
                 case Native(name, args) => "native ${name}(" + registers(args) + ")";

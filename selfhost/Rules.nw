@@ -46,6 +46,16 @@ class Pending
 end
 
 // What is known about the whole program
+// The name under which the checker remembers one expression. The tree has no
+// identity, so it is its text, inside the text of the statement around it
+function narrowKey(around as Array of Stmt, e as Expr) as String
+    var within = "";
+    for s in around do
+        within = s.describe();
+    end
+    return within + " " + e.describe();
+end
+
 class Globals
     public
         property classes as Map of (String, Info) = [:];
@@ -60,6 +70,13 @@ class Globals
         property requests as Array of Request = [];
         property inferred as Map of (String, Ty) = [:];
         property inferring as Array of Pending = [];
+        // Where a value is checked on its way into a sized type ("Byte").
+        // The key is the line and the text of the expression (narrowKey)
+        property narrows as Map of (String, String) = [:];
+
+        function narrow(key as String, limit as String)
+            self.narrows[key] = limit;
+        end
 
         function addRequest(one as Request)
             self.requests.add(one);
@@ -203,6 +220,7 @@ open class Rules
         property inLambda as Bool = false;
         property allowed as Array of String = [];   // Errors that may leave here
         property line as Int = 1;
+        property here as Array of Stmt = [];    // The statement being checked
 
         function Rules(globals as Globals, within as Info?) as Self
             self.globals = globals;

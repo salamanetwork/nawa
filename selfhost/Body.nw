@@ -328,6 +328,7 @@ class Checker inherits Rules
             c.inLambda = self.inLambda;
             c.allowed = self.allowed.copy();
             c.line = self.line;
+            c.here = self.here;
             return c;
         end
 
@@ -977,6 +978,13 @@ class Checker inherits Rules
 
         // ------------------------------------------------ statements
         function statement(s as Stmt) as Void throws CheckError
+            var outer = self.here;
+            self.here = [s];
+            self.statementIn(s);
+            self.here = outer;
+        end
+
+        function statementIn(s as Stmt) as Void throws CheckError
             self.line = s.line;
             match s.kind
                 // "var": the written type wins; without one the value's is taken
@@ -1311,6 +1319,7 @@ class Checker inherits Rules
                     and not (sized == "UnsignedInteger64" and found.tag() == "Int") then
                     throw new CheckError("assignment: expected ${baseOf(sized).show()}, found ${found.show()}");
                 end
+                self.globals.narrow("target " + narrowKey(self.here, target), sized);
             end
             // "total += 1": an Int is exact as a Decimal
             var counted = expected.tag() == "Decimal"
@@ -1440,6 +1449,7 @@ class Checker inherits Rules
                     fitLiteral(limit, v);
                 else
             end
+            self.globals.narrow(narrowKey(self.here, e), limit);
         end
 
         // The contents of another object's array cannot be changed either
@@ -2614,6 +2624,7 @@ class Checker inherits Rules
                 end
                 var held = self.typeOf(args[0].value);
                 var target = limitType(limit);
+                self.globals.narrow(narrowKey(self.here, callee), limit);
                 var number = oneOf(baseOf(limit), ["Int", "ULong", "Float"]);
                 var direct = sameTy(held, baseOf(limit))
                     or (held.tag() == "Int" and (limit == "UnsignedInteger64" or limit == "Float32"));

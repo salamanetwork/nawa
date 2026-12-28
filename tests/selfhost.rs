@@ -1106,6 +1106,57 @@ function main() as Void
     echo! '\'';
     echo! "tab\t\"q\"";
 end"##,
+    r##"import Nawa.IO;
+import Nawa.Types.*;
+
+class Box
+    private
+        var b as Byte = 0;
+    end
+
+    public
+        function put(x as Int) as Byte
+            self.b = x;
+            self.b += 1;
+            return self.b;
+        end
+    end
+end
+
+function half(x as Byte) as Short
+    return x / 2;
+end
+
+function main() as Void
+    var a as Byte = 10;
+    a = 20;
+    a += 5;
+    echo! half(a);
+    var w as Word = Word(a + 1);
+    var t = Byte("12");
+    echo! t ?? 0;
+    var u as UnsignedInteger64 = 5;
+    u += 1;
+    u = u * 2;
+    echo! u;
+    echo! u > 3;
+    var u2 = UnsignedInteger64(7);
+    echo! u2;
+    var f as Float32 = Float32(1);
+    f = f + 0.5;
+    echo! f;
+    var c as AnsiCharacter = 'a';
+    echo! c;
+    var s as ShortString = "hi";
+    echo! s;
+    var list as Array of Byte = [1, 2];
+    list.add(3);
+    list[0] = a + 1;
+    echo! list;
+    var box = new Box();
+    echo! box.put(4);
+end"##,
+    r##"import Nawa.IO; record P(age as Byte); echo! new P(40).age;"##,
 ];
 
 #[test]

@@ -652,6 +652,12 @@ class ProgramTree
         property extensions as Array of ExtensionDecl = [];
         property functions as Array of FunctionDecl = [];
         property statements as Array of Stmt = [];       // Written outside any function
+        property narrows as Map of (String, String) = [:];    // Found by the checker
+
+        function keepNarrows(found as Map of (String, String))
+            self.narrows = found;
+        end
+
         property tests as Array of FunctionDecl = [];    // test "name" ... end
         // "Task of T" of the library, kept for what "spawn" gives (Generics.nw)
         property task as ClassDecl? = null;

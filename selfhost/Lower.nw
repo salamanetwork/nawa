@@ -136,6 +136,7 @@ class Lowering
         var entry as Int = 0;                    // Names that "ensures" sees
         var it as Int = -1;                      // The local of the "a" of "a?.b"
         var writer as String = "";               // Who wrote the contracts in use
+        var here as Array of Stmt = [];          // The statement being translated
         var handler as Int = -1;                 // Catches what is thrown here
         var cleanup as Int = -1;                 // Where a public method checks on the way out
         var waiting as Array of Waiting = [];
@@ -153,6 +154,7 @@ class Lowering
         property interfaces as Map of (String, InterfaceDecl) = [:];
         property extras as Array of String = [];    // The function values' code
         property selfAs as String = "";          // The class a contract speaks of
+        property narrows as Map of (String, String) = [:];  // Sized types to check
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -255,7 +257,7 @@ class Lowering
                 var inside = self.sure(r);
                 return self.fits(inside, wanted);
             end
-            if found == "i64" and wanted == "dec" then
+            if found == "i64" and (wanted == "dec" or wanted == "u64") then
                 return self.value(wanted, Op.Convert(r));    // An Int becomes exact
             end
             if wanted.startsWith("opt ") then
@@ -296,6 +298,9 @@ class Lowering
 
         // A value on its way to a known type: "[]" takes its type from there
         function expressionAs(e as Expr, wanted as String) as Int throws NotYet
+            if e != Expr.NullValue and self.limitOn(e) != "" then
+                return self.fits(self.expression(e), wanted);
+            end
             match e
                 case Lambda(params, returns, arrow, body, own, line) then
                     if own == "" then
@@ -340,7 +345,9 @@ class Lowering
         // ------------------------------------------------ statements
         function block(body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
+            var around = self.here;
             for i in 0..<body.length do
+                self.here = [body[i]];
                 match body[i].kind
                     case Deferred(later) then
                         // The rest of the block is inside it
@@ -351,6 +358,7 @@ class Lowering
                 end
             end
             self.forget(outer);
+            self.here = around;
         end
 
         // The statements from "first" on, then "later", also when an error
@@ -932,6 +940,7 @@ class Lowering
             made.consts = self.consts;
             made.interfaces = self.interfaces;
             made.extras = self.extras;
+            made.narrows = self.narrows;
             return made;
         end
 
@@ -1044,10 +1053,11 @@ class Lowering
                 before = self.sure(before);
                 var held = plainKind(kind);
                 var added = self.expressionAs(value, held);
-                if held != "i64" and held != "f64" and held != "str" and held != "dec" then
+                if held != "i64" and held != "u64" and held != "f64" and held != "str" and held != "dec" then
                     throw new NotYet("'${op}=' on a ${held}");
                 end
                 var combined = self.value(held, Op.Binary(op.toLower(), before, added));
+                combined = self.fitTarget(target, combined);
                 answer = self.fits(combined, kind);
             end
             if slot >= 0 then
@@ -1347,8 +1357,53 @@ class Lowering
             end
         end
 
+        // The sized type this expression goes into, or ""
+        function limitOn(e as Expr) as String
+            if self.narrows.keys().length == 0 then
+                return "";
+            end
+            return self.narrows[narrowKey(self.here, e)] ?? "";
+        end
+
+        // The same for the target of "+=", which is checked once computed
+        function fitTarget(target as Expr, value as Int) as Int
+            if self.narrows.keys().length == 0 then
+                return value;
+            end
+            var limit = self.narrows["target " + narrowKey(self.here, target)] ?? "";
+            return self.fitted(limit, value);
+        end
+
+        // Checks a value on its way into a sized type, as the checker asked
+        function fit(e as Expr, value as Int) as Int
+            return self.fitted(self.limitOn(e), value);
+        end
+
+        function fitted(limit as String, value as Int) as Int
+            if limit == "" then
+                return value;
+            end
+            var from = self.kindOf(value);
+            var base = match limit
+                case "UnsignedInteger64" => "u64";
+                case "Float32" => "f64";
+                case "AnsiCharacter", "WideCharacter" => "char";
+                case "ShortString", "AnsiString" => "str";
+                else => "i64";
+            end;
+            // Text that is not such a number gives null
+            var fromText = plainKind(from) == "str" and base != "str";
+            if fromText or from.startsWith("opt ") then
+                base = "opt " + base;
+            end
+            return self.value(base, Op.Fit(limit, value));
+        end
+
         function expression(e as Expr) as Int throws NotYet
             var r = self.any(e);
+            if r >= 0 then
+                r = self.fit(e, r);
+            end
             if r < 0 then
                 throw new NotYet("a call that gives nothing used as a value");
             end
@@ -1399,12 +1454,12 @@ class Lowering
                 var x = self.kindOf(a);
                 var y = self.kindOf(b);
                 // An Int next to a Decimal becomes one
-                if x == "dec" and y == "i64" then
-                    b = self.fits(b, "dec");
-                    y = "dec";
-                else if x == "i64" and y == "dec" then
-                    a = self.fits(a, "dec");
-                    x = "dec";
+                if (x == "dec" or x == "u64") and y == "i64" then
+                    b = self.fits(b, x);
+                    y = x;
+                else if x == "i64" and (y == "dec" or y == "u64") then
+                    a = self.fits(a, y);
+                    x = y;
                 end
                 if equality and x == "opt " + y then
                     b = self.fits(b, x);      // "==" may compare with what is null
@@ -1528,6 +1583,11 @@ class Lowering
         function call(callee as Expr, args as Array of Arg) as Int throws NotYet
             match callee
                 case Name(name) then
+                    // "Byte(x)": the value, checked to be in the range
+                    if name.startsWith("#") then
+                        var value = self.sure(self.expression(args[0].value));
+                        return self.fit(callee, value);
+                    end
                     if self.isLocal(name) then
                         return self.callValue(self.load(self.find(name)), args);
                     end
@@ -1988,6 +2048,8 @@ class Lowering
                     var place = layout.fieldAt(field.name);
                     var kind = kindName(field.kind, self.known);
                     var object = self.load(0);
+                    // The checker sees a default outside any statement
+                    self.here = [];
                     // A default sees no local names
                     var hidden = self.scope;
                     self.scope = [];
@@ -1997,6 +2059,7 @@ class Lowering
                 end
             end
             for i in skip..<body.length do
+                self.here = [body[i]];
                 self.statement(body[i]);
             end
             self.closing(contracts, false, true);
@@ -2014,6 +2077,7 @@ class Lowering
             var after = false;
             for c in contracts do
                 if c.requiresIt then
+                    self.here = [];
                     var holds = self.fits(self.expression(c.condition), "bool");
                     self.effect(Op.Check("require", holds));
                 else
@@ -2071,6 +2135,7 @@ class Lowering
                 self.selfAs = self.writer;
                 for c in contracts do
                     if not c.requiresIt then
+                        self.here = [];
                         var holds = self.fits(self.expression(c.condition), "bool");
                         self.effect(Op.Check("ensure", holds));
                     end
@@ -2220,6 +2285,20 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
         return "obj ${t.name} of ${t.inner[0].name}";
     end
     if t.inner.length == 0 and t.items.length == 0 then
+        // A sized type is its base type once inside
+        match t.name
+            case "#UnsignedInteger64" then
+                return "u64";
+            case "#Float32" then
+                return "f64";
+            case "#AnsiCharacter", "#WideCharacter" then
+                return "char";
+            case "#ShortString", "#AnsiString" then
+                return "str";
+            case "#Bit", "#Byte", "#Short", "#Word", "#Int32", "#UnsignedInteger32" then
+                return "i64";
+            else
+        end
         match t.name
             case "Int" then
                 return "i64";
@@ -2617,6 +2696,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.consts = consts;
         lowering.interfaces = interfaces;
         lowering.extras = extras;
+        lowering.narrows = program.narrows;
         return lowering;
     end;
     for decl in program.functions do
