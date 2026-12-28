@@ -25,15 +25,15 @@ class Rewriter inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Name(name) then
                     if name == "field" and self.own.length > 0 then
                         self.used = true;
                         return self.own[0];
                     end
                 case Member(owner, name) then
-                    if owner == Expr.SelfRef and self.stored.contains(name) then
-                        return Expr.Member(owner, name + "#");
+                    if owner.kind == ExprKind.SelfRef and self.stored.contains(name) then
+                        return node(ExprKind.Member(owner, name + "#"));
                     end
                 else
             end

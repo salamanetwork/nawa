@@ -28,6 +28,7 @@ function copyOfFunction(f as FunctionDecl) as FunctionDecl
     made.bounds = f.bounds;
     made.mayThrow = f.mayThrow;
     made.errors = f.errors;
+    new Fresh().functionDecl(made);
     return made;
 end
 
@@ -58,6 +59,7 @@ function copyOfClass(c as ClassDecl) as ClassDecl
     made.statics = c.statics;
     made.methods = copyOfMethods(c.methods);
     made.staticMethods = copyOfMethods(c.staticMethods);
+    new Fresh().classDecl(made);
     return made;
 end
 
@@ -324,16 +326,16 @@ class Instances inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Generic(name, types) then
                     var none as Array of TypeRef = [];
                     if usesOpen(shownTypes(types), self.open_) then
                         self.note("a generic function cannot use '${name} of ...'");
-                        return Expr.Generic(name, none);
+                        return node(ExprKind.Generic(name, none));
                     end
-                    return Expr.Name(self.instanceFunction(name, types));
+                    return node(ExprKind.Name(self.instanceFunction(name, types)));
                 case Call(callee, args) then
-                    match callee
+                    match callee.kind
                         case Name(name) then
                             if self.typed.contains(name) then
                                 self.note("write the types: ${name} of ...(...)");
@@ -352,7 +354,7 @@ class Instances inherits Walker
                         return e;
                     end
                     var none as Array of TypeRef = [];
-                    return Expr.NewObject(self.instance(owner, types), args, none);
+                    return node(ExprKind.NewObject(self.instance(owner, types), args, none));
                 else
             end
             return e;
@@ -418,7 +420,7 @@ class NeedsTypes inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case NewObject(owner, args, types) then
                     if self.templates.has(owner) and self.any(types) then
                         self.found = true;

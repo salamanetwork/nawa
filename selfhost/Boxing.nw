@@ -47,7 +47,7 @@ class Found inherits Walker
                         self.patterns_(one.patterns);
                     end
                 case Assign(target, op, value) then
-                    match target
+                    match target.kind
                         case Name(name) then
                             self.assigned.add(name);
                         else
@@ -62,10 +62,10 @@ class Found inherits Walker
             for pattern in items do
                 match pattern
                     case Value(value) then
-                        match value
+                        match value.kind
                             case Call(callee, args) then
                                 for arg in args do
-                                    match arg.value
+                                    match arg.value.kind
                                         case Name(name) then
                                             self.others.add(name);
                                         else
@@ -79,7 +79,7 @@ class Found inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case MatchOf(subject, arms, otherwise) then
                     for arm in arms do
                         self.patterns_(arm.patterns);
@@ -119,7 +119,7 @@ end
 
 // "name[0]": the one item of the box
 function firstOf(name as String) as Expr
-    return Expr.Index(Expr.Name(name), Expr.IntValue(0));
+    return node(ExprKind.Index(node(ExprKind.Name(name)), node(ExprKind.IntValue(0))));
 end
 
 // Second walk: every use of a shared variable goes through its box
@@ -141,7 +141,7 @@ class Share inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Name(name) then
                     if self.variables.contains(name) then
                         return firstOf(name);
@@ -165,7 +165,7 @@ class Share inherits Walker
                         for one in type_ do
                             kind.add(new TypeRef("Array", false, [one], none));
                         end
-                        var held = Expr.ListOf([value[0]]);
+                        var held = node(ExprKind.ListOf([value[0]]));
                         return new Stmt(made.line, StmtKind.VarDecl(name, kind, [held]));
                     end
                 else
@@ -202,7 +202,7 @@ function boxFunction(f as FunctionDecl)
     var none as Array of TypeRef = [];
     for p in f.params do
         if share.params.contains(p.name) then
-            var value = Expr.ListOf([Expr.Name(p.name)]);
+            var value = node(ExprKind.ListOf([node(ExprKind.Name(p.name))]));
             var body = [new Stmt(f.line, StmtKind.VarDecl("${p.name}#", none, [value]))];
             for s in f.body do
                 body.add(s);

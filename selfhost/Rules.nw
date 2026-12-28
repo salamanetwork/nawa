@@ -46,40 +46,10 @@ class Pending
 end
 
 // What is known about the whole program
-// The name under which the checker remembers one expression. The tree has no
-// identity, so it is its text, inside the text of the statement around it
-function narrowKey(around as Array of Said, e as Expr) as String
-    return within(around) + " " + e.describe();
-end
-
-// The text of the statement around an expression, "" outside any
-function within(around as Array of Said) as String
-    if around.length == 0 then
-        return "";
-    end
-    return around[around.length - 1].text();
-end
-
-// A statement and its text. Writing a statement out writes all that is inside
-// it, so it is done once, and only for a statement that a key is asked of
-class Said
-    private
-        var of_ as Array of Stmt = [];
-        var written as String = "";
-    end
-
-    public
-        function Said(statement as Stmt) as Self
-            self.of_ = [statement];
-        end
-
-        function text() as String
-            if self.written == "" then
-                self.written = self.of_[0].describe();
-            end
-            return self.written;
-        end
-    end
+// The name under which the checker remembers one expression: its number. Two
+// that read the same are two, and may need different checks
+function narrowKey(e as Expr) as String
+    return "${e.id}";
 end
 
 class Globals
@@ -97,30 +67,24 @@ class Globals
         property inferred as Map of (String, Ty) = [:];
         property inferring as Array of Pending = [];
         // Where a value is checked on its way into a sized type ("Byte").
-        // The key is the line and the text of the expression (narrowKey)
+        // The key is what is checked there and the expression's number (narrowKey)
         property narrows as Map of (String, String) = [:];
 
         // What the parameters of a lambda with no types written turned out to be
-        property untyped as Map of (String, TypeRef) = [:];
+        property untyped as Map of (Int, TypeRef) = [:];
 
-        function untype(key as String, kind as TypeRef)
+        function untype(key as Int, kind as TypeRef)
             self.untyped[key] = kind;
         end
 
-        // The statements that have a key above. Writing an expression as text is
-        // slow, so it is only done inside one of these
-        property narrowedIn as Map of (String, Bool) = [:];
-
-        function narrow(around as Array of Said, key as String, limit as String)
+        function narrow(key as String, limit as String)
             self.narrows[key] = limit;
-            self.narrowedIn[within(around)] = true;
         end
 
         // What checking found out, kept for the next round: the units that
         // passed are not checked again (see "prepare")
         function carry(before as Globals)
             self.narrows = before.narrows;
-            self.narrowedIn = before.narrowedIn;
             self.untyped = before.untyped;
             self.inferred = before.inferred;
         end
@@ -267,7 +231,6 @@ open class Rules
         property inLambda as Bool = false;
         property allowed as Array of String = [];   // Errors that may leave here
         property line as Int = 1;
-        property here as Array of Said = [];    // The statement being checked
 
         function Rules(globals as Globals, within as Info?) as Self
             self.globals = globals;
@@ -560,7 +523,7 @@ open class Rules
             var declared = self.variables[at].ty.unwrapped();
             var plain = now.unwrapped();
             if not sameTy(declared, plain) then
-                self.globals.narrow(self.here, "narrowed " + narrowKey(self.here, e), plain.show());
+                self.globals.narrow("narrowed " + narrowKey(e), plain.show());
             end
         end
 

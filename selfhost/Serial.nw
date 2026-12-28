@@ -394,7 +394,7 @@ function restore(body as Array of Stmt, defaults as Array of Expr) as Array of S
         match s.kind
             case VarDecl(name, type_, value) then
                 for one in value do
-                    match one
+                    match one.kind
                         case Name(n) then
                             if n.startsWith("keep") then
                                 var place = Int(n[4..<n.length]);

@@ -49,10 +49,10 @@ class Rewrite inherits Walker
                     continue;
                 end
                 var made = self.parts(e);
-                match made
+                match made.kind
                     case Call(callee, args) then
                         if change.kind == "call" then
-                            return Expr.Call(Expr.Name(change.name), args);
+                            return node(ExprKind.Call(node(ExprKind.Name(change.name)), args));
                         end
                     case Spawn(work) then
                         if change.kind == "spawn" then
@@ -80,15 +80,15 @@ class Rewrite inherits Walker
                 var empty as Array of Expr = [];
                 arrow = empty;
             end
-            var run = Expr.Lambda(params, returns, arrow, body, "", change.line);
+            var run = node(ExprKind.Lambda(params, returns, arrow, body, "", change.line));
             var args = [new Arg("", run)];
             if change.nothing then
-                return Expr.Call(Expr.Name("startJob"), args);
+                return node(ExprKind.Call(node(ExprKind.Name("startJob")), args));
             end
             var given as Array of Arg = [];
             var types as Array of TypeRef = [];
-            var made = Expr.NewObject(change.name, given, types);
-            return Expr.Call(Expr.Member(made, "run"), args);
+            var made = node(ExprKind.NewObject(change.name, given, types));
+            return node(ExprKind.Call(node(ExprKind.Member(made, "run")), args));
         end
 
         // for x in channel  =>  while true: got = channel.receive(), until null
@@ -116,9 +116,9 @@ class Rewrite inherits Walker
             var inner = self.block(body);
             var untyped as Array of TypeRef = [];
             var none as Array of Arg = [];
-            var receive = Expr.Call(Expr.Member(Expr.Name(channel), "receive"), none);
-            var there = Expr.Binary(Expr.Name(got), "NotEq", Expr.NullValue);
-            var round = [new Stmt(line, StmtKind.VarDecl(name, untyped, [Expr.Name(got)]))];
+            var receive = node(ExprKind.Call(node(ExprKind.Member(node(ExprKind.Name(channel)), "receive")), none));
+            var there = node(ExprKind.Binary(node(ExprKind.Name(got)), "NotEq", node(ExprKind.NullValue)));
+            var round = [new Stmt(line, StmtKind.VarDecl(name, untyped, [node(ExprKind.Name(got))]))];
             for one in inner do
                 round.add(one);
             end
@@ -129,7 +129,7 @@ class Rewrite inherits Walker
             ];
             return new Stmt(line, StmtKind.BlockOf([
                 new Stmt(line, StmtKind.VarDecl(channel, untyped, [over])),
-                new Stmt(line, StmtKind.WhileLoop(Expr.BoolValue(true), inside))
+                new Stmt(line, StmtKind.WhileLoop(node(ExprKind.BoolValue(true)), inside))
             ]));
         end
     end
@@ -138,7 +138,7 @@ end
 // Every place code can be that may hold a call to rename. A unit in "done"
 // passed the check without asking for a copy, so it has none (see
 // checkProgram). The templates themselves stay as written
-function rewriteProgram(program as ProgramTree, walk as Rewrite, done as Set of String)
+function rewriteProgram(program as ProgramTree, walk as Walker, done as Set of String)
     for one in program.classes do
         if not done.contains("class ${one.name}") then
             walk.classDecl(one);
@@ -241,6 +241,8 @@ end
 // Checks the program, making the copies it asks for. Gives "" or the first
 // mistake; "program" is left as the one to translate
 function prepare(program as ProgramTree) as String
+    // No expression is in two places from here on
+    rewriteProgram(program, new Unique(), new Set of String());
     var made as Map of (String, String) = [:];      // Types asked, and the copy
     var loops = 0;
     var done = new Set of String(); // Checked, and not to be checked again
@@ -269,7 +271,7 @@ function prepare(program as ProgramTree) as String
                     end
                 end
             end
-            program.keepNarrows(globals.narrows, globals.narrowedIn);
+            program.keepNarrows(globals.narrows);
             program.keepUntyped(globals.untyped);
             return withoutCopies(failed);
         end

@@ -1,0 +1,5 @@
+// Expressions that read the same are not the same: what the checker finds out
+// about one (here, a range to check) must not be taken for the other. Two statements on one line
+import Nawa.IO;
+import Nawa.Types.*;
+function main() as Void if true then var total as Int32 = 1; total += 5; echo! total; end if true then var total as Int = 4000000000; total += 5; echo! total; end end

@@ -38,9 +38,9 @@ class Rest inherits Walker
             if self.library then
                 return e;
             end
-            match e
+            match e.kind
                 case Call(callee, args) then
-                    match callee
+                    match callee.kind
                         case Name(name) then
                             var before = self.names[name];
                             if before == null then
@@ -64,7 +64,7 @@ class Rest inherits Walker
                                 end
                             end
                             made.add(new Arg("", joined(extra)));
-                            return Expr.Call(callee, made);
+                            return node(ExprKind.Call(callee, made));
                         else
                     end
                 else
@@ -191,9 +191,9 @@ class SelfName inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case SelfRef then
-                    return Expr.Name("self");
+                    return node(ExprKind.Name("self"));
                 else
             end
             return e;
@@ -404,11 +404,11 @@ end
 
 // The class gets "function f(a) return Interface.f(self, a); end"
 function forwarder(wanted as FunctionDecl, source as String, line as Int) as MethodDecl
-    var args = [new Arg("", Expr.SelfRef)];
+    var args = [new Arg("", node(ExprKind.SelfRef))];
     for p in wanted.params do
-        args.add(new Arg("", Expr.Name(p.name)));
+        args.add(new Arg("", node(ExprKind.Name(p.name))));
     end
-    var call = Expr.Call(Expr.Name(source), args);
+    var call = node(ExprKind.Call(node(ExprKind.Name(source)), args));
     var kind = StmtKind.ReturnWith([call]);
     if wanted.returns[0].name == "Void" then
         kind = StmtKind.Evaluate(call);

@@ -106,7 +106,7 @@ function checkEnum(e as EnumDecl) as Void throws CheckError
     var values = new Set of String();
     for i in 0..<e.names.length do
         var name = e.names[i];
-        var fits = match e.values[i]
+        var fits = match e.values[i].kind
             case TextValue(value) => e.base.name == "String";
             case CharValue(value) => e.base.name == "Char";
             case IntValue(value) => e.base.name == "Int";

@@ -100,7 +100,7 @@ class Hygiene inherits Walker
                 case Assign(target, op, value) then
                     var to = self.expr(target);
                     // An argument may have taken the place of the name
-                    var place = match to
+                    var place = match to.kind
                         case Name(name) => true;
                         case Member(owner, name) => true;
                         case Index(whole, at) => true;
@@ -146,7 +146,7 @@ class Hygiene inherits Walker
         // This decides before the parts are walked: the argument put in belongs
         // to the caller and must stay as it is
         override function expr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Name(name) then
                     var argument = self.given[name];
                     if argument != null then
@@ -154,7 +154,7 @@ class Hygiene inherits Walker
                     end
                     var new_name = self.renames[name];
                     if new_name != null then
-                        return Expr.Name(new_name);
+                        return node(ExprKind.Name(new_name));
                     end
                     if not self.known.contains(name) then
                         self.note("a macro cannot use the outside variable '${name}'");
@@ -175,13 +175,13 @@ class Hygiene inherits Walker
                     return e;
                 case Call(callee, args) then
                     var called = callee;
-                    match callee
+                    match callee.kind
                         case Name(function_name) then
                             // A plain name here is the name of a function
                         else
                             called = self.expr(callee);
                     end
-                    return Expr.Call(called, self.args(args));
+                    return node(ExprKind.Call(called, self.args(args)));
                 else
             end
             return self.parts(e);
@@ -372,11 +372,11 @@ class InLambdas inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     try
                         var made = self.expander.block(body);
-                        return Expr.Lambda(params, returns, arrow, made, own, line);
+                        return node(ExprKind.Lambda(params, returns, arrow, made, own, line));
                     catch error as MacroError
                         if self.problem == "" then
                             self.problem = error.message;
@@ -419,7 +419,7 @@ function expandMacros(program as ProgramTree) as Void throws MacroError
     for m in definitions do
         var dummy as Array of Arg = [];
         for i in 0..<m.params.length do
-            dummy.add(new Arg("", Expr.BoolValue(false)));
+            dummy.add(new Arg("", node(ExprKind.BoolValue(false))));
         end
         expander.call(m.name, dummy, m.line);
     end

@@ -61,7 +61,7 @@ fn a_module_runs_as_the_program_does() {
 
     // Every small program of the project that a module can carry
     let mut same = 0;
-    for folder in ["examples", "tests/baseline", "tests/reuse"] {
+    for folder in ["examples", "tests/baseline", "tests/reuse", "tests/identity"] {
         for file in nawa_files(folder) {
             let file = file.to_str().unwrap().replace('\\', "/");
             let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&file));

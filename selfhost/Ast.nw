@@ -49,7 +49,8 @@ record Arg(name as String, value as Expr)
 end
 
 // A parameter of a lambda. "kind" is empty when the type is not written
-record LambdaParam(name as String, kind as Array of TypeRef)
+// "id" says which parameter it is, as "Expr.id" does for an expression
+record LambdaParam(name as String, kind as Array of TypeRef, id as Int)
     function describe() as String
         if self.kind.length == 0 then
             return self.name;
@@ -84,11 +85,38 @@ record Arm(patterns as Array of Pattern, guard as Array of Expr, value as Expr)
     end
 end
 
+// An expression, and a number that says which one it is. Two expressions that
+// read the same are still two: what the checker finds out about one (a range
+// to check, a type narrowed by "is") is remembered by this number. A walk that
+// rebuilds the tree keeps the numbers (Walk.nw); a copy gets new ones
+record Expr(id as Int, kind as ExprKind)
+    function describe() as String
+        return self.kind.describe();
+    end
+end
+
+// The numbers handed out so far
+class Ids
+    public
+        static var last as Int = 0;
+
+        static function take() as Int
+            Ids.last += 1;
+            return Ids.last;
+        end
+    end
+end
+
+// A new expression, with a number of its own
+function node(kind as ExprKind) as Expr
+    return new Expr(Ids.take(), kind);
+end
+
 // Every kind of expression: one case for each, holding its parts.
 //
 // Something that may be missing (the "else" of a match, the step of a range)
 // is kept as an Array with no items or one item.
-enum Expr
+enum ExprKind
     define IntValue(value as Int);
     define FloatValue(value as Float);
     define DecimalValue(written as String);
@@ -654,17 +682,14 @@ class ProgramTree
         property statements as Array of Stmt = [];       // Written outside any function
         property narrows as Map of (String, String) = [:];    // Found by the checker
 
-        property untyped as Map of (String, TypeRef) = [:];
+        property untyped as Map of (Int, TypeRef) = [:];
 
-        function keepUntyped(found as Map of (String, TypeRef))
+        function keepUntyped(found as Map of (Int, TypeRef))
             self.untyped = found;
         end
 
-        property narrowedIn as Map of (String, Bool) = [:];   // Statements with one
-
-        function keepNarrows(found as Map of (String, String), in_ as Map of (String, Bool))
+        function keepNarrows(found as Map of (String, String))
             self.narrows = found;
-            self.narrowedIn = in_;
         end
 
         property tests as Array of FunctionDecl = [];    // test "name" ... end

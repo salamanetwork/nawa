@@ -1,0 +1,17 @@
+// Expressions that read the same are not the same: what the checker finds out
+// about one (here, a range to check) must not be taken for the other. Two arms of one "match"
+import Nawa.IO;
+import Nawa.Types.*;
+enum Box
+    define Small(v as Int32);
+    define Big(v as Int);
+end
+function short(x as Int32) as Int return x; end
+function long(x as Int) as Int return x; end
+function read(b as Box) as Int
+    return match b case Small(v) => short(v + 1); case Big(v) => long(v + 1); end;
+end
+function main() as Void
+    echo! read(Box.Small(1));
+    echo! read(Box.Big(2147483647));
+end

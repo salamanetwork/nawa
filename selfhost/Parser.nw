@@ -237,7 +237,7 @@ class Parser
                     for item in kind[0].items do
                         types.add(item);
                     end
-                    value.add(Expr.NewObject(kind[0].name, args, types));
+                    value.add(node(ExprKind.NewObject(kind[0].name, args, types)));
                 else
                     value.add(self.expression());
                 end
@@ -392,23 +392,23 @@ class Parser
             var place = "#at" + mark;
             var none as Array of Arg = [];
             var turn = [
-                variable(line, key, Expr.Index(Expr.Name(keys), Expr.Name(place))),
-                variable(line, value, Expr.Index(Expr.Name(values), Expr.Name(place)))
+                variable(line, key, node(ExprKind.Index(node(ExprKind.Name(keys)), node(ExprKind.Name(place))))),
+                variable(line, value, node(ExprKind.Index(node(ExprKind.Name(values)), node(ExprKind.Name(place)))))
             ];
             for one in body do
                 turn.add(one);
             end
-            var count = Expr.Member(Expr.Name(keys), "length");
+            var count = node(ExprKind.Member(node(ExprKind.Name(keys)), "length"));
             var noStep as Array of Expr = [];
-            var turns = StmtKind.ForRange(place, Expr.IntValue(0), count, noStep, false, turn);
+            var turns = StmtKind.ForRange(place, node(ExprKind.IntValue(0)), count, noStep, false, turn);
             var all = [
                 variable(line, held, map),
-                variable(line, keys, methodCall(Expr.Name(held), "keys", none)),
-                variable(line, values, methodCall(Expr.Name(held), "values", none)),
+                variable(line, keys, methodCall(node(ExprKind.Name(held)), "keys", none)),
+                variable(line, values, methodCall(node(ExprKind.Name(held)), "values", none)),
                 new Stmt(line, turns)
             ];
             var nothing as Array of Stmt = [];
-            return StmtKind.IfChain([new Branch(Expr.BoolValue(true), all)], nothing);
+            return StmtKind.IfChain([new Branch(node(ExprKind.BoolValue(true)), all)], nothing);
         end
 
         // try ... catch e as Error ... end
@@ -515,14 +515,14 @@ class Parser
                 self.semicolon();
                 return StmtKind.Evaluate(target);
             end
-            match target
+            match target.kind
                 // "a?.x = v": only when "a" is there, so it becomes an "if"
                 case Safe(object, body) then
-                    match object
+                    match object.kind
                         case Name(variableName) then
-                            match body
+                            match body.kind
                                 case Member(owner, name) then
-                                    if owner == Expr.It then
+                                    if owner.kind == ExprKind.It then
                                         return self.safeAssign(object, name, op);
                                     end
                                 else
@@ -566,8 +566,8 @@ class Parser
 
         function safeAssign(object as Expr, name as String, op as String) as StmtKind throws ParseError, LexError
             var line = self.tokens[self.pos].line;
-            var kind = self.assigned(Expr.Member(object, name), op);
-            var there = Expr.Binary(object, "NotEq", Expr.NullValue);
+            var kind = self.assigned(node(ExprKind.Member(object, name)), op);
+            var there = node(ExprKind.Binary(object, "NotEq", node(ExprKind.NullValue)));
             var nothing as Array of Stmt = [];
             return StmtKind.IfChain([new Branch(there, [new Stmt(line, kind)])], nothing);
         end
@@ -588,7 +588,7 @@ class Parser
                 if one.kind.name != "" then     // "" means: not written
                     kind.add(one.kind);
                 end
-                params.add(new LambdaParam(one.name, kind));
+                params.add(new LambdaParam(one.name, kind, Ids.take()));
             end
             if not plainOne then
                 throw self.fail("a local function takes no 'of', 'requires', 'throws', default or 'params'");
@@ -603,7 +603,7 @@ class Parser
                 end
             end
             var arrow as Array of Expr = [];
-            var lambda = Expr.Lambda(params, found.returns, arrow, body, own, found.line);
+            var lambda = node(ExprKind.Lambda(params, found.returns, arrow, body, own, found.line));
             var noType as Array of TypeRef = [];
             return StmtKind.VarDecl(found.name, noType, [lambda]);
         end
@@ -853,14 +853,14 @@ class Parser
             var value = self.expression();
             if declared.length == 0 then
                 var literal = value;
-                match value
+                match value.kind
                     case Unary(op, inner) then
                         if op == "Neg" then
                             literal = inner;
                         end
                     else
                 end
-                var found = match literal
+                var found = match literal.kind
                     case IntValue(v) => "Int";
                     case FloatValue(v) => "Float";
                     case DecimalValue(v) => "Decimal";
@@ -1157,7 +1157,7 @@ class Parser
             end
             self.anonymous.add(made);
             var noTypes as Array of TypeRef = [];
-            return Expr.NewObject(name, args, noTypes);
+            return node(ExprKind.NewObject(name, args, noTypes));
         end
 
         // What follows the name of a class: inherits, implements, invariants,
@@ -1319,7 +1319,7 @@ class Parser
                 fallback.add(self.expression());
             end
             var hidden = name + "#";
-            var own = Expr.Member(Expr.SelfRef, hidden);
+            var own = node(ExprKind.Member(node(ExprKind.SelfRef), hidden));
             var kept = new FieldDecl(hidden, kind, fallback, false, false);
             // "init": only the constructor gives it its value
             var init = self.isName("init") and self.peek(1) == TokenKind.Symbol("Semicolon");
@@ -1346,7 +1346,7 @@ class Parser
                 into.addMethods(new MethodDecl(get, visible, isOpen, overrides));
                 if not init then
                     var set_ = accessor("set", name, kind, line);
-                    set_.body = [new Stmt(line, StmtKind.Assign(own, "Set", Expr.Name("value")))];
+                    set_.body = [new Stmt(line, StmtKind.Assign(own, "Set", node(ExprKind.Name("value"))))];
                     var setter = new MethodDecl(set_, visible and narrowed == "", isOpen, overrides);
                     if narrowed != "" then
                         setter.isOpen = false;
@@ -1501,19 +1501,19 @@ class Parser
 
         // Puts "value" as the first argument of what is on the right of "|>"
         function piped(target as Expr, value as Arg) as Expr throws ParseError
-            match target
+            match target.kind
                 case Call(callee, args) then
                     var all = [value];
                     for arg in args do
                         all.add(arg);
                     end
-                    return Expr.Call(callee, all);
+                    return node(ExprKind.Call(callee, all));
                 case Name(name) then
-                    return Expr.Call(target, [value]);
+                    return node(ExprKind.Call(target, [value]));
                 case Member(owner, name) then
-                    return Expr.Call(target, [value]);
+                    return node(ExprKind.Call(target, [value]));
                 case Lambda(params, returns, arrow, body, own, at) then
-                    return Expr.Call(target, [value]);
+                    return node(ExprKind.Call(target, [value]));
                 else
                     throw self.fail("after '|>' comes a function: x |> name, or x |> name(more)");
             end
@@ -1525,7 +1525,7 @@ class Parser
             var left = self.andExpression();
             while self.word("or") do
                 self.deeper();
-                left = Expr.Binary(left, "Or", self.andExpression());
+                left = node(ExprKind.Binary(left, "Or", self.andExpression()));
             end
             self.depth = before;
             return left;
@@ -1539,14 +1539,14 @@ class Parser
             var left = self.notExpression();
             while self.word("and") do
                 self.deeper();
-                left = Expr.Binary(left, "And", self.notExpression());
+                left = node(ExprKind.Binary(left, "And", self.notExpression()));
             end
             return left;
         end
 
         function notExpression() as Expr throws ParseError, LexError
             if self.word("not") then
-                return Expr.Unary("Not", self.comparison());
+                return node(ExprKind.Unary("Not", self.comparison()));
             end
             return self.comparison();
         end
@@ -1556,14 +1556,14 @@ class Parser
         function comparison() as Expr throws ParseError, LexError
             var left = self.coalesce();
             if self.word("is") then
-                return Expr.IsType(left, self.typeName());
+                return node(ExprKind.IsType(left, self.typeName()));
             end
             var op = self.symbolIn(["Eq", "NotEq", "Less", "LessEq", "Greater", "GreaterEq"]);
             if op == null then
                 return left;
             end
             self.advance();
-            return Expr.Binary(left, op, self.coalesce());
+            return node(ExprKind.Binary(left, op, self.coalesce()));
         end
 
         // "a ?? b ?? c" reads from the right, a ?? (b ?? c): the function
@@ -1572,7 +1572,7 @@ class Parser
             var left = self.bitOr();
             if self.eat("Coalesce") then
                 self.deeper();
-                return Expr.OrElse(left, self.coalesce());
+                return node(ExprKind.OrElse(left, self.coalesce()));
             end
             return left;
         end
@@ -1583,7 +1583,7 @@ class Parser
             var left = self.bitXor();
             while self.eat("Pipe") do
                 self.deeper();
-                left = Expr.Binary(left, "BitOr", self.bitXor());
+                left = node(ExprKind.Binary(left, "BitOr", self.bitXor()));
             end
             return left;
         end
@@ -1592,7 +1592,7 @@ class Parser
             var left = self.bitAnd();
             while self.eat("Caret") do
                 self.deeper();
-                left = Expr.Binary(left, "BitXor", self.bitAnd());
+                left = node(ExprKind.Binary(left, "BitXor", self.bitAnd()));
             end
             return left;
         end
@@ -1601,7 +1601,7 @@ class Parser
             var left = self.shift();
             while self.eat("Amp") do
                 self.deeper();
-                left = Expr.Binary(left, "BitAnd", self.shift());
+                left = node(ExprKind.Binary(left, "BitAnd", self.shift()));
             end
             return left;
         end
@@ -1615,7 +1615,7 @@ class Parser
                 end
                 self.advance();
                 self.deeper();
-                left = Expr.Binary(left, op, self.sum());
+                left = node(ExprKind.Binary(left, op, self.sum()));
             end
             return left;
         end
@@ -1632,7 +1632,7 @@ class Parser
                     break;
                 end
                 self.deeper();
-                left = Expr.Binary(left, op, self.term());
+                left = node(ExprKind.Binary(left, op, self.term()));
             end
             return left;
         end
@@ -1651,7 +1651,7 @@ class Parser
                     break;
                 end
                 self.deeper();
-                left = Expr.Binary(left, op, self.unary());
+                left = node(ExprKind.Binary(left, op, self.unary()));
             end
             return left;
         end
@@ -1661,15 +1661,15 @@ class Parser
         function unary() as Expr throws ParseError, LexError
             if self.eat("Minus") then
                 self.deeper();
-                return Expr.Unary("Neg", self.unary());
+                return node(ExprKind.Unary("Neg", self.unary()));
             end
             if self.eat("Tilde") then
                 self.deeper();
-                return Expr.Unary("BitNot", self.unary());
+                return node(ExprKind.Unary("BitNot", self.unary()));
             end
             if self.word("try") then
                 self.deeper();
-                return Expr.TryCall(self.unary());
+                return node(ExprKind.TryCall(self.unary()));
             end
             return self.power();
         end
@@ -1679,7 +1679,7 @@ class Parser
         function power() as Expr throws ParseError, LexError
             var base = self.postfix();
             if self.eat("Power") then
-                return Expr.Binary(base, "Pow", self.unary());
+                return node(ExprKind.Binary(base, "Pow", self.unary()));
             end
             return base;
         end
@@ -1697,14 +1697,14 @@ class Parser
                     self.deeper();
                     // The body is written about "It", which stands for the
                     // value on the left once we know it is not null
-                    var body = Expr.Member(Expr.It, self.name());
+                    var body = node(ExprKind.Member(node(ExprKind.It), self.name()));
                     if self.eat("LParen") then
-                        body = Expr.Call(body, self.arguments("RParen"));
+                        body = node(ExprKind.Call(body, self.arguments("RParen")));
                     end
-                    found = Expr.Safe(found, body);
+                    found = node(ExprKind.Safe(found, body));
                 else if self.eat("LParen") then
                     self.deeper();
-                    found = Expr.Call(found, self.arguments("RParen"));
+                    found = node(ExprKind.Call(found, self.arguments("RParen")));
                 else if self.eat("LBracket") then
                     self.deeper();
                     found = self.brackets(found);
@@ -1717,14 +1717,14 @@ class Parser
 
         // "o.name", or "o.make of Int": a generic function of a module
         function member(owner as Expr, name as String) as Expr throws ParseError, LexError
-            match owner
+            match owner.kind
                 case Name(alias) then
                     if self.isWord("of") then
-                        return Expr.Generic("${alias}.${name}", self.typeArguments());
+                        return node(ExprKind.Generic("${alias}.${name}", self.typeArguments()));
                     end
                 else
             end
-            return Expr.Member(owner, name);
+            return node(ExprKind.Member(owner, name));
         end
 
         // After "[": an index  a[i],  or a slice  a[from..to]
@@ -1734,10 +1734,10 @@ class Parser
             if self.eat("DotDot") or self.eat("DotDotLess") then
                 var last = self.place(whole);
                 self.expect("RBracket", "']'");
-                return Expr.Slice(whole, index, last, inclusive);
+                return node(ExprKind.Slice(whole, index, last, inclusive));
             end
             self.expect("RBracket", "']'");
-            return Expr.Index(whole, index);
+            return node(ExprKind.Index(whole, index));
         end
 
         // Inside "[...]", "^1" counts from the end: a[^1] is a[a.length - 1].
@@ -1750,8 +1750,8 @@ class Parser
             if not plain(whole) then
                 throw self.fail("'^' counts from the end of a variable or field: put it in one");
             end
-            var length = Expr.Member(whole, "length");
-            return Expr.Binary(length, "Sub", self.sum());
+            var length = node(ExprKind.Member(whole, "length"));
+            return node(ExprKind.Binary(length, "Sub", self.sum()));
         end
 
         // ---------------------------------------------------- the smallest parts
@@ -1761,23 +1761,23 @@ class Parser
             match kind
                 case IntNumber(value) then
                     self.advance();
-                    return Expr.IntValue(value);
+                    return node(ExprKind.IntValue(value));
                 case FloatNumber(value) then
                     self.advance();
-                    return Expr.FloatValue(value);
+                    return node(ExprKind.FloatValue(value));
                 case DecimalNumber(written) then
                     self.advance();
-                    return Expr.DecimalValue(written);
+                    return node(ExprKind.DecimalValue(written));
                 case Text(value) then
                     var found = self.text(value);
                     self.advance();
                     return found;
                 case RawText(value) then
                     self.advance();
-                    return Expr.TextValue(value);
+                    return node(ExprKind.TextValue(value));
                 case Letter(value) then
                     self.advance();
-                    return Expr.CharValue(value);
+                    return node(ExprKind.CharValue(value));
                 case Ident(name) then
                     return self.named(name);
                 case Keyword(word) then
@@ -1812,19 +1812,19 @@ class Parser
                     throw self.fail("'nameof' takes a name: nameof(a.b)");
                 end
                 self.advance();
-                return Expr.TextValue(last);
+                return node(ExprKind.TextValue(last));
             end
             // "max of Int": a generic function with its type written
             if next == TokenKind.Keyword("of") then
                 self.advance();
-                return Expr.Generic(name, self.typeArguments());
+                return node(ExprKind.Generic(name, self.typeArguments()));
             end
             // "spawn work(x)"
             if name == "spawn" and self.startsCall(next) then
                 return self.spawned();
             end
             self.advance();
-            return Expr.Name(name);
+            return node(ExprKind.Name(name));
         end
 
         function startsCall(next as TokenKind) as Bool
@@ -1839,9 +1839,9 @@ class Parser
         function spawned() as Expr throws ParseError, LexError
             self.advance(); // spawn
             var call = self.expression();
-            match call
+            match call.kind
                 case Call(callee, args) then
-                    return Expr.Spawn(call);
+                    return node(ExprKind.Spawn(call));
                 else
                     throw self.fail("'spawn' starts a call: spawn work(x)");
             end
@@ -1863,18 +1863,18 @@ class Parser
                 self.expect("LParen", "'('");
                 var inner = self.expression();
                 self.expect("RParen", "')'");
-                return Expr.Old(inner);
+                return node(ExprKind.Old(inner));
             end
             var found = match word
-                case "true" => Expr.BoolValue(true);
-                case "false" => Expr.BoolValue(false);
-                case "null" => Expr.NullValue;
-                case "self" => Expr.SelfRef;
-                case "super" => Expr.SuperRef;
-                case "result" => Expr.ResultRef;
-                else => Expr.It;        // "It" is never written, so: not a value
+                case "true" => node(ExprKind.BoolValue(true));
+                case "false" => node(ExprKind.BoolValue(false));
+                case "null" => node(ExprKind.NullValue);
+                case "self" => node(ExprKind.SelfRef);
+                case "super" => node(ExprKind.SuperRef);
+                case "result" => node(ExprKind.ResultRef);
+                else => node(ExprKind.It);        // "It" is never written, so: not a value
             end;
-            if found == Expr.It then
+            if found.kind == ExprKind.It then
                 throw self.fail("expected an expression");
             end
             self.advance();
@@ -1890,7 +1890,7 @@ class Parser
             var owner = self.qualified();
             var types = self.typeArguments();
             self.expect("LParen", "'('");
-            return Expr.NewObject(owner, self.arguments("RParen"), types);
+            return node(ExprKind.NewObject(owner, self.arguments("RParen"), types));
         end
 
         // After "(": brackets around one value, or a tuple (a, b)
@@ -1901,7 +1901,7 @@ class Parser
                 while self.eat("Comma") do
                     items.add(self.expression());
                 end
-                inner = Expr.TupleOf(items);
+                inner = node(ExprKind.TupleOf(items));
             end
             self.expect("RParen", "')'");
             return inner;
@@ -1912,7 +1912,7 @@ class Parser
             if self.eat("Colon") then
                 self.expect("RBracket", "']'");
                 var none as Array of Expr = [];
-                return Expr.MapOf(none, none);
+                return node(ExprKind.MapOf(none, none));
             end
             var items as Array of Expr = [];
             if not self.eat("RBracket") then
@@ -1927,7 +1927,7 @@ class Parser
                         values.add(self.expression());
                     end
                     self.expect("RBracket", "']'");
-                    return Expr.MapOf(keys, values);
+                    return node(ExprKind.MapOf(keys, values));
                 end
                 while self.eat("Comma") do
                     items.add(self.element());
@@ -1952,7 +1952,7 @@ class Parser
                 self.advance();
                 step.add(self.expression());
             end
-            return spreadOf(Expr.Span(item, last, step, inclusive));
+            return spreadOf(node(ExprKind.Span(item, last, step, inclusive)));
         end
 
         // An item of a list or of a call; "..a" puts in all the items of "a"
@@ -2006,7 +2006,7 @@ class Parser
             // start code
             var marker = "$" + "{";
             if not value.contains(marker) then
-                return Expr.TextValue(value);
+                return node(ExprKind.TextValue(value));
             end
             var parts as Array of Expr = [];
             var rest = value;
@@ -2015,7 +2015,7 @@ class Parser
                 if start == null then       // "indexOf" gives null: not there
                     break;
                 end
-                parts.add(Expr.TextValue(rest[0..<start]));
+                parts.add(node(ExprKind.TextValue(rest[0..<start])));
                 var after = rest[start + 2..<rest.length];
                 var length = closingBrace(after);
                 if length < 0 then
@@ -2024,8 +2024,8 @@ class Parser
                 parts.add(self.inner(after[0..<length]));
                 rest = after[length + 1..<after.length];
             end
-            parts.add(Expr.TextValue(rest));
-            return Expr.Interpolation(parts);
+            parts.add(node(ExprKind.TextValue(rest)));
+            return node(ExprKind.Interpolation(parts));
         end
 
         // A mistake inside "${...}" is reported at the text that holds it
@@ -2063,7 +2063,7 @@ class Parser
                 self.semicolon();
             end
             self.end_();
-            return Expr.MatchOf(subject, arms, otherwise);
+            return node(ExprKind.MatchOf(subject, arms, otherwise));
         end
 
         // What follows "case": one or more patterns with "," between them
@@ -2073,7 +2073,7 @@ class Parser
                 if self.asks() then
                     // "#subject" stands for the value being matched. No program
                     // can write "#", so the name cannot clash with anything
-                    found.add(Pattern.Test(self.question(Expr.Name("#subject"))));
+                    found.add(Pattern.Test(self.question(node(ExprKind.Name("#subject")))));
                 else
                     var first = self.expression();
                     if self.eat("DotDot") then
@@ -2103,7 +2103,7 @@ class Parser
             var whole = self.oneAnd(about);
             while self.word("or") do
                 self.deeper();
-                whole = Expr.Binary(whole, "Or", self.oneAnd(about));
+                whole = node(ExprKind.Binary(whole, "Or", self.oneAnd(about)));
             end
             self.depth = before;
             return whole;
@@ -2113,7 +2113,7 @@ class Parser
             var whole = self.oneQuestion(about);
             while self.word("and") do
                 self.deeper();
-                whole = Expr.Binary(whole, "And", self.oneQuestion(about));
+                whole = node(ExprKind.Binary(whole, "And", self.oneQuestion(about)));
             end
             return whole;
         end
@@ -2121,12 +2121,12 @@ class Parser
         function oneQuestion(about as Expr) as Expr throws ParseError, LexError
             if self.word("not") then
                 self.deeper();
-                return Expr.Unary("Not", self.oneQuestion(about));
+                return node(ExprKind.Unary("Not", self.oneQuestion(about)));
             end
             var compare = self.symbolIn(["Less", "LessEq", "Greater", "GreaterEq", "NotEq"]);
             if compare != null then
                 self.advance();
-                return Expr.Binary(about, compare, self.coalesce());
+                return node(ExprKind.Binary(about, compare, self.coalesce()));
             end
             if self.eat("LBrace") then
                 return self.fields(about);
@@ -2137,20 +2137,20 @@ class Parser
             // A plain value, or a range
             var value = self.coalesce();
             if self.eat("DotDot") then
-                var low = Expr.Binary(about, "GreaterEq", value);
-                var high = Expr.Binary(about, "LessEq", self.coalesce());
-                return Expr.Binary(low, "And", high);
+                var low = node(ExprKind.Binary(about, "GreaterEq", value));
+                var high = node(ExprKind.Binary(about, "LessEq", self.coalesce()));
+                return node(ExprKind.Binary(low, "And", high));
             end
-            return Expr.Binary(about, "Eq", value);
+            return node(ExprKind.Binary(about, "Eq", value));
         end
 
         // {x: 0, y: > 1}: each field that matters has its own question
         function fields(about as Expr) as Expr throws ParseError, LexError
             var questions as Array of Expr = [];
             while not self.eat("RBrace") do
-                var field = Expr.Member(about, self.name());
+                var field = node(ExprKind.Member(about, self.name()));
                 while self.eat("Dot") do
-                    field = Expr.Member(field, self.name());
+                    field = node(ExprKind.Member(field, self.name()));
                 end
                 self.expect("Colon", "':'");
                 questions.add(self.question(field));
@@ -2174,7 +2174,7 @@ class Parser
                     starts.add(-1);
                 else
                     starts.add(self.pos);
-                    self.question(Expr.Name("#item"));
+                    self.question(node(ExprKind.Name("#item")));
                 end
                 if not self.eat("Comma") then
                     self.expect("RBracket", "']'");
@@ -2195,25 +2195,25 @@ class Parser
             if gaps > 1 then
                 throw self.fail("a list pattern has one '..' at most");
             end
-            var length = Expr.Member(about, "length");
+            var length = node(ExprKind.Member(about, "length"));
             var op = "Eq";
             if gap >= 0 then
                 op = "GreaterEq";
             end
-            var questions = [Expr.Binary(length, op, Expr.IntValue(starts.length - gaps))];
+            var questions = [node(ExprKind.Binary(length, op, node(ExprKind.IntValue(starts.length - gaps))))];
             for number in 0..<starts.length do
                 if starts[number] < 0 then
                     continue;
                 end
-                var place = Expr.IntValue(number);
+                var place = node(ExprKind.IntValue(number));
                 if gap >= 0 and number > gap then
-                    place = Expr.Binary(length, "Sub", Expr.IntValue(starts.length - number));
+                    place = node(ExprKind.Binary(length, "Sub", node(ExprKind.IntValue(starts.length - number))));
                 end
                 self.pos = starts[number];
                 if self.peek() == TokenKind.Ident("_") then
                     continue;
                 end
-                questions.add(self.question(Expr.Index(about, place)));
+                questions.add(self.question(node(ExprKind.Index(about, place))));
             end
             self.pos = after;
             return every(questions);
@@ -2233,7 +2233,7 @@ class Parser
                     if self.word("as") then
                         kind.add(self.typeName());
                     end
-                    params.add(new LambdaParam(name, kind));
+                    params.add(new LambdaParam(name, kind, Ids.take()));
                     if not self.eat("Comma") then
                         break;
                     end
@@ -2253,7 +2253,7 @@ class Parser
                     returns.add(namedType("Void"));
                 end
             end
-            return Expr.Lambda(params, returns, arrow, body, "", line);
+            return node(ExprKind.Lambda(params, returns, arrow, body, "", line));
         end
 
         // ---------------------------------------------------- types
@@ -2450,8 +2450,8 @@ function addRecordParts(into as ClassDecl, params as Array of ParamDecl)
     for one in params do
         var none as Array of Expr = [];
         fields.add(new FieldDecl(one.name, one.kind, none, true, false));
-        var target = Expr.Member(Expr.SelfRef, one.name);
-        body.add(new Stmt(into.line, StmtKind.Assign(target, "Set", Expr.Name(one.name))));
+        var target = node(ExprKind.Member(node(ExprKind.SelfRef), one.name));
+        body.add(new Stmt(into.line, StmtKind.Assign(target, "Set", node(ExprKind.Name(one.name)))));
     end
     for one in into.fields do
         fields.add(one);
@@ -2499,7 +2499,7 @@ end
 
 // Can it be read twice with no effect?  a, self, a.b.c
 function plain(e as Expr) as Bool
-    return match e
+    return match e.kind
         case Name(name) => true;
         case SelfRef => true;
         case Member(owner, name) => plain(owner);
@@ -2510,25 +2510,25 @@ end
 // The questions joined with "and"; no questions means "true"
 function every(questions as Array of Expr) as Expr
     if questions.length == 0 then
-        return Expr.BoolValue(true);
+        return node(ExprKind.BoolValue(true));
     end
     var whole = questions[0];
     for i in 1..<questions.length do
-        whole = Expr.Binary(whole, "And", questions[i]);
+        whole = node(ExprKind.Binary(whole, "And", questions[i]));
     end
     return whole;
 end
 
 // "..a" until the list or call around it takes it apart: a call of "#spread"
 function spreadOf(all as Expr) as Expr
-    return Expr.Call(Expr.Name("#spread"), [new Arg("", all)]);
+    return node(ExprKind.Call(node(ExprKind.Name("#spread")), [new Arg("", all)]));
 end
 
 // What "spreadOf" holds, or nothing if "e" is an ordinary item
 function spreadIn(e as Expr) as Array of Expr
-    match e
+    match e.kind
         case Call(callee, args) then
-            if callee == Expr.Name("#spread") then
+            if callee.kind == ExprKind.Name("#spread") then
                 return [args[0].value];
             end
         else
@@ -2538,7 +2538,7 @@ end
 
 // whole.method(args)
 function methodCall(whole as Expr, method as String, args as Array of Arg) as Expr
-    return Expr.Call(Expr.Member(whole, method), args);
+    return node(ExprKind.Call(node(ExprKind.Member(whole, method)), args));
 end
 
 // [a, ..b, c] is rewritten as [a].concat(b).concat([c]).
@@ -2547,7 +2547,7 @@ function joined(items as Array of Expr) as Expr
     // [1..5] alone is the range itself
     if items.length == 1 then
         for all in spreadIn(items[0]) do
-            match all
+            match all.kind
                 case Span(from, to, step, inclusive) then
                     return all;
                 else
@@ -2561,7 +2561,7 @@ function joined(items as Array of Expr) as Expr
         end
     end
     if not spreads then
-        return Expr.ListOf(items);
+        return node(ExprKind.ListOf(items));
     end
     var whole as Array of Expr = [];    // What is built so far (none, or one)
     var run as Array of Expr = [];      // Plain items not yet added to it
@@ -2572,7 +2572,7 @@ function joined(items as Array of Expr) as Expr
             continue;
         end
         if run.length > 0 then
-            var next = Expr.ListOf(run);
+            var next = node(ExprKind.ListOf(run));
             if whole.length == 0 then
                 whole = [next];
             else
@@ -2590,7 +2590,7 @@ function joined(items as Array of Expr) as Expr
     if run.length == 0 then
         return whole[0];
     end
-    return methodCall(whole[0], "concat", [new Arg("", Expr.ListOf(run))]);
+    return methodCall(whole[0], "concat", [new Arg("", node(ExprKind.ListOf(run)))]);
 end
 
 // How many characters of "code" come before the "}" that ends "${", or -1.

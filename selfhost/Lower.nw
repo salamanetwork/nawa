@@ -32,7 +32,7 @@ class Olds inherits Walker
         property found as Array of Expr = [];
 
         override function expr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Old(inner) then
                     self.found.add(inner);
                 else
@@ -48,7 +48,7 @@ class Reads inherits Walker
         property names as Array of String = [];
 
         override function expr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Name(name) then
                     self.names.add(name);
                 else
@@ -135,7 +135,6 @@ class Lowering
         var entry as Int = 0;                    // Names that "ensures" sees
         var it as Int = -1;                      // The local of the "a" of "a?.b"
         var writer as String = "";               // Who wrote the contracts in use
-        var here as Array of Said = [];          // The statement being translated
         var handler as Int = -1;                 // Catches what is thrown here
         var cleanup as Int = -1;                 // Where a public method checks on the way out
         var waiting as Array of Waiting = [];
@@ -159,9 +158,8 @@ class Lowering
         property pending as Array of CopyAsked = [];
         property selfAs as String = "";          // The class a contract speaks of
         property narrows as Map of (String, String) = [:];  // Sized types to check
-        property narrowedIn as Map of (String, Bool) = [:]; // Statements with one
         property bound as Map of (String, String) = [:];    // What "T" is in a copy
-        property untyped as Map of (String, TypeRef) = [:]; // Of lambda parameters
+        property untyped as Map of (Int, TypeRef) = [:]; // Of lambda parameters
 
         function typed(t as TypeRef) as String throws NotYet
             return boundKind(t, self.bound, self.known);
@@ -271,7 +269,7 @@ class Lowering
 
         // "Class.name" when "owner.name" is a static member, or ""
         function staticKey(owner as Expr, name as String) as String
-            match owner
+            match owner.kind
                 case Name(word) then
                     for one in self.scope do
                         if one.name == word then
@@ -395,10 +393,10 @@ class Lowering
 
         // A value on its way to a known type: "[]" takes its type from there
         function expressionAs(e as Expr, wanted as String) as Int throws NotYet
-            if e != Expr.NullValue and self.limitOn(e) != "" then
+            if e.kind != ExprKind.NullValue and self.limitOn(e) != "" then
                 return self.fits(self.expression(e), wanted);
             end
-            match e
+            match e.kind
                 case TryCall(inner) then
                     var named = plainKind(wanted);
                     if named.startsWith("obj Result of ") then
@@ -461,9 +459,7 @@ class Lowering
         // ------------------------------------------------ statements
         function block(body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            var around = self.here;
             for i in 0..<body.length do
-                self.here = [new Said(body[i])];
                 match body[i].kind
                     case Deferred(later) then
                         // The rest of the block is inside it
@@ -474,7 +470,6 @@ class Lowering
                 end
             end
             self.forget(outer);
-            self.here = around;
         end
 
         // The statements from "first" on, then "later", also when an error
@@ -589,14 +584,12 @@ class Lowering
                     var start = self.sure(self.expression(from));
                     if step.length > 0 or self.kindOf(start) == "char" then
                         var outer = self.scope.length;
-                        var around = self.here;
                         var range = self.rangeStart(start, to, step, inclusive);
                         var item = self.declare(name, range.kind);
                         var round = self.rangeHead(range, item);
                         self.loops.add(new Round(round.again, round.out, self.waiting.length));
                         self.block(body);
                         self.loops.removeAt(self.loops.length - 1);
-                        self.here = around;
                         self.rangeTail(range, round);
                         self.forget(outer);
                     else
@@ -687,7 +680,7 @@ class Lowering
                 case TryCatch(body, catches) then
                     self.attempt(body, catches);
                 case AssertThat(value) then
-                    match value
+                    match value.kind
                         case Binary(left, op, right) then
                             if op == "Eq" then
                                 var a = self.expression(left);
@@ -790,11 +783,11 @@ class Lowering
             if not kind.startsWith("obj ") then
                 return "";
             end
-            var head = match pattern
+            var head = match pattern.kind
                 case Call(callee, args) => callee;
                 else => pattern;
             end;
-            var word = match head
+            var word = match head.kind
                 case Name(name) => name;
                 case Member(owner, name) => name;
                 else => "";
@@ -830,7 +823,7 @@ class Lowering
                             var fits_ = self.value("bool", Op.IsA(subject, "obj " + named));
                             self.leave(Ending.Branch(fits_, matched, other), other);
                             found = named;
-                            match value
+                            match value.kind
                                 case Call(callee, args) then
                                     taken = args;
                                 else
@@ -861,7 +854,7 @@ class Lowering
                 var layout = self.classOf("obj " + found);
                 var object = self.value("obj " + found, Op.Unwrap(subject));
                 for place in 0..<taken.length do
-                    var bound = match taken[place].value
+                    var bound = match taken[place].value.kind
                         case Name(name) => name;
                         else => "";
                     end;
@@ -897,7 +890,7 @@ class Lowering
             for arm in arms do
                 var mark = self.scope.length;
                 var next = self.armTests(held, arm.patterns, arm.guard);
-                if wanted == "" and arm.value == Expr.NullValue then
+                if wanted == "" and arm.value.kind == ExprKind.NullValue then
                     nulls.add(self.at);
                 else
                     values.add(self.armValue(arm.value, wanted));
@@ -907,7 +900,7 @@ class Lowering
                 self.at = next;
             end
             if otherwise.length > 0 then
-                if wanted == "" and otherwise[0] == Expr.NullValue then
+                if wanted == "" and otherwise[0].kind == ExprKind.NullValue then
                     nulls.add(self.at);
                 else
                     values.add(self.armValue(otherwise[0], wanted));
@@ -1023,8 +1016,7 @@ class Lowering
             for i in 0..<params.length do
                 var kind = "";
                 if params[i].kind.length == 0 then
-                    var key = "${line} " + narrowKey(self.here, Expr.Name(params[i].name));
-                    var found = self.untyped[key];
+                    var found = self.untyped[params[i].id];
                     if i < known.length - 1 and known[i] != "?" then
                         kind = known[i];
                     else if found != null then
@@ -1137,7 +1129,6 @@ class Lowering
             made.copied = self.copied;
             made.pending = self.pending;
             made.narrows = self.narrows;
-            made.narrowedIn = self.narrowedIn;
             made.bound = self.bound;
             made.untyped = self.untyped;
             return made;
@@ -1210,7 +1201,7 @@ class Lowering
                     var part = self.value(one, Op.GetField(previous, i));
                     self.effect(Op.SetField(object, i, part));
                 end
-                match target
+                match target.kind
                     case Member(owner, name) then
                         place = on.fieldAt(name);
                         field = name;
@@ -1218,7 +1209,7 @@ class Lowering
                 end
                 kind = self.typed(on.fields[place].kind);
             end
-            match target
+            match target.kind
                 case Name(name) then
                     slot = self.find(name);
                     kind = self.f.localKinds[slot];
@@ -1313,9 +1304,9 @@ class Lowering
 
         // The name of the variable in "name.field = v" when it holds a struct
         function structVariable(target as Expr) as String throws NotYet
-            match target
+            match target.kind
                 case Member(owner, member) then
-                    match owner
+                    match owner.kind
                         case Name(word) then
                             if self.isLocal(word) then
                                 var held = plainKind(self.f.localKinds[self.find(word)]);
@@ -1562,7 +1553,7 @@ class Lowering
                 var named = self.noted("case ", e);
                 if named != "" then
                     var args as Array of Arg = [];
-                    match e
+                    match e.kind
                         case Call(callee, given_) then
                             args = given_;
                         else
@@ -1570,7 +1561,7 @@ class Lowering
                     return self.makeCase(named, args);
                 end
             end
-            match e
+            match e.kind
                 case IntValue(written) then
                     return self.number(written);
                 case DecimalValue(written) then
@@ -1655,7 +1646,7 @@ class Lowering
                     end
                     var parts = tupleKinds(self.kindOf(whole));
                     if parts.length > 0 then
-                        match at_
+                        match at_.kind
                             case IntValue(place) then
                                 return self.value(parts[place], Op.TupleGet(whole, place));
                             else
@@ -1691,7 +1682,7 @@ class Lowering
                     if self.classes[key_] != null then
                         return self.makeCase(key_, []);
                     end
-                    match owner
+                    match owner.kind
                         case Name(word) then
                             var listed = self.enums[word];
                             if listed != null and key_ != "" then
@@ -1747,7 +1738,7 @@ class Lowering
                 case IsType(value, kind) then
                     // What is asked about is the value as it was declared
                     var r = -1;
-                    match value
+                    match value.kind
                         case Name(word) then
                             if self.isLocal(word) then
                                 r = self.load(self.find(word));
@@ -1786,10 +1777,10 @@ class Lowering
 
         // What the checker noted about this expression, "" when nothing
         function noted(kind as String, e as Expr) as String
-            if self.narrows.length == 0 or self.narrowedIn[within(self.here)] == null then
+            if self.narrows.length == 0 then
                 return "";
             end
-            return self.narrows[kind + narrowKey(self.here, e)] ?? "";
+            return self.narrows[kind + narrowKey(e)] ?? "";
         end
 
         // The same for the target of "+=", which is checked once computed
@@ -1882,12 +1873,12 @@ class Lowering
             var equality = op == "Eq" or op == "NotEq";
             var a = -1;
             var b = -1;
-            if equality and right == Expr.NullValue then
+            if equality and right.kind == ExprKind.NullValue then
                 a = self.expression(left);
                 var held = "opt " + plainKind(self.kindOf(a));
                 a = self.fits(a, held);
                 b = self.expressionAs(right, held);
-            else if equality and left == Expr.NullValue then
+            else if equality and left.kind == ExprKind.NullValue then
                 // "null == x" is "x == null"
                 a = self.expression(right);
                 var held = "opt " + plainKind(self.kindOf(a));
@@ -1988,7 +1979,7 @@ class Lowering
         end
 
         function mayBeNull(e as Expr) as Bool throws NotYet
-            match e
+            match e.kind
                 case NullValue then
                     return true;
                 case Name(name) then
@@ -2047,7 +2038,7 @@ class Lowering
         end
 
         function call(callee as Expr, args as Array of Arg) as Int throws NotYet
-            match callee
+            match callee.kind
                 case Name(name) then
                     // "Byte(x)": the value, checked to be in the range
                     if name.startsWith("#") then
@@ -2072,7 +2063,7 @@ class Lowering
                     var returns = self.typed(found.returns[0]);
                     return self.callOn(returns, Op.Call(name, made), name, made, found.mayThrow);
                 case Member(owner, name) then
-                    if owner == Expr.Name("Console") and name == "writeLine" then
+                    if owner.kind == ExprKind.Name("Console") and name == "writeLine" then
                         var shown as Array of Int = [];
                         for one in self.values(args) do
                             // A "Any?" is printed as it is, null and all
@@ -2091,7 +2082,7 @@ class Lowering
                         return self.value("opt char", Op.Native("charfrom", [code]));
                     end
                     if name == "from" and args.length == 1 then
-                        match owner
+                        match owner.kind
                             case Name(word) then
                                 var listed = self.enums[word];
                                 if listed != null and key_ != "" then
@@ -2336,7 +2327,7 @@ class Lowering
                 end
                 var written = found.params[i].kind;
                 var value = -1;
-                match args[i].value
+                match args[i].value.kind
                     case Lambda(params, returns, arrow, body, own, line) then
                         // What the lambda gives back says what "U" is
                         if written.name != "function" or own != "" then
@@ -2560,7 +2551,7 @@ class Lowering
             var parentCall = false;
             var receiver = -1;
             var layout as LoweredClass? = null;
-            match owner
+            match owner.kind
                 case SuperRef then
                     parentCall = true;
                     receiver = self.load(self.find("self"));
@@ -2640,9 +2631,9 @@ class Lowering
                 if body.length > 0 then
                     match body[0].kind
                         case Evaluate(value) then
-                            match value
+                            match value.kind
                                 case Call(callee, passed) then
-                                    if callee == Expr.SuperRef then
+                                    if callee.kind == ExprKind.SuperRef then
                                         args = passed;
                                         skip = 1;
                                     end
@@ -2672,7 +2663,6 @@ class Lowering
                     var kind = self.typed(field.kind);
                     var object = self.load(0);
                     // The checker sees a default outside any statement
-                    self.here = [];
                     // A default sees no local names
                     var hidden = self.scope;
                     self.scope = [];
@@ -2682,7 +2672,6 @@ class Lowering
                 end
             end
             for i in skip..<body.length do
-                self.here = [new Said(body[i])];
                 self.statement(body[i]);
             end
             self.closing(contracts, false, true);
@@ -2700,7 +2689,6 @@ class Lowering
             var after = false;
             for c in contracts do
                 if c.requiresIt then
-                    self.here = [];
                     self.f.line = c.line;
                     var holds = self.fits(self.expression(c.condition), "bool");
                     self.effect(Op.Check("require", holds));
@@ -2762,7 +2750,6 @@ class Lowering
                 self.selfAs = self.writer;
                 for c in contracts do
                     if not c.requiresIt then
-                        self.here = [];
                         self.f.line = c.line;
                         var holds = self.fits(self.expression(c.condition), "bool");
                         self.effect(Op.Check("ensure", holds));
@@ -3470,7 +3457,6 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         lowering.copied = copied;
         lowering.pending = pending;
         lowering.narrows = program.narrows;
-        lowering.narrowedIn = program.narrowedIn;
         lowering.untyped = program.untyped;
         return lowering;
     end;

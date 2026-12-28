@@ -1,0 +1,28 @@
+// Expressions that read the same are not the same: what the checker finds out
+// about one (here, a range to check) must not be taken for the other. Two copies of one function
+import Nawa.IO;
+import Nawa.Types.*;
+function short(x as Int32) as Int return x; end
+function long(x as Int) as Int return x; end
+function both(flag, n as Int) as Bool
+    var v = flag;
+    return n > 0 and short(n) > v.length or long(n) > 0;
+end
+function add(total, step) as String
+    total += step;
+    return "${total}";
+end
+function small() as String
+    var t as Int32 = 5;
+    return add(t, 1);
+end
+function big() as String
+    var t = 4000000000;
+    return add(t, 1);
+end
+function main() as Void
+    echo! both("ab", 7);
+    echo! both([1], 9);
+    echo! small();
+    echo! big();
+end

@@ -172,7 +172,7 @@ class Checker inherits Rules
         function property(node as Expr, writing as Bool) as Ty? throws CheckError
             var object = node;
             var name = "";
-            match node
+            match node.kind
                 case Member(owner, member) then
                     object = owner;
                     name = member;
@@ -285,7 +285,7 @@ class Checker inherits Rules
             end
             var name = ty.name();
             if self.globals.interfaces.has(name) then
-                var member = match node
+                var member = match node.kind
                     case Member(owner, field) => field;
                     else => "this";
                 end;
@@ -328,7 +328,6 @@ class Checker inherits Rules
             c.inLambda = self.inLambda;
             c.allowed = self.allowed.copy();
             c.line = self.line;
-            c.here = self.here;
             return c;
         end
 
@@ -353,7 +352,7 @@ class Checker inherits Rules
             var head = value;
             var args as Array of Arg = [];
             var called = false;
-            match value
+            match value.kind
                 case Call(callee, given) then
                     head = callee;
                     args = given;
@@ -361,7 +360,7 @@ class Checker inherits Rules
                 else
             end
             var name = "";
-            match head
+            match head.kind
                 case Name(written) then
                     name = written;
                 case Member(owner, member) then
@@ -440,8 +439,8 @@ class Checker inherits Rules
                 for pattern in arm.patterns do
                     var isTest = false;
                     var isValue = false;
-                    var value as Expr = Expr.NullValue;
-                    var high as Expr = Expr.NullValue;
+                    var value as Expr = node(ExprKind.NullValue);
+                    var high as Expr = node(ExprKind.NullValue);
                     match pattern
                         case Value(v) then
                             isValue = true;
@@ -506,8 +505,8 @@ class Checker inherits Rules
                         end
                     end
                 else if subject.tag() == "Bool" then
-                    if not seen.contains(Expr.BoolValue(true).describe())
-                        or not seen.contains(Expr.BoolValue(false).describe()) then
+                    if not seen.contains(node(ExprKind.BoolValue(true)).describe())
+                        or not seen.contains(node(ExprKind.BoolValue(false)).describe()) then
                         throw new CheckError("'match' must cover true and false, or add 'else'");
                     end
                 else if subject.tag() == "Enum" then
@@ -515,7 +514,7 @@ class Checker inherits Rules
                     var found = self.globals.enums[name];
                     if found != null then
                         for member in found.names do
-                            if not seen.contains(Expr.Member(Expr.Name(name), member).describe()) then
+                            if not seen.contains(node(ExprKind.Member(node(ExprKind.Name(name)), member)).describe()) then
                                 throw new CheckError("'match' misses ${name}.${member} (add the case, or 'else')");
                             end
                         end
@@ -610,13 +609,13 @@ class Checker inherits Rules
         // The case that "Enum.Case" or "Enum.Case(...)" makes, if it is one.
         // For a generic enum, "expected" says which "Enum of T" it is
         function caseOf(e as Expr, expected as Ty?) as CasePair? throws CheckError
-            var head = match e
+            var head = match e.kind
                 case Call(callee, args) => callee;
                 else => e;
             end;
             var owner = "";
             var name = "";
-            match head
+            match head.kind
                 case Member(object, member) then
                     owner = namedBy(object);
                     name = member;
@@ -663,7 +662,7 @@ class Checker inherits Rules
         // Checks what a case is given; the value is of the enum's type
         function makeCase(e as Expr, pair as CasePair) as Ty throws CheckError
             var args as Array of Arg = [];
-            match e
+            match e.kind
                 case Call(callee, given) then
                     args = given;
                 else
@@ -676,7 +675,7 @@ class Checker inherits Rules
             self.arguments(constructor.code, args);
             // The translator is told which case this is: "L.Nil" of a generic
             // "enum" is "L.Nil of Int" here
-            self.globals.narrow(self.here, "case " + narrowKey(self.here, e), made.def.name);
+            self.globals.narrow("case " + narrowKey(e), made.def.name);
             return Ty.TObject(pair.base.def.name);
         end
 
@@ -700,7 +699,7 @@ class Checker inherits Rules
         // A case is a literal, an enum value or a constant
         function checkPattern(subject as Ty, value as Expr) as Void throws CheckError
             var fixed = false;
-            match value
+            match value.kind
                 case IntValue(v) then
                     fixed = true;
                 case TextValue(v) then
@@ -710,7 +709,7 @@ class Checker inherits Rules
                 case BoolValue(v) then
                     fixed = true;
                 case Unary(op, inner) then
-                    fixed = op == "Neg" and match inner
+                    fixed = op == "Neg" and match inner.kind
                         case IntValue(n) => true;
                         else => false;
                     end;
@@ -748,7 +747,7 @@ class Checker inherits Rules
             var found = false;
             match body[0].kind
                 case Evaluate(value) then
-                    match value
+                    match value.kind
                         case Call(callee, given) then
                             found = isSuper(callee);
                             args = given;
@@ -928,7 +927,7 @@ class Checker inherits Rules
                                 otherwise as Array of Array of Stmt) as Void throws CheckError
             var arms as Array of Arm = [];
             for one in cases do
-                arms.add(new Arm(one.patterns, one.guard, Expr.NullValue));
+                arms.add(new Arm(one.patterns, one.guard, node(ExprKind.NullValue)));
             end
             var bound = self.matchPatterns(subject, arms, otherwise.length > 0);
             for i in 0..<cases.length do
@@ -981,13 +980,6 @@ class Checker inherits Rules
 
         // ------------------------------------------------ statements
         function statement(s as Stmt) as Void throws CheckError
-            var outer = self.here;
-            self.here = [new Said(s)];
-            self.statementIn(s);
-            self.here = outer;
-        end
-
-        function statementIn(s as Stmt) as Void throws CheckError
             self.line = s.line;
             match s.kind
                 // "var": the written type wins; without one the value's is taken
@@ -1125,7 +1117,7 @@ class Checker inherits Rules
                     if info == null then
                         throw new CheckError("group assignment is only for methods");
                     end
-                    self.checkRecord(Expr.SelfRef);
+                    self.checkRecord(node(ExprKind.SelfRef));
                     for i in 0..<fields.length do
                         if i < values.length then
                             var found = info.field(fields[i]);
@@ -1250,7 +1242,7 @@ class Checker inherits Rules
             // "p.x = 1" gives the variable "p" a copy with another "x"
             var copied = self.structField(target);
             var named = namedBy(target);
-            match target
+            match target.kind
                 case Member(object, member) then
                     if copied then
                         named = namedBy(object);
@@ -1268,7 +1260,7 @@ class Checker inherits Rules
                     end
                 end
             end
-            match target
+            match target.kind
                 case Member(object, member) then
                     if not copied then
                         self.checkOwner(object);
@@ -1282,7 +1274,7 @@ class Checker inherits Rules
             if namedBy(target) != "" then
                 local = self.position(namedBy(target));
             end
-            match target
+            match target.kind
                 case Index(whole, key) then
                     if self.typeOf(whole).tag() == "Str" then
                         throw new CheckError("a String cannot be changed");
@@ -1322,7 +1314,7 @@ class Checker inherits Rules
                     and not (sized == "UnsignedInteger64" and found.tag() == "Int") then
                     throw new CheckError("assignment: expected ${baseOf(sized).show()}, found ${found.show()}");
                 end
-                self.globals.narrow(self.here, "target " + narrowKey(self.here, target), sized);
+                self.globals.narrow("target " + narrowKey(target), sized);
             end
             // "total += 1": an Int is exact as a Decimal
             var counted = expected.tag() == "Decimal"
@@ -1368,7 +1360,7 @@ class Checker inherits Rules
         // ------------------------------------------------ checking a value
         // Like "fits", but a literal takes its element type from what is expected
         function checkValue(expected as Ty, e as Expr, what as String) as Void throws CheckError
-            match e
+            match e.kind
                 case TryCall(inner) then
                     self.fits(expected, self.tryValue(expected, inner), what);
                     return;
@@ -1380,7 +1372,7 @@ class Checker inherits Rules
                 return;
             end
             var plain = expected.unwrapped();
-            match e
+            match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     if plain.tag() == "Function" then
                         self.fits(expected, self.lambdaType(e, plain.parts()), what);
@@ -1396,7 +1388,7 @@ class Checker inherits Rules
                     end
                     // "[...]" builds a List when a List or "Any" is expected
                     if oneOf(plain, ["List", "Any"]) then
-                        self.globals.narrow(self.here, "list " + narrowKey(self.here, e), "List");
+                        self.globals.narrow("list " + narrowKey(e), "List");
                         for item in items do
                             self.checkValue(anyOrNull(), item, what);
                         end
@@ -1448,23 +1440,23 @@ class Checker inherits Rules
                 throw new CheckError("${what}: expected ${expected.show()}, found ${found.show()}");
             end
             // A wrong literal is known right away
-            match e
+            match e.kind
                 case IntValue(v) then
                     fitLiteral(limit, v);
                 else
             end
-            self.globals.narrow(self.here, narrowKey(self.here, e), limit);
+            self.globals.narrow(narrowKey(e), limit);
         end
 
         // The contents of another object's array cannot be changed either
         function checkMutable(array as Expr) as Void throws CheckError
-            match array
+            match array.kind
                 case Member(object, name) then
                     self.checkOwner(object);
                 case Index(inner, at) then
                     self.checkMutable(inner);
                 case Safe(object, body) then
-                    var member = match body
+                    var member = match body.kind
                         case Member(o, n) => true;
                         else => false;
                     end;
@@ -1487,7 +1479,7 @@ class Checker inherits Rules
         function structField(target as Expr) as Bool throws CheckError
             var object = target;
             var name = "";
-            match target
+            match target.kind
                 case Member(owner, member) then
                     object = owner;
                     name = member;
@@ -1616,7 +1608,7 @@ class Checker inherits Rules
 
         // Is this a call of a function value, not of a declared function?
         function isValueCall(callee as Expr) as Bool
-            match callee
+            match callee.kind
                 case Name(name) then
                     return self.position(name) >= 0;
                 case Member(object, name) then
@@ -1649,7 +1641,7 @@ class Checker inherits Rules
         // A function value sees copies of the variables around it. "known" are
         // the types the place that takes the function gives its names
         function lambdaType(e as Expr, known as Array of Ty) as Ty throws CheckError
-            match e
+            match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     return self.lambdaParts(params, returns, arrow, body, own, line, known);
                 else
@@ -1701,8 +1693,7 @@ class Checker inherits Rules
                         throw new CheckError("write the type: ${p.name} as ...");
                     end
                     ty = known[number];
-                    var key = "${line} " + narrowKey(self.here, Expr.Name(p.name));
-                    self.globals.untype(key, writtenType(ty));
+                    self.globals.untype(p.id, writtenType(ty));
                 else
                     ty = c.resolve(p.kind[0]);
                 end
@@ -1885,7 +1876,7 @@ class Checker inherits Rules
 
         // The type of an argument of a generic call, given what is known so far
         function argumentType(value as Expr, param as Ty, types as Map of (String, Ty)) as Ty throws CheckError
-            var lambda = match value
+            var lambda = match value.kind
                 case Lambda(params, returns, arrow, body, own, line) => true;
                 else => false;
             end;
@@ -1931,7 +1922,7 @@ class Checker inherits Rules
 
         // Is this "value.name(...)" on a String, an array or the like?
         function isAddedCall(callee as Expr) as Bool
-            match callee
+            match callee.kind
                 case Member(object, name) then
                     if self.typeName(object) != "" then
                         return false;
@@ -1948,7 +1939,7 @@ class Checker inherits Rules
         function addedCall(callee as Expr, args as Array of Arg) as Ty throws CheckError
             var object = callee;
             var name = "";
-            match callee
+            match callee.kind
                 case Member(owner, member) then
                     object = owner;
                     name = member;
@@ -2033,7 +2024,7 @@ class Checker inherits Rules
         function constant(field as FieldDecl) as Void throws CheckError
             var fixed = false;
             for v in field.fallback do
-                var list = match v
+                var list = match v.kind
                     case ListOf(items) => true;
                     else => false;
                 end;
@@ -2056,7 +2047,7 @@ class Checker inherits Rules
         end
 
         function isConstantTarget(target as Expr) as Bool
-            match target
+            match target.kind
                 case Name(name) then
                     return not self.hasVariable(name) and self.globals.consts.has(name);
                 case Member(object, name) then
@@ -2080,7 +2071,7 @@ class Checker inherits Rules
         // The type of any expression, the centre of the checker. A sized
         // variable, field or element keeps its own type here
         function declaredTypeOf(e as Expr) as Ty throws CheckError
-            match e
+            match e.kind
                 case Call(c, a) then
                     var pair = self.caseOf(e, null);
                     if pair != null then
@@ -2093,7 +2084,7 @@ class Checker inherits Rules
                     end
                 else
             end
-            match e
+            match e.kind
                 case IntValue(v) then
                     return Ty.TInt;
                 case FloatValue(v) then
@@ -2132,7 +2123,7 @@ class Checker inherits Rules
                     var params as Array of LambdaParam = [];
                     var returns as Array of TypeRef = [];
                     var body as Array of Stmt = [];
-                    var made = self.typeOf(Expr.Lambda(params, returns, [work], body, "", self.line));
+                    var made = self.typeOf(node(ExprKind.Lambda(params, returns, [work], body, "", self.line)));
                     if made.tag() != "Function" then
                         throw new CheckError("'spawn' starts a call");
                     end
@@ -2140,7 +2131,7 @@ class Checker inherits Rules
                         [writtenType(made.givesBack())], self.line));
                     throw new CheckError("the type of this task is not known yet");
                 case Name(name) then
-                    return self.nameType(name);
+                    return self.nameType(e, name);
                 case MatchOf(subject, arms, otherwise) then
                     return self.matchType(subject, arms, otherwise);
                 case ListOf(items) then
@@ -2266,7 +2257,7 @@ class Checker inherits Rules
             end
         end
 
-        function nameType(name as String) as Ty throws CheckError
+        function nameType(e as Expr, name as String) as Ty throws CheckError
             // A function's name used as a value
             if self.position(name) < 0 and not self.globals.consts.has(name) then
                 var f = self.globals.functions[name];
@@ -2284,7 +2275,7 @@ class Checker inherits Rules
             var problem = "";
             try
                 var found = self.lookup(name);
-                self.noteNarrowed(Expr.Name(name), name, found);
+                self.noteNarrowed(e, name, found);
                 return found;
             catch e as CheckError
                 problem = e.message;
@@ -2322,7 +2313,7 @@ class Checker inherits Rules
             end
             if whole.tag() == "Tuple" then
                 // The position decides the type, so it must be written out
-                match index
+                match index.kind
                     case IntValue(i) then
                         var types = whole.parts();
                         if i < 0 or i >= types.length then
@@ -2400,7 +2391,7 @@ class Checker inherits Rules
                 throw new CheckError("'?? null' does nothing");
             end
             // A literal array takes its element type from the left side
-            var list = match right
+            var list = match right.kind
                 case ListOf(items) => true;
                 else => false;
             end;
@@ -2567,7 +2558,7 @@ class Checker inherits Rules
         // Every kind of call
         function callType(e as Expr, callee as Expr, args as Array of Arg) as Ty throws CheckError
             // "Char.from(code)": the character, or null if there is none
-            match callee
+            match callee.kind
                 case Member(object, name) then
                     if name == "from" and namedBy(object) == "Char" then
                         if not self.hasVariable("Char") then
@@ -2632,7 +2623,7 @@ class Checker inherits Rules
                 end
                 var held = self.typeOf(args[0].value);
                 var target = limitType(limit);
-                self.globals.narrow(self.here, narrowKey(self.here, callee), limit);
+                self.globals.narrow(narrowKey(callee), limit);
                 var number = oneOf(baseOf(limit), ["Int", "ULong", "Float"]);
                 var direct = sameTy(held, baseOf(limit))
                     or (held.tag() == "Int" and (limit == "UnsignedInteger64" or limit == "Float32"));
@@ -2700,7 +2691,7 @@ class Checker inherits Rules
         // The ordinary calls: statics, "super", interfaces, methods and functions
         function plainCall(e as Expr, callee as Expr, args as Array of Arg) as Ty throws CheckError
             var f as FunctionDecl? = null;
-            match callee
+            match callee.kind
                 case Name(name) then
                     if self.globals.templates.has(name) then
                         self.askCopy(e, name, args);

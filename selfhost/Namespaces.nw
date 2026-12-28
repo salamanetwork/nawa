@@ -60,10 +60,10 @@ function boundBy(patterns as Array of Pattern, into as Set of String)
     for pattern in patterns do
         match pattern
             case Value(value) then
-                match value
+                match value.kind
                     case Call(callee, args) then
                         for arg in args do
-                            match arg.value
+                            match arg.value.kind
                                 case Name(name) then
                                     into.add(name);
                                 else
@@ -133,7 +133,7 @@ class FindLocals inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     for p in params do
                         self.found.add(p.name);
@@ -250,23 +250,23 @@ class Names inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 case Name(name) then
                     var full = self.own[name];
                     if not self.locals.contains(name) and full != null then
-                        return Expr.Name(full);
+                        return node(ExprKind.Name(full));
                     end
                 case NewObject(owner, args, types) then
-                    return Expr.NewObject(self.rename(owner), args, types);
+                    return node(ExprKind.NewObject(self.rename(owner), args, types));
                 case Generic(name, types) then
-                    return Expr.Generic(self.rename(name), types);
+                    return node(ExprKind.Generic(self.rename(name), types));
                 // "o.total" was parsed as a member of "o"; with "o" an alias it
                 // is one name
                 case Member(owner, member) then
-                    match owner
+                    match owner.kind
                         case Name(alias) then
                             if self.aliases.has(alias) and not self.locals.contains(alias) then
-                                return Expr.Name(self.member(alias, member));
+                                return node(ExprKind.Name(self.member(alias, member)));
                             end
                         else
                     end

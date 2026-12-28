@@ -70,7 +70,7 @@ class Renamer inherits Walker
         end
 
         override function atExpr(e as Expr) as Expr
-            match e
+            match e.kind
                 // "new Name()" where Name is another name of a class
                 case NewObject(owner, args, types) then
                     var found = self.aliases[owner];
@@ -82,19 +82,19 @@ class Renamer inherits Walker
                         for one in found.items do
                             given.add(one);
                         end
-                        return Expr.NewObject(self.renamed(found.name), args, given);
+                        return node(ExprKind.NewObject(self.renamed(found.name), args, given));
                     end
                 // "Byte(x)" and "Character.from(65)"
                 case Call(callee, args) then
-                    match callee
+                    match callee.kind
                         case Name(name) then
-                            return Expr.Call(Expr.Name(self.renamed(name)), args);
+                            return node(ExprKind.Call(node(ExprKind.Name(self.renamed(name))), args));
                         else
                     end
                 case Member(owner, field) then
-                    match owner
+                    match owner.kind
                         case Name(name) then
-                            return Expr.Member(Expr.Name(self.renamed(name)), field);
+                            return node(ExprKind.Member(node(ExprKind.Name(self.renamed(name))), field));
                         else
                     end
                 else

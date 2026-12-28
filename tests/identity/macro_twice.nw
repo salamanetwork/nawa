@@ -1,0 +1,23 @@
+// Expressions that read the same are not the same: what the checker finds out
+// about one (here, a range to check) must not be taken for the other. A macro puts its argument in two places
+import Nawa.IO;
+import Nawa.Types.*;
+function short(x as Int32) as Int return x; end
+function long(x as Int) as Int return x; end
+macro both!(value as Expr, small as Expr)
+    echo! if_(small, long(value), short(value));
+end
+function if_(small as Bool, wide as Int, narrow as Int) as Int
+    return wide + narrow;
+end
+macro either!(value as Expr, small as Expr)
+    echo! small and short(value) > 0 or long(value) > 0;
+end
+function main() as Void
+    var n = 2000000000;
+    either! n + n, n < 0;
+    both! n - 1, true;
+    var wide as Int32 = 5;
+    var word as Int = 4000000000;
+    wide += 1; word += 1; echo! "${wide} ${word}";
+end

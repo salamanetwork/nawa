@@ -12,28 +12,28 @@ end
 
 // The name a "Name" expression reads, or ""
 function namedBy(e as Expr) as String
-    return match e
+    return match e.kind
         case Name(name) => name;
         else => "";
     end;
 end
 
 function isNullValue(e as Expr) as Bool
-    return match e
+    return match e.kind
         case NullValue => true;
         else => false;
     end;
 end
 
 function isSelf(e as Expr) as Bool
-    return match e
+    return match e.kind
         case SelfRef => true;
         else => false;
     end;
 end
 
 function isSuper(e as Expr) as Bool
-    return match e
+    return match e.kind
         case SuperRef => true;
         else => false;
     end;
@@ -41,7 +41,7 @@ end
 
 // What is known about variables when "condition" turns out to be "truth"
 function learnedWhen(condition as Expr, truth as Bool, found as Array of Learned)
-    match condition
+    match condition.kind
         case Unary(op, value) then
             if op == "Not" then
                 learnedWhen(value, not truth, found);
@@ -161,7 +161,7 @@ end
 
 // A value known without running anything
 function isConstant(e as Expr) as Bool
-    match e
+    match e.kind
         case IntValue(value) then
             return true;
         case FloatValue(value) then
@@ -177,7 +177,7 @@ function isConstant(e as Expr) as Bool
         case NullValue then
             return true;
         case Unary(op, value) then
-            return op == "Neg" and match value
+            return op == "Neg" and match value.kind
                 case IntValue(number) => true;
                 case FloatValue(number) => true;
                 case DecimalValue(number) => true;

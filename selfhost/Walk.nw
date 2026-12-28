@@ -254,13 +254,13 @@ open class Walker
 
         // The same node, with everything inside it walked
         function parts(e as Expr) as Expr
-            match e
+            match e.kind
                 case Interpolation(parts) then
-                    return Expr.Interpolation(self.all(parts));
+                    return new Expr(e.id, ExprKind.Interpolation(self.all(parts)));
                 case ListOf(items) then
-                    return Expr.ListOf(self.all(items));
+                    return new Expr(e.id, ExprKind.ListOf(self.all(items)));
                 case TupleOf(items) then
-                    return Expr.TupleOf(self.all(items));
+                    return new Expr(e.id, ExprKind.TupleOf(self.all(items)));
                 case MapOf(keys, values) then
                     // Key, value, key, value: in the order they are written
                     var newKeys as Array of Expr = [];
@@ -269,64 +269,105 @@ open class Walker
                         newKeys.add(self.expr(keys[i]));
                         newValues.add(self.expr(values[i]));
                     end
-                    return Expr.MapOf(newKeys, newValues);
+                    return new Expr(e.id, ExprKind.MapOf(newKeys, newValues));
                 case MatchOf(subject, arms, otherwise) then
                     var on = self.expr(subject);
                     var made = self.arms(arms);
-                    return Expr.MatchOf(on, made, self.all(otherwise));
+                    return new Expr(e.id, ExprKind.MatchOf(on, made, self.all(otherwise)));
                 case NewObject(owner, args, types) then
                     var kinds = self.types(types);
-                    return Expr.NewObject(owner, self.args(args), kinds);
+                    return new Expr(e.id, ExprKind.NewObject(owner, self.args(args), kinds));
                 case Generic(name, types) then
-                    return Expr.Generic(name, self.types(types));
+                    return new Expr(e.id, ExprKind.Generic(name, self.types(types)));
                 case Lambda(params, returns, arrow, body, own, line) then
                     self.atLine(line);
                     var newParams as Array of LambdaParam = [];
                     for p in params do
-                        newParams.add(new LambdaParam(p.name, self.types(p.kind)));
+                        newParams.add(new LambdaParam(p.name, self.types(p.kind), p.id));
                     end
                     var newReturns = self.types(returns);
                     var newArrow = self.all(arrow);
-                    return Expr.Lambda(newParams, newReturns, newArrow, self.block(body), own, line);
+                    return new Expr(e.id, ExprKind.Lambda(newParams, newReturns, newArrow, self.block(body), own, line));
                 case Old(inner) then
-                    return Expr.Old(self.expr(inner));
+                    return new Expr(e.id, ExprKind.Old(self.expr(inner)));
                 case Spawn(call) then
-                    return Expr.Spawn(self.expr(call));
+                    return new Expr(e.id, ExprKind.Spawn(self.expr(call)));
                 case TryCall(inner) then
-                    return Expr.TryCall(self.expr(inner));
+                    return new Expr(e.id, ExprKind.TryCall(self.expr(inner)));
                 case Unary(op, value) then
-                    return Expr.Unary(op, self.expr(value));
+                    return new Expr(e.id, ExprKind.Unary(op, self.expr(value)));
                 case Member(owner, name) then
-                    return Expr.Member(self.expr(owner), name);
+                    return new Expr(e.id, ExprKind.Member(self.expr(owner), name));
                 case IsType(value, type_) then
                     var tested = self.expr(value);
-                    return Expr.IsType(tested, self.typeRef(type_));
+                    return new Expr(e.id, ExprKind.IsType(tested, self.typeRef(type_)));
                 case Span(from, to, step, inclusive) then
                     var low = self.expr(from);
                     var high = self.expr(to);
-                    return Expr.Span(low, high, self.all(step), inclusive);
+                    return new Expr(e.id, ExprKind.Span(low, high, self.all(step), inclusive));
                 case Slice(whole, from, to, inclusive) then
                     var cut = self.expr(whole);
                     var low = self.expr(from);
-                    return Expr.Slice(cut, low, self.expr(to), inclusive);
+                    return new Expr(e.id, ExprKind.Slice(cut, low, self.expr(to), inclusive));
                 case Binary(left, op, right) then
                     var first = self.expr(left);
-                    return Expr.Binary(first, op, self.expr(right));
+                    return new Expr(e.id, ExprKind.Binary(first, op, self.expr(right)));
                 case Index(whole, at) then
                     var first = self.expr(whole);
-                    return Expr.Index(first, self.expr(at));
+                    return new Expr(e.id, ExprKind.Index(first, self.expr(at)));
                 case OrElse(left, right) then
                     var first = self.expr(left);
-                    return Expr.OrElse(first, self.expr(right));
+                    return new Expr(e.id, ExprKind.OrElse(first, self.expr(right)));
                 case Safe(value, body) then
                     var first = self.expr(value);
-                    return Expr.Safe(first, self.expr(body));
+                    return new Expr(e.id, ExprKind.Safe(first, self.expr(body)));
                 case Call(callee, args) then
                     var called = self.expr(callee);
-                    return Expr.Call(called, self.args(args));
+                    return new Expr(e.id, ExprKind.Call(called, self.args(args)));
                 else
             end
             return e;       // It holds no other expression
+        end
+    end
+end
+
+// The same node with a new number. A lambda's parameters get new ones too
+function renumbered(e as Expr) as Expr
+    match e.kind
+        case Lambda(params, returns, arrow, body, own, line) then
+            var made as Array of LambdaParam = [];
+            for p in params do
+                made.add(new LambdaParam(p.name, p.kind, Ids.take()));
+            end
+            return node(ExprKind.Lambda(made, returns, arrow, body, own, line));
+        else
+    end
+    return node(e.kind);
+end
+
+// Gives a copy of a function or class numbers of its own, so what is found out
+// about one copy is not taken for another
+class Fresh inherits Walker
+    public
+        override function atExpr(e as Expr) as Expr
+            return renumbered(e);
+        end
+    end
+end
+
+// Some steps put one expression in two places (a macro that uses an argument
+// twice). Each place is checked on its own, so the second gets a new number
+class Unique inherits Walker
+    private
+        var seen as Set of Int = new Set of Int();
+    end
+
+    public
+        override function atExpr(e as Expr) as Expr
+            if self.seen.add(e.id) then
+                return e;
+            end
+            return renumbered(e);
         end
     end
 end
