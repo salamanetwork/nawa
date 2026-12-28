@@ -59,6 +59,14 @@ fn a_module_runs_as_the_program_does() {
     assert!(ran.2.contains("poc.nw:27:5: error: division by zero"), "{}", ran.2);
     assert!(ran.2.contains("at main (examples/module_poc/poc.nw:39)"), "{}", ran.2);
 
+    // What the module has learned to carry, one program for each group: these
+    // must be taken, not refused
+    for file in nawa_files("tests/modules") {
+        let file = file.to_str().unwrap().replace('\\', "/");
+        written(&file, module).unwrap_or_else(|| panic!("{file} was refused"));
+        assert_eq!(said(&nawa(&["run-module", module])), said(&nawa(&[&file])), "{file}");
+    }
+
     // Every small program of the project that a module can carry
     let mut same = 0;
     for folder in ["examples", "tests/baseline", "tests/reuse", "tests/identity"] {

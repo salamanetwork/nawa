@@ -32,6 +32,7 @@ const MAX_REGISTERS: usize = 100_000; // Of one function; locals too
 const MAX_BLOCKS: usize = 50_000;     // Of one function
 const MAX_INSTRUCTIONS: usize = 2_000_000; // Of the whole module
 const MAX_STATE: usize = 200_000_000; // Blocks times registers and locals
+const MAX_PARTS: usize = 256;         // Of one tuple, or parameters
 const MAX_SOURCE: u64 = 16 << 20;     // Of a file quoted in an error report
 
 /// A module that was read and has the right form. Its types are not checked yet
@@ -248,7 +249,12 @@ fn regs(fields: &[&str], from: usize) -> Result<Vec<Reg>, String> {
 fn function(fields: &[&str]) -> Result<Draft, String> {
     let mut function = Function::new(field(fields, 1)?, &[], kind(field(fields, 3)?)?);
     // The types come in the "regs" line; the parameters are the first of them
-    function.params = (0..number_of(fields, 2)?.min(1 << 16)).map(Reg).collect();
+    // Captured variables of a lambda are parameters too, hence the larger limit
+    let count = number_of(fields, 2)?;
+    if count > 4 * MAX_PARTS {
+        return Err("too many parameters".into());
+    }
+    function.params = (0..count).map(Reg).collect();
     function.blocks.clear();
     Ok(Draft { function, calls: Vec::new() })
 }
@@ -339,7 +345,13 @@ fn operation(a: &[&str], target: Option<Type>) -> Result<(Op, Option<String>), S
         "astext" => Op::ToString(reg(a, 1)?),
         "newlist" => Op::NewList(regs(a, 1)?),
         "newarray" => Op::NewArray(regs(a, 1)?),
-        "newtuple" => Op::NewTuple(regs(a, 1)?),
+        "newtuple" => {
+            let items = regs(a, 1)?;
+            if items.len() > MAX_PARTS {
+                return Err("too many places in a tuple".into());
+            }
+            Op::NewTuple(items)
+        }
         "newmap" => {
             let all = regs(a, 1)?;
             Op::NewMap(all.chunks_exact(2).map(|p| (p[0], p[1])).collect())
@@ -467,7 +479,9 @@ fn unquoted(written: &str) -> Option<String> {
 // A type, written as NIR writes it: "array str", "map str i64", "opt i64"
 fn kind(text: &str) -> Result<Type, String> {
     let mut rest = text;
-    let found = one_kind(&mut rest, 0)?;
+    // Types are copied while they are checked, so each one is kept small
+    let mut parts = 0;
+    let found = one_kind(&mut rest, 0, &mut parts)?;
     match rest.is_empty() {
         true => Ok(found),
         false => Err(format!("unknown type '{text}'")),
@@ -475,18 +489,36 @@ fn kind(text: &str) -> Result<Type, String> {
 }
 
 // Reads one type off the front of "rest"
-fn one_kind(rest: &mut &str, depth: usize) -> Result<Type, String> {
+// "(A, B)": the types of a tuple or the parameters of a function value
+fn kinds(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Vec<Type>, String> {
+    let bad = || "a wrong list of types".to_string();
+    *rest = rest.strip_prefix(" (").ok_or_else(bad)?;
+    let mut found = Vec::new();
+    loop {
+        if let Some(after) = rest.strip_prefix(')') {
+            *rest = after;
+            return Ok(found);
+        }
+        if !found.is_empty() {
+            *rest = rest.strip_prefix(", ").ok_or_else(bad)?;
+        }
+        found.push(one_kind(rest, depth + 1, parts)?);
+    }
+}
+
+fn one_kind(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Type, String> {
     let all = *rest;
     let unknown = || format!("unknown type '{all}'");
-    if depth > 64 {
+    *parts += 1;
+    if depth > 64 || *parts > MAX_PARTS {
         return Err(unknown());
     }
     let end = rest.find([' ', ',', ')']).unwrap_or(rest.len());
     let word = &rest[..end];
     *rest = &rest[end..];
-    let next = |rest: &mut &str| {
+    let mut next = |rest: &mut &str, parts: &mut usize| {
         *rest = rest.strip_prefix(' ').ok_or_else(unknown)?;
-        one_kind(rest, depth + 1)
+        one_kind(rest, depth + 1, parts)
     };
     Ok(match word {
         "void" => Type::Void,
@@ -500,13 +532,19 @@ fn one_kind(rest: &mut &str, depth: usize) -> Result<Type, String> {
         "str" => Type::Str,
         "list" => Type::List,
         "any" => Type::Any,
-        "array" => Type::Array(Box::new(next(rest)?)),
-        "opt" => Type::Opt(Box::new(next(rest)?)),
+        "array" => Type::Array(Box::new(next(rest, parts)?)),
+        "opt" => Type::Opt(Box::new(next(rest, parts)?)),
         "map" => {
-            let key = next(rest)?;
-            Type::Map(Box::new(key), Box::new(next(rest)?))
+            let key = next(rest, parts)?;
+            Type::Map(Box::new(key), Box::new(next(rest, parts)?))
         }
-        // Tuples, function values and objects are not carried yet
+        "tuple" => Type::Tuple(kinds(rest, depth, parts)?),
+        "fn" => {
+            let params = kinds(rest, depth, parts)?;
+            *rest = rest.strip_prefix(" ->").ok_or_else(unknown)?;
+            Type::Fn(params, Box::new(next(rest, parts)?))
+        }
+        // Objects are not carried yet
         _ => return Err(unknown()),
     })
 }
@@ -568,6 +606,18 @@ mod tests {
             let error = one("\tstr", &format!("{text}i\t1\t{call}")).err().unwrap();
             assert!(error.contains(said), "{call}: {error}");
         }
+    }
+
+    #[test]
+    fn types_of_tuples_and_functions_are_read() {
+        assert_eq!(kind("tuple (i64, str)"), Ok(Type::Tuple(vec![Type::I64, Type::Str])));
+        assert_eq!(kind("fn () -> void"), Ok(Type::Fn(vec![], Box::new(Type::Void))));
+        assert!(kind("array fn (i64, opt tuple (str, str)) -> bool").is_ok());
+        for wrong in ["tuple", "tuple (", "tuple (i64,str)", "fn (i64)", "tuple (i64, )"] {
+            assert!(kind(wrong).is_err(), "{wrong}");
+        }
+        let huge = format!("tuple ({}i64)", "i64, ".repeat(MAX_PARTS));
+        assert!(kind(&huge).is_err());
     }
 
     #[test]

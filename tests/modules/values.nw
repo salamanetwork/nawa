@@ -1,0 +1,39 @@
+// Tuples and function values, as a NIR module carries them
+
+function pair(a as Int) as Tuple of (Int, String)
+    return (a, "n${a}");
+end
+
+function apply(f as function(Int) as Int, x as Int) as Int
+    return f(x);
+end
+
+function twice(x as Int) as Int
+    return x * 2;
+end
+
+function divide(x as Int) as Int
+    return 100 / x;
+end
+
+function main() as Void
+    var (n, s) = pair(3);
+    Console.writeLine("${n} ${s}");
+    var p = pair(4);
+    Console.writeLine(p);
+    var k = 10;
+    Console.writeLine(apply(function(x as Int) => x + k, 5));
+    Console.writeLine(apply(twice, 21));
+    var total = 0;
+    var add = function(x as Int)
+        total += x;
+    end;
+    add(5);
+    add(6);
+    Console.writeLine(total);
+    var fs as Array of function(Int) as Int = [twice, divide];
+    for f in fs do
+        Console.writeLine(f(5));
+    end
+    Console.writeLine(apply(divide, 0));
+end

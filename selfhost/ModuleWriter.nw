@@ -84,7 +84,7 @@ function moduleFunction(text as StringBuilder, code as Code) as Array of String 
 end
 
 function moduleKind(kind as String) as String throws NotYet
-    for word in ["obj ", "iface ", "tuple", "fn "] do
+    for word in ["obj ", "iface "] do
         if kind.contains(word) then
             throw new NotYet("the type '${kind}' in a module");
         end
@@ -121,6 +121,8 @@ function moduleOperation(op as Op, calls as Array of String) as String throws No
         case NewList(items) => "newlist" + moduleRegisters(items);
         case NewArray(items) => "newarray" + moduleRegisters(items);
         case NewMap(pairs) => "newmap" + moduleRegisters(pairs);
+        case NewTuple(items) => "newtuple" + moduleRegisters(items);
+        case TupleGet(tuple, place) => "tupleget\t${tuple}\t${place}";
         case Fit(limit, value) => "fit\t${limit}\t${value}";
         case Concat(parts) => "concat" + moduleRegisters(parts);
         case Call(name, args) => "call\t${name}" + moduleRegisters(args);
