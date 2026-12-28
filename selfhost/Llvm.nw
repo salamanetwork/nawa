@@ -1,12 +1,11 @@
 // Llvm.nw: writes LLVM IR, as text, from the NIR that Lower.nw makes, as
 // src/llvm/mod.rs does. The program it gives runs with the same runtime.
 //
-// Only a part is here: Int, Float, Bool, Char, String, arrays and "T?",
-// conditions, loops, functions and "echo!". For the rest it throws NotYet.
-//
-// Texts and arrays are collected when nothing keeps them. LLVM may hold one in a
-// register where the collector cannot see it, so each function keeps its own
-// also in a frame on the stack that the collector walks (the "shadow stack").
+// Texts, arrays, objects and the like are collected when nothing keeps them.
+// LLVM may hold one in a register where the collector cannot see it, so each
+// function keeps its own also in a frame on the stack that the collector walks
+// (the "shadow stack"). An error that was thrown waits in @nawa_error; each
+// call that can throw is followed by a look at it.
 import Nawa.Text;
 import Nir;
 
@@ -14,22 +13,77 @@ import Nir;
 // room for 10000
 const LLVM_DEPTH = 10000;
 
+// What the runtime and LLVM give
 function llvmDeclarations() as String
     var all = [
         "declare void @nawa_rt_start()",
         "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)",
+        "declare void @nawa_rt_print_error(ptr)",
+        "declare ptr @nawa_rt_dir_list(ptr)",
+        "declare ptr @nawa_rt_env_get(ptr)",
+        "declare void @nawa_rt_env_exit(i64, i64)",
+        "declare i64 @nawa_rt_time_now()",
+        "declare void @nawa_rt_time_sleep(i64, i64)",
         "declare void @nawa_rt_tasks(ptr, ptr, ptr, i64)",
         "declare void @nawa_rt_tasks_finish()",
+        "declare void @nawa_rt_task_start(ptr, i64)",
+        "declare i64 @nawa_rt_task_number()",
+        "declare void @nawa_rt_task_park(i64, i64)",
+        "declare void @nawa_rt_task_wake(i64)",
+        "declare void @nawa_rt_task_pause(i64)",
+        "declare zeroext i8 @nawa_rt_dir_create(ptr)",
+        "declare zeroext i8 @nawa_rt_dir_delete(ptr)",
+        "declare zeroext i8 @nawa_rt_dir_exists(ptr)",
+        "declare i64 @nawa_rt_memory_used()",
+        "declare void @nawa_rt_memory_limit(i64, i64)",
         "declare void @nawa_rt_function(i32, ptr, i64)",
         "declare void @nawa_rt_finish()",
         "declare void @nawa_rt_source(ptr, i64, ptr, i64)",
-        "declare void @nawa_rt_roots(ptr)",
         "declare void @nawa_rt_fail(ptr, i64, i64) noreturn cold",
         "declare void @nawa_rt_print_i64(i64, i64)",
+        "declare void @nawa_rt_print_u64(i64, i64)",
         "declare void @nawa_rt_print_f64(double, i64)",
         "declare void @nawa_rt_print_bool(i8 zeroext, i64)",
+        "declare void @nawa_rt_roots(ptr)",
+        "declare void @nawa_rt_print_char(i32, i64)",
+        "declare ptr @nawa_rt_text_char(i32)",
+        "declare i64 @nawa_rt_length(ptr)",
+        "declare i32 @nawa_rt_char_at(ptr, i64, i64)",
+        "declare ptr @nawa_rt_slice(ptr, i64, i64, i32, i64)",
+        "declare zeroext i8 @nawa_rt_test(i32, ptr, ptr)",
+        "declare ptr @nawa_rt_change(i32, ptr)",
+        "declare ptr @nawa_rt_replace(ptr, ptr, ptr, i64)",
+        "declare ptr @nawa_rt_repeat(ptr, i64, i64)",
+        "declare ptr @nawa_rt_pad(ptr, i64, i32, i32, i64)",
+        "declare zeroext i8 @nawa_rt_is_letter(i32)",
+        "declare zeroext i8 @nawa_rt_is_alphanumeric(i32)",
+        "declare zeroext i8 @nawa_rt_is_whitespace(i32)",
+        "declare ptr @nawa_rt_to_fixed(double, i64, i64)",
+        "declare double @nawa_rt_sqrt(double, i64)",
+        "declare i64 @nawa_rt_abs_int(i64, i64)",
+        "declare double @nawa_rt_abs_float(double)",
+        "declare i64 @nawa_rt_min_int(i64, i64)",
+        "declare i64 @nawa_rt_max_int(i64, i64)",
+        "declare double @nawa_rt_min_float(double, double)",
+        "declare double @nawa_rt_max_float(double, double)",
+        "declare zeroext i8 @nawa_rt_approx_equal(double, double)",
+        "declare i32 @nawa_rt_fit_char(i32, i32, i64)",
+        "declare void @nawa_rt_fit_string(i32, ptr, i64)",
+        "declare void @nawa_rt_constant(ptr, ptr, i64)",
+        "declare ptr @nawa_rt_concat(ptr, i64)",
+        "declare ptr @nawa_rt_text_i64(i64)",
+        "declare ptr @nawa_rt_text_u64(i64)",
+        "declare ptr @nawa_rt_text_f64(double)",
+        "declare ptr @nawa_rt_text_bool(i8 zeroext)",
+        "declare i32 @nawa_rt_compare(ptr, ptr)",
         "declare void @nawa_rt_print_text(ptr, i64)",
+        "declare void @nawa_rt_class(i32, ptr, i64, i32)",
+        "declare void @nawa_rt_field(i32, ptr, i64, i32, i32)",
+        "declare ptr @nawa_rt_new(i32)",
         "declare ptr @nawa_rt_array(i32)",
+        "declare ptr @nawa_rt_map(i32, i32)",
+        "declare ptr @nawa_rt_tuple()",
+        "declare void @nawa_rt_tuple_add(ptr, i32, i64, i32)",
         "declare void @nawa_rt_push(ptr, i64, i32)",
         "declare i64 @nawa_rt_len(ptr)",
         "declare void @nawa_rt_get(ptr, i64, i64, ptr)",
@@ -41,29 +95,54 @@ function llvmDeclarations() as String
         "declare ptr @nawa_rt_part(ptr, i64, i64, i32, i64)",
         "declare ptr @nawa_rt_join(ptr, ptr, i64)",
         "declare ptr @nawa_rt_split(ptr, ptr, i64)",
+        "declare void @nawa_rt_map_get(ptr, i64, ptr)",
+        "declare void @nawa_rt_map_set(ptr, i64, i64, i32)",
+        "declare zeroext i8 @nawa_rt_map_has(ptr, i64)",
+        "declare zeroext i8 @nawa_rt_map_remove(ptr, i64)",
+        "declare ptr @nawa_rt_map_items(ptr, i32)",
+        "declare ptr @nawa_rt_box(i32, i64)",
+        "declare void @nawa_rt_throw(i64)",
+        "declare void @nawa_rt_uncaught(ptr) noreturn cold",
+        "declare void @nawa_rt_hold_trace()",
+        "declare void @nawa_rt_restore_trace()",
+        "declare void @nawa_rt_collect()",
+        "declare i64 @nawa_rt_type(ptr)",
+        "declare i64 @nawa_rt_unbox(ptr)",
+        "declare ptr @nawa_rt_list()",
+        "declare i64 @nawa_rt_word(ptr, i64)",
         "declare ptr @nawa_rt_args()",
+        "declare ptr @nawa_rt_read_line(i64)",
+        "declare ptr @nawa_rt_read_file(ptr)",
+        "declare zeroext i8 @nawa_rt_write_file(ptr, ptr)",
+        "declare zeroext i8 @nawa_rt_append_file(ptr, ptr)",
+        "declare zeroext i8 @nawa_rt_file_exists(ptr)",
+        "declare zeroext i8 @nawa_rt_delete_file(ptr)",
+        "declare ptr @nawa_rt_read_bytes(ptr)",
+        "declare zeroext i8 @nawa_rt_write_bytes(ptr, ptr)",
+        "declare ptr @nawa_rt_run(ptr, ptr, i64)",
+        "declare void @nawa_rt_decimal_constant(ptr, ptr, i64)",
+        "declare ptr @nawa_rt_decimal(i32, ptr, ptr, i64)",
+        "declare i32 @nawa_rt_decimal_compare(ptr, ptr)",
+        "declare ptr @nawa_rt_decimal_sign(i32, ptr, i64)",
+        "declare ptr @nawa_rt_decimal_round(ptr, i64, i64)",
+        "declare ptr @nawa_rt_decimal_from_int(i64)",
+        "declare ptr @nawa_rt_decimal_parse(ptr)",
+        "declare i64 @nawa_rt_decimal_to_int(ptr, i64)",
+        "declare double @nawa_rt_decimal_to_float(ptr)",
         "declare zeroext i8 @nawa_rt_equals(ptr, ptr)",
         "declare ptr @nawa_rt_show(ptr)",
-        "declare void @nawa_rt_print_char(i32, i64)",
-        "declare ptr @nawa_rt_concat(ptr, i64)",
-        "declare ptr @nawa_rt_text_i64(i64)",
-        "declare ptr @nawa_rt_text_f64(double)",
-        "declare ptr @nawa_rt_text_bool(i8 zeroext)",
-        "declare ptr @nawa_rt_text_char(i32)",
-        "declare i32 @nawa_rt_compare(ptr, ptr)",
-        "declare i64 @nawa_rt_length(ptr)",
-        "declare i32 @nawa_rt_char_at(ptr, i64, i64)",
-        "declare ptr @nawa_rt_slice(ptr, i64, i64, i32, i64)",
-        "declare zeroext i8 @nawa_rt_test(i32, ptr, ptr)",
-        "declare ptr @nawa_rt_change(i32, ptr)",
-        "declare ptr @nawa_rt_replace(ptr, ptr, ptr, i64)",
-        "declare ptr @nawa_rt_repeat(ptr, i64, i64)",
-        "declare ptr @nawa_rt_pad(ptr, i64, i32, i32, i64)",
-        "declare ptr @nawa_rt_to_fixed(double, i64, i64)",
-        "declare zeroext i8 @nawa_rt_is_letter(i32)",
-        "declare zeroext i8 @nawa_rt_is_alphanumeric(i32)",
-        "declare zeroext i8 @nawa_rt_is_whitespace(i32)",
-        "declare void @nawa_rt_constant(ptr, ptr, i64)",
+        "declare i64 @nawa_rt_index_of(ptr, ptr)",
+        "declare i64 @nawa_rt_char_from(i64)",
+        "declare zeroext i8 @nawa_rt_parse(i32, ptr, ptr)",
+        "declare i64 @nawa_rt_pow_int(i64, i64, i64)",
+        "declare double @nawa_rt_pow_float(double, double)",
+        "declare void @nawa_rt_bad_shift(i64, i64) noreturn cold",
+        "declare i64 @nawa_rt_to_int(double, i64)",
+        "declare void @nawa_rt_negative_unsigned(i64, i64) noreturn cold",
+        "declare void @nawa_rt_no_fit(i64, ptr, i64, i64, i64, i64) noreturn cold",
+        "declare double @nawa_rt_float32(double, i64)",
+        "declare void @nawa_rt_not_equal(i32, i64, i32, i64, i64) noreturn cold",
+        "declare i64 @nawa_rt_unsigned(i32, i64, i32, i64, i32, i64)",
         "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)",
         "declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)",
         "declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)"
@@ -207,35 +286,48 @@ class LlvmTexts
 
         // The global that holds the String object of a text written in the program
         function object(text as String) as String
-            var found = self.objects[text];
+            return self.madeOnce(text, "nawa_rt_constant");
+        end
+
+        // The same for a Decimal written in the program
+        function decimal(text as String) as String
+            return self.madeOnce(text, "nawa_rt_decimal_constant");
+        end
+
+        // The global that "maker" fills from "text" before the program runs
+        function madeOnce(text as String, maker as String) as String
+            var key_ = "${maker} ${text}";
+            var found = self.objects[key_];
             if found != null then
                 return found;
             end
             var data = self.bytes(text);
             var name = "@c${self.objects.length}";
             self.defined.add("${name} = internal global ptr null");
-            self.starts.add("  call void @nawa_rt_constant(ptr ${name}, ptr ${data}, i64 ${byteLength(text)})");
-            self.objects[text] = name;
+            self.starts.add("  call void @${maker}(ptr ${name}, ptr ${data}, i64 ${byteLength(text)})");
+            self.objects[key_] = name;
             return name;
         end
     end
 end
 
-// What an array or "T?" is, seen from how NIR names it
-function holdsPointer(kind as String) as Bool
+// Whether a value of this type is in the collector's hands
+function llvmIsReference(kind as String) as Bool
     if kind.startsWith("opt ") then
-        return holdsPointer(kind[4..<kind.length]);
+        return llvmIsReference(kind[4..<kind.length]);
     end
-    return kind == "str" or kind.startsWith("array ");
+    return kind != "i64" and kind != "u64" and kind != "f64" and kind != "bool"
+        and kind != "char" and kind != "void";
 end
 
 // heap::Kind in the runtime
-function heapKind(kind as String) as Int
+function llvmHeapKind(kind as String) as Int
     if kind.startsWith("opt ") then
-        return heapKind(kind[4..<kind.length]);
+        return llvmHeapKind(kind[4..<kind.length]);
     end
     return match kind
         case "i64" => 0;
+        case "u64" => 1;
         case "f64" => 2;
         case "bool" => 3;
         case "char" => 4;
@@ -243,10 +335,8 @@ function heapKind(kind as String) as Int
     end;
 end
 
-function llvmType(kind as String) as String throws NotYet
-    if kind.startsWith("array ") then
-        return "ptr";
-    end
+// The LLVM type of a NIR type; every reference is just "ptr"
+function llvmType(kind as String) as String
     if kind.startsWith("opt ") then
         // A reference is null itself; a number gets a flag beside it
         var inner = llvmType(kind[4..<kind.length]);
@@ -256,52 +346,595 @@ function llvmType(kind as String) as String throws NotYet
         return "{ i1, ${inner} }";
     end
     return match kind
-        case "i64" => "i64";
+        case "i64", "u64" => "i64";
         case "f64" => "double";
         case "bool" => "i1";
-        case "str" => "ptr";
         case "char" => "i32";
-        else => llvmRefused("the type ${kind}");
+        case "void" => "void";
+        else => "ptr";
     end;
 end
 
-function llvmRefused(what as String) as String throws NotYet
-    throw new NotYet("llvm: ${what}");
+// "Int?" and the like: a flag beside a number
+function llvmIsFlagged(kind as String) as Bool
+    return kind.startsWith("opt ") and llvmType(kind) != "ptr";
 end
 
-// Writes one function
+// How many slots of an object a field takes
+function llvmSlots(kind as String) as Int
+    if llvmIsFlagged(kind) then
+        return 2;
+    end
+    return 1;
+end
+
+// The part of "text" after its last dot
+function llvmLastName(text as String) as String
+    var from = 0;
+    for i in 0..<text.length do
+        if text[i] == '.' then
+            from = i + 1;
+        end
+    end
+    return text[from..<text.length];
+end
+
+// The name errors show: a function value's ends with "|" and a number
+function llvmShown(name as String) as String
+    // The one that checks a class is called as the class is
+    if name.endsWith(".invariant") then
+        return name[0..<(name.length - 10)];
+    end
+    var cut = name.indexOf("|");
+    if cut == null then
+        return name;
+    end
+    return name[0..<cut];
+end
+
+// The type of the values of "map K V"
+function llvmMapValue(kind as String) as String
+    var rest = kind[4..<kind.length];
+    var space = rest.indexOf(" ") ?? 0;
+    return rest[(space + 1)..<rest.length];
+end
+
+function llvmMapKey(kind as String) as String
+    var rest = kind[4..<kind.length];
+    var space = rest.indexOf(" ") ?? 0;
+    return rest[0..<space];
+end
+
+// The lowest and highest Int a sized type holds; empty for the others
+function llvmRange(limit as String) as Array of Int
+    var none_ as Array of Int = [];
+    return match limit
+        case "Bit" => [0, 1];
+        case "Byte" => [0, 255];
+        case "Short" => [0 - 32768, 32767];
+        case "Word" => [0, 65535];
+        case "Int32" => [0 - 2147483648, 2147483647];
+        case "UnsignedInteger32" => [0, 4294967295];
+        else => none_;
+    end;
+end
+
+// The runtime's function for a "native" whose answer is a Bool
+function llvmAnswered(name as String) as String
+    return match name
+        case "File.write" => "write_file";
+        case "File.append" => "append_file";
+        case "File.writeBytes" => "write_bytes";
+        case "File.exists" => "file_exists";
+        case "File.delete" => "delete_file";
+        case "Directory.create" => "dir_create";
+        case "Directory.delete" => "dir_delete";
+        case "Directory.exists" => "dir_exists";
+        else => "";
+    end;
+end
+
+// The whole program as its functions are written: what there is, and what
+// turns out to be needed
+class LlvmWorld
+    public
+        property codes as Array of Code = [];
+        property shapes as Array of Shape = [];
+        property texts as LlvmTexts = new LlvmTexts();
+        property numbers as Map of (String, Int) = [:];  // Each function's number
+        property classes as Map of (String, Int) = [:];  // Each class's number
+        property throwing as Array of Bool = [];         // Can an error come out?
+        property statics as Array of String = [];        // "Class.field"
+        property staticKinds as Map of (String, String) = [:];
+        property made as Array of Bool = [];             // Classes that get objects
+        // Calls whose function depends on the class of the object: "slot R N",
+        // "named x" or "invariant". Each gets a table with a place per class
+        property calls as Array of String = [];
+        property closures as Array of String = [];       // "number captured"
+        property waiting as Array of Int = [];           // Functions to write
+        property anyInvariants as Bool = false;
+
+        function LlvmWorld(codes as Array of Code, shapes as Array of Shape) as Self
+            self.codes = codes;
+            self.shapes = shapes;
+            for i in 0..<codes.length - 1 do
+                self.numbers[codes[i].name] = i;
+            end
+            for i in 0..<shapes.length do
+                self.classes[shapes[i].name] = i;
+                self.made.add(false);
+                if shapes[i].invariants then
+                    self.anyInvariants = true;
+                end
+            end
+            for code in codes do
+                for block in code.blocks do
+                    for one in block.code do
+                        match one.op
+                            case LoadStatic(name) then
+                                self.addStatic(name, code.kinds[one.target]);
+                            case StoreStatic(name, value) then
+                                self.addStatic(name, code.kinds[value]);
+                            else
+                        end
+                    end
+                end
+            end
+            self.findThrowing();
+        end
+
+        // A function that has to be written
+        function want(number as Int)
+            self.waiting.add(number);
+        end
+
+        function takeWanted() as Int
+            return self.waiting.removeAt(self.waiting.length - 1);
+        end
+
+        // Class "number" gets objects
+        function makes(number as Int)
+            self.made[number] = true;
+        end
+
+        // The number of the table of "call_"
+        function tableOf(call_ as String) as Int
+            for i in 0..<self.calls.length do
+                if self.calls[i] == call_ then
+                    return i;
+                end
+            end
+            self.calls.add(call_);
+            return self.calls.length - 1;
+        end
+
+        function usesClosure(key_ as String)
+            if not self.closures.contains(key_) then
+                self.closures.add(key_);
+            end
+        end
+
+        function addStatic(name as String, kind as String)
+            if self.staticKinds[name] == null then
+                self.statics.add(name);
+                self.staticKinds[name] = kind;
+            end
+        end
+
+        // The number of the class of "obj X", or -1
+        function classOf(kind as String) as Int
+            if not kind.startsWith("obj ") then
+                return -1;
+            end
+            return self.classes[kind[4..<kind.length]] ?? -1;
+        end
+
+        function parentOf(number as Int) as Int
+            var name = self.shapes[number].parent;
+            if name == "" then
+                return -1;
+            end
+            return self.classes[name] ?? -1;
+        end
+
+        function root(number as Int) as Int
+            var at_ = number;
+            while self.parentOf(at_) >= 0 do
+                at_ = self.parentOf(at_);
+            end
+            return at_;
+        end
+
+        // Whether "number" is "of" or inherits from it
+        function descends(number as Int, of_ as Int) as Bool
+            var at_ = number;
+            while at_ >= 0 do
+                if at_ == of_ then
+                    return true;
+                end
+                at_ = self.parentOf(at_);
+            end
+            return false;
+        end
+
+        function inFamily(number as Int) as Bool
+            if self.parentOf(number) >= 0 then
+                return true;
+            end
+            var name = self.shapes[number].name;
+            for one in self.shapes do
+                if one.parent == name then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // What an object of class "number" runs for this call, or -1
+        function target(call as String, number as Int) as Int
+            var shape = self.shapes[number];
+            var parts = call.split(" ");
+            if parts[0] == "slot" then
+                var top = Int(parts[1]) ?? 0;
+                var place = Int(parts[2]) ?? 0;
+                if self.root(number) != top or place >= shape.methods.length then
+                    return -1;
+                end
+                return self.numbers[shape.methods[place]] ?? -1;
+            end
+            if parts[0] == "named" then
+                for method in shape.methods do
+                    if llvmLastName(method) == parts[1] then
+                        return self.numbers[method] ?? -1;
+                    end
+                end
+                return -1;
+            end
+            if shape.invariants then
+                return self.numbers[shape.name + ".invariant"] ?? -1;
+            end
+            return -1;
+        end
+
+        // Whether function "number" runs on an object, as the VM sees it
+        function isMethod(number as Int) as Bool
+            var code = self.codes[number];
+            if code.params == 0 then
+                return false;
+            end
+            var of_ = self.classOf(code.kinds[0]);
+            if of_ < 0 then
+                return false;
+            end
+            var shape = self.shapes[of_];
+            return shape.methods.contains(code.name) or code.name == shape.name;
+        end
+
+        // The functions that a call can reach. "how" is "function", "virtual",
+        // "interface" or "value"
+        function targets(how as String, name as String, place as Int) as Array of Int
+            var found as Array of Int = [];
+            if how == "function" then
+                var number = self.numbers[name];
+                if number != null then
+                    found.add(number);
+                end
+            else if how == "virtual" then
+                for one in self.shapes do
+                    if place < one.methods.length then
+                        var number = self.numbers[one.methods[place]];
+                        if number != null then
+                            found.add(number);
+                        end
+                    end
+                end
+            else if how == "interface" then
+                var ending_ = "." + name;
+                for i in 0..<self.codes.length do
+                    if self.codes[i].name.endsWith(ending_) then
+                        found.add(i);
+                    end
+                end
+            else
+                // Any function that is used as a value
+                for code in self.codes do
+                    for block in code.blocks do
+                        for one in block.code do
+                            match one.op
+                                case Closure(shown, captured) then
+                                    var number = self.numbers[shown];
+                                    if number != null then
+                                        found.add(number);
+                                    end
+                                else
+                            end
+                        end
+                    end
+                end
+            end
+            return found;
+        end
+
+        function canThrow(how as String, name as String, place as Int) as Bool
+            for number in self.targets(how, name, place) do
+                if self.throwing[number] then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // Which functions can end with an error: a "throw" that no "catch"
+        // takes, or a call, outside "try", of one that can
+        function findThrowing()
+            for code in self.codes do
+                var out_ = false;
+                for block in code.blocks do
+                    match block.ending
+                        case Throw(value, to) then
+                            if to < 0 then
+                                out_ = true;
+                            end
+                        case Rethrow(value, to) then
+                            if to < 0 then
+                                out_ = true;
+                            end
+                        else
+                    end
+                end
+                self.throwing.add(out_);
+            end
+            var changed = true;
+            while changed do
+                changed = false;
+                for i in 0..<self.codes.length do
+                    if self.throwing[i] then
+                        continue;
+                    end
+                    for block in self.codes[i].blocks do
+                        for one in block.code do
+                            var passes = match one.op
+                                case Call(name, args) => self.canThrow("function", name, 0);
+                                case Virtual(name, place, args) => self.canThrow("virtual", name, place);
+                                case Interface(name, args) => self.canThrow("interface", name, 0);
+                                case CallValue(value, args) => self.canThrow("value", "", 0);
+                                else => false;
+                            end;
+                            if passes and not self.throwing[i] then
+                                self.throwing[i] = true;
+                                changed = true;
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        // The function named "name" that builds objects of class "number"
+        function constructorOf(number as Int) as Int
+            var name = self.shapes[number].name;
+            var found = self.numbers[name];
+            if found == null then
+                return -1;
+            end
+            var code = self.codes[found];
+            var own = "obj " + name;
+            if code.returns != own or code.params == 0 or code.kinds[0] != own then
+                return -1;
+            end
+            return found;
+        end
+
+        // The registers that hold "self" of this constructor
+        function holdingSelf(code as Code) as Set of Int
+            var holding = new Set of Int();
+            for block in code.blocks do
+                for one in block.code do
+                    var holds = match one.op
+                        case Load(slot) => slot == 0;
+                        case Wrap(value) => holding.contains(value);
+                        case Unwrap(value) => holding.contains(value);
+                        else => false;
+                    end;
+                    if holds then
+                        holding.add(one.target);
+                    end
+                end
+            end
+            return holding;
+        end
+
+        function anyHeld(values as Array of Int, holding as Set of Int) as Bool
+            for value in values do
+                if holding.contains(value) then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // Whether a constructor, or a parent's, gives the object to anything else
+        function showsSelf(number as Int) as Bool
+            var found = self.constructorOf(number);
+            if found < 0 then
+                return true;
+            end
+            var parent = self.parentOf(number);
+            var above = "";
+            if parent >= 0 and self.constructorOf(parent) >= 0 then
+                above = self.shapes[parent].name;
+            end
+            var holding = self.holdingSelf(self.codes[found]);
+            for block in self.codes[found].blocks do
+                for one in block.code do
+                    var shows = match one.op
+                        case Call(name, args) => self.anyHeld(self.passedOn(name == above, args), holding);
+                        case Virtual(name, place, args) => self.anyHeld(args, holding);
+                        case Interface(name, args) => self.anyHeld(args, holding);
+                        case CallValue(value, args) => self.anyHeld(args, holding);
+                        case Native(name, args) => self.anyHeld(args, holding);
+                        else => false;
+                    end;
+                    if shows then
+                        return true;
+                    end
+                end
+            end
+            return parent >= 0 and self.showsSelf(parent);
+        end
+
+        // The arguments, without "self" for a call of the parent's constructor
+        function passedOn(ofParent as Bool, args as Array of Int) as Array of Int
+            if ofParent and args.length > 0 then
+                return args[1..<args.length];
+            end
+            return args;
+        end
+
+        // The fields of the class that have a value before anything can read them
+        function setAtOnce(number as Int) as Array of Bool
+            var set_ as Array of Bool = [];
+            for field in self.shapes[number].fields do
+                set_.add(false);
+            end
+            var found = self.constructorOf(number);
+            if found < 0 or self.codes[found].blocks.length == 0 then
+                return set_;
+            end
+            var holding = self.holdingSelf(self.codes[found]);
+            var parent = self.parentOf(number);
+            for one in self.codes[found].blocks[0].code do
+                var stop = false;
+                match one.op
+                    case SetField(object, place, value) then
+                        if holding.contains(object) then
+                            set_[place] = true;
+                        end
+                    case Call(name, args) then
+                        if args.length > 0 and holding.contains(args[0]) and parent >= 0
+                            and self.constructorOf(parent) >= 0 and name == self.shapes[parent].name then
+                            // A method the parent calls may be one that reads ours
+                            if self.showsSelf(parent) then
+                                stop = true;
+                            else
+                                var theirs = self.setAtOnce(parent);
+                                for i in 0..<theirs.length do
+                                    set_[i] = set_[i] or theirs[i];
+                                end
+                            end
+                        else if (args.length > 0 and holding.contains(args[0])) or self.anyHeld(args, holding) then
+                            stop = true;
+                        end
+                    case GetField(object, place) then
+                        stop = holding.contains(object) and not set_[place];
+                    case Virtual(name, place, args) then
+                        stop = self.anyHeld(args, holding);
+                    case Interface(name, args) then
+                        stop = self.anyHeld(args, holding);
+                    case CallValue(value, args) then
+                        stop = self.anyHeld(args, holding);
+                    else
+                end
+                if stop then
+                    break;
+                end
+            end
+            return set_;
+        end
+
+        // For each field, whether it can be read before it has a value: in its
+        // own class or in any that inherits it, so all agree on where it is
+        function lateFields(number as Int) as Array of Bool
+            var late as Array of Bool = [];
+            for field in 0..<self.shapes[number].fields.length do
+                var first = number;
+                while self.parentOf(first) >= 0 do
+                    var parent = self.parentOf(first);
+                    if field >= self.shapes[parent].fields.length then
+                        break;
+                    end
+                    first = parent;
+                end
+                var found = false;
+                for c in 0..<self.shapes.length do
+                    if self.descends(c, first) and not self.setAtOnce(c)[field] then
+                        found = true;
+                    end
+                end
+                late.add(found);
+            end
+            return late;
+        end
+
+        // Where a static is kept: references sit in a frame the collector walks
+        function staticName(name as String) as String
+            var count = 0;
+            var slot = -1;
+            var plain_ = 0;
+            var own = 0;
+            for one in self.statics do
+                var reference = llvmIsReference(self.staticKinds[one] ?? "");
+                if one == name then
+                    own = plain_;
+                    if reference then
+                        slot = count;
+                    end
+                end
+                if reference then
+                    count += 1;
+                end
+                plain_ += 1;
+            end
+            if slot >= 0 then
+                return "getelementptr ({ ptr, i64, [${count} x ptr] }, ptr @nawa_statics, i64 0, i32 2, i64 ${slot})";
+            end
+            return "@nawa_static${own}";
+        end
+    end
+end
+
+// Writes one function: NIR instructions become lines of LLVM text
 class LlvmFunction
     private
         var code as Code = new Code("");
-        var texts as LlvmTexts = new LlvmTexts();
-        var numbers as Map of (String, Int) = [:];   // Each function's number, by name
+        var world as LlvmWorld;
         var out as StringBuilder = new StringBuilder();
         var values as Map of (Int, String) = [:];    // The registers that are constants
         var temporaries as Int = 0;
         var at as Int = 0;                           // The line of the instruction
         var constants as Set of Int = new Set of Int();
-        var frame as Int = 0;                        // How many texts are kept in it
+        var ints as Set of Int = new Set of Int();   // "u64" registers that hold an Int
+        var cleared as Set of Int = new Set of Int(); // Locals that may have no value
+        var frame as Int = 0;                        // How many references are kept
         var room as Int = 0;                         // For the parts being joined
+        var returns as String = "void";
     end
 
     public
-        function LlvmFunction(code as Code, texts as LlvmTexts, numbers as Map of (String, Int)) as Self
+        function LlvmFunction(code as Code, world as LlvmWorld) as Self
             self.code = code;
-            self.texts = texts;
-            self.numbers = numbers;
-        end
-
-        function onLine(line as Int)
-            self.at = line;
+            self.world = world;
         end
 
         function line(text as String)
+            // The runtime reports "memory limit exceeded" at this line
+            if self.at > 0 and text.contains("@nawa_rt_") then
+                self.out.add("  store i64 ${self.at}, ptr @nawa_at\n");
+            end
             self.out.add("  " + text + "\n");
         end
 
-        function temporary(made as String) as String
+        function label(name as String)
+            self.out.add("${name}:\n");
+        end
+
+        function fresh() as Int
             self.temporaries += 1;
-            var name = "%t${self.temporaries}";
+            return self.temporaries;
+        end
+
+        function temporary(made as String) as String
+            var name = "%t${self.fresh()}";
             self.line("${name} = ${made}");
             return name;
         end
@@ -310,21 +943,28 @@ class LlvmFunction
             return self.values[r] ?? "%r${r}";
         end
 
-        // Stops the program with "message" when "condition" is true
-        function failIf(condition as String, message as String)
-            self.temporaries += 1;
-            var number = self.temporaries;
-            var name = self.texts.bytes(message);
-            self.line("br i1 ${condition}, label %bad${number}, label %good${number}");
-            self.out.add("bad${number}:\n");
-            self.line("store i64 ${self.at}, ptr @nawa_at");
-            self.line("call void @nawa_rt_fail(ptr ${name}, i64 ${byteLength(message)}, i64 ${self.at})");
-            self.line("unreachable");
-            self.out.add("good${number}:\n");
+        function kindOf(r as Int) as String
+            return self.code.kinds[r];
         end
 
-        // Counts the call, for "stack overflow" and the calls an error shows
-        function call(number as Int, text as String)
+        // Goes on only if "condition" is false; "call" ends the program
+        function check(condition as String, call_ as String)
+            var n = self.fresh();
+            self.line("br i1 ${condition}, label %bad${n}, label %good${n}");
+            self.label("bad${n}");
+            self.line(call_);
+            self.line("unreachable");
+            self.label("good${n}");
+        end
+
+        function failIf(condition as String, message as String)
+            var name = self.world.texts.bytes(message);
+            self.check(condition, "call void @nawa_rt_fail(ptr ${name}, i64 ${byteLength(message)}, i64 ${self.at})");
+        end
+
+        // Puts the call on the stack of calls around "text", which makes it, for
+        // "stack overflow" and the calls an error shows
+        function call(to as String, object as String, text as String)
             var depth = self.temporary("load i64, ptr @nawa_depth");
             var full = self.temporary("icmp sge i64 ${depth}, ${LLVM_DEPTH}");
             self.failIf(full, "stack overflow");
@@ -332,88 +972,41 @@ class LlvmFunction
             var place = self.temporary("getelementptr i64, ptr @nawa_lines, i64 ${caller}");
             self.line("store i64 ${self.at}, ptr ${place}");
             var id = self.temporary("getelementptr i32, ptr @nawa_ids, i64 ${depth}");
-            self.line("store i32 ${number}, ptr ${id}");
+            self.line("store i32 ${to}, ptr ${id}");
+            // Whose method it is: invariants are not checked on calls from inside
+            if self.world.anyInvariants then
+                var whose = self.temporary("getelementptr ptr, ptr @nawa_selves, i64 ${depth}");
+                self.line("store ptr ${object}, ptr ${whose}");
+            end
             var inside = self.temporary("add i64 ${depth}, 1");
             self.line("store i64 ${inside}, ptr @nawa_depth");
             self.line(text);
             self.line("store i64 ${depth}, ptr @nawa_depth");
         end
 
-        function arithmetic(r as String, name as String, x as String, y as String)
-            if name == "add" or name == "sub" or name == "mul" then
-                var checked = match name
-                    case "add" => "sadd";
-                    case "sub" => "ssub";
-                    else => "smul";
-                end;
-                var both = self.temporary("call {i64, i1} @llvm.${checked}.with.overflow.i64(i64 ${x}, i64 ${y})");
-                var over = self.temporary("extractvalue {i64, i1} ${both}, 1");
-                self.failIf(over, "integer overflow");
-                self.line("${r} = extractvalue {i64, i1} ${both}, 0");
-                return;
-            end
-            // Division: by zero, and the one result that does not fit
-            var zero = self.temporary("icmp eq i64 ${y}, 0");
-            self.failIf(zero, "division by zero");
-            var least = self.temporary("icmp eq i64 ${x}, -9223372036854775808");
-            var minus = self.temporary("icmp eq i64 ${y}, -1");
-            var both = self.temporary("and i1 ${least}, ${minus}");
-            self.failIf(both, "integer overflow");
-            var done = "srem";
-            if name == "div" then
-                done = "sdiv";
-            end
-            self.line("${r} = ${done} i64 ${x}, ${y}");
-        end
-
-        function binary(target as Int, name as String, left as Int, right as Int) throws NotYet
-            var r = "%r${target}";
-            var x = self.value(left);
-            var y = self.value(right);
-            var kind = self.code.kinds[left];
-            var compare = match name
-                case "eq" => "eq";
-                case "ne" => "ne";
-                case "lt" => "slt";
-                case "le" => "sle";
-                case "gt" => "sgt";
-                case "ge" => "sge";
-                else => "";
-            end;
-            if compare != "" then
-                if (compare == "eq" or compare == "ne") and kind != "str" and (kind.startsWith("opt ") or kind.startsWith("array ")) then
-                    self.same(r, compare, left, right);
-                else if kind == "i64" or kind == "bool" or kind == "char" then
-                    self.line("${r} = icmp ${compare} ${llvmType(kind)} ${x}, ${y}");
-                else if kind == "str" then
-                    var order = self.temporary("call i32 @nawa_rt_compare(ptr ${x}, ptr ${y})");
-                    self.line("${r} = icmp ${compare} i32 ${order}, 0");
-                else if kind == "f64" then
-                    // "!=" is true for what is not a number; the others are not
-                    var how = match name
-                        case "ne" => "une";
-                        case "eq" => "oeq";
-                        else => "o" + name;
-                    end;
-                    self.line("${r} = fcmp ${how} double ${x}, ${y}");
-                else
-                    throw new NotYet("llvm: comparing ${kind}");
-                end
-                return;
-            end
-            var made = self.code.kinds[target];
-            if made == "str" and name == "add" then
-                self.concat(r, [left, right]);
-            else if made == "i64" and (name == "add" or name == "sub" or name == "mul" or name == "div" or name == "rem") then
-                self.arithmetic(r, name, x, y);
-            else if made == "f64" and (name == "add" or name == "sub" or name == "mul" or name == "div" or name == "rem") then
-                self.line("${r} = f${name} double ${x}, ${y}");
-            else
-                throw new NotYet("llvm: '${name}' on ${made}");
+        // An Int where an UnsignedInteger64 goes keeps its sign only in arithmetic
+        function plain(r as Int) throws NotYet
+            if self.ints.contains(r) then
+                throw new NotYet("llvm: an Int used as an UnsignedInteger64");
             end
         end
 
-        // Joins texts into a new one
+        // Takes this function's frame off the shadow stack
+        function leave()
+            if self.frame > 0 then
+                self.line("store ptr %previous, ptr @nawa_roots");
+            end
+        end
+
+        // For comparing: an i128 holds every Int and every UnsignedInteger64
+        function wide(r as Int) as String
+            var extend = "zext";
+            if self.ints.contains(r) or self.kindOf(r) == "i64" then
+                extend = "sext";
+            end
+            return self.temporary("${extend} i64 ${self.value(r)} to i128");
+        end
+
         function concat(r as String, parts as Array of Int)
             for i in 0..<parts.length do
                 var place = self.temporary("getelementptr ptr, ptr %parts, i64 ${i}");
@@ -426,19 +1019,344 @@ class LlvmFunction
             self.line("${r} = call ptr @nawa_rt_concat(ptr ${from}, i64 ${parts.length})");
         end
 
-        // A value as the runtime takes one into a collection: 64 bits, and
-        // whether it is there
-        function pass(value as Int) as Array of String throws NotYet
-            var kind = self.code.kinds[value];
-            var bare = self.value(value);
+        function asText(r as String, value as Int)
+            var x = self.value(value);
+            var kind = self.kindOf(value);
+            if kind == "str" then
+                self.line("${r} = select i1 true, ptr ${x}, ptr null");
+            else if kind == "i64" or (kind == "u64" and self.ints.contains(value)) then
+                self.line("${r} = call ptr @nawa_rt_text_i64(i64 ${x})");
+            else if kind == "u64" then
+                self.line("${r} = call ptr @nawa_rt_text_u64(i64 ${x})");
+            else if kind == "char" then
+                self.line("${r} = call ptr @nawa_rt_text_char(i32 ${x})");
+            else if kind == "f64" then
+                self.line("${r} = call ptr @nawa_rt_text_f64(double ${x})");
+            else if kind == "bool" then
+                var byte = self.temporary("zext i1 ${x} to i8");
+                self.line("${r} = call ptr @nawa_rt_text_bool(i8 zeroext ${byte})");
+            else if llvmIsFlagged(kind) then
+                var shown = self.shown(value);
+                var box = self.temporary("call ptr @nawa_rt_box(i32 ${shown[0]}, i64 ${shown[1]})");
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${box})");
+            else
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${x})");
+            end
+        end
+
+        function binary(target as Int, name as String, left as Int, right as Int) throws NotYet
+            var r = "%r${target}";
+            if name == "eq" or name == "ne" or name == "lt" or name == "le" or name == "gt" or name == "ge" then
+                self.comparison(r, name, left, right);
+                return;
+            end
+            var x = self.value(left);
+            var y = self.value(right);
+            var made = self.kindOf(target);
+            if made == "dec" then
+                var number = match name
+                    case "add" => 0;
+                    case "sub" => 1;
+                    case "mul" => 2;
+                    case "div" => 3;
+                    case "rem" => 4;
+                    else => -1;
+                end;
+                if number < 0 then
+                    throw new NotYet("llvm: '${name}' on Decimal");
+                end
+                self.line("${r} = call ptr @nawa_rt_decimal(i32 ${number}, ptr ${x}, ptr ${y}, i64 ${self.at})");
+            else if made == "str" and name == "add" then
+                self.concat(r, [left, right]);
+            else if made == "u64" then
+                var number = match name
+                    case "add" => 0;
+                    case "sub" => 1;
+                    case "mul" => 2;
+                    case "div" => 3;
+                    case "rem" => 4;
+                    case "bitand" => 5;
+                    case "bitor" => 6;
+                    case "bitxor" => 7;
+                    case "shl" => 8;
+                    case "shr" => 9;
+                    case "pow" => 10;
+                    else => -1;
+                end;
+                var a = 0;
+                if self.ints.contains(left) or self.kindOf(left) == "i64" then
+                    a = 1;
+                end
+                var b = 0;
+                if self.ints.contains(right) or self.kindOf(right) == "i64" then
+                    b = 1;
+                end
+                self.line("${r} = call i64 @nawa_rt_unsigned(i32 ${number}, i64 ${x}, i32 ${a}, i64 ${y}, i32 ${b}, i64 ${self.at})");
+            else if made == "f64" then
+                if name == "pow" then
+                    self.line("${r} = call double @nawa_rt_pow_float(double ${x}, double ${y})");
+                else if name == "add" or name == "sub" or name == "mul" or name == "div" or name == "rem" then
+                    self.line("${r} = f${name} double ${x}, ${y}");
+                else
+                    throw new NotYet("llvm: '${name}' on Float");
+                end
+            else if made == "i64" then
+                self.integers(r, name, x, y);
+            else
+                throw new NotYet("llvm: '${name}' on ${made}");
+            end
+        end
+
+        function integers(r as String, name as String, x as String, y as String) throws NotYet
+            if name == "add" or name == "sub" or name == "mul" then
+                var checked = match name
+                    case "add" => "sadd";
+                    case "sub" => "ssub";
+                    else => "smul";
+                end;
+                var both = self.temporary("call {i64, i1} @llvm.${checked}.with.overflow.i64(i64 ${x}, i64 ${y})");
+                var over = self.temporary("extractvalue {i64, i1} ${both}, 1");
+                self.failIf(over, "integer overflow");
+                self.line("${r} = extractvalue {i64, i1} ${both}, 0");
+            else if name == "div" or name == "rem" then
+                var zero = self.temporary("icmp eq i64 ${y}, 0");
+                self.failIf(zero, "division by zero");
+                var least = self.temporary("icmp eq i64 ${x}, -9223372036854775808");
+                var minus = self.temporary("icmp eq i64 ${y}, -1");
+                var over = self.temporary("and i1 ${least}, ${minus}");
+                self.failIf(over, "integer overflow");
+                var done = "srem";
+                if name == "div" then
+                    done = "sdiv";
+                end
+                self.line("${r} = ${done} i64 ${x}, ${y}");
+            else if name == "shl" or name == "shr" then
+                var outside = self.temporary("icmp ugt i64 ${y}, 63");
+                self.check(outside, "call void @nawa_rt_bad_shift(i64 ${y}, i64 ${self.at})");
+                var done = "ashr";
+                if name == "shl" then
+                    done = "shl";
+                end
+                self.line("${r} = ${done} i64 ${x}, ${y}");
+            else if name == "pow" then
+                self.line("${r} = call i64 @nawa_rt_pow_int(i64 ${x}, i64 ${y}, i64 ${self.at})");
+            else if name == "bitand" then
+                self.line("${r} = and i64 ${x}, ${y}");
+            else if name == "bitor" then
+                self.line("${r} = or i64 ${x}, ${y}");
+            else if name == "bitxor" then
+                self.line("${r} = xor i64 ${x}, ${y}");
+            else
+                throw new NotYet("llvm: '${name}' on Int");
+            end
+        end
+
+        function comparison(r as String, name as String, left as Int, right as Int) throws NotYet
+            var a = self.kindOf(left);
+            var b = self.kindOf(right);
+            var x = self.value(left);
+            var y = self.value(right);
+            var signed = match name
+                case "eq" => "eq";
+                case "ne" => "ne";
+                case "lt" => "slt";
+                case "le" => "sle";
+                case "gt" => "sgt";
+                else => "sge";
+            end;
+            var equality = name == "eq" or name == "ne";
+            if a == "f64" and b == "f64" then
+                // "!=" is true for what is not a number; the others are not
+                var how = match name
+                    case "ne" => "une";
+                    case "eq" => "oeq";
+                    else => "o" + name;
+                end;
+                self.line("${r} = fcmp ${how} double ${x}, ${y}");
+            else if a == b and (a == "i64" or a == "char" or (a == "bool" and equality)) then
+                self.line("${r} = icmp ${signed} ${llvmType(a)} ${x}, ${y}");
+            else if a == "dec" and b == "dec" then
+                var order = self.temporary("call i32 @nawa_rt_decimal_compare(ptr ${x}, ptr ${y})");
+                self.line("${r} = icmp ${signed} i32 ${order}, 0");
+            else if equality and llvmIsReference(a) and llvmIsReference(b) then
+                var same = self.temporary("call zeroext i8 @nawa_rt_equals(ptr ${x}, ptr ${y})");
+                self.line("${r} = icmp ${signed} i8 ${same}, 1");
+            else if equality and a.startsWith("opt ") and b.startsWith("opt ") then
+                // Null holds zero, so both parts can be compared
+                var inner = llvmType(a[4..<a.length]);
+                var whole = llvmType(a);
+                var p = self.temporary("extractvalue ${whole} ${x}, 0");
+                var q = self.temporary("extractvalue ${whole} ${y}, 0");
+                var flags = self.temporary("icmp eq i1 ${p}, ${q}");
+                var s = self.temporary("extractvalue ${whole} ${x}, 1");
+                var t = self.temporary("extractvalue ${whole} ${y}, 1");
+                var test_ = "icmp eq";
+                if inner == "double" then
+                    test_ = "fcmp oeq";
+                end
+                var both = self.temporary("${test_} ${inner} ${s}, ${t}");
+                var same = self.temporary("and i1 ${flags}, ${both}");
+                self.line("${r} = icmp ${signed} i1 ${same}, true");
+            else if a == "str" and b == "str" then
+                var order = self.temporary("call i32 @nawa_rt_compare(ptr ${x}, ptr ${y})");
+                self.line("${r} = icmp ${signed} i32 ${order}, 0");
+            else if (a == "u64" or a == "i64") and (b == "u64" or b == "i64") then
+                var s = self.wide(left);
+                var t = self.wide(right);
+                self.line("${r} = icmp ${signed} i128 ${s}, ${t}");
+            else
+                throw new NotYet("llvm: comparing ${a} with ${b}");
+            end
+        end
+
+        function convert(target as Int, value as Int) throws NotYet
+            var r = "%r${target}";
+            var x = self.value(value);
+            var from = self.kindOf(value);
+            var to = self.kindOf(target);
+            var int_ = self.ints.contains(value);
+            if from == "i64" and to == "dec" then
+                self.line("${r} = call ptr @nawa_rt_decimal_from_int(i64 ${x})");
+            else if from == "dec" and to == "dec" then
+                self.line("${r} = select i1 true, ptr ${x}, ptr null");
+            else if from == "dec" and to == "i64" then
+                self.line("${r} = call i64 @nawa_rt_decimal_to_int(ptr ${x}, i64 ${self.at})");
+            else if from == "dec" and to == "f64" then
+                self.line("${r} = call double @nawa_rt_decimal_to_float(ptr ${x})");
+            else if from == "str" and to == "opt dec" then
+                self.line("${r} = call ptr @nawa_rt_decimal_parse(ptr ${x})");
+            else if from == "opt i64" and to == "opt dec" then
+                // "Int?" next to a "Decimal?": null stays null
+                var there = self.temporary("extractvalue { i1, i64 } ${x}, 0");
+                var number = self.temporary("extractvalue { i1, i64 } ${x}, 1");
+                var made = self.temporary("call ptr @nawa_rt_decimal_from_int(i64 ${number})");
+                self.line("${r} = select i1 ${there}, ptr ${made}, ptr null");
+            else if from == "i64" and to == "f64" then
+                self.line("${r} = sitofp i64 ${x} to double");
+            else if from == "u64" and to == "f64" then
+                var how = "uitofp";
+                if int_ then
+                    how = "sitofp";
+                end
+                self.line("${r} = ${how} i64 ${x} to double");
+            else if from == "f64" and to == "i64" then
+                self.line("${r} = call i64 @nawa_rt_to_int(double ${x}, i64 ${self.at})");
+            else if from == "u64" and to == "i64" then
+                if not int_ then
+                    var over = self.temporary("icmp slt i64 ${x}, 0");
+                    self.failIf(over, "integer overflow");
+                end
+                self.line("${r} = select i1 true, i64 ${x}, i64 0");
+            else if (from == "i64" or from == "u64") and to == "u64" then
+                self.line("${r} = select i1 true, i64 ${x}, i64 0");
+            else if from == "i64" and to == "i64" then
+                self.line("${r} = select i1 true, i64 ${x}, i64 0");
+            else if from == "f64" and to == "f64" then
+                self.line("${r} = select i1 true, double ${x}, double 0.0");
+            else if from == "str" and (to == "opt i64" or to == "opt u64" or to == "opt f64") then
+                var which = match to
+                    case "opt i64" => 0;
+                    case "opt u64" => 1;
+                    else => 2;
+                end;
+                var ty = llvmType(to[4..<to.length]);
+                var found = self.temporary("call zeroext i8 @nawa_rt_parse(i32 ${which}, ptr ${x}, ptr %parsed)");
+                var yes = self.temporary("icmp ne i8 ${found}, 0");
+                var number = self.temporary("load ${ty}, ptr %parsed");
+                var both = self.temporary("insertvalue { i1, ${ty} } zeroinitializer, i1 ${yes}, 0");
+                self.line("${r} = insertvalue { i1, ${ty} } ${both}, ${ty} ${number}, 1");
+            else if from == "str" and to == "str" then
+                self.line("${r} = select i1 true, ptr ${x}, ptr null");
+            else if from == "char" and to == "char" then
+                self.line("${r} = select i1 true, i32 ${x}, i32 0");
+            else
+                throw new NotYet("llvm: ${from} into ${to}");
+            end
+        end
+
+        // "r" = the number that the runtime reads from the text "x", or null
+        function parsed(r as String, x as String, which as Int, ty as String)
+            var found = self.temporary("call zeroext i8 @nawa_rt_parse(i32 ${which}, ptr ${x}, ptr %parsed)");
+            var yes = self.temporary("icmp ne i8 ${found}, 0");
+            var number = self.temporary("load ${ty}, ptr %parsed");
+            var zero = "0";
+            if ty == "double" then
+                zero = "0.0";
+            end
+            var kept = self.temporary("select i1 ${yes}, ${ty} ${number}, ${ty} ${zero}");
+            var both = self.temporary("insertvalue { i1, ${ty} } zeroinitializer, i1 ${yes}, 0");
+            self.line("${r} = insertvalue { i1, ${ty} } ${both}, ${ty} ${kept}, 1");
+        end
+
+        // A value on its way into a type with a narrower range
+        function fit(target as Int, limit as String, value as Int) throws NotYet
+            var r = "%r${target}";
+            var x = self.value(value);
+            var from = self.kindOf(value);
+            var to = self.kindOf(target);
+            var range = llvmRange(limit);
+            var chars = limit == "AnsiCharacter" or limit == "WideCharacter";
+            var strings = limit == "ShortString" or limit == "AnsiString";
+            if limit == "UnsignedInteger64" and (from == "i64" or from == "u64") and to == "u64" then
+                if from == "i64" or self.ints.contains(value) then
+                    var negative = self.temporary("icmp slt i64 ${x}, 0");
+                    self.check(negative, "call void @nawa_rt_negative_unsigned(i64 ${x}, i64 ${self.at})");
+                end
+                self.line("${r} = select i1 true, i64 ${x}, i64 0");
+            else if chars and from == "char" and to == "char" then
+                var last = 65535;
+                if limit == "AnsiCharacter" then
+                    last = 255;
+                end
+                self.line("${r} = call i32 @nawa_rt_fit_char(i32 ${x}, i32 ${last}, i64 ${self.at})");
+            else if strings and from == "str" and to == "str" then
+                var which = 0;
+                if limit == "AnsiString" then
+                    which = 1;
+                end
+                self.line("call void @nawa_rt_fit_string(i32 ${which}, ptr ${x}, i64 ${self.at})");
+                self.line("${r} = select i1 true, ptr ${x}, ptr null");
+            else if limit == "Float32" and from == "f64" and to == "f64" then
+                self.line("${r} = call double @nawa_rt_float32(double ${x}, i64 ${self.at})");
+            else if limit == "UnsignedInteger64" and from == "str" and to == "opt u64" then
+                self.parsed(r, x, 1, "i64");
+            else if limit == "Float32" and from == "str" and to == "opt f64" then
+                self.parsed(r, x, 3, "double");
+            else if from == "str" and to == "opt i64" and range.length == 2 then
+                var any_ = "%any${target}";
+                self.parsed(any_, x, 4, "i64");
+                var found = self.temporary("extractvalue { i1, i64 } ${any_}, 0");
+                var number = self.temporary("extractvalue { i1, i64 } ${any_}, 1");
+                var above = self.temporary("icmp sge i64 ${number}, ${range[0]}");
+                var below = self.temporary("icmp sle i64 ${number}, ${range[1]}");
+                var inside = self.temporary("and i1 ${above}, ${below}");
+                var good = self.temporary("and i1 ${found}, ${inside}");
+                var kept = self.temporary("select i1 ${good}, i64 ${number}, i64 0");
+                var half = self.temporary("insertvalue { i1, i64 } zeroinitializer, i1 ${good}, 0");
+                self.line("${r} = insertvalue { i1, i64 } ${half}, i64 ${kept}, 1");
+            else if from == "i64" and to == "i64" and range.length == 2 then
+                var below = self.temporary("icmp slt i64 ${x}, ${range[0]}");
+                var above = self.temporary("icmp sgt i64 ${x}, ${range[1]}");
+                var outside = self.temporary("or i1 ${below}, ${above}");
+                var name = self.world.texts.bytes(limit);
+                self.check(outside, "call void @nawa_rt_no_fit(i64 ${x}, ptr ${name}, i64 ${byteLength(limit)}, i64 ${range[0]}, i64 ${range[1]}, i64 ${self.at})");
+                self.line("${r} = select i1 true, i64 ${x}, i64 0");
+            else
+                throw new NotYet("llvm: ${from} into ${limit}");
+            end
+        end
+
+        // What the runtime shows a value as: its kind and its bits
+        function shown(r as Int) as Array of String
+            var kind = self.kindOf(r);
+            var bare = self.value(r);
             var whole = llvmType(kind);
             var inner = whole;
-            var present = "1";
-            if kind.startsWith("opt ") and whole != "ptr" then
-                inner = llvmType(kind[4..<kind.length]);
-                var flag = self.temporary("extractvalue ${whole} ${bare}, 0");
-                present = self.temporary("zext i1 ${flag} to i32");
+            var flag = "";
+            if llvmIsFlagged(kind) then
+                flag = self.temporary("extractvalue ${whole} ${bare}, 0");
                 bare = self.temporary("extractvalue ${whole} ${bare}, 1");
+                inner = llvmType(kind[4..<kind.length]);
             end
             var bits = bare;
             if inner == "double" then
@@ -448,7 +1366,24 @@ class LlvmFunction
             else if inner != "i64" then
                 bits = self.temporary("zext ${inner} ${bare} to i64");
             end
-            return [bits, present];
+            var number = "${llvmHeapKind(kind)}";
+            if flag != "" then
+                number = self.temporary("select i1 ${flag}, i32 ${number}, i32 6");
+            end
+            return [number, bits];
+        end
+
+        // A value as the runtime takes it into a collection: its bits, and
+        // whether it is there
+        function pass(r as Int) as Array of String throws NotYet
+            self.plain(r);
+            var given = self.shown(r);
+            var present = "1";
+            if given[0].startsWith("%") then
+                var there = self.temporary("icmp ne i32 ${given[0]}, 6");
+                present = self.temporary("zext i1 ${there} to i32");
+            end
+            return [given[1], present];
         end
 
         // The 64 bits in "bits", as a value of the LLVM type "to"
@@ -465,12 +1400,12 @@ class LlvmFunction
         end
 
         // Makes register "target" from what the runtime put in %out
-        function take(target as Int) throws NotYet
+        function take(target as Int)
             var r = "%r${target}";
-            var kind = self.code.kinds[target];
+            var kind = self.kindOf(target);
             var whole = llvmType(kind);
             var bits = self.temporary("load i64, ptr %out");
-            if whole == "ptr" or not kind.startsWith("opt ") then
+            if not llvmIsFlagged(kind) then
                 // A missing reference has no bits: it is null already
                 self.fromBits(r, bits, whole);
                 return;
@@ -479,8 +1414,7 @@ class LlvmFunction
             var there = self.temporary("getelementptr i64, ptr %out, i64 1");
             var told = self.temporary("load i64, ptr ${there}");
             var flag = self.temporary("icmp ne i64 ${told}, 0");
-            self.temporaries += 1;
-            var value = "%t${self.temporaries}";
+            var value = "%t${self.fresh()}";
             self.fromBits(value, bits, inner);
             // Null holds zero, so two nulls compare as equal
             var zero = "0";
@@ -492,13 +1426,25 @@ class LlvmFunction
             self.line("${r} = insertvalue ${whole} ${half}, ${inner} ${chosen}, 1");
         end
 
-        function push(array as String, value as Int) throws NotYet
+        function push(into as String, value as Int) throws NotYet
             var given = self.pass(value);
-            self.line("call void @nawa_rt_push(ptr ${array}, i64 ${given[0]}, i32 ${given[1]})");
+            self.line("call void @nawa_rt_push(ptr ${into}, i64 ${given[0]}, i32 ${given[1]})");
         end
 
-        // A method of an array, "for" copying one, and "split". False when
-        // "name" is none of these
+        function addItem(tuple as String, value as Int) throws NotYet
+            var number = llvmHeapKind(self.kindOf(value));
+            var given = self.pass(value);
+            self.line("call void @nawa_rt_tuple_add(ptr ${tuple}, i32 ${number}, i64 ${given[0]}, i32 ${given[1]})");
+        end
+
+        function setMap(map as String, key_ as Int, value as Int) throws NotYet
+            var k = self.pass(key_);
+            var v = self.pass(value);
+            self.line("call void @nawa_rt_map_set(ptr ${map}, i64 ${k[0]}, i64 ${v[0]}, i32 ${v[1]})");
+        end
+
+        // A method of an array or a map, "for" copying one, and "split". False
+        // when "name" is none of these
         function collection(target as Int, name as String, args as Array of Int) as Bool throws NotYet
             var r = "%r${target}";
             var first = "";
@@ -506,13 +1452,13 @@ class LlvmFunction
                 first = self.value(args[0]);
             end
             match name
-                case "Array.add" then
+                case "Array.add", "List.add" then
                     self.push(first, args[1]);
-                case "Array.contains" then
+                case "Array.contains", "List.contains" then
                     var given = self.pass(args[1]);
                     var found = self.temporary("call zeroext i8 @nawa_rt_contains(ptr ${first}, i64 ${given[0]}, i32 ${given[1]})");
                     self.line("${r} = icmp ne i8 ${found}, 0");
-                case "Array.removeAt" then
+                case "Array.removeAt", "List.removeAt" then
                     self.line("call void @nawa_rt_remove_at(ptr ${first}, i64 ${self.value(args[1])}, i64 ${self.at}, ptr %out)");
                     if target >= 0 then
                         self.take(target);
@@ -525,87 +1471,66 @@ class LlvmFunction
                     self.line("${r} = call ptr @nawa_rt_split(ptr ${first}, ptr ${self.value(args[1])}, i64 ${self.at})");
                 case "copy" then
                     self.line("${r} = call ptr @nawa_rt_copy(ptr ${first})");
+                case "Map.has", "Map.remove" then
+                    var key_ = self.pass(args[1]);
+                    var what = llvmLastName(name);
+                    var found = self.temporary("call zeroext i8 @nawa_rt_map_${what}(ptr ${first}, i64 ${key_[0]})");
+                    if target >= 0 then
+                        self.line("${r} = icmp ne i8 ${found}, 0");
+                    end
+                case "Map.keys", "Map.values" then
+                    var which = 0;
+                    if name == "Map.values" then
+                        which = 1;
+                    end
+                    self.line("${r} = call ptr @nawa_rt_map_items(ptr ${first}, i32 ${which})");
                 else
                     return false;
             end
             return true;
         end
 
-        // Into "T?" and out of it
+        // Into "T?", "Any" and the parent's type
         function wrap(target as Int, value as Int) throws NotYet
             var r = "%r${target}";
-            var whole = llvmType(self.code.kinds[target]);
-            var inner = llvmType(self.code.kinds[value]);
-            var v = self.value(value);
-            if whole != "ptr" then
-                var half = self.temporary("insertvalue ${whole} zeroinitializer, i1 true, 0");
-                self.line("${r} = insertvalue ${whole} ${half}, ${inner} ${v}, 1");
-            else if inner == "ptr" then
-                self.line("${r} = select i1 true, ptr ${v}, ptr null");
-            else
-                throw new NotYet("llvm: a number in 'Any'");
+            var whole = llvmType(self.kindOf(target));
+            self.plain(value);
+            var x = self.value(value);
+            var kind = self.kindOf(value);
+            var inner = llvmType(kind);
+            if whole == "ptr" then
+                if inner == "ptr" then
+                    self.line("${r} = select i1 true, ptr ${x}, ptr null");
+                else
+                    // Into "Any": a number is put in a box
+                    var given = self.shown(value);
+                    self.line("${r} = call ptr @nawa_rt_box(i32 ${given[0]}, i64 ${given[1]})");
+                end
+                return;
             end
+            var half = self.temporary("insertvalue ${whole} zeroinitializer, i1 true, 0");
+            self.line("${r} = insertvalue ${whole} ${half}, ${inner} ${x}, 1");
         end
 
         function unwrap(target as Int, value as Int) throws NotYet
             var r = "%r${target}";
-            var whole = llvmType(self.code.kinds[value]);
-            var v = self.value(value);
+            var whole = llvmType(self.kindOf(value));
+            var x = self.value(value);
             if whole != "ptr" then
-                self.line("${r} = extractvalue ${whole} ${v}, 1");
-            else if llvmType(self.code.kinds[target]) == "ptr" then
-                self.line("${r} = select i1 true, ptr ${v}, ptr null");
-            else
-                throw new NotYet("llvm: a number out of 'Any'");
-            end
-        end
-
-        // "==" and "!=" where one side may be null, or for two arrays
-        function same(r as String, compare as String, left as Int, right as Int) throws NotYet
-            var kind = self.code.kinds[left];
-            var x = self.value(left);
-            var y = self.value(right);
-            var whole = llvmType(kind);
-            if whole == "ptr" then
-                var equal = self.temporary("call zeroext i8 @nawa_rt_equals(ptr ${x}, ptr ${y})");
-                self.line("${r} = icmp ${compare} i8 ${equal}, 1");
+                self.line("${r} = extractvalue ${whole} ${x}, 1");
                 return;
             end
-            // Null holds zero, so both parts can be compared
-            var inner = llvmType(kind[4..<kind.length]);
-            var p = self.temporary("extractvalue ${whole} ${x}, 0");
-            var q = self.temporary("extractvalue ${whole} ${y}, 0");
-            var flags = self.temporary("icmp eq i1 ${p}, ${q}");
-            var a = self.temporary("extractvalue ${whole} ${x}, 1");
-            var b = self.temporary("extractvalue ${whole} ${y}, 1");
-            var test_ = "icmp eq";
-            if inner == "double" then
-                test_ = "fcmp oeq";
+            var wanted = llvmType(self.kindOf(target));
+            if wanted == "ptr" then
+                self.line("${r} = select i1 true, ptr ${x}, ptr null");
+                return;
             end
-            var values = self.temporary("${test_} ${inner} ${a}, ${b}");
-            var both = self.temporary("and i1 ${flags}, ${values}");
-            self.line("${r} = icmp ${compare} i1 ${both}, true");
-        end
-
-        function asText(r as String, value as Int) throws NotYet
-            var v = self.value(value);
-            var kind = self.code.kinds[value];
-            if kind == "str" then
-                self.line("${r} = select i1 true, ptr ${v}, ptr null");
-            else if kind == "i64" then
-                self.line("${r} = call ptr @nawa_rt_text_i64(i64 ${v})");
-            else if kind == "f64" then
-                self.line("${r} = call ptr @nawa_rt_text_f64(double ${v})");
-            else if kind == "char" then
-                self.line("${r} = call ptr @nawa_rt_text_char(i32 ${v})");
-            else if kind == "bool" then
-                var byte = self.temporary("zext i1 ${v} to i8");
-                self.line("${r} = call ptr @nawa_rt_text_bool(i8 zeroext ${byte})");
-            else if holdsPointer(kind) then
-                self.line("${r} = call ptr @nawa_rt_show(ptr ${v})");
-            else
-                throw new NotYet("llvm: the text of ${kind}");
+            // A number comes out of its box
+            var bits = self.temporary("call i64 @nawa_rt_unbox(ptr ${x})");
+            if wanted.startsWith("{") then
+                throw new NotYet("llvm: taking a ${self.kindOf(target)} out of 'Any'");
             end
+            self.fromBits(r, bits, wanted);
         end
 
         // A method of String, Char, Float or Math
@@ -615,7 +1540,7 @@ class LlvmFunction
             var kinds as Array of String = [];
             for a in args do
                 v.add(self.value(a));
-                kinds.add(self.code.kinds[a]);
+                kinds.add(self.kindOf(a));
             end
             var shape = "${name}(${commas(kinds)})";
             var test_ = match shape
@@ -630,17 +1555,33 @@ class LlvmFunction
                 case "String.toLower(str)" => 2;
                 else => -1;
             end;
-            var is_ = match shape
-                case "Char.isLetter(char)" => "letter";
-                case "Char.isAlphanumeric(char)" => "alphanumeric";
-                case "Char.isWhitespace(char)" => "whitespace";
+            var flag_ = match shape
+                case "Char.isLetter(char)" => "is_letter(i32";
+                case "Char.isAlphanumeric(char)" => "is_alphanumeric(i32";
+                case "Char.isWhitespace(char)" => "is_whitespace(i32";
                 else => "";
             end;
-            if test_ >= 0 then
+            var made = match shape
+                case "Float.toFixed(f64, i64)" => "ptr @nawa_rt_to_fixed(double ${v[0]}, i64 ${v[1]}, i64 ${self.at})";
+                case "Math.sqrt(f64)" => "double @nawa_rt_sqrt(double ${v[0]}, i64 ${self.at})";
+                case "Math.abs(i64)" => "i64 @nawa_rt_abs_int(i64 ${v[0]}, i64 ${self.at})";
+                case "Math.abs(f64)" => "double @nawa_rt_abs_float(double ${v[0]})";
+                case "Math.min(i64, i64)" => "i64 @nawa_rt_min_int(i64 ${v[0]}, i64 ${v[1]})";
+                case "Math.max(i64, i64)" => "i64 @nawa_rt_max_int(i64 ${v[0]}, i64 ${v[1]})";
+                case "Math.min(f64, f64)" => "double @nawa_rt_min_float(double ${v[0]}, double ${v[1]})";
+                case "Math.max(f64, f64)" => "double @nawa_rt_max_float(double ${v[0]}, double ${v[1]})";
+                else => "";
+            end;
+            if made != "" then
+                self.line("${r} = call ${made}");
+            else if test_ >= 0 then
                 var byte = self.temporary("call zeroext i8 @nawa_rt_test(i32 ${test_}, ptr ${v[0]}, ptr ${v[1]})");
                 self.line("${r} = icmp ne i8 ${byte}, 0");
-            else if is_ != "" then
-                var byte = self.temporary("call zeroext i8 @nawa_rt_is_${is_}(i32 ${v[0]})");
+            else if flag_ != "" then
+                var byte = self.temporary("call zeroext i8 @nawa_rt_${flag_} ${v[0]})");
+                self.line("${r} = icmp ne i8 ${byte}, 0");
+            else if shape == "Math.approxEqual(f64, f64)" then
+                var byte = self.temporary("call zeroext i8 @nawa_rt_approx_equal(double ${v[0]}, double ${v[1]})");
                 self.line("${r} = icmp ne i8 ${byte}, 0");
             else if shape == "Char.isDigit(char)" then
                 var fromZero = self.temporary("sub i32 ${v[0]}, 48");
@@ -659,35 +1600,424 @@ class LlvmFunction
                     left = 1;
                 end
                 self.line("${r} = call ptr @nawa_rt_pad(ptr ${v[0]}, i64 ${v[1]}, i32 ${v[2]}, i32 ${left}, i64 ${self.at})");
-            else if shape == "Float.toFixed(f64, i64)" then
-                self.line("${r} = call ptr @nawa_rt_to_fixed(double ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+            else if shape == "String.indexOf(str, str)" or shape == "charfrom(i64)" then
+                // These give -1 for null
+                var inner = "i64";
+                var found = "";
+                if name == "charfrom" then
+                    inner = "i32";
+                    found = self.temporary("call i64 @nawa_rt_char_from(i64 ${v[0]})");
+                else
+                    found = self.temporary("call i64 @nawa_rt_index_of(ptr ${v[0]}, ptr ${v[1]})");
+                end
+                var there = self.temporary("icmp sge i64 ${found}, 0");
+                var value = self.temporary("select i1 ${there}, i64 ${found}, i64 0");
+                if inner == "i32" then
+                    value = self.temporary("trunc i64 ${value} to i32");
+                end
+                var half = self.temporary("insertvalue { i1, ${inner} } zeroinitializer, i1 ${there}, 0");
+                self.line("${r} = insertvalue { i1, ${inner} } ${half}, ${inner} ${value}, 1");
             else
                 throw new NotYet("llvm: ${shape}");
             end
         end
 
-        // "echo!" of one value
-        function print(value as Int) throws NotYet
-            var v = self.value(value);
-            var kind = self.code.kinds[value];
-            self.line("store i64 ${self.at}, ptr @nawa_at");
-            if kind != "str" and holdsPointer(kind) then
-                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${v})");
-                self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
-            else if kind == "i64" then
-                self.line("call void @nawa_rt_print_i64(i64 ${v}, i64 ${self.at})");
-            else if kind == "f64" then
-                self.line("call void @nawa_rt_print_f64(double ${v}, i64 ${self.at})");
-            else if kind == "bool" then
-                var byte = self.temporary("zext i1 ${v} to i8");
-                self.line("call void @nawa_rt_print_bool(i8 zeroext ${byte}, i64 ${self.at})");
-            else if kind == "str" then
-                self.line("call void @nawa_rt_print_text(ptr ${v}, i64 ${self.at})");
-            else if kind == "char" then
-                self.line("call void @nawa_rt_print_char(i32 ${v}, i64 ${self.at})");
-            else
-                throw new NotYet("llvm: printing ${kind}");
+        // What the program asks of the system, the memory and the scheduler.
+        // False when "name" is none of these
+        function outside(target as Int, name as String, args as Array of Int) as Bool throws NotYet
+            var r = "%r${target}";
+            var v as Array of String = [];
+            for a in args do
+                v.add(self.value(a));
             end
+            var answered = llvmAnswered(name);
+            if answered != "" then
+                var given as Array of String = [];
+                for one in v do
+                    given.add("ptr ${one}");
+                end
+                var done = self.temporary("call zeroext i8 @nawa_rt_${answered}(${commas(given)})");
+                if target >= 0 then
+                    self.line("${r} = icmp ne i8 ${done}, 0");
+                end
+                return true;
+            end
+            match name
+                case "Memory.collect" then
+                    self.line("call void @nawa_rt_collect()");
+                case "Console.error" then
+                    self.line("call void @nawa_rt_print_error(ptr ${v[0]})");
+                case "Env.get" then
+                    self.line("${r} = call ptr @nawa_rt_env_get(ptr ${v[0]})");
+                case "Directory.list" then
+                    self.line("${r} = call ptr @nawa_rt_dir_list(ptr ${v[0]})");
+                case "Scheduler.start" then
+                    self.line("call void @nawa_rt_task_start(ptr ${v[0]}, i64 ${self.at})");
+                case "Scheduler.newNumber" then
+                    self.line("${r} = call i64 @nawa_rt_task_number()");
+                case "Scheduler.park" then
+                    self.line("call void @nawa_rt_task_park(i64 ${v[0]}, i64 ${self.at})");
+                case "Scheduler.wake" then
+                    self.line("call void @nawa_rt_task_wake(i64 ${v[0]})");
+                case "Scheduler.pause" then
+                    self.line("call void @nawa_rt_task_pause(i64 ${self.at})");
+                case "Env.exit" then
+                    self.line("call void @nawa_rt_env_exit(i64 ${v[0]}, i64 ${self.at})");
+                case "Time.sleep" then
+                    self.line("call void @nawa_rt_time_sleep(i64 ${v[0]}, i64 ${self.at})");
+                case "Time.now" then
+                    self.line("${r} = call i64 @nawa_rt_time_now()");
+                case "Memory.used" then
+                    self.line("${r} = call i64 @nawa_rt_memory_used()");
+                case "Memory.limit" then
+                    self.line("call void @nawa_rt_memory_limit(i64 ${v[0]}, i64 ${self.at})");
+                case "args" then
+                    self.line("${r} = call ptr @nawa_rt_args()");
+                case "Console.readLine" then
+                    self.line("${r} = call ptr @nawa_rt_read_line(i64 ${self.at})");
+                case "File.read" then
+                    self.line("${r} = call ptr @nawa_rt_read_file(ptr ${v[0]})");
+                case "File.readBytes" then
+                    self.line("${r} = call ptr @nawa_rt_read_bytes(ptr ${v[0]})");
+                case "Process.start" then
+                    // The third one is the time
+                    self.line("${r} = call ptr @nawa_rt_run(ptr ${v[0]}, ptr ${v[1]}, i64 ${v[2]})");
+                else
+                    return false;
+            end
+            return true;
+        end
+
+        function decimalMethod(target as Int, name as String, args as Array of Int) throws NotYet
+            var r = "%r${target}";
+            var x = self.value(args[0]);
+            if name == "Decimal.abs" then
+                self.line("${r} = call ptr @nawa_rt_decimal_sign(i32 1, ptr ${x}, i64 ${self.at})");
+            else if name == "Decimal.round" then
+                self.line("${r} = call ptr @nawa_rt_decimal_round(ptr ${x}, i64 ${self.value(args[1])}, i64 ${self.at})");
+            else if name == "Decimal.toFixed" then
+                var rounded = self.temporary("call ptr @nawa_rt_decimal_round(ptr ${x}, i64 ${self.value(args[1])}, i64 ${self.at})");
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${rounded})");
+            else
+                throw new NotYet("llvm: ${name}");
+            end
+        end
+
+        // "echo!" of one value
+        function print(value as Int)
+            var x = self.value(value);
+            var kind = self.kindOf(value);
+            if kind == "str" then
+                self.line("call void @nawa_rt_print_text(ptr ${x}, i64 ${self.at})");
+            else if llvmIsReference(kind) then
+                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${x})");
+                self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
+            else if llvmIsFlagged(kind) then
+                var given = self.shown(value);
+                var box = self.temporary("call ptr @nawa_rt_box(i32 ${given[0]}, i64 ${given[1]})");
+                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${box})");
+                self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
+            else if kind == "char" then
+                self.line("call void @nawa_rt_print_char(i32 ${x}, i64 ${self.at})");
+            else if kind == "i64" or (kind == "u64" and self.ints.contains(value)) then
+                self.line("call void @nawa_rt_print_i64(i64 ${x}, i64 ${self.at})");
+            else if kind == "u64" then
+                self.line("call void @nawa_rt_print_u64(i64 ${x}, i64 ${self.at})");
+            else if kind == "f64" then
+                self.line("call void @nawa_rt_print_f64(double ${x}, i64 ${self.at})");
+            else
+                var byte = self.temporary("zext i1 ${x} to i8");
+                self.line("call void @nawa_rt_print_bool(i8 zeroext ${byte}, i64 ${self.at})");
+            end
+        end
+
+        // "assert a == b": a failure shows both values
+        function equal(left as Int, right as Int) throws NotYet
+            self.plain(left);
+            self.plain(right);
+            var same = "%same${self.fresh()}";
+            self.comparison(same, "eq", left, right);
+            var different = self.temporary("xor i1 ${same}, true");
+            var n = self.fresh();
+            self.line("br i1 ${different}, label %bad${n}, label %good${n}");
+            self.label("bad${n}");
+            var a = self.shown(left);
+            var b = self.shown(right);
+            self.line("call void @nawa_rt_not_equal(i32 ${a[0]}, i64 ${a[1]}, i32 ${b[0]}, i64 ${b[1]}, i64 ${self.at})");
+            self.line("unreachable");
+            self.label("good${n}");
+        end
+
+        // The function and its number, from the table of "call_"
+        function lookUp(call_ as String, object as Int) as Array of String
+            var number = self.world.tableOf(call_);
+            // The number of the class of an object, after its header
+            var whose = self.temporary("getelementptr i8, ptr ${self.value(object)}, i64 4");
+            var class_ = self.temporary("load i32, ptr ${whose}");
+            var there = self.temporary("getelementptr ptr, ptr @nawa_t${number}, i32 ${class_}");
+            var function_ = self.temporary("load ptr, ptr ${there}");
+            var theirs = self.temporary("getelementptr i32, ptr @nawa_i${number}, i32 ${class_}");
+            var id = self.temporary("load i32, ptr ${theirs}");
+            return [function_, id];
+        end
+
+        // "value is T"; null is nothing
+        function isA(target as Int, value as Int, wanted as String) throws NotYet
+            var r = "%r${target}";
+            var kind = self.kindOf(value);
+            var whole = llvmType(kind);
+            var x = self.value(value);
+            if whole != "ptr" then
+                // A number says what it is; "Int?" says it unless it is null
+                if kind == "opt " + wanted then
+                    self.line("${r} = extractvalue ${whole} ${x}, 0");
+                else
+                    self.line("${r} = select i1 true, i1 ${kind == wanted}, i1 false");
+                end
+                return;
+            end
+            var numbers as Array of Int = [];
+            if wanted.startsWith("obj ") then
+                var of_ = self.world.classOf(wanted);
+                for c in 0..<self.world.shapes.length do
+                    if self.world.descends(c, of_) then
+                        numbers.add(c);
+                    end
+                end
+            else if wanted.startsWith("iface ") then
+                var name = wanted[6..<wanted.length];
+                for c in 0..<self.world.shapes.length do
+                    if self.world.shapes[c].interfaces.contains(name) then
+                        numbers.add(c);
+                    end
+                end
+            else if wanted == "str" then
+                numbers.add(0 - 10);
+            else if wanted == "dec" then
+                numbers.add(0 - 11);
+            else if wanted == "list" then
+                numbers.add(0 - 12);
+            else if llvmHeapKind(wanted) < 5 then
+                numbers.add(0 - (20 + llvmHeapKind(wanted)));
+            else
+                throw new NotYet("llvm: 'is ${wanted}'");
+            end
+            var found = self.temporary("call i64 @nawa_rt_type(ptr ${x})");
+            var any_ = "false";
+            for number in numbers do
+                var same = self.temporary("icmp eq i64 ${found}, ${number}");
+                any_ = self.temporary("or i1 ${any_}, ${same}");
+            end
+            self.line("${r} = select i1 true, i1 ${any_}, i1 false");
+        end
+
+        function checkInvariant()
+            if not self.world.anyInvariants then
+                return;
+            end
+            var n = self.fresh();
+            var object = self.temporary("load ptr, ptr %l0");
+            var depth = self.temporary("load i64, ptr @nawa_depth");
+            var caller = self.temporary("sub i64 ${depth}, 2");
+            var there = self.temporary("getelementptr ptr, ptr @nawa_selves, i64 ${caller}");
+            var theirs = self.temporary("load ptr, ptr ${there}");
+            var inside = self.temporary("icmp eq ptr ${theirs}, ${object}");
+            self.line("br i1 ${inside}, label %done${n}, label %check${n}");
+            self.label("check${n}");
+            var found = self.lookUp("invariant", 0);
+            var none_ = self.temporary("icmp eq ptr ${found[0]}, null");
+            self.line("br i1 ${none_}, label %done${n}, label %run${n}");
+            self.label("run${n}");
+            self.call(found[1], object, "call void ${found[0]}(ptr ${object})");
+            self.line("br label %done${n}");
+            self.label("done${n}");
+        end
+
+        // The slot of a field, and the slot that says whether it has a value
+        // (-1 when it always does). The header takes the first slot
+        function placeOf(object as Int, field as Int) as Array of Int throws NotYet
+            var number = self.world.classOf(self.kindOf(object));
+            if number < 0 then
+                throw new NotYet("llvm: fields of ${self.kindOf(object)}");
+            end
+            var shape = self.world.shapes[number];
+            var late = self.world.lateFields(number);
+            var at_ = 0;
+            for i in 0..<field do
+                at_ += llvmSlots(shape.kinds[i]);
+                if late[i] then
+                    at_ += 1;
+                end
+            end
+            if late[field] then
+                return [at_ + 1, at_];
+            end
+            return [at_, -1];
+        end
+
+        function slot(object as String, number as Int) as String
+            return self.temporary("getelementptr i64, ptr ${object}, i64 ${number + 1}");
+        end
+
+        function getField(target as Int, object as Int, field as Int) throws NotYet
+            var r = "%r${target}";
+            var place = self.placeOf(object, field);
+            var kind = self.world.shapes[self.world.classOf(self.kindOf(object))].kinds[field];
+            var whole = llvmType(kind);
+            var x = self.value(object);
+            if place[1] >= 0 then
+                var there = self.slot(x, place[1]);
+                var has = self.temporary("load i64, ptr ${there}");
+                var missing = self.temporary("icmp eq i64 ${has}, 0");
+                self.failIf(missing, "field has no value yet");
+            end
+            if llvmIsFlagged(kind) then
+                var inner = llvmType(kind[4..<kind.length]);
+                var first = self.slot(x, place[0]);
+                var flag = self.temporary("load i1, ptr ${first}");
+                var second = self.slot(x, place[0] + 1);
+                var value = self.temporary("load ${inner}, ptr ${second}");
+                var half = self.temporary("insertvalue ${whole} zeroinitializer, i1 ${flag}, 0");
+                self.line("${r} = insertvalue ${whole} ${half}, ${inner} ${value}, 1");
+            else
+                var from = self.slot(x, place[0]);
+                self.line("${r} = load ${whole}, ptr ${from}");
+            end
+        end
+
+        function setField(object as Int, field as Int, value as Int) throws NotYet
+            var place = self.placeOf(object, field);
+            var kind = self.world.shapes[self.world.classOf(self.kindOf(object))].kinds[field];
+            var whole = llvmType(kind);
+            self.plain(value);
+            var x = self.value(object);
+            var v = self.value(value);
+            if place[1] >= 0 then
+                var there = self.slot(x, place[1]);
+                self.line("store i64 1, ptr ${there}");
+            end
+            if llvmIsFlagged(kind) then
+                var inner = llvmType(kind[4..<kind.length]);
+                var flag = self.temporary("extractvalue ${whole} ${v}, 0");
+                var bare = self.temporary("extractvalue ${whole} ${v}, 1");
+                var first = self.slot(x, place[0]);
+                self.line("store i1 ${flag}, ptr ${first}");
+                var second = self.slot(x, place[0] + 1);
+                self.line("store ${inner} ${bare}, ptr ${second}");
+            else
+                var to = self.slot(x, place[0]);
+                self.line("store ${whole} ${v}, ptr ${to}");
+            end
+        end
+
+        // A function value is a tuple: its code, its number, what it captured
+        function closure(target as Int, number as Int, captured as Array of Int) throws NotYet
+            var key_ = "${number} ${captured.length}";
+            self.world.usesClosure(key_);
+            var r = "%r${target}";
+            self.line("${r} = call ptr @nawa_rt_tuple()");
+            var code = self.temporary("ptrtoint ptr @nawa_c${number} to i64");
+            for word in [code, "${number}"] do
+                self.line("call void @nawa_rt_tuple_add(ptr ${r}, i32 0, i64 ${word}, i32 1)");
+            end
+            for item in captured do
+                self.addItem(r, item);
+            end
+        end
+
+        // Whether an error is on its way
+        function pending() as String
+            var error = self.temporary("load ptr, ptr @nawa_error");
+            return self.temporary("icmp ne ptr ${error}, null");
+        end
+
+        // Leaves the function: the caller will find the error
+        function giveUp()
+            self.leave();
+            if self.returns == "void" then
+                self.line("ret void");
+            else
+                self.line("ret ${self.returns} zeroinitializer");
+            end
+        end
+
+        // A call of any kind ("function", "virtual", "interface" or "value").
+        // "answer" is the register for what it gives, or -1. True if an error
+        // can come back from it
+        function invoke(answer as Int, how as String, name as String, place as Int,
+                        function_ as Int, args as Array of Int) as Bool throws NotYet
+            var given as Array of String = [];
+            for a in args do
+                self.plain(a);
+                given.add("${llvmType(self.kindOf(a))} ${self.value(a)}");
+            end
+            var may = self.world.canThrow(how, name, place);
+            // The function, and its number for the stack of calls
+            var to = "";
+            var id = "";
+            var object = "null";
+            var direct = -1;
+            if how == "function" then
+                direct = self.world.numbers[name] ?? -1;
+                if direct < 0 then
+                    throw new NotYet("llvm: a call of ${name}");
+                end
+                if self.world.isMethod(direct) then
+                    object = self.value(args[0]);
+                end
+            else if how == "virtual" then
+                var class_ = self.world.classes[name] ?? -1;
+                object = self.value(args[0]);
+                // With no inheritance, the method is known here
+                if not self.world.inFamily(class_) then
+                    direct = self.world.numbers[self.world.shapes[class_].methods[place]] ?? -1;
+                else
+                    var found = self.lookUp("slot ${self.world.root(class_)} ${place}", args[0]);
+                    to = found[0];
+                    id = found[1];
+                end
+            else if how == "interface" then
+                object = self.value(args[0]);
+                var found = self.lookUp("named ${name}", args[0]);
+                to = found[0];
+                id = found[1];
+            else
+                var x = self.value(function_);
+                var code = self.temporary("call i64 @nawa_rt_word(ptr ${x}, i64 0)");
+                to = self.temporary("inttoptr i64 ${code} to ptr");
+                var number = self.temporary("call i64 @nawa_rt_word(ptr ${x}, i64 1)");
+                id = self.temporary("trunc i64 ${number} to i32");
+                var all = ["ptr ${x}"];
+                for one in given do
+                    all.add(one);
+                end
+                given = all;
+            end
+            if direct >= 0 then
+                self.world.want(direct);
+                to = "@nawa_f${direct}";
+                id = "${direct}";
+            end
+            var written = "${to}(${commas(given)})";
+            if answer >= 0 then
+                self.call(id, object, "%r${answer} = call ${llvmType(self.kindOf(answer))} ${written}");
+            else
+                self.call(id, object, "call void ${written}");
+            end
+            return may;
+        end
+
+        // After a call outside "try": an error leaves this function
+        function passOn(may as Bool)
+            if not may then
+                return;
+            end
+            var n = self.fresh();
+            var failed = self.pending();
+            self.line("br i1 ${failed}, label %up${n}, label %on${n}");
+            self.label("up${n}");
+            self.giveUp();
+            self.label("on${n}");
         end
 
         function instruction(one as Inst) throws NotYet
@@ -696,150 +2026,279 @@ class LlvmFunction
             match one.op
                 case Constant(kind, written) then
                     if kind == "str" then
-                        var holds = self.texts.object(unquoted(written));
+                        var holds = self.world.texts.object(unquoted(written));
+                        self.line("${r} = load ptr, ptr ${holds}");
+                    else if kind == "dec" then
+                        var holds = self.world.texts.decimal(written);
                         self.line("${r} = load ptr, ptr ${holds}");
                     end
                     // The other constants are put where they are used
+                case Nothing(kind) then
+                    var made = "";      // Put where it is used
                 case Load(slot) then
-                    self.line("${r} = load ${llvmType(self.code.localKinds[slot])}, ptr %l${slot}");
+                    var ty = llvmType(self.code.localKinds[slot]);
+                    if self.cleared.contains(slot) then
+                        var set_ = self.temporary("load i1, ptr %set${slot}");
+                        var unset = self.temporary("xor i1 ${set_}, true");
+                        self.failIf(unset, "variable has no value yet");
+                    end
+                    self.line("${r} = load ${ty}, ptr %l${slot}");
                 case Store(slot, value) then
+                    self.plain(value);
                     self.line("store ${llvmType(self.code.localKinds[slot])} ${self.value(value)}, ptr %l${slot}");
+                    if self.cleared.contains(slot) then
+                        self.line("store i1 true, ptr %set${slot}");
+                    end
+                case Clear(slot) then
+                    self.line("store i1 false, ptr %set${slot}");
                 case Binary(name, left, right) then
                     self.binary(target, name, left, right);
                 case Unary(name, value) then
-                    var v = self.value(value);
-                    var kind = self.code.kinds[value];
-                    if name == "not" and kind == "bool" then
-                        self.line("${r} = xor i1 ${v}, true");
+                    var x = self.value(value);
+                    var kind = self.kindOf(target);
+                    if name == "neg" and kind == "i64" then
+                        var lowest = self.temporary("icmp eq i64 ${x}, -9223372036854775808");
+                        self.failIf(lowest, "integer overflow");
+                        self.line("${r} = sub i64 0, ${x}");
+                    else if name == "neg" and kind == "dec" then
+                        self.line("${r} = call ptr @nawa_rt_decimal_sign(i32 0, ptr ${x}, i64 ${self.at})");
                     else if name == "neg" and kind == "f64" then
-                        self.line("${r} = fneg double ${v}");
-                    else if name == "neg" and kind == "i64" then
-                        self.arithmetic(r, "sub", "0", v);
+                        self.line("${r} = fneg double ${x}");
+                    else if name == "not" and kind == "bool" then
+                        self.line("${r} = xor i1 ${x}, true");
+                    else if name == "bitnot" and kind == "i64" then
+                        self.line("${r} = xor i64 ${x}, -1");
                     else
                         throw new NotYet("llvm: '${name}' on ${kind}");
                     end
+                case Convert(value) then
+                    self.convert(target, value);
+                case AsText(value) then
+                    self.asText(r, value);
+                case Fit(limit, value) then
+                    self.fit(target, limit, value);
+                case Concat(parts) then
+                    self.concat(r, parts);
+                case Check(kind, value) then
+                    var message = match kind
+                        case "require" => "'requires' contract failed in '${llvmShown(self.code.name)}'";
+                        case "ensure" => "'ensures' contract failed in '${llvmShown(self.code.name)}'";
+                        case "assert" => "assert failed";
+                        case "step" => "the step of a range cannot be 0";
+                        else => "'invariant' failed in '${llvmShown(self.code.name)}'";
+                    end;
+                    var failed = self.temporary("xor i1 ${self.value(value)}, true");
+                    self.failIf(failed, message);
+                case CheckEqual(left, right) then
+                    self.equal(left, right);
                 case Call(name, args) then
-                    var number = self.numbers[name];
-                    if number == null then
-                        throw new NotYet("llvm: a call of ${name}");
-                    end
-                    var passed as Array of String = [];
-                    for a in args do
-                        passed.add("${llvmType(self.code.kinds[a])} ${self.value(a)}");
-                    end
-                    var written = "@nawa_f${number}(" + commas(passed) + ")";
-                    if target < 0 then
-                        self.call(number, "call void ${written}");
-                    else
-                        var given = llvmType(self.code.kinds[target]);
-                        self.call(number, "${r} = call ${given} ${written}");
-                    end
+                    var may = self.invoke(target, "function", name, 0, -1, args);
+                    self.passOn(may);
+                case Virtual(name, place, args) then
+                    var may = self.invoke(target, "virtual", name, place, -1, args);
+                    self.passOn(may);
+                case Interface(name, args) then
+                    var may = self.invoke(target, "interface", name, 0, -1, args);
+                    self.passOn(may);
+                case CallValue(value, args) then
+                    var may = self.invoke(target, "value", "", 0, value, args);
+                    self.passOn(may);
+                case Caught then
+                    self.line("${r} = load ptr, ptr @nawa_error");
+                    self.line("store ptr null, ptr @nawa_error");
+                case HoldTrace then
+                    self.line("call void @nawa_rt_hold_trace()");
+                case RestoreTrace then
+                    self.line("call void @nawa_rt_restore_trace()");
                 case Native(name, args) then
                     if name == "Console.writeLine" and args.length == 1 then
                         self.print(args[0]);
-                    else if not self.collection(target, name, args) then
+                    else if name.startsWith("Decimal.") then
+                        self.decimalMethod(target, name, args);
+                    else if not self.collection(target, name, args) and not self.outside(target, name, args) then
                         self.native(target, name, args);
                     end
-                case Concat(parts) then
-                    self.concat(r, parts);
-                case AsText(value) then
-                    self.asText(r, value);
-                case Length(value) then
-                    var kind = self.code.kinds[value];
-                    var how = "nawa_rt_length";
-                    if kind.startsWith("array ") then
-                        how = "nawa_rt_len";
-                    else if kind != "str" then
-                        throw new NotYet("llvm: the length of ${kind}");
+                case NewOf(name) then
+                    var number = self.world.classes[name];
+                    if number == null then
+                        throw new NotYet("llvm: an object of ${name}");
                     end
-                    self.line("${r} = call i64 @${how}(ptr ${self.value(value)})");
-                case Index(whole, key) then
-                    var kind = self.code.kinds[whole];
-                    var x = self.value(whole);
-                    var i = self.value(key);
-                    if kind == "str" then
-                        self.line("${r} = call i32 @nawa_rt_char_at(ptr ${x}, i64 ${i}, i64 ${self.at})");
-                    else if kind.startsWith("array ") then
-                        self.line("call void @nawa_rt_get(ptr ${x}, i64 ${i}, i64 ${self.at}, ptr %out)");
-                        self.take(target);
-                    else
-                        throw new NotYet("llvm: an item of ${kind}");
-                    end
-                case SetIndex(whole, key, value) then
-                    if not self.code.kinds[whole].startsWith("array ") then
-                        throw new NotYet("llvm: setting an item of ${self.code.kinds[whole]}");
-                    end
-                    var given = self.pass(value);
-                    self.line("call void @nawa_rt_set(ptr ${self.value(whole)}, i64 ${self.value(key)}, i64 ${given[0]}, i32 ${given[1]}, i64 ${self.at})");
-                case NewArray(items) then
-                    var kind = self.code.kinds[target];
-                    self.line("${r} = call ptr @nawa_rt_array(i32 ${heapKind(kind[6..<kind.length])})");
-                    for item in items do
-                        self.push(r, item);
-                    end
+                    self.world.makes(number);
+                    self.line("${r} = call ptr @nawa_rt_new(i32 ${number})");
+                case GetField(object, field) then
+                    self.getField(target, object, field);
+                case SetField(object, field, value) then
+                    self.setField(object, field, value);
+                case CheckInvariant then
+                    self.checkInvariant();
+                case LoadStatic(name) then
+                    self.line("${r} = load ${llvmType(self.kindOf(target))}, ptr ${self.world.staticName(name)}");
+                case StoreStatic(name, value) then
+                    self.plain(value);
+                    self.line("store ${llvmType(self.kindOf(value))} ${self.value(value)}, ptr ${self.world.staticName(name)}");
                 case Wrap(value) then
                     self.wrap(target, value);
                 case Unwrap(value) then
                     self.unwrap(target, value);
-                case Nothing(kind) then
-                    var made = "";      // Put where it is used
-                case Slice(whole, from, to, inclusive) then
-                    var kind = self.code.kinds[whole];
-                    var how = "nawa_rt_slice";
+                case NewArray(items) then
+                    var kind = self.kindOf(target);
+                    var of_ = "opt any";
                     if kind.startsWith("array ") then
-                        how = "nawa_rt_part";
-                    else if kind != "str" then
-                        throw new NotYet("llvm: a part of ${kind}");
+                        of_ = kind[6..<kind.length];
+                    end
+                    self.line("${r} = call ptr @nawa_rt_array(i32 ${llvmHeapKind(of_)})");
+                    for item in items do
+                        self.push(r, item);
+                    end
+                case NewList(items) then
+                    self.line("${r} = call ptr @nawa_rt_list()");
+                    for item in items do
+                        self.push(r, item);
+                    end
+                case NewMap(pairs) then
+                    var kind = self.kindOf(target);
+                    self.line("${r} = call ptr @nawa_rt_map(i32 ${llvmHeapKind(llvmMapKey(kind))}, i32 ${llvmHeapKind(llvmMapValue(kind))})");
+                    var i = 0;
+                    while i + 1 < pairs.length do
+                        self.setMap(r, pairs[i], pairs[i + 1]);
+                        i += 2;
+                    end
+                case NewTuple(items) then
+                    self.line("${r} = call ptr @nawa_rt_tuple()");
+                    for item in items do
+                        self.addItem(r, item);
+                    end
+                case TupleGet(tuple, position) then
+                    self.line("call void @nawa_rt_get(ptr ${self.value(tuple)}, i64 ${position}, i64 ${self.at}, ptr %out)");
+                    self.take(target);
+                case Index(whole, key_) then
+                    var kind = self.kindOf(whole);
+                    var x = self.value(whole);
+                    if kind == "str" then
+                        self.line("${r} = call i32 @nawa_rt_char_at(ptr ${x}, i64 ${self.value(key_)}, i64 ${self.at})");
+                    else if kind.startsWith("array ") or kind == "list" then
+                        self.line("call void @nawa_rt_get(ptr ${x}, i64 ${self.value(key_)}, i64 ${self.at}, ptr %out)");
+                        self.take(target);
+                    else if kind.startsWith("map ") then
+                        var given = self.pass(key_);
+                        self.line("call void @nawa_rt_map_get(ptr ${x}, i64 ${given[0]}, ptr %out)");
+                        self.take(target);
+                    else
+                        throw new NotYet("llvm: an item of ${kind}");
+                    end
+                case SetIndex(whole, key_, value) then
+                    var kind = self.kindOf(whole);
+                    var x = self.value(whole);
+                    if kind.startsWith("array ") or kind == "list" then
+                        var given = self.pass(value);
+                        self.line("call void @nawa_rt_set(ptr ${x}, i64 ${self.value(key_)}, i64 ${given[0]}, i32 ${given[1]}, i64 ${self.at})");
+                    else if kind.startsWith("map ") then
+                        self.setMap(x, key_, value);
+                    else
+                        throw new NotYet("llvm: setting an item of ${kind}");
+                    end
+                case Length(value) then
+                    var how = "nawa_rt_len";
+                    if self.kindOf(value) == "str" then
+                        how = "nawa_rt_length";
+                    end
+                    self.line("${r} = call i64 @${how}(ptr ${self.value(value)})");
+                case Slice(whole, from, to, inclusive) then
+                    var how = "nawa_rt_part";
+                    if self.kindOf(whole) == "str" then
+                        how = "nawa_rt_slice";
                     end
                     var last = 0;
                     if inclusive then
                         last = 1;
                     end
                     self.line("${r} = call ptr @${how}(ptr ${self.value(whole)}, i64 ${self.value(from)}, i64 ${self.value(to)}, i32 ${last}, i64 ${self.at})");
-                else
-                    throw new NotYet("llvm: ${self.code.operation(one.op, one.target)}");
+                case IsA(value, wanted) then
+                    self.isA(target, value, wanted);
+                case Closure(name, captured) then
+                    var number = self.world.numbers[name];
+                    if number == null then
+                        throw new NotYet("llvm: a function value of ${name}");
+                    end
+                    self.world.want(number);
+                    self.closure(target, number, captured);
             end
         end
 
         function ending(block as Block) throws NotYet
+            self.at = block.line;
             match block.ending
                 case Jump(to) then
                     self.line("br label %b${to}");
                 case Branch(cond, yes, no) then
                     self.line("br i1 ${self.value(cond)}, label %b${yes}, label %b${no}");
                 case Give(value) then
-                    if self.frame > 0 then
-                        self.line("store ptr %previous, ptr @nawa_roots");
-                    end
                     if value < 0 then
+                        self.leave();
                         self.line("ret void");
                     else
-                        self.line("ret ${llvmType(self.code.kinds[value])} ${self.value(value)}");
+                        self.plain(value);
+                        var x = self.value(value);
+                        self.leave();
+                        self.line("ret ${self.returns} ${x}");
                     end
                 case MissingReturn then
-                    self.failIf("true", "'${self.code.name}' ended without 'return'");
+                    self.failIf("true", "'${llvmShown(self.code.name)}' ended without 'return'");
                     self.line("unreachable");
+                case Throw(value, to) then
+                    self.line("call void @nawa_rt_throw(i64 ${block.line})");
+                    self.raise(value, to);
+                case Rethrow(value, to) then
+                    // It keeps the place of the first "throw"
+                    self.raise(value, to);
+                case Invoke(answer, called, args, ok, failed) then
+                    var how = "function";
+                    var name = called;
+                    var place = 0;
+                    if called.startsWith("virtual ") then
+                        how = "virtual";
+                        var parts = called[8..<called.length].split(" #");
+                        name = parts[0];
+                        place = Int(parts[1]) ?? 0;
+                    else if called.startsWith("interface ") then
+                        how = "interface";
+                        name = called[10..<called.length];
+                    end
+                    var may = self.invoke(answer, how, name, place, -1, args);
+                    if answer >= 0 and self.rooted(answer) then
+                        self.line("store ptr %r${answer}, ptr %s${answer}");
+                    end
+                    if may then
+                        var wrong = self.pending();
+                        self.line("br i1 ${wrong}, label %b${failed}, label %b${ok}");
+                    else
+                        self.line("br label %b${ok}");
+                    end
                 else
-                    throw new NotYet("llvm: errors that are thrown");
+                    throw new NotYet("llvm: this statement");
             end
         end
 
-        // What was written so far
-        function taken() as String
-            return self.out.toString();
+        function raise(value as Int, to as Int)
+            self.line("store ptr ${self.value(value)}, ptr @nawa_error");
+            if to >= 0 then
+                self.line("br label %b${to}");
+            else
+                self.giveUp();
+            end
         end
 
-        // A text the program makes: one written in it is never collected
+        // A reference the program makes: one written in it is never collected
         function rooted(register as Int) as Bool
-            return holdsPointer(self.code.kinds[register]) and not self.constants.contains(register);
+            return llvmIsReference(self.kindOf(register)) and not self.constants.contains(register);
         end
 
         // The locals, the frame the collector walks and the room for joining.
-        // A local that holds a text lives in the frame itself
+        // A local that holds a reference lives in the frame itself
         function kept() throws NotYet
             var names as Array of String = [];
             for i in 0..<self.code.localKinds.length do
-                if holdsPointer(self.code.localKinds[i]) then
+                if llvmIsReference(self.code.localKinds[i]) then
                     names.add("%l${i}");
                 else
                     self.line("%l${i} = alloca ${llvmType(self.code.localKinds[i])}");
@@ -850,6 +2309,7 @@ class LlvmFunction
                     names.add("%s${i}");
                 end
             end
+            var reads = false;
             for block in self.code.blocks do
                 for one in block.code do
                     var count = match one.op
@@ -860,7 +2320,23 @@ class LlvmFunction
                     if count > self.room then
                         self.room = count;
                     end
+                    match one.op
+                        case Convert(value) then
+                            reads = reads or self.kindOf(value) == "str";
+                        case Fit(limit, value) then
+                            reads = reads or self.kindOf(value) == "str";
+                        case Clear(slot) then
+                            if not self.cleared.contains(slot) then
+                                self.cleared.add(slot);
+                                self.line("%set${slot} = alloca i1");
+                            end
+                        else
+                    end
                 end
+            end
+            // Where "Int(s)" and the like write their number
+            if reads then
+                self.line("%parsed = alloca i64");
             end
             if self.room > 0 then
                 self.line("%parts = alloca [${self.room} x ptr]");
@@ -887,55 +2363,101 @@ class LlvmFunction
             self.line("store ptr %frame, ptr @nawa_roots");
         end
 
-        // The function, as "@nawa_fN"
-        function write(number as Int) as String throws NotYet
-            // The constants first: a block may use one that a later block makes
+        // Constants, and Ints passing as unsigned, may be used by a block that
+        // comes before the one that makes them
+        function findConstants()
             for block in self.code.blocks do
                 for one in block.code do
                     match one.op
                         case Constant(kind, written) then
                             self.constants.add(one.target);
-                            if kind == "i64" or kind == "bool" then
+                            if kind == "i64" or kind == "u64" or kind == "bool" then
                                 self.values[one.target] = written;
                             else if kind == "f64" then
                                 self.values[one.target] = floatBits(Float(written) ?? 0.0);
                             else if kind == "char" then
                                 var letter = unquoted(written);
                                 self.values[one.target] = "${letter[0].code()}";
-                            else if kind != "str" then
-                                throw new NotYet("llvm: a ${kind} constant");
                             end
                         case Nothing(kind) then
                             self.constants.add(one.target);
                             var empty = "null";
-                            if llvmType(self.code.kinds[one.target]) != "ptr" then
+                            if llvmType(self.kindOf(one.target)) != "ptr" then
                                 empty = "zeroinitializer";
                             end
                             self.values[one.target] = empty;
+                        case Convert(value) then
+                            if self.kindOf(one.target) == "u64" and self.kindOf(value) == "i64" then
+                                self.ints.add(one.target);
+                            end
                         else
                     end
                 end
             end
+        end
+
+        // The blocks that the first one leads to
+        function reachable() as Set of Int
+            var reached = new Set of Int();
+            var waiting = [0];
+            var next = 0;
+            while next < waiting.length do
+                var number = waiting[next];
+                next += 1;
+                if reached.contains(number) then
+                    continue;
+                end
+                reached.add(number);
+                match self.code.blocks[number].ending
+                    case Jump(to) then
+                        waiting.add(to);
+                    case Branch(cond, yes, no) then
+                        waiting.add(yes);
+                        waiting.add(no);
+                    case Throw(value, to) then
+                        if to >= 0 then
+                            waiting.add(to);
+                        end
+                    case Rethrow(value, to) then
+                        if to >= 0 then
+                            waiting.add(to);
+                        end
+                    case Invoke(answer, called, args, ok, failed) then
+                        waiting.add(ok);
+                        waiting.add(failed);
+                    else
+                end
+            end
+            return reached;
+        end
+
+        // The function, as "@nawa_fN"
+        function write(number as Int) as String throws NotYet
+            self.findConstants();
             var params as Array of String = [];
             for i in 0..<self.code.params do
-                params.add("${llvmType(self.code.kinds[i])} %r${i}");
+                params.add("${llvmType(self.kindOf(i))} %r${i}");
             end
-            var returns = "void";
-            if self.code.returns != "void" then
-                returns = llvmType(self.code.returns);
-            end
-            self.out.add("define internal ${returns} @nawa_f${number}(${commas(params)}) {\nstart:\n");
+            self.returns = llvmType(self.code.returns);
+            self.out.add("\ndefine internal ${self.returns} @nawa_f${number}(${commas(params)}) {\nstart:\n");
+            self.kept();
             // Where the runtime gives back a value of a collection
             self.line("%out = alloca [2 x i64]");
-            self.kept();
             self.line("br label %b0");
+            var reached = self.reachable();
             for i in 0..<self.code.blocks.length do
-                self.out.add("b${i}:\n");
+                self.label("b${i}");
+                // Nothing goes to this block: what is in it does not matter
+                if not reached.contains(i) then
+                    self.line("unreachable");
+                    continue;
+                end
                 var block = self.code.blocks[i];
                 for k in 0..<block.code.length do
                     self.at = block.lines[k];
                     var one = block.code[k];
                     self.instruction(one);
+                    // A reference just made goes to its place in the frame
                     if one.target >= 0 and self.rooted(one.target) then
                         self.line("store ptr ${self.value(one.target)}, ptr %s${one.target}");
                     end
@@ -945,52 +2467,123 @@ class LlvmFunction
             self.out.add("}\n");
             return self.out.toString();
         end
+
+        // What a function value of this code points to: it takes what was
+        // captured out of the value and calls the function
+        function thunk(number as Int, captures as Int) as String
+            var returns_ = llvmType(self.code.returns);
+            var all as Array of String = [];
+            for i in 0..<self.code.params do
+                all.add("${llvmType(self.kindOf(i))} %r${i}");
+            end
+            var own = ["ptr %closure"];
+            for i in captures..<all.length do
+                own.add(all[i]);
+            end
+            self.out.add("\ndefine internal ${returns_} @nawa_c${number}(${commas(own)}) {\nstart:\n");
+            self.line("%out = alloca [2 x i64]");
+            for i in 0..<captures do
+                self.line("call void @nawa_rt_get(ptr %closure, i64 ${i + 2}, i64 ${self.code.line}, ptr %out)");
+                self.take(i);
+            end
+            if returns_ == "void" then
+                self.line("call void @nawa_f${number}(${commas(all)})");
+                self.line("ret void");
+            else
+                self.line("%result = call ${returns_} @nawa_f${number}(${commas(all)})");
+                self.line("ret ${returns_} %result");
+            end
+            self.out.add("}\n");
+            return self.out.toString();
+        end
     end
 end
 
-// The whole program. "paths" and "sources" are the files it came from, so that
-// an error of the built program can show its line
-function llvmModule(codes as Array of Code, paths as Array of String,
+// The whole program. The last of "codes" is the script, where it starts;
+// "shapes" are the classes. "paths" and "sources" are the files it came from,
+// so that an error of the built program can show its line. Only what can be
+// reached from the script is written
+function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as Array of String,
                     sources as Array of String) as String throws NotYet
-    var texts = new LlvmTexts();
-    var numbers as Map of (String, Int) = [:];
-    for i in 0..<codes.length do
-        numbers[codes[i].name] = i;
-    end
-    var entry = numbers["main"];
-    if entry == null then
-        throw new NotYet("llvm: a program without 'main'");
-    end
+    var world = new LlvmWorld(codes, shapes);
+    var texts = world.texts;
+    var entry = codes.length - 1;
     var out = new StringBuilder();
     out.add(llvmDeclarations());
-    for i in 0..<codes.length do
-        out.add("\n" + new LlvmFunction(codes[i], texts, numbers).write(i));
+
+    var written = new Set of Int();
+    world.want(entry);
+    while world.waiting.length > 0 do
+        while world.waiting.length > 0 do
+            var index = world.takeWanted();
+            if not written.contains(index) then
+                written.add(index);
+                out.add(new LlvmFunction(codes[index], world).write(index));
+            end
+        end
+        // The methods that the classes made so far may be asked for
+        for call_ in world.calls do
+            for c in 0..<shapes.length do
+                if world.made[c] then
+                    var found = world.target(call_, c);
+                    if found >= 0 and not written.contains(found) then
+                        world.want(found);
+                    end
+                end
+            end
+        end
+    end
+    for key_ in world.closures do
+        var parts = key_.split(" ");
+        var number = Int(parts[0]) ?? 0;
+        out.add(new LlvmFunction(codes[number], world).thunk(number, Int(parts[1]) ?? 0));
     end
 
-    // The script calls "main", as the VM does
-    var script = codes.length;
-    var start = new Code("script");
-    var caller = new LlvmFunction(start, texts, numbers);
-    caller.onLine(codes[entry].line);
-    var passed = "";
-    if codes[entry].params == 1 then
-        caller.line("%args = call ptr @nawa_rt_args()");
-        passed = "ptr %args";
+    var count = shapes.length;
+    for number in 0..<world.calls.length do
+        var functions as Array of String = [];
+        var ids as Array of String = [];
+        for c in 0..<count do
+            var found = -1;
+            if world.made[c] then
+                found = world.target(world.calls[number], c);
+            end
+            if found < 0 then
+                functions.add("ptr null");
+                ids.add("i32 0");
+            else
+                functions.add("ptr @nawa_f${found}");
+                ids.add("i32 ${found}");
+            end
+        end
+        out.add("@nawa_t${number} = internal constant [${count} x ptr] [${commas(functions)}]\n");
+        out.add("@nawa_i${number} = internal constant [${count} x i32] [${commas(ids)}]\n");
     end
-    caller.call(entry, "call void @nawa_f${entry}(${passed})");
-    out.add("\ndefine internal void @nawa_script() {\nstart:\n" + caller.taken() + "  ret void\n}\n");
 
-    out.add("\n");
-    out.add("@nawa_at = internal global i64 0\n");
+    out.add("\n@nawa_at = internal global i64 0\n");
     out.add("@nawa_depth = internal global i64 1\n");
     out.add("@nawa_ids = internal global [${LLVM_DEPTH} x i32] zeroinitializer\n");
     out.add("@nawa_lines = internal global [${LLVM_DEPTH} x i64] zeroinitializer\n");
     out.add("@nawa_selves = internal global [${LLVM_DEPTH} x ptr] zeroinitializer\n");
     out.add("@nawa_error = internal global ptr null\n");
-    out.add("@nawa_roots = internal global ptr null\n");
-    out.add("\n");
-    out.add("define i32 @main() {\n");
-    out.add("  call void @nawa_rt_start()\n");
+    // The statics. Those that are references are the oldest frame of roots
+    var references = 0;
+    for i in 0..<world.statics.length do
+        var kind = world.staticKinds[world.statics[i]] ?? "";
+        if llvmIsReference(kind) then
+            references += 1;
+        else
+            out.add("@nawa_static${i} = internal global ${llvmType(kind)} zeroinitializer\n");
+        end
+    end
+    var oldest = "null";
+    if references > 0 then
+        out.add("@nawa_statics = internal global { ptr, i64, [${references} x ptr] } { ptr null, i64 ${references}, [${references} x ptr] zeroinitializer }\n");
+        oldest = "@nawa_statics";
+    end
+    out.add("@nawa_roots = internal global ptr ${oldest}\n");
+
+    out.add("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
     for i in 0..<paths.length do
         var path = texts.bytes(paths[i]);
         var source = texts.bytes(sources[i]);
@@ -998,25 +2591,50 @@ function llvmModule(codes as Array of Code, paths as Array of String,
     end
     out.add("  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n");
     out.add("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
-    out.add("  call void @nawa_rt_tasks(ptr @nawa_selves, ptr @nawa_error, ptr @nawa_roots, i64 ptrtoint (ptr null to i64))\n");
-    out.add("\n");
-    for i in 0..<codes.length do
-        var name = texts.bytes(codes[i].name);
-        out.add("  call void @nawa_rt_function(i32 ${i}, ptr ${name}, i64 ${byteLength(codes[i].name)})\n");
+    out.add("  call void @nawa_rt_tasks(ptr @nawa_selves, ptr @nawa_error, ptr @nawa_roots, i64 ptrtoint (ptr ${oldest} to i64))\n");
+    for number in 0..<count do
+        if not world.made[number] then
+            continue;
+        end
+        var shape = shapes[number];
+        var name = texts.bytes(shape.name);
+        var record_ = 0;
+        if shape.isRecord then
+            record_ = 1;
+        end
+        out.add("  call void @nawa_rt_class(i32 ${number}, ptr ${name}, i64 ${byteLength(shape.name)}, i32 ${record_})\n");
+        var late = world.lateFields(number);
+        for i in 0..<shape.fields.length do
+            if late[i] then
+                // The slot that says whether the field has a value
+                var empty = texts.bytes("");
+                out.add("  call void @nawa_rt_field(i32 ${number}, ptr ${empty}, i64 0, i32 0, i32 0)\n");
+            end
+            var field = texts.bytes(shape.fields[i]);
+            var optional = 0;
+            if shape.kinds[i].startsWith("opt ") then
+                optional = 1;
+            end
+            out.add("  call void @nawa_rt_field(i32 ${number}, ptr ${field}, i64 ${byteLength(shape.fields[i])}, i32 ${llvmHeapKind(shape.kinds[i])}, i32 ${optional})\n");
+        end
     end
-    var name = texts.bytes("script");
-    out.add("  call void @nawa_rt_function(i32 ${script}, ptr ${name}, i64 6)\n");
+    for index in 0..<codes.length do
+        if written.contains(index) then
+            var shown = llvmShown(codes[index].name);
+            var name = texts.bytes(shown);
+            out.add("  call void @nawa_rt_function(i32 ${index}, ptr ${name}, i64 ${byteLength(shown)})\n");
+        end
+    end
     for one in texts.starts do
         out.add(one + "\n");
     end
-    out.add("  store i32 ${script}, ptr @nawa_ids\n");
-    out.add("  call void @nawa_script()\n");
-    out.add("  call void @nawa_rt_tasks_finish()\n");
-    out.add("  call void @nawa_rt_finish()\n");
-    out.add("  ret i32 0\n");
-    out.add("}\n");
-    out.add("\n");
-    out.add("\n");
+    out.add("  store i32 ${entry}, ptr @nawa_ids\n");
+    out.add("  call void @nawa_f${entry}()\n");
+    out.add("  %error = load ptr, ptr @nawa_error\n");
+    out.add("  %failed = icmp ne ptr %error, null\n");
+    out.add("  br i1 %failed, label %thrown, label %done\n");
+    out.add("thrown:\n  call void @nawa_rt_uncaught(ptr %error)\n  unreachable\n");
+    out.add("done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_finish()\n  ret i32 0\n}\n\n");
     for one in texts.defined do
         out.add(one + "\n");
     end

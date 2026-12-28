@@ -3,9 +3,8 @@
 //   nawa selfhost/build.nw lib/Nawa program.nw program.ll
 //   nawa link program.ll -o program
 //
-// "link" gives the IR to clang with the runtime. Only the first part of the
-// language is handled so far (see Llvm.nw); for the rest it writes
-// "not yet: ..." and nothing more.
+// "link" gives the IR to clang with the runtime. As "nawa build", it takes a
+// program with a "main" function.
 import Nawa.IO;
 import Nawa.Env;
 import Nawa.File;
@@ -13,6 +12,7 @@ import Loader;
 import Prepare;
 import Lower;
 import Llvm;
+import Nir;
 import Ast;
 
 function main(args as Array of String) as Void
@@ -28,11 +28,21 @@ function main(args as Array of String) as Void
             Console.error("error " + mistake);
             Env.exit(1);
         end
+        var starts = false;
+        for f in program.functions do
+            starts = starts or f.name == "main";
+        end
+        if not starts then
+            Console.error("${args[1]}: error: there is no 'main' function");
+            Env.exit(1);
+        end
         var sources as Array of String = [];
         for path in loader.paths do
             sources.add(File.read(path) ?? "");
         end
-        var ir = llvmModule(lowerCodes(program, true), loader.paths, sources);
+        var shapes as Array of Shape = [];
+        var codes = lowerCodes(program, true, shapes);
+        var ir = llvmModule(codes, shapes, loader.paths, sources);
         if not File.write(args[2], ir) then
             Console.error("cannot write ${args[2]}");
             Env.exit(1);

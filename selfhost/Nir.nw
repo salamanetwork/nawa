@@ -67,9 +67,24 @@ enum Ending
     define Invoke(answer as Int, called as String, args as Array of Int, ok as Int, failed as Int);
 end
 
+// What a backend needs to know of one class. Its number is its place in the list
+class Shape
+    public
+        property name as String = "";
+        property parent as String = "";
+        property isRecord as Bool = false;           // Compared by value
+        property fields as Array of String = [];      // The parent's first
+        property kinds as Array of String = [];       // Their NIR types
+        property methods as Array of String = [];     // By slot: "Owner.name"
+        property interfaces as Array of String = [];  // All that it meets
+        property invariants as Bool = false;
+    end
+end
+
 class Block
     public
         property code as Array of Inst = [];
+        property line as Int = 0;               // Where the block ends
         property lines as Array of Int = [];    // Of each instruction, for error reports
         property ending as Ending = Ending.Unfinished;
 

@@ -70,7 +70,7 @@ end
 // A method in the table of a class: "code" is the first declaration, which
 // gives the signature, and "owner" the class whose body runs
 // An invariant and the class that wrote it: "self" is seen as that class
-record Kept(owner as String, condition as Expr)
+record Kept(owner as String, condition as Expr, line as Int)
 end
 
 // A range being counted through, and the blocks of one round of it
@@ -98,6 +98,7 @@ class LoweredClass
         property interfaces as Array of String = [];
         property invariants as Array of Kept = [];
         property isStruct as Bool = false;
+        property isRecord as Bool = false;
         property cases as Array of String = [];      // Of an "enum" with data
         property builder as Array of FunctionDecl = []; // The constructor, if written
 
@@ -150,6 +151,7 @@ class Lowering
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
+        property lambdas as Array of String = [];  // How many have a name
         property extras as Array of Code = [];
         property withLibrary as Bool = false;   // A backend needs the library's copies too    // The function values' code
         // The copies of generic methods: which are asked for, and which wait
@@ -260,7 +262,9 @@ class Lowering
 
         // Ends the current block and goes on in "next"
         function leave(ending as Ending, next as Int)
+            self.f.blocks[self.at].line = self.f.line;
             self.f.blocks[self.at].ending = ending;
+            self.f.blocks[self.at].line = self.f.line;
             self.at = next;
         end
 
@@ -911,6 +915,7 @@ class Lowering
             else
                 // The checker proved that a case always matches
                 self.f.blocks[self.at].ending = Ending.MissingReturn;
+                self.f.blocks[self.at].line = self.f.line;
             end
             var made = wanted;
             if made == "" then
@@ -934,12 +939,14 @@ class Lowering
                 var value = self.fits(values[i], made);
                 self.effect(Op.Store(answer, value));
                 self.f.blocks[self.at].ending = Ending.Jump(done);
+                self.f.blocks[self.at].line = self.f.line;
             end
             for block in nulls do
                 self.at = block;
                 var nothing = self.nothing(plainKind(made));
                 self.effect(Op.Store(answer, nothing));
                 self.f.blocks[self.at].ending = Ending.Jump(done);
+                self.f.blocks[self.at].line = self.f.line;
             end
             self.at = done;
             return self.load(answer);
@@ -1035,8 +1042,9 @@ class Lowering
             if returns.length > 0 then
                 declared = self.typed(returns[0]);
             end
-            var shown = "function value at line ${line % 1000000}";
+            var shown = self.lambdaName(line);
             var code = new Code(shown);
+            code.line = line;
             code.returns = declared;
             if declared == "" then
                 code.returns = "void";
@@ -1100,6 +1108,17 @@ class Lowering
             return self.value(shape, Op.Closure(shown, captured));
         end
 
+        // What errors call a function value. A backend finds code by name, so
+        // for one each name ends with "|" and a number of its own
+        function lambdaName(line as Int) as String
+            var shown = "function value at line ${line % 1000000}";
+            if self.withLibrary then
+                self.lambdas.add(shown);
+                return "${shown}|${self.lambdas.length}";
+            end
+            return shown;
+        end
+
         // The same program seen from the code of a function value
         function another(code as Code) as Lowering
             var made = new Lowering(self.functions, code);
@@ -1112,6 +1131,7 @@ class Lowering
             made.consts = self.consts;
             made.interfaces = self.interfaces;
             made.extras = self.extras;
+            made.lambdas = self.lambdas;
             made.withLibrary = self.withLibrary;
             made.copied = self.copied;
             made.pending = self.pending;
@@ -1123,6 +1143,7 @@ class Lowering
 
         // The last block of a function
         function close(ending as Ending)
+            self.f.blocks[self.at].line = self.f.line;
             self.f.end_(self.at, ending);
             self.f.prune();
         end
@@ -2674,6 +2695,7 @@ class Lowering
             for c in contracts do
                 if c.requiresIt then
                     self.here = [];
+                    self.f.line = c.line;
                     var holds = self.fits(self.expression(c.condition), "bool");
                     self.effect(Op.Check("require", holds));
                 else
@@ -2712,10 +2734,13 @@ class Lowering
                 as Void throws NotYet
             if not builds and self.f.returns != "void" then
                 self.f.blocks[self.at].ending = Ending.MissingReturn;
+                self.f.blocks[self.at].line = self.f.line;
             else if self.exit >= 0 then
                 self.f.blocks[self.at].ending = Ending.Jump(self.exit);
+                self.f.blocks[self.at].line = self.f.line;
             else
                 self.f.blocks[self.at].ending = Ending.Give(-1);
+                self.f.blocks[self.at].line = self.f.line;
             end
             self.handler = -1;
             if self.cleanup >= 0 then
@@ -2732,6 +2757,7 @@ class Lowering
                 for c in contracts do
                     if not c.requiresIt then
                         self.here = [];
+                        self.f.line = c.line;
                         var holds = self.fits(self.expression(c.condition), "bool");
                         self.effect(Op.Check("ensure", holds));
                     end
@@ -2747,6 +2773,7 @@ class Lowering
                     value = self.load(self.answerSlot);
                 end
                 self.f.blocks[self.at].ending = Ending.Give(value);
+                self.f.blocks[self.at].line = self.f.line;
             end
             self.f.prune();
         end
@@ -2782,11 +2809,13 @@ class Lowering
             self.arrive([], "obj " + layout.name);
             for kept in layout.invariants do
                 self.selfAs = "obj " + kept.owner;
+                self.f.line = kept.line;
                 var holds = self.fits(self.expression(kept.condition), "bool");
                 self.effect(Op.Check("invariant", holds));
             end
             self.selfAs = "";
             self.f.blocks[self.at].ending = Ending.Give(-1);
+            self.f.blocks[self.at].line = self.f.line;
             self.f.prune();
         end
 
@@ -2838,6 +2867,39 @@ class Lowering
                 return self.value("i64", Op.Convert(value));
             end
             return self.value("f64", Op.Convert(value));
+        end
+
+        // What runs when the program starts: the first values of the static
+        // fields, the statements outside any function, then "main"
+        function script(classes as Array of ClassDecl, body as Array of Stmt,
+                        main as Array of FunctionDecl) as Void throws NotYet
+            for one in classes do
+                for field in one.statics do
+                    if field.fallback.length > 0 then
+                        self.f.line = one.line;
+                        var kind = self.typed(field.kind);
+                        var value = self.expressionAs(field.fallback[0], kind);
+                        self.effect(Op.StoreStatic("${one.name}.${field.name}", value));
+                    end
+                end
+            end
+            self.block(body);
+            if main.length > 0 then
+                self.f.line = main[0].line;
+                var args as Array of Int = [];
+                if main[0].params.length > 0 then
+                    args.add(self.value("array str", Op.Native("args", [])));
+                end
+                var returns = self.typed(main[0].returns[0]);
+                if returns == "void" then
+                    self.effect(Op.Call("main", args));
+                else
+                    self.value(returns, Op.Call("main", args));
+                end
+            end
+            self.f.blocks[self.at].line = self.f.line;
+            self.f.blocks[self.at].ending = Ending.Give(-1);
+            self.f.prune();
         end
 
         // The whole of one function
@@ -3243,6 +3305,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     var layout = new LoweredClass();
     layout.name = one.name;
     layout.isStruct = one.isStruct;
+    layout.isRecord = one.isRecord;
     layout.cases = one.cases;
     layout.parent = one.parent;
     var fields as Array of FieldDecl = [];
@@ -3291,7 +3354,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
         end
     end
     for contract in one.invariants do
-        inherited.add(new Kept(one.name, contract.condition));
+        inherited.add(new Kept(one.name, contract.condition, contract.line));
     end
     layout.fields = fields;
     layout.slots = slots;
@@ -3303,7 +3366,8 @@ end
 // The text of the NIR of every function of the program itself. "program" is
 // what prepare() (Prepare.nw) left
 // Every function of the program, in the order "nawa ir" writes them
-function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Code throws NotYet
+function lowerCodes(program as ProgramTree, withLibrary as Bool,
+                    shapes as Array of Shape) as Array of Code throws NotYet
     // The classes of the program itself; those of the library are not used yet
     var all as Map of (String, ClassDecl) = [:];
     var known = new Set of String();
@@ -3381,6 +3445,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Cod
     end
     var codes as Array of Code = [];
     var extras as Array of Code = [];
+    var lambdas as Array of String = [];
     var copied = new Set of String();
     var pending as Array of CopyAsked = [];
     var shared = function(code as Code) as Lowering
@@ -3394,6 +3459,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Cod
         lowering.consts = consts;
         lowering.interfaces = interfaces;
         lowering.extras = extras;
+        lowering.lambdas = lambdas;
         lowering.withLibrary = withLibrary;
         lowering.copied = copied;
         lowering.pending = pending;
@@ -3447,6 +3513,76 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Cod
             codes.add(code);
         end
     end
+    // A backend also needs what the library itself writes in Nawa. A part that
+    // is not handled is left out: it is refused only if the program uses it
+    if withLibrary then
+        for decl in program.functions do
+            if decl.line < 4000000000 or decl.isNative or decl.generics.length > 0 then
+                continue;
+            end
+            try
+                var code = new Code(decl.name);
+                code.returns = kindName(decl.returns[0], known);
+                shared(code).whole(decl);
+                codes.add(code);
+            catch e as NotYet
+            end
+        end
+        for one in program.classes do
+            var layout = layouts[one.name];
+            if one.line < 4000000000 or layout == null then
+                continue;
+            end
+            try
+                var code = new Code(one.name);
+                code.returns = "obj " + one.name;
+                shared(code).construct(layout, one.fields);
+                codes.add(code);
+            catch e as NotYet
+            end
+            for m in one.methods do
+                if m.code.name == one.name or m.code.generics.length > 0 or m.isAbstract then
+                    continue;
+                end
+                try
+                    var method = new Code("${one.name}.${m.code.name}");
+                    method.returns = kindName(m.code.returns[0], known);
+                    shared(method).member(layout, m.code, m.visible);
+                    codes.add(method);
+                catch e as NotYet
+                end
+            end
+            if layout.invariants.length > 0 then
+                var check_ = new Code("${one.name}.invariant");
+                shared(check_).checks(layout);
+                codes.add(check_);
+            end
+            for m in one.staticMethods do
+                if m.code.generics.length > 0 then
+                    continue;
+                end
+                try
+                    var code = new Code("${one.name}.${m.code.name}");
+                    code.returns = kindName(m.code.returns[0], known);
+                    shared(code).whole(m.code);
+                    codes.add(code);
+                catch e as NotYet
+                end
+            end
+        end
+    end
+    // For a backend, what is written outside any function is one too. It comes
+    // last, but its copies and function values still wait their turn below
+    var script = new Code("script");
+    if withLibrary then
+        var main as Array of FunctionDecl = [];
+        for f in program.functions do
+            if f.name == "main" then
+                main.add(f);
+            end
+        end
+        shared(script).script(own, program.statements, main);
+    end
     // A copy may ask for another, which then waits its turn
     var done = 0;
     while done < pending.length do
@@ -3471,12 +3607,71 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool) as Array of Cod
     for one in extras do
         codes.add(one);
     end
+    if withLibrary then
+        codes.add(script);
+        for one in program.classes do
+            var layout = layouts[one.name];
+            if layout != null then
+                shapes.add(shapeOf(layout, layouts, known, interfaces));
+            end
+        end
+    end
     return codes;
+end
+
+function shapeOf(layout as LoweredClass, layouts as Map of (String, LoweredClass),
+                 known as Set of String, interfaces as Map of (String, InterfaceDecl)) as Shape
+    var made = new Shape();
+    made.name = layout.name;
+    made.parent = layout.parent;
+    made.isRecord = layout.isRecord;
+    var names as Array of String = [];
+    var kinds as Array of String = [];
+    for field in layout.fields do
+        names.add(field.name);
+        kinds.add(kindOrNothing(field.kind, known));
+    end
+    var methods as Array of String = [];
+    for slot in layout.slots do
+        methods.add("${slot.owner}.${slot.name}");
+    end
+    made.fields = names;
+    made.kinds = kinds;
+    made.methods = methods;
+    made.invariants = layout.invariants.length > 0;
+    // Its own interfaces, those of its parents, and what each of them extends
+    var waiting as Array of String = [];
+    var above as LoweredClass? = layout;
+    while above != null do
+        for one in above.interfaces do
+            waiting.add(one);
+        end
+        above = layouts[above.parent];
+    end
+    var met as Array of String = [];
+    var next = 0;
+    while next < waiting.length do
+        var name = waiting[next];
+        next += 1;
+        if met.contains(name) then
+            continue;
+        end
+        met.add(name);
+        var found = interfaces[name];
+        if found != null then
+            for parent in found.parents do
+                waiting.add(parent);
+            end
+        end
+    end
+    made.interfaces = met;
+    return made;
 end
 
 function lower(program as ProgramTree) as String throws NotYet
     var made = new StringBuilder();
-    var codes = lowerCodes(program, false);
+    var none as Array of Shape = [];
+    var codes = lowerCodes(program, false, none);
     for i in 0..<codes.length do
         if i > 0 then
             made.add("\n\n");

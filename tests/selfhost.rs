@@ -1698,3 +1698,69 @@ fn programs_built_by_the_compiler_in_nawa_do_as_in_the_vm() {
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+// Every feature of the language, and every way a program stops, built by the
+// compiler in Nawa
+#[test]
+fn the_compiler_in_nawa_builds_every_feature() {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::Stdio;
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = env!("CARGO_MANIFEST_DIR");
+    let scratch = std::env::temp_dir().join(format!("nawa-selfall-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    // Git on Windows may have given the files CRLF line ends
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+    let read = |path: &Path| text(&std::fs::read(path).unwrap());
+    let run = |program: &Path, args: &[&str], at: &Path, typed: &str| {
+        let mut child = Command::new(program)
+            .args(args)
+            .current_dir(at)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+        child.wait_with_output().unwrap()
+    };
+    // "file" is built from its own folder, as error reports name it that way
+    let build = |folder: &Path, file: &str| {
+        let ir = scratch.join(format!("{file}.ll"));
+        let program = scratch.join(format!("{file}.exe"));
+        let wrote = run(Path::new(nawa), &[
+            &format!("{root}/selfhost/build.nw"), &format!("{root}/lib/Nawa"), file,
+            ir.to_str().unwrap(),
+        ], folder, "");
+        assert!(wrote.status.success(), "{file}: {}{}", text(&wrote.stdout), text(&wrote.stderr));
+        let linked = run(Path::new(nawa),
+            &["link", ir.to_str().unwrap(), "-o", program.to_str().unwrap()], folder, "");
+        assert!(linked.status.success(), "{file}: {}", text(&linked.stderr));
+        program
+    };
+
+    let all = Path::new(root).join("tests/all_features");
+    let ran = run(&build(&all, "main.nw"), &["one", "two"], &scratch, "typed line\n");
+    assert_eq!(text(&ran.stderr), "");
+    assert_eq!(text(&ran.stdout), read(&all.join("expected.txt")));
+
+    let failures = all.join("failures");
+    for entry in std::fs::read_dir(&failures).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().map_or(true, |e| e != "nw") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let ran = run(&build(&failures, name), &[], &scratch, "");
+        assert_eq!(text(&ran.stdout), read(&path.with_extension("out")), "{name}");
+        assert_eq!(text(&ran.stderr), read(&path.with_extension("err")), "{name}");
+        assert_eq!(ran.status.code(), Some(1), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
