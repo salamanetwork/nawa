@@ -1833,6 +1833,23 @@ fn nawac_makes_a_program_in_one_step() {
     let out = Command::new(&program).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), "from nawac\n");
 
+    // "--fast" builds without optimisation; a deep recursion of a function with
+    // many locals must still run
+    let locals: String = (0..20).map(|i| format!("    var v{i} = n + {i};\n")).collect();
+    let sum: Vec<String> = (0..20).map(|i| format!("v{i}")).collect();
+    let text = format!(
+        "import Nawa.IO;\nfunction down(n as Int) as Int\n{locals}    if n == 0 then\n        \
+         return 0;\n    end\n    return down(n - 1) + ({}) * 0 + 1;\nend\n\
+         function main() as Void\n    echo! down(9990);\nend\n",
+        sum.join(" + ")
+    );
+    std::fs::write(scratch.join("deep.nw"), text).unwrap();
+    let made = run(&["--fast", "deep.nw"]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let program = scratch.join(format!("deep{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&program).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "9990", "{}", out.status);
+
     // A mistake is told, and no program or work folder is left
     let wrong = "function main() as Void\n    var x as Int = \"a\";\nend\n";
     std::fs::write(scratch.join("bad.nw"), wrong).unwrap();

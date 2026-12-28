@@ -9,6 +9,7 @@ garbage collector, written in Rust with no external crates.
 > Version 0.4: a learning project, not ready for production.
 
 The [language guide](docs/GUIDE.md) (in Arabic) explains every feature with examples.
+The [book](docs/ar/README.md) (in Arabic) tells the history, how the compiler works and what comes next.
 
 ## Example
 
@@ -116,7 +117,7 @@ cargo run -- examples/inventory.nw
 
 - Arrays are passed by reference, so a copy of the reference can change
   another object's array.
-- A generic function cannot create a generic class, and a class has no generic methods.
+- No function overloading.
 - A `null` check narrows local variables and parameters only, not fields.
 - No external libraries or package manager.
 

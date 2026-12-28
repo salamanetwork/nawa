@@ -4,6 +4,10 @@
 //   nawa setup                                  (once, and after updating nawa)
 //   nawac program.nw                            makes "program"
 //   nawac program.nw -o name                    makes "name"
+//   nawac --fast program.nw                     builds sooner, runs slower
+//
+// "--fast" tells clang not to optimise (-O0). Most of the time of a build is
+// clang optimising, so this is for trying a program while writing it.
 //
 // The compiler is all here up to LLVM IR; clang makes the program from it, with
 // the runtime. "nawa setup" writes the runtime and the standard library in
@@ -66,9 +70,9 @@ function runtimeName() as String
 end
 
 // Gives the IR and the runtime to clang; what went wrong, or "" when nothing did
-function link(home as String, ir as String, output as String) as String
+function link(home as String, ir as String, output as String, level as String) as String
     var clang = Env.get("NAWA_CLANG") ?? "clang";
-    var args = ["-O2", "-Wno-override-module", ir, Path.join(home, runtimeName()), "-o", output];
+    var args = [level, "-Wno-override-module", ir, Path.join(home, runtimeName()), "-o", output];
     // What "nawa setup" knows the runtime needs on this system
     for line in File.lines(Path.join(home, "clang.args")) ?? [] do
         args.add(line);
@@ -84,7 +88,7 @@ function link(home as String, ir as String, output as String) as String
 end
 
 // Everything that happens inside the work folder; what went wrong, or ""
-function buildIn(folder as String, file as String, output as String) as String
+function buildIn(folder as String, file as String, output as String, level as String) as String
     var home = homeFolder();
     var library = Path.join(home, "library");
     if not File.exists(Path.join(library, "Core.nw")) or
@@ -99,17 +103,26 @@ function buildIn(folder as String, file as String, output as String) as String
     if not File.write(ir, made.ir) then
         return "cannot write ${ir}";
     end
-    return link(home, ir, output);
+    return link(home, ir, output, level);
 end
 
-function main(args as Array of String) as Void
+function main(all as Array of String) as Void
+    var level = "-O2";
+    var args as Array of String = [];
+    for one in all do
+        if one == "--fast" then
+            level = "-O0";
+        else
+            args.add(one);
+        end
+    end
     var output = "";
     if args.length == 1 then
         output = outputFor(args[0]);
     else if args.length == 3 and args[1] == "-o" then
         output = args[2];
     else
-        Console.error("usage: nawac <file.nw> [-o name]");
+        Console.error("usage: nawac [--fast] <file.nw> [-o name]");
         Env.exit(2);
     end
     var file = args[0];
@@ -122,7 +135,7 @@ function main(args as Array of String) as Void
         Console.error("cannot make ${folder}");
         Env.exit(1);
     end
-    var wrong = buildIn(folder, file, output);
+    var wrong = buildIn(folder, file, output, level);
     removeWork(folder);
     if wrong != "" then
         Console.error(wrong);

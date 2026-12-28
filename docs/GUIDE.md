@@ -1524,9 +1524,9 @@ end
 | `nawa prepared file.nw` | البرنامج بعد الفحص ونسخ الدوال العامة وكتابة `spawn` وحلقات الـ channels. و `nawa selfhost/ready.nw lib/Nawa file.nw` نفس الكلام بـ Nawa |
 | `nawa selfhost/ir.nw lib/Nawa file.nw` | أول مرحلة من الـ compiler بـ Nawa: نفس مخرج `nawa ir` للدوال على `Int` و `Float` و `Bool` و `String` والمصفوفات والـ classes البسيطة (متغيرات وشروط وحلقات وعمليات ونداءات، و `invariant` و `requires` و `ensures` و `old` و `assert` و `null` و `??` و `?.`، وأصناف الأخطاء و `throw` و `try` / `catch` و `defer`، و `record` و `static`، و `enum` و `match`، و `interface` والـ tuples والـ lambdas ودوال المصفوفات (`join` و `map` و `filter`)، والثوابت العامة وتحويل النص لرقم، و `Decimal` و `Char` و `Map` و `Set` و `StringBuilder`، والقيم الافتراضية والـ arguments بالاسم، والأنواع المحدودة زي `Byte` و `UnsignedInteger64`، و `List` و `Any` وتضييق النوع بعد `is`، و `struct`، و `self.(a, b) =`، والقيم الافتراضية لدوال المكتبة و `Math`، ودوال `extend` و `abstract`، و `Result` و `try`، و `enum` العام، والدوال العامة `of T`، والـ ranges بـ `step` وكقيم، والدوال المحلية، و rest parameters، و lambdas من غير أنواع). وبيترجم أمثلة المشروع كلها وكوده هو نفسه بنفس ناتج Rust. غير كده بيكتب `not yet: ...` |
 | `nawa selfhost/build.nw lib/Nawa file.nw out.ll` ثم `nawa link out.ll -o out` | برنامج native من المترجم المكتوب بـ Nawa، بكل ميزات اللغة: الـ classes والـ records، و `throw`/`try`، و `Map` و `Decimal`، والـ lambdas والـ tasks، ومعاهم الـ garbage collector. وبيقدر يبني نفسه (bootstrapping) |
-| `nawac file.nw [-o name]` | نفس المترجم المكتوب بـ Nawa بس في خطوة واحدة، وبيشغّل clang بنفسه. ابنيه مرة بـ `nawa build selfhost/nawac.nw -o nawac` |
+| `nawac [--fast] file.nw [-o name]` | نفس المترجم المكتوب بـ Nawa بس في خطوة واحدة، وبيشغّل clang بنفسه. ابنيه مرة بـ `nawa build selfhost/nawac.nw -o nawac`. و `--fast` بيترجم أسرع من غير تحسين، والبرنامج بيبقى أبطأ |
 | `nawa setup [folder]` | يكتب المكتبة القياسية والـ runtime اللي `nawac` محتاجهم (من غير folder: في `~/.nawa`). شغّله مرة، وتاني بعد أي تحديث لـ `nawa`. ولو الـ folder غير الافتراضي حط مكانه في `NAWA_HOME` |
-| `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي (محتاج `clang` من LLVM 23.1)، ولسه لجزء من اللغة: `docs/LLVM.md` |
+| `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي لكل اللغة (محتاج `clang` من LLVM 23.1): `docs/LLVM.md` و `docs/M5.md` |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 
 ومن غير تثبيت: `cargo run -- file.nw`.
@@ -1888,5 +1888,5 @@ got 3
 ## 26. حدود اللغة حاليا
 
 - المصفوفات بتتمرر بالمرجع، فاللي معاه المرجع يقدر يغيّرها.
-- الدالة العامة ما تقدرش تنشئ `Box of T`، ومفيش methods عامة جوه class.
+- مفيش function overloading: دالتين بنفس الاسم خطأ.
 - مفيش مكتبات خارجية ولا مدير حزم.

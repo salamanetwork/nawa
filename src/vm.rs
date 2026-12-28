@@ -2155,6 +2155,12 @@ mod tests {
         assert!(examples_run(include_str!("../docs/GUIDE.md")) > 15);
     }
 
+    // The catalogue of docs/ar: the same rule as the guide
+    #[test]
+    fn the_catalogue_examples_work() {
+        assert!(examples_run(include_str!("../docs/ar/3-features.md")) >= 12);
+    }
+
     #[test]
     fn the_semantics_examples_hold() {
         assert!(examples_run(include_str!("../docs/SEMANTICS.md")) >= 8);

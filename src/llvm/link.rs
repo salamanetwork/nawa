@@ -57,8 +57,9 @@ fn closing_arguments() -> Vec<String> {
     if cfg!(target_env = "msvc") {
         // The runtime is built against the DLL form of the C library
         found.push("-fms-runtime-lib=dll".into());
-        // Room for 10000 calls; Windows gives a program 1 MB by default
-        found.extend(["-Xlinker".into(), "/STACK:16777216".into()]);
+        // Room for 10000 calls; Windows gives a program 1 MB by default. It is
+        // only address space until it is used
+        found.extend(["-Xlinker".into(), "/STACK:67108864".into()]);
     }
     found.extend(library_arguments(NATIVE_LIBS));
     found

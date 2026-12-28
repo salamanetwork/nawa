@@ -129,7 +129,38 @@ fn print(value: impl Display, line: i64) {
 #[no_mangle]
 pub extern "C" fn nawa_rt_start() {
     meter::start();
+    grow_stack();
 }
+
+// The program stops itself at 10000 calls inside each other. A call with many
+// locals takes much of the stack, above all without optimisation, and the 8 MB
+// that Linux usually gives would end first: a crash in place of the message.
+// Linux lets a running program raise its own limit. Windows is told when the
+// program is linked (llvm/link.rs)
+#[cfg(target_os = "linux")]
+fn grow_stack() {
+    #[repr(C)]
+    struct Limit {
+        current: u64,
+        most: u64,
+    }
+    extern "C" {
+        fn getrlimit(what: i32, limit: *mut Limit) -> i32;
+        fn setrlimit(what: i32, limit: *const Limit) -> i32;
+    }
+    const STACK: i32 = 3; // RLIMIT_STACK
+    const ROOM: u64 = 64 << 20;
+    let mut limit = Limit { current: 0, most: 0 };
+    unsafe {
+        if getrlimit(STACK, &mut limit) == 0 && limit.current < ROOM {
+            limit.current = ROOM.min(limit.most);
+            setrlimit(STACK, &limit);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn grow_stack() {}
 
 // The line of the program that is in the runtime now
 static AT: AtomicPtr<i64> = AtomicPtr::new(std::ptr::null_mut());
