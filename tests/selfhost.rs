@@ -1034,6 +1034,50 @@ function main() as Void
     var (x, y) = t;
     echo! y;
 end"##,
+    r##"import Nawa.IO;
+
+function twice(x as Int) as Int
+    return x * 2;
+end
+
+function apply(f as function(Int) as Int, v as Int) as Int
+    return f(v);
+end
+
+class Counter
+    public
+        var base as Int = 10;
+
+        function adder() as function(Int) as Int
+            return function(x as Int) => x + self.base;
+        end
+end
+end
+
+function main() as Void
+    var f = function(a as Int) => a * 2;
+    var k = 3;
+    var m = 4;
+    var g as function(Int) as Int = function(a) => a + m + k;
+    echo! f(1) + g(2);
+    echo! apply(twice, 5);
+    echo! apply(function(n) => n - 1, k);
+    var h = new Counter().adder();
+    echo! h(1);
+    var show = function(s as String) as Void
+        echo! s + String(k);
+    end;
+    show("k=");
+    var nested = function(a as Int) => apply(function(b as Int) => a + b + k, 1);
+    echo! nested(2);
+    var pick = function(a as Int) as String
+        if a > 0 then
+            return "p";
+        end
+        return "n";
+    end;
+    echo! pick(1);
+end"##,
 ];
 
 #[test]

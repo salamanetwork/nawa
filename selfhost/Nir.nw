@@ -31,6 +31,8 @@ enum Op
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Caught;                                   // The error that arrived
+    define Closure(name as String, captured as Array of Int);
+    define CallValue(value as Int, args as Array of Int);
     define Interface(name as String, args as Array of Int);
     define NewTuple(items as Array of Int);
     define TupleGet(tuple as Int, place as Int);
@@ -103,6 +105,11 @@ class Code
         // For a local whose type is known only after it was made
         function retype(local as Int, kind as String)
             self.localKinds[local] = kind;
+        end
+
+        // How the block "at" ends
+        function end_(at_ as Int, ending as Ending)
+            self.blocks[at_].ending = ending;
         end
 
         function block() as Int
@@ -202,6 +209,8 @@ class Code
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Caught => "caught";
+                case Closure(name, captured) => "closure ${name} [" + registers(captured) + "]";
+                case CallValue(value, args) => "call value %${value}(" + registers(args) + ")";
                 case Interface(name, args) => "call interface ${name}(" + registers(args) + ")";
                 case NewTuple(items) => "newtuple (" + registers(items) + ")";
                 case TupleGet(tuple, place) => "tupleget %${tuple}, #${place}";

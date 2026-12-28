@@ -59,6 +59,22 @@ class SeeksIs inherits Walker
     end
 end
 
+// The names a function value reads, in the order it reads them
+class Reads inherits Walker
+    public
+        property names as Array of String = [];
+
+        override function expr(e as Expr) as Expr
+            match e
+                case Name(name) then
+                    self.names.add(name);
+                else
+            end
+            return self.parts(e);
+        end
+    end
+end
+
 // Where "continue" and "break" of a loop go
 // "waiting": how many "defer" were waiting when the loop was entered
 record Round(again as Int, out as Int, waiting as Int)
@@ -135,6 +151,7 @@ class Lowering
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
+        property extras as Array of String = [];    // The function values' code
         property selfAs as String = "";          // The class a contract speaks of
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
@@ -280,6 +297,11 @@ class Lowering
         // A value on its way to a known type: "[]" takes its type from there
         function expressionAs(e as Expr, wanted as String) as Int throws NotYet
             match e
+                case Lambda(params, returns, arrow, body, own, line) then
+                    if own == "" then
+                        var made = self.lambda(params, returns, arrow, body, line, wanted);
+                        return self.fits(made, wanted);
+                    end
                 case MatchOf(subject, arms, otherwise) then
                     return self.choose(subject, arms, otherwise, wanted);
                 case ListOf(items) then
@@ -775,6 +797,150 @@ class Lowering
             return self.expressionAs(e, wanted);
         end
 
+        // Calls what a variable holds
+        function callValue(held as Int, args as Array of Arg) as Int throws NotYet
+            var shape = functionKinds(self.sureKind(held));
+            var function_ = self.sure(held);
+            if shape.length == 0 or args.length != shape.length - 1 then
+                throw new NotYet("calling a ${self.kindOf(function_)}");
+            end
+            var passed as Array of Int = [];
+            for i in 0..<args.length do
+                passed.add(self.expressionAs(args[i].value, shape[i]));
+            end
+            var gives = shape[shape.length - 1];
+            if self.handler >= 0 then
+                throw new NotYet("calling a function value inside 'try'");
+            end
+            var op = Op.CallValue(function_, passed);
+            if gives == "void" then
+                self.effect(op);
+                return -1;
+            end
+            return self.value(gives, op);
+        end
+
+        function sureKind(r as Int) as String
+            return plainKind(self.kindOf(r));
+        end
+
+        // A function value: it gets copies of the variables it reads, and its
+        // code is written after all the other functions
+        function lambda(params as Array of LambdaParam, returns as Array of TypeRef,
+                        arrow as Array of Expr, body as Array of Stmt, line as Int,
+                        wanted as String) as Int throws NotYet
+            var reads = new Reads();
+            if arrow.length > 0 then
+                reads.expr(arrow[0]);
+            else
+                reads.block(body);
+            end
+            var names as Array of String = [];
+            var taken = new Set of String();
+            for p in params do
+                taken.add(p.name);
+            end
+            if self.isLocal("self") then
+                names.add("self");
+                taken.add("self");
+            end
+            for name in reads.names do
+                if self.isLocal(name) and not taken.contains(name) then
+                    names.add(name);
+                    taken.add(name);
+                end
+            end
+            var captured as Array of Int = [];
+            for name in names do
+                captured.add(self.load(self.find(name)));
+            end
+            var known = functionKinds(wanted);
+            var kinds as Array of String = [];
+            var own as Array of String = [];
+            for r in captured do
+                kinds.add(self.kindOf(r));
+            end
+            for i in 0..<params.length do
+                var kind = "";
+                if params[i].kind.length == 0 then
+                    if i >= known.length - 1 then
+                        throw new NotYet("a parameter with no type");
+                    end
+                    kind = known[i];
+                else
+                    kind = kindName(params[i].kind[0], self.known);
+                end
+                kinds.add(kind);
+                own.add(kind);
+                names.add(params[i].name);
+            end
+            var declared = "";
+            if returns.length > 0 then
+                declared = kindName(returns[0], self.known);
+            end
+            var shown = "function value at line ${line % 1000000}";
+            var code = new Code(shown);
+            code.returns = declared;
+            if declared == "" then
+                code.returns = "void";
+            end
+            var inner = self.another(code);
+            for i in 0..<kinds.length do
+                code.register(kinds[i]);
+                var slot = inner.declare(names[i], kinds[i]);
+                inner.effect(Op.Store(slot, i));
+            end
+            code.params = kinds.length;
+            if arrow.length > 0 then
+                var answer = -1;
+                if declared == "void" then
+                    inner.any(arrow[0]);
+                else if declared != "" then
+                    answer = inner.expressionAs(arrow[0], declared);
+                else
+                    answer = inner.any(arrow[0]);
+                    if answer >= 0 then
+                        code.returns = inner.kindOf(answer);
+                    end
+                end
+                inner.close(Ending.Give(answer));
+            else
+                if declared == "" then
+                    throw new NotYet("a function value with no 'as'");
+                end
+                inner.block(body);
+                if declared == "void" then
+                    inner.close(Ending.Give(-1));
+                else
+                    inner.close(Ending.MissingReturn);
+                end
+            end
+            self.extras.add(trimLast(code.describe()));
+            var shape = writtenFunction(own, code.returns);
+            return self.value(shape, Op.Closure(shown, captured));
+        end
+
+        // The same program seen from the code of a function value
+        function another(code as Code) as Lowering
+            var made = new Lowering(self.functions, code);
+            made.extensions = self.extensions;
+            made.classes = self.classes;
+            made.known = self.known;
+            made.statics = self.statics;
+            made.staticCalls = self.staticCalls;
+            made.enums = self.enums;
+            made.consts = self.consts;
+            made.interfaces = self.interfaces;
+            made.extras = self.extras;
+            return made;
+        end
+
+        // The last block of a function
+        function close(ending as Ending)
+            self.f.end_(self.at, ending);
+            self.f.prune();
+        end
+
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
             // The value comes first: the name is not in it yet
             var answer = -1;
@@ -975,6 +1141,15 @@ class Lowering
                 case TextValue(written) then
                     return self.value("str", Op.Constant("str", quoted(written)));
                 case Name(name) then
+                    var top = self.functions[name];
+                    if top != null and not self.isLocal(name) then
+                        var params as Array of String = [];
+                        for one in top.params do
+                            params.add(kindName(one.kind, self.known));
+                        end
+                        var shape = writtenFunction(params, kindName(top.returns[0], self.known));
+                        return self.value(shape, Op.Closure(name, []));
+                    end
                     var fixed = self.consts[name];
                     if fixed != null and not self.isLocal(name) then
                         return self.constantOf(fixed);
@@ -1126,6 +1301,11 @@ class Lowering
                 case IsType(value, kind) then
                     var r = self.expression(value);
                     return self.value("bool", Op.IsA(r, kindName(kind, self.known)));
+                case Lambda(params, returns, arrow, body, own, line) then
+                    if own != "" then
+                        throw new NotYet("a local function");
+                    end
+                    return self.lambda(params, returns, arrow, body, line, "");
                 case OrElse(left, right) then
                     return self.orElse(left, right);
                 case Safe(value, body) then
@@ -1326,6 +1506,9 @@ class Lowering
         function call(callee as Expr, args as Array of Arg) as Int throws NotYet
             match callee
                 case Name(name) then
+                    if self.isLocal(name) then
+                        return self.callValue(self.load(self.find(name)), args);
+                    end
                     if name == "Int" or name == "Float" or name == "String" then
                         return self.convert(name, args);
                     end
@@ -1906,6 +2089,13 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
         end
         return "map ${key} " + kindName(t.items[1], known);
     end
+    if t.name == "function" and t.inner.length == 1 then
+        var params as Array of String = [];
+        for one in t.items do
+            params.add(kindName(one, known));
+        end
+        return writtenFunction(params, kindName(t.inner[0], known));
+    end
     if t.name == "Tuple" and t.items.length > 0 then
         var parts as Array of String = [];
         for one in t.items do
@@ -2019,6 +2209,50 @@ function tupleKinds(kind as String) as Array of String
     end
     found.add(kind[start..<kind.length - 1]);
     return found;
+end
+
+// The types in "fn (a, b) -> r": the parameters, then what it gives
+function functionKinds(kind as String) as Array of String
+    var found as Array of String = [];
+    if not kind.startsWith("fn (") then
+        return found;
+    end
+    var depth = 0;
+    var start = 4;
+    var i = 4;
+    while i < kind.length do
+        var c = kind[i];
+        if c == '(' then
+            depth += 1;
+        else if c == ')' then
+            if depth == 0 then
+                break;
+            end
+            depth -= 1;
+        else if c == ',' and depth == 0 then
+            found.add(kind[start..<i]);
+            start = i + 2;
+        end
+        i += 1;
+    end
+    if i > start then
+        found.add(kind[start..<i]);
+    end
+    found.add(kind[i + 5..<kind.length]);        // After ") -> "
+    return found;
+end
+
+function writtenFunction(params as Array of String, gives as String) as String
+    var made = new StringBuilder();
+    made.add("fn (");
+    for i in 0..<params.length do
+        if i > 0 then
+            made.add(", ");
+        end
+        made.add(params[i]);
+    end
+    made.add(") -> " + gives);
+    return made.toString();
 end
 
 // The type of one element of an array, or "" for what is not an array
@@ -2210,6 +2444,7 @@ function lower(program as ProgramTree) as String throws NotYet
         end
     end
     var texts as Array of String = [];
+    var extras as Array of String = [];
     var shared = function(code as Code) as Lowering
         var lowering = new Lowering(functions, code);
         lowering.extensions = program.extensions;
@@ -2220,6 +2455,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.enums = enums;
         lowering.consts = consts;
         lowering.interfaces = interfaces;
+        lowering.extras = extras;
         return lowering;
     end;
     for decl in program.functions do
@@ -2264,6 +2500,9 @@ function lower(program as ProgramTree) as String throws NotYet
             shared(code).whole(m.code);
             texts.add(trimLast(code.describe()));
         end
+    end
+    for one in extras do
+        texts.add(one);
     end
     var made = new StringBuilder();
     for i in 0..<texts.length do
