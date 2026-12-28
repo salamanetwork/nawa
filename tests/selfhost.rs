@@ -771,6 +771,69 @@ function main() as Void
     echo! Tally.count;
     echo! new Tally().show();
 end"##,
+    r##"import Nawa.IO;
+
+enum Color as Int
+    define Red as 1;
+    define Green as 2;
+    define Blue as 3;
+end
+
+enum Shape
+    define Circle(r as Int);
+    define Box(w as Int, h as Int);
+    define Empty;
+
+    function area() as Int
+        return match self
+            case Circle(r) => 3 * r * r;
+            case Box(w, h) => w * h;
+            case Empty => 0;
+        end;
+    end
+end
+
+function name(n as Int) as String
+    match n
+        case 1 then
+            return "one";
+        case 2, 3 then
+            return "few";
+        case 4..9 when n > 5 then
+            return "more";
+        else
+            return "many";
+    end
+end
+
+function main() as Void
+    var c = Color.Green;
+    echo! c == Color.Green;
+    echo! match c
+        case Color.Red => "r";
+        case Color.Green => "g";
+        else => "b";
+    end;
+    var s = Shape.Box(2, 3);
+    echo! s.area();
+    var t as Shape = Shape.Empty;
+    echo! t == Shape.Empty;
+    match s
+        case Box(w, h) when w > 1 then
+            echo! w + h;
+        case Circle(r) then
+            echo! r;
+        else
+    end
+    var word = "hi";
+    match word
+        case "hi" then
+            echo! 1;
+        else
+            echo! 2;
+    end
+    echo! name(5);
+end"##,
 ];
 
 #[test]

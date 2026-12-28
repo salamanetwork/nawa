@@ -108,6 +108,7 @@ class Lowering
         // By "Class.name": the types of the static fields and the static methods
         property statics as Map of (String, TypeRef) = [:];
         property staticCalls as Map of (String, FunctionDecl) = [:];
+        property enums as Map of (String, EnumDecl) = [:];      // With plain values
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -212,6 +213,8 @@ class Lowering
         // A value on its way to a known type: "[]" takes its type from there
         function expressionAs(e as Expr, wanted as String) as Int throws NotYet
             match e
+                case MatchOf(subject, arms, otherwise) then
+                    return self.choose(subject, arms, otherwise, wanted);
                 case ListOf(items) then
                     var item = itemKind(plainKind(wanted));
                     if item != "" then
@@ -393,6 +396,20 @@ class Lowering
                     var error = self.sure(self.expression(value));
                     var dead = self.f.block();
                     self.leave(Ending.Throw(error, self.handler), dead);
+                case MatchBlocks(subject, cases, otherwise) then
+                    var held = self.sure(self.expression(subject));
+                    var done = self.f.block();
+                    for one in cases do
+                        var mark = self.scope.length;
+                        var next = self.armTests(held, one.patterns, one.guard);
+                        self.block(one.body);
+                        self.forget(mark);
+                        self.leave(Ending.Jump(done), next);
+                    end
+                    for body in otherwise do
+                        self.block(body);
+                    end
+                    self.leave(Ending.Jump(done), done);
                 case TryCatch(body, catches) then
                     self.attempt(body, catches);
                 case AssertThat(value) then
@@ -482,6 +499,182 @@ class Lowering
                 answer = self.fits(combined, kind);
             end
             self.effect(Op.StoreStatic(name, answer));
+        end
+
+        // "Shape.Box(2, 3)": an object of the case's class, seen as the enum
+        function makeCase(name as String, args as Array of Arg) as Int throws NotYet
+            var object = self.make(name, args);
+            var layout = self.classes[name];
+            if layout != null then
+                object = self.fits(object, "obj " + layout.parent);
+            end
+            return object;
+        end
+
+        // The class a pattern such as "Circle(r)" asks about, or ""
+        function caseOf(kind as String, pattern as Expr) as String
+            if not kind.startsWith("obj ") then
+                return "";
+            end
+            var head = match pattern
+                case Call(callee, args) => callee;
+                else => pattern;
+            end;
+            var word = match head
+                case Name(name) => name;
+                case Member(owner, name) => name;
+                else => "";
+            end;
+            var full = "${kind[4..<kind.length]}.${word}";
+            if self.classes[full] != null then
+                return full;
+            end
+            return "";
+        end
+
+        // The tests of one "case". Goes on where they hold, with its names
+        // declared; the block given back is where a failed test goes
+        function armTests(subject as Int, patterns as Array of Pattern, guard as Array of Expr)
+                as Int throws NotYet
+            var kind = self.kindOf(subject);
+            var matched = self.f.block();
+            var next = self.f.block();
+            var found = "";                      // The case class, if one was named
+            var taken as Array of Arg = [];      // And what takes its data apart
+            for pattern in patterns do
+                var other = self.f.block();
+                match pattern
+                    case Value(value) then
+                        var named = self.caseOf(kind, value);
+                        if named != "" then
+                            var fits_ = self.value("bool", Op.IsA(subject, "obj " + named));
+                            self.leave(Ending.Branch(fits_, matched, other), other);
+                            found = named;
+                            match value
+                                case Call(callee, args) then
+                                    taken = args;
+                                else
+                            end
+                        else
+                            var bound = self.expressionAs(value, kind);
+                            var same = self.value("bool", Op.Binary("eq", subject, bound));
+                            self.leave(Ending.Branch(same, matched, other), other);
+                        end
+                    case Between(from, to) then
+                        var low = self.expressionAs(from, kind);
+                        var above = self.value("bool", Op.Binary("ge", subject, low));
+                        var second = self.f.block();
+                        self.leave(Ending.Branch(above, second, other), second);
+                        var high = self.expressionAs(to, kind);
+                        var below = self.value("bool", Op.Binary("le", subject, high));
+                        self.leave(Ending.Branch(below, matched, other), matched);
+                        self.at = other;
+                    case Test(question) then
+                        var local = self.declare("#subject", kind);
+                        self.effect(Op.Store(local, subject));
+                        var holds = self.fits(self.expression(question), "bool");
+                        self.leave(Ending.Branch(holds, matched, other), other);
+                end
+            end
+            self.leave(Ending.Jump(next), matched);
+            if found != "" and taken.length > 0 then
+                var layout = self.classOf("obj " + found);
+                var object = self.value("obj " + found, Op.Unwrap(subject));
+                for place in 0..<taken.length do
+                    var bound = match taken[place].value
+                        case Name(name) => name;
+                        else => "";
+                    end;
+                    if bound == "" then
+                        throw new NotYet("a pattern inside a pattern");
+                    end
+                    if bound == "_" then
+                        continue;
+                    end
+                    var held = kindName(layout.fields[place].kind, self.known);
+                    var part = self.value(held, Op.GetField(object, place));
+                    var local = self.declare(bound, held);
+                    self.effect(Op.Store(local, part));
+                end
+            end
+            for condition in guard do
+                var holds = self.fits(self.expression(condition), "bool");
+                var passed = self.f.block();
+                self.leave(Ending.Branch(holds, passed, next), passed);
+            end
+            return next;
+        end
+
+        // "match" that gives a value. Each arm is lowered first; what it gave is
+        // stored once the type of the result is known. "wanted" may be ""
+        function choose(subject as Expr, arms as Array of Arm, otherwise as Array of Expr,
+                        wanted as String) as Int throws NotYet
+            var held = self.sure(self.expression(subject));
+            var done = self.f.block();
+            var ends as Array of Int = [];       // The block each value was made in
+            var values as Array of Int = [];
+            var nulls as Array of Int = [];
+            for arm in arms do
+                var mark = self.scope.length;
+                var next = self.armTests(held, arm.patterns, arm.guard);
+                if wanted == "" and arm.value == Expr.NullValue then
+                    nulls.add(self.at);
+                else
+                    values.add(self.armValue(arm.value, wanted));
+                    ends.add(self.at);
+                end
+                self.forget(mark);
+                self.at = next;
+            end
+            if otherwise.length > 0 then
+                if wanted == "" and otherwise[0] == Expr.NullValue then
+                    nulls.add(self.at);
+                else
+                    values.add(self.armValue(otherwise[0], wanted));
+                    ends.add(self.at);
+                end
+            else
+                // The checker proved that a case always matches
+                self.f.blocks[self.at].ending = Ending.MissingReturn;
+            end
+            var made = wanted;
+            if made == "" then
+                if values.length == 0 then
+                    throw new NotYet("a match that only gives null");
+                end
+                made = self.kindOf(values[0]);
+                var mayBe = nulls.length > 0;
+                for one in values do
+                    if self.kindOf(one).startsWith("opt ") then
+                        mayBe = true;
+                    end
+                end
+                if mayBe and not made.startsWith("opt ") then
+                    made = "opt " + made;
+                end
+            end
+            var answer = self.f.local("match", made);
+            for i in 0..<values.length do
+                self.at = ends[i];
+                var value = self.fits(values[i], made);
+                self.effect(Op.Store(answer, value));
+                self.f.blocks[self.at].ending = Ending.Jump(done);
+            end
+            for block in nulls do
+                self.at = block;
+                var nothing = self.nothing(plainKind(made));
+                self.effect(Op.Store(answer, nothing));
+                self.f.blocks[self.at].ending = Ending.Jump(done);
+            end
+            self.at = done;
+            return self.load(answer);
+        end
+
+        function armValue(e as Expr, wanted as String) as Int throws NotYet
+            if wanted == "" then
+                return self.expression(e);
+            end
+            return self.expressionAs(e, wanted);
         end
 
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
@@ -736,6 +929,21 @@ class Lowering
                     if written != null then
                         return self.value(kindName(written, self.known), Op.LoadStatic(key_));
                     end
+                    if self.classes[key_] != null then
+                        return self.makeCase(key_, []);
+                    end
+                    match owner
+                        case Name(word) then
+                            var listed = self.enums[word];
+                            if listed != null and key_ != "" then
+                                for i in 0..<listed.names.length do
+                                    if listed.names[i] == name then
+                                        return self.expression(listed.values[i]);
+                                    end
+                                end
+                            end
+                        else
+                    end
                     var object = self.sure(self.expression(owner));
                     var kind = self.kindOf(object);
                     if kind.startsWith("obj ") then
@@ -759,6 +967,8 @@ class Lowering
                         end
                     end
                     throw new NotYet("'old' here");
+                case MatchOf(subject, arms, otherwise) then
+                    return self.choose(subject, arms, otherwise, "");
                 case OrElse(left, right) then
                     return self.orElse(left, right);
                 case Safe(value, body) then
@@ -963,10 +1173,17 @@ class Lowering
                     return self.callOn(returns, Op.Call(name, made), name, made, found.mayThrow);
                 case Member(owner, name) then
                     if owner == Expr.Name("Console") and name == "writeLine" then
-                        self.effect(Op.Native("Console.writeLine", self.values(args)));
+                        var shown as Array of Int = [];
+                        for one in self.values(args) do
+                            shown.add(self.sure(one));
+                        end
+                        self.effect(Op.Native("Console.writeLine", shown));
                         return -1;
                     end
                     var key_ = self.staticKey(owner, name);
+                    if self.classes[key_] != null then
+                        return self.makeCase(key_, args);
+                    end
                     var found = self.staticCalls[key_];
                     if found != null then
                         var made = self.given(found, args);
@@ -1434,6 +1651,12 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
                 if known.contains(t.name) then
                     return "obj " + t.name;
                 end
+                if known.contains(t.name + " as Int") then
+                    return "i64";
+                end
+                if known.contains(t.name + " as String") then
+                    return "str";
+                end
         end
     end
     throw new NotYet("the type ${t.name}");
@@ -1499,8 +1722,8 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     if made[one.name] != null then
         return;
     end
-    if one.generics.length > 0 or one.isStruct or one.isAbstract
-            or one.cases.length > 0 or one.interfaces.length > 0 or one.invariants.length > 0
+    if one.generics.length > 0 or one.isStruct
+            or one.interfaces.length > 0 or one.invariants.length > 0
             then
         throw new NotYet("a class like '${one.name}'");
     end
@@ -1583,6 +1806,13 @@ function lower(program as ProgramTree) as String throws NotYet
     for f in program.functions do
         functions[f.name] = f;
     end
+    var enums as Map of (String, EnumDecl) = [:];
+    for listed in program.enums do
+        if listed.line < 4000000000 then
+            enums[listed.name] = listed;
+            known.add("${listed.name} as ${listed.base.name}");
+        end
+    end
     var statics as Map of (String, TypeRef) = [:];
     var staticCalls as Map of (String, FunctionDecl) = [:];
     for one in program.classes do
@@ -1603,6 +1833,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.known = known;
         lowering.statics = statics;
         lowering.staticCalls = staticCalls;
+        lowering.enums = enums;
         return lowering;
     end;
     for decl in program.functions do
