@@ -45,6 +45,7 @@ pub struct Unchecked {
     files: Vec<String>, // In the order that line numbers count them
     invariants: Vec<Option<usize>>, // Of each class: the function that checks
     methods: Vec<bool>,             // Of each function: does it run on an object?
+    tests: Vec<(String, usize)>,    // Name, and the function that runs it
 }
 
 /// A module that passed "check"
@@ -66,8 +67,17 @@ struct ClassDraft {
     invariant: Option<String>,
 }
 
+// A slot of a generic method: no code of its own, so nothing can call it
+const NONE: usize = usize::MAX;
+
 // The place of a call that ends its block, not one of its instructions
 const TERMINATOR: usize = usize::MAX;
+
+// "test start name": the function that runs one "test" block
+struct TestDraft {
+    start: String,
+    name: String,
+}
 
 struct Draft {
     function: Function,
@@ -95,6 +105,7 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
     let mut names = Names::default();
     let mut classes: Vec<ClassDraft> = Vec::new();
     let mut current: Option<usize> = None; // The class that "in" opened
+    let mut tests: Vec<TestDraft> = Vec::new();
     for (number, line) in lines.enumerate() {
         let fields: Vec<&str> = line.split('\t').collect();
         let at = |e: String| format!("module line {}: {e}", number + 2);
@@ -120,6 +131,14 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
                 names.classes.push(field(&fields, 1).map_err(at)?.to_string());
             }
             "iface" | "class" => return Err(at("too many classes".into())),
+            "static" if drafts.is_empty() && names.statics.len() < MAX_CLASSES => {
+                let name = field(&fields, 1).map_err(at)?.to_string();
+                let kind = kind(field(&fields, 2).map_err(at)?, &names).map_err(at)?;
+                if names.a_static(&name).is_ok() {
+                    return Err(at(format!("the static '{name}' is written twice")));
+                }
+                names.statics.push((name, kind));
+            }
             "in" if drafts.is_empty() => {
                 current = Some(names.class(field(&fields, 1).map_err(at)?).map_err(at)?)
             }
@@ -127,6 +146,10 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
                 let place = current.ok_or_else(|| at("no class yet".into()))?;
                 member(&mut classes[place], &fields, &names).map_err(at)?;
             }
+            "test" if tests.len() < MAX_FUNCTIONS => tests.push(TestDraft {
+                start: field(&fields, 1).map_err(at)?.to_string(),
+                name: field(&fields, 2).map_err(at)?.to_string(),
+            }),
             "end-module" => {
                 let said = number_of(&fields, 1).map_err(at)?;
                 if said != drafts.len() {
@@ -147,7 +170,7 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
     if !ended {
         return Err("the module is cut short".into());
     }
-    link(classes, drafts, files)
+    link(classes, names.statics, drafts, tests, files)
 }
 
 // "class Name Parent|- record": a parent is a class declared before this one
@@ -196,7 +219,11 @@ fn member(draft: &mut ClassDraft, fields: &[&str], names: &Names) -> Result<(), 
 
 // Turns the names called into numbers, and finds where to start
 fn link(
-    classes: Vec<ClassDraft>, drafts: Vec<Draft>, files: Vec<String>,
+    classes: Vec<ClassDraft>,
+    statics: Vec<(String, Type)>,
+    drafts: Vec<Draft>,
+    tests: Vec<TestDraft>,
+    files: Vec<String>,
 ) -> Result<Unchecked, String> {
     let mut places: HashMap<String, usize> = HashMap::new();
     for (place, draft) in drafts.iter().enumerate() {
@@ -215,7 +242,9 @@ fn link(
     let mut invariants = Vec::new();
     for draft in classes {
         let mut class = draft.class;
-        class.methods = draft.methods.iter().map(find).collect::<Result<_, _>>()?;
+        class.methods = draft.methods.iter()
+            .map(|name| if name == "-" { Ok(NONE) } else { find(name) })
+            .collect::<Result<_, _>>()?;
         if let Some(parent) = &draft.parent {
             let place = numbers.get(parent).ok_or_else(|| format!("no class '{parent}'"))?;
             class.parent = Some(*place);
@@ -223,6 +252,9 @@ fn link(
         invariants.push(draft.invariant.as_ref().map(find).transpose()?);
         linked.push(class);
     }
+    let tests = tests.into_iter()
+        .map(|test| Ok((test.name, find(&test.start)?)))
+        .collect::<Result<Vec<_>, String>>()?;
     let mut functions = Vec::new();
     let mut methods = Vec::new();
     for (place, draft) in drafts.into_iter().enumerate() {
@@ -234,7 +266,7 @@ fn link(
         }
         // "|3" after a name only keeps it apart from another of the same line.
         // A function value of the library itself is left out of stack traces
-        if let Some(cut) = function.name.find('|') {
+        if let Some(cut) = function.name.rfind('|') {
             function.name.truncate(cut);
             let line = function.blocks.iter().flat_map(|b| &b.code).map(|i| i.line).find(|l| *l > 0);
             if line.is_some_and(|l| l / STRIDE >= LIBRARY) {
@@ -258,8 +290,8 @@ fn link(
         }
         functions.push(function);
     }
-    let module = Module { classes: linked, statics: Vec::new(), functions };
-    Ok(Unchecked { module, entry, files, invariants, methods })
+    let module = Module { classes: linked, statics, functions };
+    Ok(Unchecked { module, entry, files, invariants, methods, tests })
 }
 
 /// Checks all that the VM counts on: registers made before use, types that
@@ -279,6 +311,12 @@ pub fn check(unchecked: Unchecked) -> Result<Checked, String> {
         return Err(invalid("'script' takes nothing and gives nothing".into()));
     }
     classes_agree(&unchecked).map_err(invalid)?;
+    for (name, start) in &unchecked.tests {
+        let start = &unchecked.module.functions[*start];
+        if !start.params.is_empty() || start.returns != Type::Void {
+            return Err(invalid(format!("the test '{name}' takes nothing and gives nothing")));
+        }
+    }
     verify::module(&unchecked.module).map_err(invalid)?;
     for f in &unchecked.module.functions {
         natives_match(f).map_err(|e| invalid(format!("in '{}': {e}", f.name)))?;
@@ -322,7 +360,7 @@ fn classes_agree(unchecked: &Unchecked) -> Result<(), String> {
         if at.is_some() {
             return Err(wrong("its parents go in a circle"));
         }
-        for &method in &class.methods {
+        for &method in class.methods.iter().filter(|&&m| m != NONE) {
             takes(method, place).ok_or_else(|| wrong("a method does not take its object"))?;
         }
         if let Some(check) = unchecked.invariants[place] {
@@ -338,7 +376,8 @@ fn classes_agree(unchecked: &Unchecked) -> Result<(), String> {
             return Err(wrong("it does not have all that its parent has"));
         }
         for (&mine, &theirs) in class.methods.iter().zip(&parent.methods) {
-            let same = takes(mine, place) == takes(theirs, place);
+            // What a parent can run, the child must be able to run too
+            let same = theirs == NONE || (mine != NONE && takes(mine, place) == takes(theirs, place));
             if !same {
                 return Err(wrong("a method differs from the parent's"));
             }
@@ -378,7 +417,7 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
     let mut named = Vec::new(); // Of each class: number of a name -> function
     for class in classes {
         let mut table = std::collections::HashMap::new();
-        for &method in &class.methods {
+        for &method in class.methods.iter().filter(|&&m| m != NONE) {
             let full = &loaded.module.functions[method].name;
             let short = full.rsplit_once('.').map_or(full.as_str(), |(_, short)| short);
             let next = names.len();
@@ -445,7 +484,7 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
         named,
         invariants: loaded.invariants.clone(),
         entry: loaded.entry,
-        tests: Vec::new(),
+        tests: loaded.tests.clone(),
         statements: Vec::new(),
         statics: Vec::new(),
         callables: Vec::new(),
@@ -723,6 +762,8 @@ fn operation(
         "isa" => Op::Is(reg(a, 1)?, kind(field(a, 2)?, names)?),
         "checkinvariant" => Op::CheckInvariant,
         "caught" => Op::Caught,
+        "loadstatic" => Op::LoadStatic(names.a_static(field(a, 1)?)?),
+        "storestatic" => Op::StoreStatic(names.a_static(field(a, 1)?)?, reg(a, 2)?),
         "holdtrace" => Op::HoldTrace,
         "restoretrace" => Op::RestoreTrace,
         "checkequal" => Op::CheckEqual(reg(a, 1)?, reg(a, 2)?),
@@ -805,9 +846,14 @@ fn unquoted(written: &str) -> Option<String> {
 struct Names {
     classes: Vec<String>, // Their places are their numbers
     interfaces: Vec<String>,
+    statics: Vec<(String, Type)>, // Their places are their numbers
 }
 
 impl Names {
+    fn a_static(&self, name: &str) -> Result<usize, String> {
+        self.statics.iter().position(|(s, _)| s == name).ok_or_else(|| format!("no static '{name}'"))
+    }
+
     fn class(&self, name: &str) -> Result<usize, String> {
         self.classes.iter().position(|c| c == name).ok_or_else(|| format!("no class '{name}'"))
     }
@@ -998,6 +1044,15 @@ mod tests {
         assert!(error.contains("all that its parent has"), "{error}");
         let circle = SMALL.replace("function", "class\tA\tA\tfalse\nfunction");
         assert!(read(&circle).and_then(check).err().unwrap().contains("circle"));
+    }
+
+    #[test]
+    fn an_interface_that_no_class_meets_is_not_a_crash() {
+        let text = SMALL.replace("function", "iface\tI\nfunction").replace("block\n",
+            "regs\topt any\tbool\nblock\ni\t1\t0\tnothing\topt any\ni\t1\t1\tisa\t0\tiface I\n");
+        let code = bytecode(&check(read(&text).unwrap()).unwrap()).unwrap();
+        let ran = crate::vm::run(&code, &[], &mut std::io::empty(), &mut std::io::sink());
+        assert_eq!(ran, Ok(()));
     }
 
     #[test]

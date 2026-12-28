@@ -1,0 +1,43 @@
+// "test" blocks, as a NIR module carries them: each starts the program over
+import Nawa.IO;
+
+class Count
+    public
+        static var made as Int = 0;
+
+        static function one() as Void
+            Count.made += 1;
+        end
+    end
+end
+
+function add(a as Int, b as Int) as Int
+    return a + b;
+end
+
+function main() as Void
+    echo! "main";
+end
+
+test "adding"
+    assert add(2, 3) == 5;
+    Count.one();
+    assert Count.made == 1;
+end
+
+test "each test starts over"
+    assert Count.made == 0;
+    var f = function(x as Int) => x * 2;
+    assert f(4) == 8;
+end
+
+test "a wrong one"
+    echo! "trying";
+    assert add(2, 2) == 5;
+end
+
+test "a mistake | at run time"
+    var k = 0;
+    var f = function() => 10 / k;
+    assert f() == 1;
+end

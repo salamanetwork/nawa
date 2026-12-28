@@ -430,7 +430,7 @@ fn execute(
                     (TypeTest::List, Value::Object(handle)) => heap.class_of(handle)? == LIST,
                     (TypeTest::Classes(set), Value::Object(handle)) => {
                         let class = heap.class_of(handle)?; // Arrays have no class
-                        program.class_sets[set].get(class).copied().unwrap_or(false)
+                        program.class_sets.get(set).and_then(|s| s.get(class)) == Some(&true)
                     }
                     _ => false,
                 };
@@ -716,7 +716,10 @@ fn execute(
                 };
                 stack.push(Value::Int(length as i64));
             }
-            Op::LoadStatic(index) => stack.push(statics[index].clone()),
+            // One that nothing was stored in yet holds no value
+            Op::LoadStatic(index) => {
+                stack.push(statics.get(index).cloned().unwrap_or(Value::Nothing))
+            }
             Op::StoreStatic(index) => {
                 if index >= statics.len() {
                     statics.resize(index + 1, Value::Nothing);

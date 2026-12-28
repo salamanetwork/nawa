@@ -3,7 +3,7 @@
 // line, fields separated by tabs, and the version in the first line.
 //
 // Only what the script reaches is written: its functions and classes.
-// Statics and tests are not carried yet, and are refused.
+// "test" blocks are written only when asked for, for "run-module --test".
 import Nawa.Text;
 import Nir;
 import Lower;
@@ -21,6 +21,10 @@ class Reached
         property shapes as Array of Shape;
         property byName as Map of (String, Code) = [:];
         property interfaces as Array of String = [];    // All that any class meets
+        property statics as Array of String = [];        // "Class.field", as first seen
+        property staticKinds as Array of String = [];
+        property asked as Array of String = [];          // Methods called by interface
+        property without as Array of String = [];        // Slots that have no code
 
         function Reached(codes as Array of Code, shapes as Array of Shape) as Self
             self.shapes = shapes;
@@ -48,6 +52,22 @@ class Reached
             self.codes.add(called);
         end
 
+        // A static field; its type is that of the value read or written
+        function static_(name as String, kind as String) as Void
+            if not self.statics.contains(name) then
+                self.statics.add(name);
+                self.staticKinds.add(kind);
+            end
+        end
+
+        function ask(method as String) as Void
+            self.asked.add(method);
+        end
+
+        function has(name as String) as Bool
+            return self.byName[name] != null;
+        end
+
         // A class, its parent, and all that its objects may run
         function use(name as String) as Void throws NotYet
             if self.seenClasses.contains(name) then
@@ -67,7 +87,13 @@ class Reached
                         self.kind(kind);
                     end
                     for method in shape.methods do
-                        self.call(method);
+                        if self.has(method) then
+                            self.call(method);
+                        else
+                            // A generic method: only its copies are code, and
+                            // they are called by their own names
+                            self.without.add(method);
+                        end
                     end
                     if shape.invariants then
                         self.call("${name}.invariant");
@@ -121,11 +147,18 @@ function names(written as String, part as String) as Bool
 end
 
 // The text of the module; "paths" are the program's files, as lines count them
-function moduleText(codes as Array of Code, shapes as Array of Shape, paths as Array of String)
-                    as String throws NotYet
+// "tests" holds the names of the "test" blocks that "codes" has
+function moduleText(codes as Array of Code, shapes as Array of Shape, paths as Array of String,
+                    tests as Array of String) as String throws NotYet
     var reached = new Reached(codes, shapes);
     // The script is the last code. The lists grow while they are read
     reached.call(codes[codes.length - 1].name);
+    for i in 0..<tests.length do
+        if tests[i].contains("\t") or tests[i].contains("\n") then
+            throw new NotYet("a test name with a tab or a new line in a module");
+        end
+        reached.call("script|${i}");
+    end
     var bodies as Array of String = [];
     var next = 0;
     while next < reached.codes.length do
@@ -133,6 +166,14 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         moduleFunction(body, reached.codes[next], reached);
         bodies.add(body.toString());
         next += 1;
+    end
+    // An object must be able to run all that an interface call may ask of it
+    for slot in reached.without do
+        for method in reached.asked do
+            if slot.endsWith("." + method) then
+                throw new NotYet("the method '${slot}' in a module");
+            end
+        end
     end
     var text = new StringBuilder();
     text.add("nawa-module\t2\n");
@@ -156,7 +197,11 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
             text.add("field\t${shape.fields[i]}\t${shape.kinds[i]}\n");
         end
         for method in shape.methods do
-            text.add("method\t${method}\n");
+            var written = "-";
+            if reached.has(method) then
+                written = method;
+            end
+            text.add("method\t${written}\n");
         end
         for one in shape.interfaces do
             text.add("meets\t${one}\n");
@@ -165,8 +210,14 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
             text.add("invariant\t${shape.name}.invariant\n");
         end
     end
+    for i in 0..<reached.statics.length do
+        text.add("static\t${reached.statics[i]}\t${reached.staticKinds[i]}\n");
+    end
     for body in bodies do
         text.add(body);
+    end
+    for i in 0..<tests.length do
+        text.add("test\tscript|${i}\t${tests[i]}\n");
     end
     text.add("end-module\t${reached.codes.length}\n");
     return text.toString();
@@ -204,6 +255,13 @@ function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
             if inst.target >= 0 then
                 target = "${inst.target}";
             end
+            match inst.op
+                case LoadStatic(name) then
+                    reached.static_(name, code.kinds[inst.target]);
+                case StoreStatic(name, value) then
+                    reached.static_(name, code.kinds[value]);
+                else
+            end
             text.add("i\t${block.lines[i]}\t${target}\t${moduleOperation(inst.op, reached)}\n");
         end
         var ending = match block.ending
@@ -227,7 +285,9 @@ function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
             case Invoke(answer, called, args, ok, failed) then
                 if called.startsWith("virtual ") then
                     reached.use(called[8..<called.length].split(" #")[0]);
-                else if not called.startsWith("interface ") then
+                else if called.startsWith("interface ") then
+                    reached.ask(called[10..<called.length]);
+                else
                     reached.call(called);
                 end
             else
@@ -297,6 +357,8 @@ function moduleOperation(op as Op, reached as Reached) as String throws NotYet
         case IsA(value, kind) => "isa\t${value}\t${kind}";
         case CheckInvariant => "checkinvariant";
         case Caught => "caught";
+        case LoadStatic(name) => "loadstatic\t${name}";
+        case StoreStatic(name, value) => "storestatic\t${name}\t${value}";
         case HoldTrace => "holdtrace";
         case RestoreTrace => "restoretrace";
         case Check(kind, value) => "check\t${kind}\t${value}";
@@ -304,7 +366,7 @@ function moduleOperation(op as Op, reached as Reached) as String throws NotYet
         else => "";
     end;
     if text == "" then
-        throw new NotYet("statics in a module");
+        throw new NotYet("this operation in a module");
     end
     match op
         case Call(name, args) then
@@ -315,6 +377,8 @@ function moduleOperation(op as Op, reached as Reached) as String throws NotYet
             reached.use(name);
         case Virtual(name, place, args) then
             reached.use(name);
+        case Interface(name, args) then
+            reached.ask(name);
         case IsA(value, kind) then
             reached.kind(kind);
         case Nothing(kind) then

@@ -2865,7 +2865,8 @@ class Lowering
         // What runs when the program starts: the first values of the static
         // fields, the statements outside any function, then "main"
         function script(classes as Array of ClassDecl, body as Array of Stmt,
-                        main as Array of FunctionDecl) as Void throws NotYet
+                        main as Array of FunctionDecl, then_ as String = "")
+                        as Void throws NotYet
             for one in classes do
                 for field in one.statics do
                     if field.fallback.length > 0 then
@@ -2889,6 +2890,10 @@ class Lowering
                 else
                     self.value(returns, Op.Call("main", args));
                 end
+            end
+            // A "test" block starts the program over, without "main"
+            if then_ != "" then
+                self.effect(Op.Call(then_, []));
             end
             self.f.blocks[self.at].line = self.f.line;
             self.f.blocks[self.at].ending = Ending.Give(-1);
@@ -3360,7 +3365,8 @@ end
 // what prepare() (Prepare.nw) left
 // Every function of the program, in the order "nawa ir" writes them
 function lowerCodes(program as ProgramTree, withLibrary as Bool,
-                    shapes as Array of Shape) as Array of Code throws NotYet
+                    shapes as Array of Shape, withTests as Bool = false)
+                    as Array of Code throws NotYet
     // The classes of the program itself; those of the library are not used yet
     var all as Map of (String, ClassDecl) = [:];
     var known = new Set of String();
@@ -3566,6 +3572,18 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
     end
     // For a backend, what is written outside any function is one too. It comes
     // last, but its copies and function values still wait their turn below
+    // Each "test" block is a function, and a script of its own that runs it
+    if withTests then
+        for i in 0..<program.tests.length do
+            var one = program.tests[i];
+            var body = new Code("test \"${one.name}\"|${i}");
+            shared(body).whole(one);
+            codes.add(body);
+            var start = new Code("script|${i}");
+            shared(start).script(own, [], [], body.name);
+            codes.add(start);
+        end
+    end
     var script = new Code("script");
     if withLibrary then
         var main as Array of FunctionDecl = [];

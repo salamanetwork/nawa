@@ -123,9 +123,14 @@ fn build(
 // "nawa test file.nw": runs every "test" block. True if all of them pass.
 fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, String> {
     let code = compiler::compile(&load(path, source, files)?)?;
+    Ok(run_tests(&code, path, files))
+}
+
+// Runs each test on its own and says how it went. True if all of them pass
+fn run_tests(code: &bytecode::Bytecode, path: &str, files: &[SourceFile]) -> bool {
     let mut failed = 0;
     for (name, entry) in &code.tests {
-        match vm::run_test(&code, *entry, &mut io::stdin().lock(), &mut io::stdout()) {
+        match vm::run_test(code, *entry, &mut io::stdin().lock(), &mut io::stdout()) {
             Ok(()) => println!("ok    {name}"),
             Err(message) => {
                 failed += 1;
@@ -135,12 +140,13 @@ fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, S
         }
     }
     println!("{} passed, {failed} failed", code.tests.len() - failed);
-    Ok(failed == 0)
+    failed == 0
 }
 
 // "nawa run-module program.nwm [arguments]": loads a NIR module, checks it and
-// runs it on the VM. With NAWA_TIMINGS set it says how long loading took
-fn run_module(path: &str, args: &[String]) {
+// runs it on the VM. "run-module --test" runs its "test" blocks as "nawa test"
+// does. With NAWA_TIMINGS set it says how long loading took
+fn run_module(path: &str, args: &[String], testing: bool) {
     let start = std::time::Instant::now();
     let refuse = |e: String| -> ! {
         eprintln!("{path}: {e}");
@@ -159,9 +165,13 @@ fn run_module(path: &str, args: &[String]) {
         let all = start.elapsed();
         eprintln!("read {read:?}, check {:?}, bytecode {:?}", verified - read, all - verified);
     }
+    let main = checked.files().first().map_or(path, String::as_str);
+    if testing {
+        let passed = run_tests(&code, main, &module::sources(&checked));
+        process::exit(if passed { 0 } else { 1 });
+    }
     if let Err(message) = vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout()) {
         let files = module::sources(&checked);
-        let main = checked.files().first().map_or(path, String::as_str);
         eprint!("{}", diagnostics::render(main, &files, &message));
         process::exit(1);
     }
@@ -370,7 +380,10 @@ fn tool() {
     }
     // Experimental: runs a NIR module written by the compiler in Nawa
     if args.first().map_or(false, |a| a == "run-module") && args.len() >= 2 {
-        return run_module(&args[1], &args[2..]);
+        return match args[1] == "--test" && args.len() == 3 {
+            true => run_module(&args[2], &[], true),
+            false => run_module(&args[1], &args[2..], false),
+        };
     }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);

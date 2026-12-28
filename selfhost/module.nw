@@ -4,7 +4,8 @@
 //   nawa selfhost/module.nw lib/Nawa program.nw program.nwm
 //   nawa run-module program.nwm
 //
-// A fourth word "time" also says how long each step took.
+// A fourth word "time" also says how long each step took. "test" writes the
+// "test" blocks too, for "nawa run-module --test program.nwm".
 import Nawa.IO;
 import Nawa.Env;
 import Nawa.File;
@@ -23,7 +24,7 @@ end
 
 function main(args as Array of String) as Void
     if args.length != 3 and args.length != 4 then
-        Console.error("usage: nawa selfhost/module.nw <library folder> <file.nw> <out.nwm> [time]");
+        Console.error("usage: nawa selfhost/module.nw <library folder> <file.nw> <out.nwm> [time|test]");
         Env.exit(2);
     end
     var file = args[1];
@@ -31,7 +32,8 @@ function main(args as Array of String) as Void
     try
         var start = Time.now();
         var program = loader.load(file);
-        var starts = false;
+        var testing = args.length == 4 and args[3] == "test";
+        var starts = testing;
         for f in program.functions do
             starts = starts or f.name == "main";
         end
@@ -45,13 +47,19 @@ function main(args as Array of String) as Void
         end
         var checked = Time.now();
         var shapes as Array of Shape = [];
-        var codes = lowerCodes(program, true, shapes);
+        var codes = lowerCodes(program, true, shapes, testing);
+        var tests as Array of String = [];
+        if testing then
+            for one in program.tests do
+                tests.add(one.name);
+            end
+        end
         var lowered = Time.now();
-        var text = moduleText(codes, shapes, loader.paths);
+        var text = moduleText(codes, shapes, loader.paths, tests);
         if not File.write(args[2], text) then
             stop("cannot write ${args[2]}");
         end
-        if args.length == 4 then
+        if args.length == 4 and args[3] == "time" then
             Console.error("load ${loaded - start} ms, check ${checked - loaded} ms, "
                 + "lower ${lowered - checked} ms, write ${Time.now() - lowered} ms, "
                 + "module ${text.length} characters");

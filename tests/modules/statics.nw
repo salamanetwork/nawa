@@ -1,0 +1,29 @@
+// Statics and how they get their first value, as a NIR module carries them
+import Nawa.IO;
+
+class Counter
+    public
+        static var made as Int = 100;
+        static var names as Array of String = [];
+        var number as Int = 0;
+
+        function Counter(name as String) as Self
+            Counter.made += 1;
+            self.number = Counter.made;
+            Counter.names.add(name);
+        end
+
+        static function howMany() as Int
+            return Counter.made;
+        end
+    end
+end
+
+function main() as Void
+    var a = new Counter("a");
+    var b = new Counter("b");
+    echo! a.number;
+    echo! b.number;
+    echo! Counter.howMany();
+    echo! Counter.names;
+end
