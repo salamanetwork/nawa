@@ -1817,8 +1817,12 @@ fn nawac_makes_a_program_in_one_step() {
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    // Once set up, nawac needs no "nawa"
+    let home = scratch.join("home");
+    let ready = Command::new(nawa).arg("setup").arg(&home).output().unwrap();
+    assert!(ready.status.success(), "{}", String::from_utf8_lossy(&ready.stderr));
     let run = |args: &[&str]| {
-        Command::new(&nawac).args(args).env("NAWA", nawa).current_dir(&scratch).output().unwrap()
+        Command::new(&nawac).args(args).env("NAWA_HOME", &home).current_dir(&scratch).output().unwrap()
     };
 
     let text = "import Nawa.IO;\nfunction main() as Void\n    echo! \"from nawac\";\nend\n";

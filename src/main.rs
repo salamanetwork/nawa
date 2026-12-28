@@ -281,8 +281,31 @@ const USAGE: &str = "usage: nawa [repl]
        nawa tokens <file.nw>
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
-       nawa library <folder>          (writes the standard library's files)
+       nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version";
+
+// "nawa setup [folder]": the standard library's files, the runtime and the
+// arguments for clang, so that nawac (selfhost/nawac.nw) works without "nawa"
+fn setup(args: &[String]) {
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
+    let folder = match (args, home) {
+        ([folder], _) => std::path::PathBuf::from(folder),
+        ([], Some(home)) => Path::new(&home).join(".nawa"),
+        _ => {
+            eprintln!("usage: nawa setup [folder]");
+            process::exit(2);
+        }
+    };
+    let made = loader::write_library(&folder.join("library"))
+        .and_then(|()| llvm::link::write_runtime(&folder));
+    match made {
+        Ok(()) => println!("ready: {}", folder.display()),
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+    }
+}
 
 // "nawa link file.ll -o name": IR that is already written, to clang with the
 // runtime. The compiler written in Nawa (selfhost/build.nw, nawac.nw) ends here
@@ -311,12 +334,8 @@ fn tool() {
     if args.first().map_or(false, |a| a == "link") {
         return link(&args[1..]);
     }
-    if args.first().map_or(false, |a| a == "library") && args.len() == 2 {
-        if let Err(message) = loader::write_library(Path::new(&args[1])) {
-            eprintln!("{message}");
-            process::exit(1);
-        }
-        return;
+    if args.first().map_or(false, |a| a == "setup") {
+        return setup(&args[1..]);
     }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);

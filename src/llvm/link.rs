@@ -47,11 +47,36 @@ fn own_folder() -> Result<PathBuf, String> {
     Err(last.unwrap_or_else(|| "cannot make a temporary folder".into()))
 }
 
+fn runtime_name() -> &'static str {
+    if cfg!(target_env = "msvc") { "nawart.lib" } else { "libnawart.a" }
+}
+
+// What clang is told after "program.ll <runtime> -o <name>"
+fn closing_arguments() -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    if cfg!(target_env = "msvc") {
+        // The runtime is built against the DLL form of the C library
+        found.push("-fms-runtime-lib=dll".into());
+        // Room for 10000 calls; Windows gives a program 1 MB by default
+        found.extend(["-Xlinker".into(), "/STACK:16777216".into()]);
+    }
+    found.extend(library_arguments(NATIVE_LIBS));
+    found
+}
+
+/// Writes what a compiler outside this program needs to call clang itself
+/// (selfhost/nawac.nw): the runtime, and one closing argument on each line
+pub fn write_runtime(folder: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
+    std::fs::create_dir_all(folder).map_err(fail)?;
+    std::fs::write(folder.join(runtime_name()), RUNTIME).map_err(fail)?;
+    std::fs::write(folder.join("clang.args"), closing_arguments().join("\n")).map_err(fail)
+}
+
 // Writes the IR and the runtime into a private folder and runs clang on them
 pub fn program(ir: &str, output: &Path) -> Result<(), String> {
     let folder = own_folder()?;
-    let windows = cfg!(target_env = "msvc");
-    let library = folder.join(if windows { "nawart.lib" } else { "libnawart.a" });
+    let library = folder.join(runtime_name());
     let source = folder.join("program.ll");
     let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
     std::fs::write(&source, ir).map_err(fail)?;
@@ -60,13 +85,7 @@ pub fn program(ir: &str, output: &Path) -> Result<(), String> {
     let name = clang();
     let mut command = Command::new(&name);
     command.args(["-O2", "-Wno-override-module"]).arg(&source).arg(&library).arg("-o").arg(output);
-    if windows {
-        // The runtime is built against the DLL form of the C library
-        command.arg("-fms-runtime-lib=dll");
-        // Room for 10000 calls; Windows gives a program 1 MB by default
-        command.args(["-Xlinker", "/STACK:16777216"]);
-    }
-    command.args(library_arguments(NATIVE_LIBS));
+    command.args(closing_arguments());
     let ran = command.output();
     let _ = std::fs::remove_dir_all(&folder);
     let ran = ran.map_err(|e| {
