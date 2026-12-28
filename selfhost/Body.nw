@@ -674,6 +674,9 @@ class Checker inherits Rules
                 throw new CheckError("internal error: a case without a constructor");
             end
             self.arguments(constructor.code, args);
+            // The translator is told which case this is: "L.Nil" of a generic
+            // "enum" is "L.Nil of Int" here
+            self.globals.narrow("case " + narrowKey(self.here, e), made.def.name);
             return Ty.TObject(pair.base.def.name);
         end
 

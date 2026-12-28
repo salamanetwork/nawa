@@ -1225,6 +1225,8 @@ function main() as Void
     var f = function(x as Int) => x + 1;
     echo! f(A.make() + free());
 end"##,
+    r##"import Nawa.IO; function half(n as Int) as Int throws if n % 2 != 0 then throw new Error("odd"); end return n / 2; end  for n in [8, 7] do var r as Result of Int = try half(n); match r case Ok(v) then echo! v; case Err(e) then echo! e.message; end echo! r.getOr(0); echo! r.isOk(); end"##,
+    r##"import Nawa.IO; enum L of T define Nil; define Cons(head as T, tail as L of T); end function sum(l as L of Int) as Int match l case Nil then return 0; case Cons(h, t) then return h + sum(t); end end var n = sum(L.Cons(1, L.Cons(2, L.Nil))); match n case 1, 2 then echo! "small"; case 3..5 then echo! "middle"; else echo! n; end"##,
 ];
 
 #[test]

@@ -89,6 +89,7 @@ class LoweredClass
         property interfaces as Array of String = [];
         property invariants as Array of Kept = [];
         property isStruct as Bool = false;
+        property cases as Array of String = [];      // Of an "enum" with data
         property builder as Array of FunctionDecl = []; // The constructor, if written
 
         function fieldAt(name as String) as Int
@@ -288,6 +289,12 @@ class Lowering
                 return self.fits(self.expression(e), wanted);
             end
             match e
+                case TryCall(inner) then
+                    var named = plainKind(wanted);
+                    if named.startsWith("obj Result of ") then
+                        var made = self.attempted(named[4..<named.length], inner);
+                        return self.fits(made, wanted);
+                    end
                 case Lambda(params, returns, arrow, body, own, line) then
                     if own == "" then
                         var made = self.lambda(params, returns, arrow, body, line, wanted);
@@ -661,7 +668,13 @@ class Lowering
                 case Member(owner, name) => name;
                 else => "";
             end;
-            var full = "${kind[4..<kind.length]}.${word}";
+            var owner = kind[4..<kind.length];
+            var full = "${owner}.${word}";
+            // The cases of "Result of Int" are "Result.Ok of Int" and so on
+            var at_ = owner.indexOf(" of ") ?? -1;
+            if at_ >= 0 then
+                full = "${owner[0..<at_]}.${word}${owner[at_..<owner.length]}";
+            end
             if self.classes[full] != null then
                 return full;
             end
@@ -1246,6 +1259,19 @@ class Lowering
         // ------------------------------------------------ expressions
         // A register, or -1 for a call that gives nothing
         function any(e as Expr) as Int throws NotYet
+            // A case of an "enum" with data, as the checker found it
+            if self.narrows.keys().length > 0 then
+                var named = self.narrows["case " + narrowKey(self.here, e)] ?? "";
+                if named != "" then
+                    var args as Array of Arg = [];
+                    match e
+                        case Call(callee, given_) then
+                            args = given_;
+                        else
+                    end
+                    return self.makeCase(named, args);
+                end
+            end
             match e
                 case IntValue(written) then
                     return self.number(written);
@@ -1773,6 +1799,38 @@ class Lowering
                 else
                     throw new NotYet("this call");
             end
+        end
+
+        // "try f()": Result.Ok of what f gives, or Result.Err of what it throws
+        function attempted(name as String, inner as Expr) as Int throws NotYet
+            var base = self.classOf("obj " + name);
+            var ok = self.classOf("obj " + base.cases[0]);
+            var held = kindName(ok.fields[0].kind, self.known);
+            var own = "obj " + name;
+            var local = self.declare("for try", own);
+            var handler_ = self.f.block();
+            var done = self.f.block();
+            var outer = self.handler;
+            self.handler = handler_;
+            var value = self.expressionAs(inner, held);
+            self.handler = outer;
+            self.caseOfValue(base.cases[0], value, local, own);
+            self.leave(Ending.Jump(done), handler_);
+            var error = self.value("obj Error", Op.Caught);
+            self.caseOfValue(base.cases[1], error, local, own);
+            self.leave(Ending.Jump(done), done);
+            var made = self.load(local);
+            self.forget(self.scope.length - 1);
+            return made;
+        end
+
+        // Stores in "local" the case "name" holding "value"
+        function caseOfValue(name as String, value as Int, local as Int, own as String)
+                as Void throws NotYet
+            var object = self.value("obj " + name, Op.NewOf(name));
+            var made = self.value("obj " + name, Op.Call(name, [object, value]));
+            var whole = self.fits(made, own);
+            self.effect(Op.Store(local, whole));
         end
 
         // A method the program adds with "extend": the receiver is "self". One
@@ -2758,6 +2816,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     var layout = new LoweredClass();
     layout.name = one.name;
     layout.isStruct = one.isStruct;
+    layout.cases = one.cases;
     layout.parent = one.parent;
     var fields as Array of FieldDecl = [];
     var slots as Array of LoweredSlot = [];
@@ -2840,7 +2899,8 @@ function lower(program as ProgramTree) as String throws NotYet
     // Of the library classes, these are used as they are
     for one in program.classes do
         if one.line >= 4000000000
-                and (one.name == "StringBuilder" or one.name.startsWith("Set of ")) then
+                and (one.name == "StringBuilder" or one.name.startsWith("Set of ")
+                    or one.name.startsWith("Result") or one.name.startsWith("Event of ")) then
             all[one.name] = one;
             known.add(one.name);
             try
