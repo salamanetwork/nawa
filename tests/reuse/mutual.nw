@@ -1,0 +1,17 @@
+// Untyped functions that need copies of each other. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+function isEven(n as Int, x) as Bool
+    if n == 0 then return true; end
+    return isOdd(n - 1, x);
+end
+function isOdd(n as Int, x) as Bool
+    if n == 0 then return false; end
+    return isEven(n - 1, x);
+end
+function first() as Bool return isEven(4, "a"); end
+function main() as Void
+    echo! first();
+    echo! isOdd(3, 2);
+    echo! isEven(2, "b");
+end

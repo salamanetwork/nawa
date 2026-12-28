@@ -391,3 +391,49 @@ function main() as Void
     echo! new Box().get() + t.value();
     echo! missing;
 end
+---
+import Nawa.IO;
+function id(x) return x; end
+function a() as Int return id(1); end
+function b() as Int return id("x"); end
+function main() as Void echo! a(); end
+---
+import Nawa.IO;
+function p(n as Int, x) as Void if n > 0 then q(n - 1, x); end end
+function q(n as Int, x) as Void echo! x + 1; if n > 0 then p(n - 1, x); end end
+function main() as Void
+    p(1, 2);
+    p(1, "s");
+end
+---
+import Nawa.IO;
+function add(x) return x + x; end
+open class P
+    public
+        open function f() as Int return add(1); end
+    end
+end
+class C inherits P
+    public
+        override function f() as Int return add(true); end
+    end
+end
+function main() as Void echo! new C().f(); end
+---
+import Nawa.IO;
+interface Named function name() as String; end
+function greet of T as Named(who as T) as String return who.name(); end
+class A implements Named public function name() as String return "a"; end end end
+function fine() as String return greet(new A()); end
+function main() as Void echo! fine() + greet(3); end
+---
+import Nawa.IO;
+macro use!(a as Expr)
+    var n as Int = id(a);
+end
+function id(x) return x; end
+function fine() as Void use! 1; end
+function main() as Void
+    fine();
+    use! "no";
+end

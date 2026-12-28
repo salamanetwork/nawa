@@ -1,0 +1,24 @@
+// What a macro writes asks for copies. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+macro both!(a as Expr)
+    echo! id(a);
+    echo! pair(a, id(a));
+end
+macro nested!(n as Expr)
+    var t = pair(id(n), "m");
+    echo! t;
+    both! n;
+end
+function id(x) return x; end
+function pair(a, b) return "${a},${b}"; end
+function one() as Void
+    both! 1;
+    nested! 2.5;
+end
+function main() as Void
+    both! "s";
+    one();
+    nested! 3;
+    both! true;
+end

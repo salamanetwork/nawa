@@ -1,0 +1,26 @@
+// A default method of an interface asks for copies. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+function id(x) return x; end
+interface Named
+    function name() as String;
+    function hello() as String
+        return id("hello ") + self.name();
+    end
+end
+function greet of T as Named(who as T) as String return who.hello() + "${id(3)}"; end
+class A implements Named
+    public
+        function name() as String return id("a"); end
+    end
+end
+class B implements Named
+    public
+        function name() as String return "b${id(2)}"; end
+    end
+end
+function main() as Void
+    var all as Array of Named = [new A(), new B()];
+    for one in all do echo! one.hello(); end
+    echo! greet(new A()) + greet(new B());
+end

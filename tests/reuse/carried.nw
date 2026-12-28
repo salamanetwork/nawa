@@ -1,0 +1,29 @@
+// What the checker found out in a unit that is not checked again. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+import Nawa.Types.*;
+function id(x) return x; end
+function apply(f as function(Int) as Int, x as Int) as Int return f(x); end
+// Nothing generic here, so it is checked once. What was found out in it (the
+// type of "y", the range of "small") is needed by the backend later
+function plain(word as String?) as Int
+    var total = apply(function(y) => y * 3, 4);
+    var small as Int32 = 2000000000;
+    small += total;
+    if word != null then
+        total += word.length;
+    end
+    return total + small;
+end
+function later(x)
+    var more = function(z as String) => "${z}${x}";
+    var words = ["a"].map(more);
+    return words[0] + "${id(x)}";
+end
+function chain(x) return later(x); end
+function last() as String return chain(1) + chain("s") + chain(true); end
+function main() as Void
+    echo! plain("abc");
+    echo! plain(null);
+    echo! last();
+end

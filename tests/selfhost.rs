@@ -1452,6 +1452,8 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     // of the project it is run on its own source: the compiler compiles itself
     if command == "ir" {
         files.push(root.join("selfhost/ir.nw"));
+        // Programs where the checker reuses what it found in earlier rounds
+        nawa_files(&root.join("tests/reuse"), &mut files);
     } else {
         for folder in ["examples", "tests", "bench", "selfhost"] {
             nawa_files(&root.join(folder), &mut files);

@@ -1,0 +1,17 @@
+// A copy that asks for a copy that asks for a copy. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+function one(x) return x; end
+function two(x) return one(x); end
+function three(x)
+    var a = two(x);
+    var b = one(a);
+    return b;
+end
+function early() as Int return three(1); end
+function late() as String return three("s") + one("t"); end
+function main() as Void
+    echo! early();
+    echo! late();
+    echo! two(true);
+end

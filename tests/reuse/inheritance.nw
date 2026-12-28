@@ -1,0 +1,26 @@
+// Copies asked for by methods of a parent and a child. The checker keeps what it found
+// between rounds of copies: both compilers must agree
+import Nawa.IO;
+interface Noisy
+    function sound() as String;
+end
+function show(x) return "<${x}>"; end
+function hear of T as Noisy(a as T) as String return show(a.sound()) + show(1); end
+open class Animal implements Noisy
+    public
+        open function sound() as String return "..."; end
+        function twice() as String return show(self.sound()) + show(self.sound()); end
+    end
+end
+class Dog inherits Animal
+    public
+        override function sound() as String return show("woof") + super.sound(); end
+        function both() as String return hear(self) + self.twice(); end
+    end
+end
+function main() as Void
+    var a as Animal = new Dog();
+    echo! a.twice();
+    echo! new Dog().both();
+    echo! hear(a) + hear(new Animal()) + hear(new Dog());
+end
