@@ -588,8 +588,9 @@ fn execute(
                     };
                     *line = thrown_at;
                     *thrown = std::mem::take(&mut origin);
-                    let name = heap.shapes[heap.class_of(handle)?].name.clone();
-                    return Err(format!("uncaught {name}: {}", heap.fields(handle)?[0]));
+                    let name = heap.shapes.get(heap.class_of(handle)?).ok_or(NO_SUCH)?.name.clone();
+                    let message = heap.fields(handle)?.first().ok_or(NO_SUCH)?.to_string();
+                    return Err(format!("uncaught {name}: {message}"));
                 };
                 frames.truncate(depth);
                 stack.truncate(height);

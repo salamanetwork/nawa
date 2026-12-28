@@ -66,6 +66,9 @@ struct ClassDraft {
     invariant: Option<String>,
 }
 
+// The place of a call that ends its block, not one of its instructions
+const TERMINATOR: usize = usize::MAX;
+
 struct Draft {
     function: Function,
     method: bool,
@@ -240,7 +243,14 @@ fn link(
         }
         for (block, inst, name) in draft.calls {
             let place = *places.get(&name).ok_or_else(|| format!("'{name}' is not in the module"))?;
-            match &mut function.blocks[block].code[inst].op {
+            let block = &mut function.blocks[block];
+            if inst == TERMINATOR {
+                if let Some(Terminator::Invoke { callee, .. }) = &mut block.end {
+                    *callee = Callee::Function(place);
+                }
+                continue;
+            }
+            match &mut block.code[inst].op {
                 Op::Call(callee, _) => *callee = Callee::Function(place),
                 Op::Closure(target, _) => *target = place,
                 _ => return Err("internal error: not a call".into()),
@@ -378,8 +388,16 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
     }
     // A name no class has can still be asked for; no object then answers
     for f in &loaded.module.functions {
-        for inst in f.blocks.iter().flat_map(|b| &b.code) {
-            if let Op::Call(Callee::Interface(name), _) = &inst.op {
+        for block in &f.blocks {
+            let calls = block.code.iter().filter_map(|i| match &i.op {
+                Op::Call(Callee::Interface(name), _) => Some(name),
+                _ => None,
+            });
+            let invoked = match &block.end {
+                Some(Terminator::Invoke { callee: Callee::Interface(name), .. }) => Some(name),
+                _ => None,
+            };
+            for name in calls.chain(invoked) {
                 let next = names.len();
                 names.entry(name).or_insert(next);
             }
@@ -491,6 +509,14 @@ fn function(fields: &[&str], names: &Names) -> Result<Draft, String> {
     Ok(Draft { function, method, calls: Vec::new() })
 }
 
+// The block that catches, if one of this function does
+fn catcher(fields: &[&str], at: usize) -> Result<Option<BlockId>, String> {
+    match field(fields, at)? {
+        "-" => Ok(None),
+        _ => Ok(Some(BlockId(number_of(fields, at)?))),
+    }
+}
+
 // A line that belongs to the function being read
 fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), String> {
     let f = &mut draft.function;
@@ -533,9 +559,11 @@ fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), Strin
         }
         "end" => {
             // "end line kind arguments..."
-            let block = f.blocks.last_mut().ok_or("no block yet")?;
-            block.line = number_of(fields, 1)?;
-            block.end = Some(match field(fields, 2)? {
+            let line = number_of(fields, 1)?;
+            if f.blocks.is_empty() {
+                return Err("no block yet".into());
+            }
+            let end = match field(fields, 2)? {
                 "jump" => Terminator::Jump(BlockId(number_of(fields, 3)?)),
                 "branch" => Terminator::Branch(
                     reg(fields, 3)?,
@@ -547,8 +575,46 @@ fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), Strin
                     _ => Some(reg(fields, 3)?),
                 }),
                 "missingreturn" => Terminator::MissingReturn,
+                "throw" => Terminator::Throw(reg(fields, 3)?, catcher(fields, 4)?),
+                "rethrow" => Terminator::Rethrow(reg(fields, 3)?, catcher(fields, 4)?),
+                // "invoke result called ok failed arguments..."
+                "invoke" => {
+                    let result = match field(fields, 3)? {
+                        "-" => None,
+                        _ => Some(reg(fields, 3)?),
+                    };
+                    let args = regs(fields, 7)?;
+                    let called = field(fields, 4)?;
+                    let first = || match args.is_empty() {
+                        true => Err("a method needs an object".to_string()),
+                        false => Ok(()),
+                    };
+                    let callee = if let Some(rest) = called.strip_prefix("virtual ") {
+                        first()?;
+                        let (class, place) = rest.rsplit_once(" #").ok_or("no method number")?;
+                        let place = place.parse().map_err(|_| "no method number")?;
+                        Callee::Virtual(names.class(class)?, place)
+                    } else if let Some(method) = called.strip_prefix("interface ") {
+                        first()?;
+                        Callee::Interface(method.to_string())
+                    } else {
+                        // The number of the function is found when all are read
+                        draft.calls.push((f.blocks.len() - 1, TERMINATOR, called.to_string()));
+                        Callee::Function(0)
+                    };
+                    Terminator::Invoke {
+                        result,
+                        callee,
+                        args,
+                        ok: BlockId(number_of(fields, 5)?),
+                        error: BlockId(number_of(fields, 6)?),
+                    }
+                }
                 other => return Err(format!("unknown ending '{other}'")),
-            });
+            };
+            let block = f.blocks.last_mut().ok_or("no block yet")?;
+            block.line = line;
+            block.end = Some(end);
         }
         other => return Err(format!("unknown line '{other}'")),
     }
@@ -656,6 +722,9 @@ fn operation(
         }
         "isa" => Op::Is(reg(a, 1)?, kind(field(a, 2)?, names)?),
         "checkinvariant" => Op::CheckInvariant,
+        "caught" => Op::Caught,
+        "holdtrace" => Op::HoldTrace,
+        "restoretrace" => Op::RestoreTrace,
         "checkequal" => Op::CheckEqual(reg(a, 1)?, reg(a, 2)?),
         other => return Err(format!("unknown operation '{other}'")),
     };

@@ -4,6 +4,9 @@
 
 ## 28 ديسمبر 2026
 
+### الـ Module: exceptions
+- `throw` و `try` / `catch` و `defer`، ونفس تقرير الخطأ غير الممسوك.
+
 ### الـ Module: classes و records و interfaces (النسخة 2)
 - ومعاها الـ invariants والـ tasks، بنفس ناتج ورسائل `nawa`.
 - الـ VM بقت تعيد خطأ بدل ما تنهار لو الـ bytecode ما يطابقش الـ classes بتاعته.

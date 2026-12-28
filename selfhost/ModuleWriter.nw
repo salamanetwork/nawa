@@ -3,7 +3,7 @@
 // line, fields separated by tabs, and the version in the first line.
 //
 // Only what the script reaches is written: its functions and classes.
-// Statics, tests and "try" are not carried yet, and are refused.
+// Statics and tests are not carried yet, and are refused.
 import Nawa.Text;
 import Nir;
 import Lower;
@@ -211,13 +211,37 @@ function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
             case Branch(cond, yes, no) => "branch\t${cond}\t${yes}\t${no}";
             case Give(value) => moduleReturn(value);
             case MissingReturn => "missingreturn";
+            case Throw(value, to) => "throw\t${value}\t${moduleCatch(to)}";
+            case Rethrow(value, to) => "rethrow\t${value}\t${moduleCatch(to)}";
+            case Invoke(answer, called, args, ok, failed) =>
+                "invoke\t${moduleCatch(answer)}\t${called}\t${ok}\t${failed}"
+                    + moduleRegisters(args);
             else => "";
         end;
         if ending == "" then
-            throw new NotYet("'try' and 'throw' in a module");
+            throw new NotYet("an unfinished block in a module");
+        end
+        match block.ending
+            // What is called inside "try": "virtual Class #2", "interface name"
+            // or the name of a function
+            case Invoke(answer, called, args, ok, failed) then
+                if called.startsWith("virtual ") then
+                    reached.use(called[8..<called.length].split(" #")[0]);
+                else if not called.startsWith("interface ") then
+                    reached.call(called);
+                end
+            else
         end
         text.add("end\t${block.line}\t${ending}\n");
     end
+end
+
+// A register or a block that may not be there, which NIR writes as -1
+function moduleCatch(number as Int) as String
+    if number < 0 then
+        return "-";
+    end
+    return "${number}";
 end
 
 function moduleReturn(value as Int) as String
@@ -272,12 +296,15 @@ function moduleOperation(op as Op, reached as Reached) as String throws NotYet
         case Interface(name, args) => "interface\t${name}" + moduleRegisters(args);
         case IsA(value, kind) => "isa\t${value}\t${kind}";
         case CheckInvariant => "checkinvariant";
+        case Caught => "caught";
+        case HoldTrace => "holdtrace";
+        case RestoreTrace => "restoretrace";
         case Check(kind, value) => "check\t${kind}\t${value}";
         case CheckEqual(left, right) => "checkequal\t${left}\t${right}";
         else => "";
     end;
     if text == "" then
-        throw new NotYet("statics and 'try' in a module");
+        throw new NotYet("statics in a module");
     end
     match op
         case Call(name, args) then

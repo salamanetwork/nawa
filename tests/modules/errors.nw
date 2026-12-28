@@ -1,0 +1,60 @@
+// Exceptions, as a NIR module carries them
+import Nawa.IO;
+
+class NotEnough inherits Error
+    public
+        function NotEnough(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+class Account
+    public
+        var balance as Int = 10;
+
+        function take(amount as Int) as Void throws NotEnough
+            if amount > self.balance then
+                throw new NotEnough("only ${self.balance}");
+            end
+            self.balance -= amount;
+        end
+    end
+end
+
+function half(n as Int) as Int throws Error
+    if n % 2 != 0 then
+        throw new Error("odd: ${n}");
+    end
+    return n / 2;
+end
+
+// The error passes through: "defer" runs on the way, then the caller catches it
+function again(a as Account) as Void throws Error
+    defer echo! "leaving";
+    a.take(11);
+end
+
+function main() as Void throws Error
+    defer echo! "the end of main";
+    var a = new Account();
+    try
+        a.take(50);
+    catch e as NotEnough
+        echo! e.message;
+    end
+    try
+        echo! half(8);
+        echo! half(3);
+    catch e as NotEnough
+        echo! "not this one";
+    catch e as Error
+        echo! e.message;
+    end
+    try
+        again(a);
+    catch e as Error
+        echo! "again: ${e.message}";
+    end
+    echo! half(7);
+end
