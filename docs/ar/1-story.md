@@ -53,7 +53,7 @@ flowchart TD
 | الأنواع | `extend` و `Any` و `List` و `Tuple` و `record` و `Map` | |
 | لغة كاملة | generics و lambdas و `try/catch/throws` و `test` و stack trace و REPL | |
 | 0.2.0 و 0.3.0 | دليل لغة أمثلته متختبرة، و `throws` بأنواع محددة | |
-| 0.4.0 | النصوص والأرقام و `Decimal` و `Set` والأنواع المحدودة | آخر إصدار عليه tag |
+| 0.4.0 | النصوص والأرقام و `Decimal` و `Set` والأنواع المحدودة | نقطة رجوع قبل المترجم native |
 
 ### 27 ديسمبر: المترجم native
 
@@ -84,6 +84,11 @@ flowchart TD
 | 10 | **bootstrapping كامل** واختبار له |
 | 11 | `nawac` و `nawa setup` |
 | 12 | تسريع المترجم |
+| 13 | **إصدار 0.5.0** |
+
+## الإصدار 0.5.0 فيه إيه
+
+كل اللي اتعمل بعد 0.4.0: برامج native عن طريق LLVM، و green threads، و OOP و JSON، والمترجم المكتوب بـ Nawa اللي بيبني نفسه، و `nawac`.
 
 ## الحجم دلوقتي
 
