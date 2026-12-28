@@ -971,6 +971,26 @@ function main() as Void
     var s = new Span(1, 2);
     echo! s.low;
 end"##,
+    r##"import Nawa.IO;
+
+function tax(price as Decimal, rate as Decimal = 0.14d) as Decimal
+    return price * rate;
+end
+
+function main() as Void
+    var a = 1.5d;
+    var b as Decimal = 2d;
+    echo! a + b;
+    echo! a * 3;
+    echo! a > b;
+    echo! tax(100d);
+    echo! "total ${tax(a) + a}";
+    a += 1;
+    echo! -a;
+    var later as Int;
+    later = 4;
+    echo! later;
+end"##,
 ];
 
 #[test]

@@ -219,6 +219,9 @@ class Lowering
                 var inside = self.sure(r);
                 return self.fits(inside, wanted);
             end
+            if found == "i64" and wanted == "dec" then
+                return self.value(wanted, Op.Convert(r));    // An Int becomes exact
+            end
             if wanted.startsWith("opt ") then
                 var held = self.fits(r, plainKind(wanted));
                 return self.value(wanted, Op.Wrap(held));
@@ -365,7 +368,14 @@ class Lowering
             match s.kind
                 case VarDecl(name, kind, value) then
                     if value.length == 0 then
-                        throw new NotYet("a variable without a value");
+                        // No value yet: reading it is an error, also the next
+                        // time round a loop
+                        if kind.length == 0 then
+                            throw new NotYet("a variable without a type or a value");
+                        end
+                        var empty = self.declare(name, kindName(kind[0], self.known));
+                        self.effect(Op.Clear(empty));
+                        return;
                     end
                     self.declareWith(name, kind, value[0]);
                 case ConstDecl(name, kind, value) then
@@ -537,7 +547,7 @@ class Lowering
                 var before = self.sure(self.value(kind, Op.LoadStatic(name)));
                 var held = plainKind(kind);
                 var added = self.expressionAs(value, held);
-                if held != "i64" and held != "f64" and held != "str" then
+                if held != "i64" and held != "f64" and held != "str" and held != "dec" then
                     throw new NotYet("'${op}=' on a ${held}");
                 end
                 var combined = self.value(held, Op.Binary(op.toLower(), before, added));
@@ -803,7 +813,7 @@ class Lowering
                 before = self.sure(before);
                 var held = plainKind(kind);
                 var added = self.expressionAs(value, held);
-                if held != "i64" and held != "f64" and held != "str" then
+                if held != "i64" and held != "f64" and held != "str" and held != "dec" then
                     throw new NotYet("'${op}=' on a ${held}");
                 end
                 var combined = self.value(held, Op.Binary(op.toLower(), before, added));
@@ -913,6 +923,8 @@ class Lowering
             match e
                 case IntValue(written) then
                     return self.number(written);
+                case DecimalValue(written) then
+                    return self.value("dec", Op.Constant("dec", written));
                 case FloatValue(written) then
                     return self.value("f64", Op.Constant("f64", "${written}"));
                 case BoolValue(written) then
@@ -1117,6 +1129,14 @@ class Lowering
                 b = self.expression(right);
                 var x = self.kindOf(a);
                 var y = self.kindOf(b);
+                // An Int next to a Decimal becomes one
+                if x == "dec" and y == "i64" then
+                    b = self.fits(b, "dec");
+                    y = "dec";
+                else if x == "i64" and y == "dec" then
+                    a = self.fits(a, "dec");
+                    x = "dec";
+                end
                 if equality and x == "opt " + y then
                     b = self.fits(b, x);      // "==" may compare with what is null
                 else if equality and y == "opt " + x then
@@ -1775,6 +1795,8 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
                 return "bool";
             case "Char" then
                 return "char";
+            case "Decimal" then
+                return "dec";
             case "Any" then
                 return "any";
             case "String" then

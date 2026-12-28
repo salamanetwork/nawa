@@ -31,6 +31,7 @@ enum Op
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Caught;                                   // The error that arrived
+    define Clear(slot as Int);                       // "var x as Int;"
     define NewMap(pairs as Array of Int);            // Key, value, key, value...
     define LoadStatic(name as String);               // "Class.field"
     define StoreStatic(name as String, value as Int);
@@ -198,6 +199,7 @@ class Code
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Caught => "caught";
+                case Clear(slot) => "clear $" + self.localNames[slot];
                 case NewMap(pairs) => "newmap [" + mapped(pairs) + "]";
                 case LoadStatic(name) => "loadstatic ${name}";
                 case StoreStatic(name, value) => "storestatic ${name}, %${value}";
