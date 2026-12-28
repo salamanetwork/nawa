@@ -21,6 +21,7 @@ mod lexer;
 mod limits;
 mod meter;
 mod module;
+mod natives;
 mod system;
 mod llvm;
 mod nir;
@@ -141,22 +142,26 @@ fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, S
 // runs it on the VM. With NAWA_TIMINGS set it says how long loading took
 fn run_module(path: &str, args: &[String]) {
     let start = std::time::Instant::now();
-    let loaded = module::read(&read_source(path)).unwrap_or_else(|e| {
+    let refuse = |e: String| -> ! {
         eprintln!("{path}: {e}");
         process::exit(1);
-    });
+    };
+    // A huge file is not even read into memory
+    if fs::metadata(path).is_ok_and(|m| m.len() > 64 << 20) {
+        refuse("the module is too large".into());
+    }
+    let unchecked = module::read(&read_source(path)).unwrap_or_else(|e| refuse(e));
     let read = start.elapsed();
-    let code = module::bytecode(&loaded).unwrap_or_else(|e| {
-        eprintln!("{path}: {e}");
-        process::exit(1);
-    });
+    let checked = module::check(unchecked).unwrap_or_else(|e| refuse(e));
+    let verified = start.elapsed();
+    let code = module::bytecode(&checked).unwrap_or_else(|e| refuse(e));
     if env::var_os("NAWA_TIMINGS").is_some() {
-        let both = start.elapsed();
-        eprintln!("read {read:?}, verify and bytecode {:?}", both - read);
+        let all = start.elapsed();
+        eprintln!("read {read:?}, check {:?}, bytecode {:?}", verified - read, all - verified);
     }
     if let Err(message) = vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout()) {
-        let files = module::sources(&loaded);
-        let main = loaded.files.first().map_or(path, String::as_str);
+        let files = module::sources(&checked);
+        let main = checked.files().first().map_or(path, String::as_str);
         eprint!("{}", diagnostics::render(main, &files, &message));
         process::exit(1);
     }

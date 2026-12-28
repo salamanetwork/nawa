@@ -1,7 +1,6 @@
 // From NIR to the stack code of the VM. A value used once, right where the
 // stack has it, stays there; any other one gets a slot of its own.
 use super::*;
-use crate::builtins::Builtin;
 use crate::bytecode::{Chunk, Op as Code, TypeTest, Value};
 use crate::decimal::Decimal;
 use std::collections::HashMap;
@@ -374,14 +373,7 @@ impl Writer<'_> {
                 self.emit(Code::Length, line);
             }
             Op::Native(name, _) => {
-                let builtin = if name == "copy" {
-                    Some(Builtin::Copy)
-                } else if name == "charfrom" {
-                    Some(Builtin::CharFrom)
-                } else {
-                    name.split_once('.').and_then(|(class, name)| Builtin::find(class, name))
-                };
-                let builtin = builtin.ok_or_else(|| format!("internal error: no native {name}"))?;
+                let builtin = crate::natives::named(name).ok_or_else(|| format!("internal error: no native {name}"))?;
                 self.emit(Code::Builtin(builtin), line);
             }
             Op::Check(kind, _) => {

@@ -3,8 +3,15 @@
 // It is the seam between a front end in Nawa and the backends in Rust.
 //
 // The text is one item per line, fields separated by tabs. The first line holds
-// the version. Nothing in the file is trusted: every number is looked up, and
-// the whole module is verified before bytecode is made of it.
+// the version. Three steps, each with a type of its own, so none can be left out:
+//
+//   read      text -> Unchecked   the form is right and within the limits
+//   check     Unchecked -> Checked   types, registers, calls, natives
+//   bytecode  Checked -> what the VM runs
+//
+// A checked module is well formed, NOT harmless: it can do all that a program
+// can do (files, processes), and may loop or use memory without end. Run only
+// modules you would run as a .nw program.
 //
 // Only a part of NIR is carried: functions, locals, plain values. There are no
 // classes, statics, tests or "try" yet.
@@ -16,11 +23,32 @@ use std::collections::HashMap;
 
 const VERSION: &str = "1";
 
-/// A module that was read: the functions, where to start, and the source files
-pub struct Loaded {
-    pub module: Module,
-    pub entry: usize,
-    pub files: Vec<String>, // In the order that line numbers count them
+// Limits far above any real program, so a wrong file cannot ask for huge
+// amounts of memory or time before it is refused
+const MAX_BYTES: usize = 64 << 20;
+const MAX_FILES: usize = 10_000;
+const MAX_FUNCTIONS: usize = 50_000;
+const MAX_REGISTERS: usize = 100_000; // Of one function; locals too
+const MAX_BLOCKS: usize = 50_000;     // Of one function
+const MAX_INSTRUCTIONS: usize = 2_000_000; // Of the whole module
+const MAX_STATE: usize = 200_000_000; // Blocks times registers and locals
+const MAX_SOURCE: u64 = 16 << 20;     // Of a file quoted in an error report
+
+/// A module that was read and has the right form. Its types are not checked yet
+pub struct Unchecked {
+    module: Module,
+    entry: usize,
+    files: Vec<String>, // In the order that line numbers count them
+}
+
+/// A module that passed "check"
+pub struct Checked(Unchecked);
+
+impl Checked {
+    /// The source files, as line numbers count them
+    pub fn files(&self) -> &[String] {
+        &self.0.files
+    }
 }
 
 // A function as read: calls still hold names, as a function may come later
@@ -29,7 +57,11 @@ struct Draft {
     calls: Vec<(usize, usize, String)>, // Block, instruction and the name called
 }
 
-pub fn read(text: &str) -> Result<Loaded, String> {
+pub fn read(text: &str) -> Result<Unchecked, String> {
+    if text.len() > MAX_BYTES {
+        return Err("the module is too large".into());
+    }
+    let mut instructions = 0;
     let mut lines = text.lines();
     let first: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();
     match first[..] {
@@ -49,8 +81,13 @@ pub fn read(text: &str) -> Result<Loaded, String> {
             return Err(at("text after the end".into()));
         }
         match fields[0] {
-            "file" => files.push(field(&fields, 1).map_err(at)?.to_string()),
-            "function" => drafts.push(function(&fields).map_err(at)?),
+            "file" if files.len() < MAX_FILES => {
+                files.push(field(&fields, 1).map_err(at)?.to_string())
+            }
+            "function" if drafts.len() < MAX_FUNCTIONS => {
+                drafts.push(function(&fields).map_err(at)?)
+            }
+            "file" | "function" => return Err(at("too many files or functions".into())),
             "end-module" => {
                 let said = number_of(&fields, 1).map_err(at)?;
                 if said != drafts.len() {
@@ -60,6 +97,10 @@ pub fn read(text: &str) -> Result<Loaded, String> {
             }
             _ => {
                 let draft = drafts.last_mut().ok_or_else(|| at("no function yet".into()))?;
+                instructions += usize::from(fields[0] == "i");
+                if instructions > MAX_INSTRUCTIONS {
+                    return Err(at("too many instructions".into()));
+                }
                 inside(draft, &fields).map_err(at)?;
             }
         }
@@ -71,7 +112,7 @@ pub fn read(text: &str) -> Result<Loaded, String> {
 }
 
 // Turns the names called into numbers, and finds where to start
-fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Loaded, String> {
+fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Unchecked, String> {
     let mut places: HashMap<String, usize> = HashMap::new();
     for (place, draft) in drafts.iter().enumerate() {
         if places.insert(draft.function.name.clone(), place).is_some() {
@@ -93,12 +134,56 @@ fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Loaded, String> {
         functions.push(function);
     }
     let module = Module { classes: Vec::new(), statics: Vec::new(), functions };
-    Ok(Loaded { module, entry, files })
+    Ok(Unchecked { module, entry, files })
 }
 
-/// Checks the module and makes the bytecode that the VM runs
-pub fn bytecode(loaded: &Loaded) -> Result<Bytecode, String> {
-    verify::module(&loaded.module).map_err(|e| format!("the module is not valid: {e}"))?;
+/// Checks all that the VM counts on: registers made before use, types that
+/// agree, calls that match the function or the runtime method they name
+pub fn check(unchecked: Unchecked) -> Result<Checked, String> {
+    let invalid = |e: String| format!("the module is not valid: {e}");
+    let mut state = 0usize;
+    for f in &unchecked.module.functions {
+        let size = f.blocks.len().saturating_mul(f.regs.len() + f.locals.len() + 1);
+        state = state.saturating_add(size);
+    }
+    if state > MAX_STATE {
+        return Err(invalid("too large to check".into()));
+    }
+    let entry = &unchecked.module.functions[unchecked.entry];
+    if !entry.params.is_empty() || entry.returns != Type::Void {
+        return Err(invalid("'script' takes nothing and gives nothing".into()));
+    }
+    verify::module(&unchecked.module).map_err(invalid)?;
+    for f in &unchecked.module.functions {
+        natives_match(f).map_err(|e| invalid(format!("in '{}': {e}", f.name)))?;
+    }
+    Ok(Checked(unchecked))
+}
+
+// The verifier does not know the runtime library: each call of it is checked
+// against the table in natives.rs
+fn natives_match(f: &Function) -> Result<(), String> {
+    for inst in f.blocks.iter().flat_map(|b| &b.code) {
+        let Op::Native(name, args) = &inst.op else {
+            continue;
+        };
+        let wrong = |why: &str| format!("line {}: '{name}': {why}", inst.line);
+        let builtin = crate::natives::named(name).ok_or_else(|| wrong("no such method"))?;
+        let types: Vec<&Type> = args.iter().map(|r| &f.regs[r.0]).collect();
+        let gives = crate::natives::check(builtin, &types).map_err(wrong)?;
+        let result = inst.result.map(|r| &f.regs[r.0]);
+        match result {
+            None if gives == Type::Void => {}
+            Some(wanted) if *wanted == gives => {}
+            _ => return Err(wrong("the result does not have its type")),
+        }
+    }
+    Ok(())
+}
+
+/// The bytecode of a checked module
+pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
+    let loaded = &checked.0;
     let tables = bytegen::Tables { classes: &[], set: &|_| 0, method: &|_| None };
     let mut functions = Vec::new();
     for f in &loaded.module.functions {
@@ -126,12 +211,18 @@ pub fn bytecode(loaded: &Loaded) -> Result<Bytecode, String> {
     })
 }
 
-/// The files that error reports quote. One that cannot be read has no text
-pub fn sources(loaded: &Loaded) -> Vec<SourceFile> {
-    loaded.files.iter()
-        .map(|path| SourceFile {
-            path: path.clone(),
-            source: std::fs::read_to_string(path).unwrap_or_default(),
+/// The files that error reports quote. The module only names them, so only
+/// Nawa source files are read: another file's text must not be printed
+pub fn sources(checked: &Checked) -> Vec<SourceFile> {
+    checked.files().iter()
+        .map(|path| {
+            let small = std::fs::metadata(path)
+                .is_ok_and(|m| m.is_file() && m.len() <= MAX_SOURCE);
+            let source = match small && path.ends_with(".nw") {
+                true => std::fs::read_to_string(path).unwrap_or_default(),
+                false => String::new(),
+            };
+            SourceFile { path: path.clone(), source }
         })
         .collect()
 }
@@ -168,14 +259,20 @@ fn inside(draft: &mut Draft, fields: &[&str]) -> Result<(), String> {
     match fields[0] {
         "regs" => {
             for text in &fields[1..] {
+                if f.regs.len() >= MAX_REGISTERS {
+                    return Err("too many registers".into());
+                }
                 f.regs.push(kind(text)?);
             }
             if f.params.len() > f.regs.len() {
                 return Err("more parameters than registers".into());
             }
         }
-        "local" => f.locals.push((field(fields, 1)?.to_string(), kind(field(fields, 2)?)?)),
-        "block" => f.blocks.push(Block::default()),
+        "local" if f.locals.len() < MAX_REGISTERS => {
+            f.locals.push((field(fields, 1)?.to_string(), kind(field(fields, 2)?)?))
+        }
+        "block" if f.blocks.len() < MAX_BLOCKS => f.blocks.push(Block::default()),
+        "local" | "block" => return Err("too many locals or blocks".into()),
         "i" => {
             // "i line target operation arguments..."
             let line = number_of(fields, 1)?;
@@ -422,8 +519,8 @@ mod tests {
 
     #[test]
     fn a_small_module_is_read() {
-        let loaded = read(SMALL).unwrap();
-        assert!(bytecode(&loaded).is_ok());
+        let checked = check(read(SMALL).unwrap()).unwrap();
+        assert!(bytecode(&checked).is_ok());
     }
 
     #[test]
@@ -446,8 +543,46 @@ mod tests {
             "i\t1\t0\tconst\ti64\t1\nend\t1\tret\t-",
         ] {
             let text = SMALL.replace("end\t1\tret\t-", wrong);
-            let refused = read(&text).and_then(|loaded| bytecode(&loaded).map(|_| ()));
+            let refused = read(&text).and_then(check);
             assert!(refused.is_err(), "{wrong}");
         }
+    }
+
+    // The script of a module with these registers and one instruction
+    fn one(regs: &str, inst: &str) -> Result<Checked, String> {
+        let body = format!("regs{regs}\nblock\n{inst}\nend\t1\tret\t-");
+        read(&SMALL.replace("block\nend\t1\tret\t-", &body)).and_then(check)
+    }
+
+    #[test]
+    fn a_call_of_the_runtime_must_match_what_it_takes() {
+        let text = "i\t1\t0\tconst\tstr\t\"a\"\n";
+        assert!(one("\tstr", &format!("{text}i\t1\t-\tnative\tConsole.writeLine\t0")).is_ok());
+        for (call, said) in [
+            ("-\tnative\tConsole.writeLine", "wrong arguments"),
+            ("-\tnative\tMath.sqrt\t0", "wrong arguments"),
+            ("-\tnative\tArray.add\t0\t0", "wrong arguments"),
+            ("-\tnative\tString.trim\t0", "result"),
+            ("-\tnative\tNo.such", "no such method"),
+        ] {
+            let error = one("\tstr", &format!("{text}i\t1\t{call}")).err().unwrap();
+            assert!(error.contains(said), "{call}: {error}");
+        }
+    }
+
+    #[test]
+    fn what_is_too_large_is_refused() {
+        let regs = "\ti64".repeat(MAX_REGISTERS + 1);
+        assert!(one(&regs, "").err().unwrap().contains("too many registers"));
+        let many = "block\n".repeat(MAX_BLOCKS + 1);
+        let text = SMALL.replace("block\n", &many);
+        assert!(read(&text).err().unwrap().contains("too many locals or blocks"));
+    }
+
+    #[test]
+    fn only_nawa_files_are_quoted() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let checked = check(read(&SMALL.replace("function", &format!("file\t{path}\nfunction"))).unwrap());
+        assert!(sources(&checked.unwrap())[0].source.is_empty());
     }
 }
