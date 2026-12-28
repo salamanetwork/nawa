@@ -22,6 +22,12 @@ enum Op
     define SetIndex(whole as Int, key as Int, value as Int);
     define Slice(whole as Int, from as Int, to as Int, inclusive as Bool);
     define Length(value as Int);
+    define NewOf(name as String);                    // An empty object
+    define GetField(object as Int, place as Int);
+    define SetField(object as Int, place as Int, value as Int);
+    define Virtual(name as String, place as Int, args as Array of Int);
+    define Wrap(value as Int);                       // Into the parent's type
+    define CheckInvariant;
 end
 
 // "target" is a register, or -1 for an instruction that only does something
@@ -140,6 +146,13 @@ class Code
                 case Slice(whole, from, to, inclusive) =>
                     "slice %${whole}, %${from}${dots(inclusive)}%${to}";
                 case Length(value) => "len %${value}";
+                case NewOf(name) => "new ${name}";
+                case GetField(object, place) => "getfield %${object}, #${place}";
+                case SetField(object, place, value) => "setfield %${object}, #${place}, %${value}";
+                case Virtual(name, place, args) =>
+                    "call virtual ${name} #${place}(" + registers(args) + ")";
+                case Wrap(value) => "wrap.${self.kinds[target].replace(" ", ".")} %${value}";
+                case CheckInvariant => "checkinvariant";
             end;
         end
 

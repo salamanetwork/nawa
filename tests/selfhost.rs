@@ -374,6 +374,103 @@ function main() as Void
     end
     echo! "${n} ${made} ${grid}".startsWith("1");
 end"##,
+    r##"import Nawa.IO;
+open class Animal
+    public
+        property name as String = "x";
+        function Animal(n as String) as Self
+            self.name = n;
+        end
+        open function sound() as String
+            return "?";
+        end
+        function twice(k as Int) as Int
+            return k * 2;
+        end
+        function rename(n as String)
+            self.name = n;
+        end
+    end
+end
+class Dog inherits Animal
+    private
+        var barks as Int = 0;
+    end
+    public
+        function Dog() as Self
+            super("dog");
+        end
+        override function sound() as String
+            self.barks += 1;
+            return self.helper() + super.sound();
+        end
+    end
+    private
+        function helper() as String
+            return "woof ${self.barks}";
+        end
+    end
+end
+function main() as Void
+    var a as Animal = new Dog();
+    a.rename("b");
+    echo! a.sound() + a.name;
+    echo! a.twice(4);
+end"##,
+    r##"import Nawa.IO;
+open class Base
+    public
+        property count as Int = 1;
+        property log as Array of String = [];
+        function note(what as String)
+            self.log.add(what);
+        end
+        open function find(n as Int) as Int
+            for i in 0..<n do
+                if i == self.count then
+                    return i;
+                end
+            end
+            return -1;
+        end
+    end
+end
+open class Middle inherits Base
+    public
+    end
+end
+class Leaf inherits Base
+    private
+        var total as Int = 5;
+    end
+    public
+        function add(other as Leaf)
+            self.total += other.total;
+            self.count += 2;
+            other.count = self.count * 3;
+        end
+        override function find(n as Int) as Int
+            return super.find(n) + self.total;
+        end
+    end
+end
+class Empty
+end
+function use(b as Base) as Int
+    b.note("x");
+    return b.find(10);
+end
+function main() as Void
+    var all as Array of Base = [new Base(), new Leaf()];
+    var leaf = new Leaf();
+    leaf.add(new Leaf());
+    all.add(leaf);
+    for one in all do
+        echo! use(one) + one.count + one.log.length;
+    end
+    var e = new Empty();
+    echo! leaf.log;
+end"##,
 ];
 
 #[test]

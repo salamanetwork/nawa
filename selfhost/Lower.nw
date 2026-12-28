@@ -25,6 +25,39 @@ end
 record Round(again as Int, out as Int)
 end
 
+// A method in the table of a class: "code" is the first declaration, which
+// gives the signature, and "owner" the class whose body runs
+record LoweredSlot(name as String, code as FunctionDecl, owner as String, visible as Bool)
+end
+
+class LoweredClass
+    public
+        property name as String = "";
+        property parent as String = "";
+        property fields as Array of FieldDecl = [];  // The parent's first
+        property slots as Array of LoweredSlot = [];
+        property builder as Array of FunctionDecl = []; // The constructor, if written
+
+        function fieldAt(name as String) as Int
+            for i in 0..<self.fields.length do
+                if self.fields[i].name == name then
+                    return i;
+                end
+            end
+            return -1;
+        end
+
+        function slotAt(name as String) as Int
+            for i in 0..<self.slots.length do
+                if self.slots[i].name == name then
+                    return i;
+                end
+            end
+            return -1;
+        end
+    end
+end
+
 class Lowering
     private
         var functions as Map of (String, FunctionDecl) = [:];
@@ -32,10 +65,14 @@ class Lowering
         var at as Int = 0;                       // The block instructions go to
         var scope as Array of Seen = [];
         var loops as Array of Round = [];
+        var exit as Int = -1;                    // Where "return" goes, if not out
+        var answerSlot as Int = -1;              // And the local it leaves the value in
     end
 
     public
         property extensions as Array of ExtensionDecl = [];
+        property classes as Map of (String, LoweredClass) = [:];
+        property known as Set of String = new Set of String();   // Their names
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -88,8 +125,11 @@ class Lowering
             return self.f.kinds[r];
         end
 
-        // Nothing is converted yet: the types have to be the same
+        // The types have to be the same, but a child may go where its parent does
         function fits(r as Int, wanted as String) as Int throws NotYet
+            if self.kindOf(r) != wanted and self.descends(self.kindOf(r), wanted) then
+                return self.value(wanted, Op.Wrap(r));
+            end
             if self.kindOf(r) != wanted then
                 throw new NotYet("a ${self.kindOf(r)} where a ${wanted} goes");
             end
@@ -177,7 +217,14 @@ class Lowering
                     end
                     // What follows a jump is never run, but has to go somewhere
                     var dead = self.f.block();
-                    self.leave(Ending.Give(answer), dead);
+                    if self.exit >= 0 then
+                        if self.answerSlot >= 0 and answer >= 0 then
+                            self.effect(Op.Store(self.answerSlot, answer));
+                        end
+                        self.leave(Ending.Jump(self.exit), dead);
+                    else
+                        self.leave(Ending.Give(answer), dead);
+                    end
                 case BreakLoop then
                     var dead = self.f.block();
                     self.leave(Ending.Jump(self.loops[self.loops.length - 1].out), dead);
@@ -197,7 +244,7 @@ class Lowering
             // The value comes first: the name is not in it yet
             var answer = -1;
             if kind.length > 0 then
-                answer = self.expressionAs(value, kindName(kind[0]));
+                answer = self.expressionAs(value, kindName(kind[0], self.known));
             else
                 answer = self.expression(value);
             end
@@ -211,6 +258,11 @@ class Lowering
             var whole = -1;
             var key = -1;
             var kind = "";
+            var object = -1;
+            var place = -1;
+            var setter = -1;
+            var layout as LoweredClass? = null;
+            var field = "";
             match target
                 case Name(name) then
                     slot = self.find(name);
@@ -222,6 +274,21 @@ class Lowering
                         throw new NotYet("assigning into a ${self.kindOf(whole)}");
                     end
                     key = self.expressionAs(at_, "i64");
+                case Member(owner, name) then
+                    object = self.expression(owner);
+                    var on = self.classOf(self.kindOf(object));
+                    layout = on;
+                    field = name;
+                    place = on.fieldAt(name);
+                    if place >= 0 then
+                        kind = kindName(on.fields[place].kind, self.known);
+                    else
+                        setter = on.slotAt("set#" + name);
+                        if setter < 0 then
+                            throw new NotYet("assigning to '${name}'");
+                        end
+                        kind = kindName(on.slots[setter].code.params[0].kind, self.known);
+                    end
                 else
                     throw new NotYet("assigning to this");
             end
@@ -232,6 +299,10 @@ class Lowering
                 var before = -1;
                 if slot >= 0 then
                     before = self.load(slot);
+                else if place >= 0 then
+                    before = self.value(kind, Op.GetField(object, place));
+                else if setter >= 0 then
+                    before = self.read(object, field);
                 else
                     before = self.value(kind, Op.Index(whole, key));
                 end
@@ -243,6 +314,12 @@ class Lowering
             end
             if slot >= 0 then
                 self.effect(Op.Store(slot, answer));
+            else if place >= 0 then
+                self.effect(Op.SetField(object, place, answer));
+            else if setter >= 0 then
+                if layout != null then
+                    self.virtualCall(layout, setter, [object, answer]);
+                end
             else
                 self.effect(Op.SetIndex(whole, key, answer));
             end
@@ -401,15 +478,22 @@ class Lowering
                     end
                     return self.value(kind, Op.Slice(whole, start, last, inclusive));
                 case Member(owner, name) then
-                    if name != "length" then
-                        throw new NotYet("a field or a property");
-                    end
                     var object = self.expression(owner);
                     var kind = self.kindOf(object);
-                    if kind != "str" and itemKind(kind) == "" then
-                        throw new NotYet("the length of a ${kind}");
+                    if kind.startsWith("obj ") then
+                        return self.read(object, name);
+                    end
+                    if name != "length" or (kind != "str" and itemKind(kind) == "") then
+                        throw new NotYet("'${name}' of a ${kind}");
                     end
                     return self.value("i64", Op.Length(object));
+                case SelfRef then
+                    return self.load(self.find("self"));
+                case NewObject(owner, args, types) then
+                    if types.length > 0 then
+                        throw new NotYet("a generic class");
+                    end
+                    return self.make(owner, args);
                 else
                     throw new NotYet("this expression");
             end
@@ -494,9 +578,9 @@ class Lowering
                         if args[i].name != "" then
                             throw new NotYet("named arguments");
                         end
-                        made.add(self.expressionAs(args[i].value, kindName(found.params[i].kind)));
+                        made.add(self.expressionAs(args[i].value, kindName(found.params[i].kind, self.known)));
                     end
-                    var returns = kindName(found.returns[0]);
+                    var returns = kindName(found.returns[0], self.known);
                     if returns == "void" then
                         self.effect(Op.Call(name, made));
                         return -1;
@@ -507,15 +591,14 @@ class Lowering
                         self.effect(Op.Native("Console.writeLine", self.values(args)));
                         return -1;
                     end
-                    return self.method(owner, name, args);
+                    return self.send(owner, name, args);
                 else
                     throw new NotYet("this call");
             end
         end
 
         // "value.name(...)": a method of the runtime library on a text or an array
-        function method(owner as Expr, name as String, args as Array of Arg) as Int throws NotYet
-            var receiver = self.expression(owner);
+        function method(receiver as Int, name as String, args as Array of Arg) as Int throws NotYet
             var kind = self.kindOf(receiver);
             var item = itemKind(kind);
             var target = "";
@@ -539,7 +622,7 @@ class Lowering
                     continue;
                 end
                 var general = target == "Array" and on.inner[0].name == "T";
-                if target == "Array" and not general and kindOrNothing(on.inner[0]) != item then
+                if target == "Array" and not general and kindOrNothing(on.inner[0], self.known) != item then
                     continue;
                 end
                 for one in extension.methods do
@@ -560,15 +643,271 @@ class Lowering
                 if args[i].name != "" then
                     throw new NotYet("named arguments");
                 end
-                values.add(self.expressionAs(args[i].value, memberKind(found.params[i].kind, item)));
+                values.add(self.expressionAs(args[i].value, memberKind(found.params[i].kind, item, self.known)));
             end
-            var returns = memberKind(found.returns[0], item);
+            var returns = memberKind(found.returns[0], item, self.known);
             var op = Op.Native("${target}.${name}", values);
             if returns == "void" then
                 self.effect(op);
                 return -1;
             end
             return self.value(returns, op);
+        end
+
+        function descends(kind as String, from as String) as Bool
+            if not kind.startsWith("obj ") or not from.startsWith("obj ") then
+                return false;
+            end
+            var name = kind[4..<kind.length];
+            while name != "" do
+                if name == from[4..<from.length] then
+                    return true;
+                end
+                var found = self.classes[name];
+                if found == null then
+                    return false;
+                end
+                name = found.parent;
+            end
+            return false;
+        end
+
+        function classOf(kind as String) as LoweredClass throws NotYet
+            if kind.startsWith("obj ") then
+                var found = self.classes[kind[4..<kind.length]];
+                if found != null then
+                    return found;
+                end
+            end
+            throw new NotYet("a member of a ${kind}");
+        end
+
+        // Calls the method in place "place" of the object's table
+        function virtualCall(layout as LoweredClass, place as Int, values as Array of Int)
+                as Int throws NotYet
+            var returns = kindName(layout.slots[place].code.returns[0], self.known);
+            var op = Op.Virtual(layout.name, place, values);
+            if returns == "void" then
+                self.effect(op);
+                return -1;
+            end
+            return self.value(returns, op);
+        end
+
+        // The values of the arguments, as the parameters of "code" want them
+        function given(code as FunctionDecl, args as Array of Arg) as Array of Int throws NotYet
+            if args.length != code.params.length then
+                throw new NotYet("default or missing arguments");
+            end
+            var made as Array of Int = [];
+            for i in 0..<args.length do
+                if args[i].name != "" then
+                    throw new NotYet("named arguments");
+                end
+                made.add(self.expressionAs(args[i].value, kindName(code.params[i].kind, self.known)));
+            end
+            return made;
+        end
+
+        // "object.name": a field, or a property, which is a method "get#name"
+        function read(object as Int, name as String) as Int throws NotYet
+            var layout = self.classOf(self.kindOf(object));
+            var place = layout.fieldAt(name);
+            if place >= 0 then
+                var kind = kindName(layout.fields[place].kind, self.known);
+                return self.value(kind, Op.GetField(object, place));
+            end
+            var getter = layout.slotAt("get#" + name);
+            if getter < 0 then
+                throw new NotYet("the member '${name}'");
+            end
+            return self.virtualCall(layout, getter, [object]);
+        end
+
+        function make(name as String, args as Array of Arg) as Int throws NotYet
+            var layout = self.classes[name];
+            if layout == null then
+                throw new NotYet("making a ${name}");
+            end
+            var object = self.value("obj " + name, Op.NewOf(name));
+            var values = [object];
+            if layout.builder.length > 0 then
+                for one in self.given(layout.builder[0], args) do
+                    values.add(one);
+                end
+            else if args.length > 0 then
+                throw new NotYet("arguments for no constructor");
+            end
+            return self.value("obj " + name, Op.Call(name, values));
+        end
+
+        // "object.name(...)", on an object or on "super"
+        function send(owner as Expr, name as String, args as Array of Arg) as Int throws NotYet
+            var parentCall = false;
+            var receiver = -1;
+            var layout as LoweredClass? = null;
+            match owner
+                case SuperRef then
+                    parentCall = true;
+                    receiver = self.load(self.find("self"));
+                    var own = self.classOf(self.kindOf(receiver));
+                    layout = self.classes[own.parent];
+                else
+                    receiver = self.expression(owner);
+                    if not self.kindOf(receiver).startsWith("obj ") then
+                        return self.method(receiver, name, args);
+                    end
+                    layout = self.classOf(self.kindOf(receiver));
+            end
+            if layout == null then
+                throw new NotYet("'super' here");
+            end
+            var place = layout.slotAt(name);
+            if place < 0 then
+                throw new NotYet("the method '${name}'");
+            end
+            var slot = layout.slots[place];
+            receiver = self.fits(receiver, "obj " + layout.name);
+            var values = [receiver];
+            for one in self.given(slot.code, args) do
+                values.add(one);
+            end
+            if not parentCall then
+                return self.virtualCall(layout, place, values);
+            end
+            // "super.f()" always runs the parent's code
+            values[0] = self.fits(values[0], "obj " + slot.owner);
+            var returns = kindName(slot.code.returns[0], self.known);
+            var op = Op.Call("${slot.owner}.${name}", values);
+            if returns == "void" then
+                self.effect(op);
+                return -1;
+            end
+            return self.value(returns, op);
+        end
+
+        // A constructor: the parent's one first, then the field defaults
+        function construct(layout as LoweredClass, own as Array of FieldDecl) as Void throws NotYet
+            var name = layout.name;
+            var params as Array of ParamDecl = [];
+            var body as Array of Stmt = [];
+            if layout.builder.length > 0 then
+                params = layout.builder[0].params;
+                body = layout.builder[0].body;
+                if layout.builder[0].contracts.length > 0 then
+                    throw new NotYet("requires and ensures");
+                end
+            end
+            self.arrive(params, "obj " + name);
+            self.exit = self.f.block();
+            var skip = 0;
+            if layout.parent != "" then
+                var args as Array of Arg = [];
+                if body.length > 0 then
+                    match body[0].kind
+                        case Evaluate(value) then
+                            match value
+                                case Call(callee, passed) then
+                                    if callee == Expr.SuperRef then
+                                        args = passed;
+                                        skip = 1;
+                                    end
+                                else
+                            end
+                        else
+                    end
+                end
+                var base = self.classes[layout.parent];
+                if base == null then
+                    throw new NotYet("this parent class");
+                end
+                var object = self.load(0);
+                object = self.fits(object, "obj " + base.name);
+                var values = [object];
+                if base.builder.length > 0 then
+                    for one in self.given(base.builder[0], args) do
+                        values.add(one);
+                    end
+                end
+                self.value("obj " + base.name, Op.Call(base.name, values));
+            end
+            for field in own do
+                if field.fallback.length > 0 then
+                    var place = layout.fieldAt(field.name);
+                    var kind = kindName(field.kind, self.known);
+                    var object = self.load(0);
+                    // A default sees no local names
+                    var hidden = self.scope;
+                    self.scope = [];
+                    var value = self.expressionAs(field.fallback[0], kind);
+                    self.scope = hidden;
+                    self.effect(Op.SetField(object, place, value));
+                end
+            end
+            for i in skip..<body.length do
+                self.statement(body[i]);
+            end
+            self.f.blocks[self.at].ending = Ending.Jump(self.exit);
+            self.at = self.exit;
+            var made = self.load(0);
+            self.f.blocks[self.at].ending = Ending.Give(made);
+            self.f.prune();
+        end
+
+        // "self" (when "own" is its type) and the parameters come in
+        function arrive(params as Array of ParamDecl, own as String) as Void throws NotYet
+            var first = 0;
+            if own != "" then
+                self.f.register(own);
+                var slot = self.declare("self", own);
+                self.effect(Op.Store(slot, 0));
+                first = 1;
+            end
+            for i in 0..<params.length do
+                var kind = kindName(params[i].kind, self.known);
+                self.f.register(kind);
+                var slot = self.declare(params[i].name, kind);
+                self.effect(Op.Store(slot, i + first));
+            end
+            self.f.params = params.length + first;
+        end
+
+        // A method. A public one checks the invariants on the way in and out
+        function member(layout as LoweredClass, decl as FunctionDecl, visible as Bool)
+                as Void throws NotYet
+            if decl.contracts.length > 0 then
+                throw new NotYet("requires and ensures");
+            end
+            self.arrive(decl.params, "obj " + layout.name);
+            var gives = self.f.returns != "void";
+            if visible then
+                self.effect(Op.CheckInvariant);
+                if gives then
+                    self.answerSlot = self.f.local("result", self.f.returns);
+                end
+                self.exit = self.f.block();
+            end
+            self.block(decl.body);
+            if gives then
+                self.f.blocks[self.at].ending = Ending.MissingReturn;
+            else if visible then
+                self.f.blocks[self.at].ending = Ending.Jump(self.exit);
+            else
+                self.f.blocks[self.at].ending = Ending.Give(-1);
+            end
+            if visible then
+                // The way out of an error is not reached yet (nothing throws
+                // here), but its value still takes a number
+                self.f.register("obj Error");
+                self.at = self.exit;
+                self.effect(Op.CheckInvariant);
+                var value = -1;
+                if self.answerSlot >= 0 then
+                    value = self.load(self.answerSlot);
+                end
+                self.f.blocks[self.at].ending = Ending.Give(value);
+            end
+            self.f.prune();
         end
 
         function convert(name as String, args as Array of Arg) as Int throws NotYet
@@ -591,13 +930,7 @@ class Lowering
             if decl.contracts.length > 0 then
                 throw new NotYet("requires and ensures");
             end
-            for i in 0..<decl.params.length do
-                var kind = kindName(decl.params[i].kind);
-                self.f.register(kind);
-                var slot = self.declare(decl.params[i].name, kind);
-                self.effect(Op.Store(slot, i));
-            end
-            self.f.params = decl.params.length;
+            self.arrive(decl.params, "");
             self.block(decl.body);
             if self.f.returns == "void" then
                 self.f.blocks[self.at].ending = Ending.Give(-1);
@@ -610,9 +943,9 @@ class Lowering
 end
 
 // The NIR name of a written type
-function kindName(t as TypeRef) as String throws NotYet
+function kindName(t as TypeRef, known as Set of String) as String throws NotYet
     if not t.nullable and t.name == "Array" and t.inner.length == 1 then
-        return "array " + kindName(t.inner[0]);
+        return "array " + kindName(t.inner[0], known);
     end
     if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
         match t.name
@@ -627,15 +960,18 @@ function kindName(t as TypeRef) as String throws NotYet
             case "Void" then
                 return "void";
             else
+                if known.contains(t.name) then
+                    return "obj " + t.name;
+                end
         end
     end
     throw new NotYet("the type ${t.name}");
 end
 
 // The same, but "" for a type that is not handled
-function kindOrNothing(t as TypeRef) as String
+function kindOrNothing(t as TypeRef, known as Set of String) as String
     try
-        return kindName(t);
+        return kindName(t, known);
     catch e as NotYet
         return "";
     end
@@ -650,14 +986,18 @@ function itemKind(kind as String) as String
 end
 
 // The type of what an extension method gives or takes, where "T" is "item"
-function memberKind(t as TypeRef, item as String) as String throws NotYet
+function memberKind(t as TypeRef, item as String, known as Set of String) as String throws NotYet
     if not t.nullable and t.name == "T" and t.inner.length == 0 then
         return item;
     end
     if not t.nullable and t.name == "Array" and t.inner.length == 1 then
-        return "array " + memberKind(t.inner[0], item);
+        return "array " + memberKind(t.inner[0], item, known);
     end
-    return kindName(t);
+    return kindName(t, known);
+end
+
+function trimLast(text as String) as String
+    return text[0..<text.length - 1];
 end
 
 // A Char as it is written in NIR
@@ -674,31 +1014,124 @@ function quoted(text as String) as String
     return "\"" + made + "\"";
 end
 
+// Adds the layout of "one" and of its parents to "made"
+function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
+                made as Map of (String, LoweredClass)) as Void throws NotYet
+    if made[one.name] != null then
+        return;
+    end
+    if one.generics.length > 0 or one.isRecord or one.isStruct or one.isAbstract
+            or one.cases.length > 0 or one.interfaces.length > 0 or one.invariants.length > 0
+            or one.statics.length > 0 or one.staticMethods.length > 0 then
+        throw new NotYet("a class like '${one.name}'");
+    end
+    var layout = new LoweredClass();
+    layout.name = one.name;
+    layout.parent = one.parent;
+    var fields as Array of FieldDecl = [];
+    var slots as Array of LoweredSlot = [];
+    if one.parent != "" then
+        var parent = all[one.parent];
+        if parent == null then
+            throw new NotYet("a child of '${one.parent}'");
+        end
+        layOut(parent, all, made);
+        var base = made[one.parent];
+        if base != null then
+            for field in base.fields do
+                fields.add(field);
+            end
+            for slot in base.slots do
+                slots.add(slot);
+            end
+        end
+    end
+    for field in one.fields do
+        fields.add(field);
+    end
+    for m in one.methods do
+        if m.code.generics.length > 0 or m.isAbstract then
+            throw new NotYet("a method like '${m.code.name}'");
+        end
+        if m.code.name == one.name then
+            layout.builder = [m.code];
+            continue;
+        end
+        var at_ = -1;
+        for i in 0..<slots.length do
+            if slots[i].name == m.code.name then
+                at_ = i;
+            end
+        end
+        if at_ >= 0 then
+            slots[at_] = new LoweredSlot(m.code.name, slots[at_].code, one.name, m.visible);
+        else
+            slots.add(new LoweredSlot(m.code.name, m.code, one.name, m.visible));
+        end
+    end
+    layout.fields = fields;
+    layout.slots = slots;
+    made[one.name] = layout;
+end
+
 // The text of the NIR of every function of the program itself. "program" is
 // what prepare() (Prepare.nw) left
 function lower(program as ProgramTree) as String throws NotYet
+    // The classes of the program itself; those of the library are not used yet
+    var all as Map of (String, ClassDecl) = [:];
+    var known = new Set of String();
+    var own as Array of ClassDecl = [];
     for one in program.classes do
         if one.line < 4000000000 then
-            throw new NotYet("classes");
+            all[one.name] = one;
+            known.add(one.name);
+            own.add(one);
         end
+    end
+    var layouts as Map of (String, LoweredClass) = [:];
+    for one in own do
+        layOut(one, all, layouts);
     end
     var functions as Map of (String, FunctionDecl) = [:];
     for f in program.functions do
         functions[f.name] = f;
     end
     var texts as Array of String = [];
+    var shared = function(code as Code) as Lowering
+        var lowering = new Lowering(functions, code);
+        lowering.extensions = program.extensions;
+        lowering.classes = layouts;
+        lowering.known = known;
+        return lowering;
+    end;
     for decl in program.functions do
         // The standard library is not written out
         if decl.line >= 4000000000 or decl.isNative then
             continue;
         end
         var code = new Code(decl.name);
-        code.returns = kindName(decl.returns[0]);
-        var lowering = new Lowering(functions, code);
-        lowering.extensions = program.extensions;
-        lowering.whole(decl);
-        var text = code.describe();
-        texts.add(text[0..<text.length - 1]);      // Without its last new line
+        code.returns = kindName(decl.returns[0], known);
+        shared(code).whole(decl);
+        texts.add(trimLast(code.describe()));
+    end
+    for one in own do
+        var layout = layouts[one.name];
+        if layout == null then
+            continue;
+        end
+        var code = new Code(one.name);
+        code.returns = "obj " + one.name;
+        shared(code).construct(layout, one.fields);
+        texts.add(trimLast(code.describe()));
+        for m in one.methods do
+            if m.code.name == one.name then
+                continue;
+            end
+            var method = new Code("${one.name}.${m.code.name}");
+            method.returns = kindName(m.code.returns[0], known);
+            shared(method).member(layout, m.code, m.visible);
+            texts.add(trimLast(method.describe()));
+        end
     end
     var made = new StringBuilder();
     for i in 0..<texts.length do
