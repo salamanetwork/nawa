@@ -1,0 +1,47 @@
+// The compiler in Nawa, up to LLVM IR:
+//
+//   nawa selfhost/build.nw lib/Nawa program.nw program.ll
+//   nawa link program.ll -o program
+//
+// "link" gives the IR to clang with the runtime. Only the first part of the
+// language is handled so far (see Llvm.nw); for the rest it writes
+// "not yet: ..." and nothing more.
+import Nawa.IO;
+import Nawa.Env;
+import Nawa.File;
+import Loader;
+import Prepare;
+import Lower;
+import Llvm;
+import Ast;
+
+function main(args as Array of String) as Void
+    if args.length != 3 then
+        Console.error("usage: nawa selfhost/build.nw <library folder> <file.nw> <file.ll>");
+        Env.exit(2);
+    end
+    try
+        var loader = new Loader(args[0]);
+        var program = loader.load(args[1]);
+        var mistake = prepare(program);
+        if mistake != "" then
+            Console.error("error " + mistake);
+            Env.exit(1);
+        end
+        var sources as Array of String = [];
+        for path in loader.paths do
+            sources.add(File.read(path) ?? "");
+        end
+        var ir = llvmModule(lowerCodes(program), loader.paths, sources);
+        if not File.write(args[2], ir) then
+            Console.error("cannot write ${args[2]}");
+            Env.exit(1);
+        end
+    catch e as LoadError
+        Console.error("error " + e.message);
+        Env.exit(1);
+    catch e as NotYet
+        Console.error(e.message);
+        Env.exit(1);
+    end
+end

@@ -1494,3 +1494,111 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     }
     let _ = fs::remove_dir_all(scratch);
 }
+
+// Programs within what selfhost/Llvm.nw handles so far, mistakes while running
+// included
+const BUILT: &[&str] = &[
+    r##"import Nawa.IO;
+function fib(n as Int) as Int
+    if n < 2 then return n; end
+    return fib(n - 1) + fib(n - 2);
+end
+function main() as Void
+    var i = 0;
+    while i < 5 do
+        echo! fib(i);
+        i += 1;
+    end
+    echo! i / 2 > 1 and not false;
+    echo! 7.5 * 2.0;
+end"##,
+    r##"import Nawa.IO;
+function add(a as Float, b as Float) as Float
+    return a + b;
+end
+function even(n as Int) as Bool
+    return n % 2 == 0;
+end
+function say() as Void
+    echo! "سلام \"Nawa\"\t\\ done\nx";
+end
+function main() as Void
+    say();
+    echo! add(0.1, 0.2);
+    echo! add(-1.5, 100000000000000000000.0);
+    echo! 0.000001 * 3.0;
+    echo! even(4) or even(3);
+    echo! -(5);
+    echo! 7 % -3;
+    echo! 1.0 / 0.0;
+    var x = 0;
+    for i in 0..10 do
+        if i == 3 then continue; end
+        if i == 8 then break; end
+        x += i;
+    end
+    echo! x;
+end"##,
+    r##"import Nawa.IO;
+function main() as Void
+    var a = 9223372036854775807;
+    echo! 1;
+    a += 1;
+end"##,
+    r##"import Nawa.IO;
+function f(n as Int) as Int
+    return 10 / n;
+end
+function main() as Void
+    echo! f(2);
+    echo! f(0);
+end"##,
+    r##"import Nawa.IO;
+function f(n as Int) as Int
+    return f(n + 1);
+end
+function main() as Void
+    echo! f(0);
+end"##,
+    r##"import Nawa.IO;
+function main() as Void
+    echo! "one";
+    echo! "two";
+end"##,
+];
+
+// The compiler written in Nawa writes LLVM IR; what clang makes of it must do
+// what the VM does
+#[test]
+fn programs_built_by_the_compiler_in_nawa_do_as_in_the_vm() {
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = env!("CARGO_MANIFEST_DIR");
+    let folder = std::env::temp_dir().join(format!("nawa-selfbuild-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let ran = |command: &mut Command| {
+        let out = command.current_dir(&folder).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(),
+         String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for (number, program) in BUILT.iter().enumerate() {
+        let file = format!("p{number}.nw");
+        std::fs::write(folder.join(&file), program).unwrap();
+        let wrote = ran(Command::new(nawa)
+            .arg(format!("{root}/selfhost/build.nw"))
+            .arg(format!("{root}/lib/Nawa"))
+            .arg(&file)
+            .arg("p.ll"));
+        assert_eq!(wrote.0, Some(0), "{program}\n{}{}", wrote.1, wrote.2);
+        let linked = ran(Command::new(nawa).args(["link", "p.ll", "-o", "p.exe"]));
+        assert_eq!(linked.0, Some(0), "{program}\n{}", linked.2);
+        let built = ran(&mut Command::new(folder.join("p.exe")));
+        let vm = ran(Command::new(nawa).arg(&file));
+        assert_eq!(built, vm, "{program}");
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}

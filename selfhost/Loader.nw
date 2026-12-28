@@ -60,6 +60,7 @@ class Loader
     end
 
     public
+        property paths as Array of String = [];     // Of each file, in its number's order
         function Loader(library as String) as Self
             self.library = library;
         end
@@ -71,6 +72,7 @@ class Loader
                 throw new LoadError("cannot read ${path}");
             end
             self.folder = folderOf(path);
+            self.paths.add(path);
             var own = self.parse(source, 0);
             self.files = 1;
             script(own);
@@ -100,6 +102,7 @@ class Loader
             end
             var number = self.files;
             self.files += 1;
+            self.paths.add(name);
             var part = self.parse(source, number);
             if part.statements.length > 0 then
                 throw new LoadError("line ${part.statements[0].line}: statements must be inside a function");

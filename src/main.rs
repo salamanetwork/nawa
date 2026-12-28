@@ -280,13 +280,36 @@ const USAGE: &str = "usage: nawa [repl]
        nawa ir <file.nw>
        nawa tokens <file.nw>
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
+       nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa --version";
+
+// "nawa link file.ll -o name": IR that is already written, to clang with the
+// runtime. The compiler written in Nawa (selfhost/build.nw) ends here
+fn link(args: &[String]) {
+    let [source, flag, output] = args else {
+        eprintln!("usage: nawa link <file.ll> -o name");
+        process::exit(2);
+    };
+    let made = match (flag.as_str(), fs::read_to_string(source)) {
+        ("-o", Ok(ir)) if source != output => llvm::link::program(&ir, Path::new(output)),
+        ("-o", Ok(_)) => Err(format!("'{output}' is the IR file; choose another name with -o")),
+        ("-o", Err(e)) => Err(format!("{source}: {e}")),
+        _ => Err("usage: nawa link <file.ll> -o name".into()),
+    };
+    if let Err(message) = made {
+        eprintln!("{message}");
+        process::exit(1);
+    }
+}
 
 fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");
     let building = args.first().map_or(false, |a| a == "build");
+    if args.first().map_or(false, |a| a == "link") {
+        return link(&args[1..]);
+    }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);
     }

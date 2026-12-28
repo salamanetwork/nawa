@@ -1,0 +1,546 @@
+// Llvm.nw: writes LLVM IR, as text, from the NIR that Lower.nw makes, as
+// src/llvm/mod.rs does. The program it gives runs with the same runtime.
+//
+// Only the first part is here: Int, Float, Bool, constant texts, conditions,
+// loops, functions and "echo!". For the rest it throws NotYet.
+import Nawa.Text;
+import Nir;
+
+// The calls that are running are kept for error reports; as in the VM, there is
+// room for 10000
+const LLVM_DEPTH = 10000;
+
+function llvmDeclarations() as String
+    var all = [
+        "declare void @nawa_rt_start()",
+        "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr)",
+        "declare void @nawa_rt_tasks(ptr, ptr, ptr, i64)",
+        "declare void @nawa_rt_tasks_finish()",
+        "declare void @nawa_rt_function(i32, ptr, i64)",
+        "declare void @nawa_rt_finish()",
+        "declare void @nawa_rt_source(ptr, i64, ptr, i64)",
+        "declare void @nawa_rt_roots(ptr)",
+        "declare void @nawa_rt_fail(ptr, i64, i64) noreturn cold",
+        "declare void @nawa_rt_print_i64(i64, i64)",
+        "declare void @nawa_rt_print_f64(double, i64)",
+        "declare void @nawa_rt_print_bool(i8 zeroext, i64)",
+        "declare void @nawa_rt_print_text(ptr, i64)",
+        "declare void @nawa_rt_constant(ptr, ptr, i64)",
+        "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)",
+        "declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)",
+        "declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)"
+    ];
+    return all.join("\n") + "\n";
+end
+
+// How many bytes the text takes in a file (UTF-8)
+function byteLength(text as String) as Int
+    var total = 0;
+    for c in text do
+        var code = c.code();
+        if code < 128 then
+            total += 1;
+        else if code < 2048 then
+            total += 2;
+        else if code < 65536 then
+            total += 3;
+        else
+            total += 4;
+        end
+    end
+    return total;
+end
+
+function hexDigit(n as Int) as String
+    var digits = "0123456789ABCDEF";
+    return digits[n..<(n + 1)];
+end
+
+// The text a NIR constant stands for: quoted() in Lower.nw, taken back
+function unquoted(written as String) as String
+    var made = new StringBuilder();
+    var i = 1;
+    while i < written.length - 1 do
+        var c = written[i];
+        if c != '\\' then
+            made.add(String(c));
+            i += 1;
+            continue;
+        end
+        var next = written[i + 1];
+        i += 2;
+        if next == 'n' then
+            made.add("\n");
+        else if next == 't' then
+            made.add("\t");
+        else if next == 'r' then
+            made.add("\r");
+        else if next == 'u' then
+            // \u{1b}
+            var number = 0;
+            i += 1;
+            while written[i] != '}' do
+                var digit = "0123456789abcdef".indexOf(String(written[i])) ?? 0;
+                number = number * 16 + digit;
+                i += 1;
+            end
+            i += 1;
+            made.add(String(Char.from(number) ?? '?'));
+        else if next == '0' then
+            made.add(String(Char.from(0) ?? '?'));
+        else
+            made.add(String(next));
+        end
+    end
+    return made.toString();
+end
+
+// A Float as LLVM takes it exactly: the 64 bits of it in hexadecimal. They are
+// worked out by halving and doubling, which change nothing of the number
+function floatBits(number as Float) as String
+    if number == 0.0 then
+        return "0.0";
+    end
+    var x = number;
+    var sign = 0;
+    if x < 0.0 then
+        sign = 8;
+        x = 0.0 - x;
+    end
+    var exponent = 1023;
+    while x >= 2.0 and exponent < 2047 do
+        x = x / 2.0;
+        exponent += 1;
+    end
+    while x < 1.0 and exponent > 1 do
+        x = x * 2.0;
+        exponent -= 1;
+    end
+    if x < 1.0 then
+        exponent = 0;       // Too small for an exponent of its own
+    else
+        x = x - 1.0;
+    end
+    // 52 bits of the fraction, four at a time
+    var digits = "";
+    for i in 0..<13 do
+        x = x * 16.0;
+        var digit = Int(x);
+        x = x - Float(digit);
+        digits = digits + hexDigit(digit);
+    end
+    return "0x" + hexDigit(sign + exponent / 256) + hexDigit(exponent / 16 % 16)
+        + hexDigit(exponent % 16) + digits;
+end
+
+// The constant texts of the program, each made once
+class LlvmTexts
+    private
+        var names as Map of (String, String) = [:];
+        var objects as Map of (String, String) = [:];
+        var count as Int = 0;
+    end
+
+    public
+        property defined as Array of String = [];
+        property starts as Array of String = [];     // Run by "main" before the program
+
+        // The global that holds the bytes of "text"
+        function bytes(text as String) as String
+            var found = self.names[text];
+            if found != null then
+                return found;
+            end
+            var name = "@s${self.count}";
+            self.count += 1;
+            var made = new StringBuilder();
+            for c in text do
+                var code = c.code();
+                if code < 32 or code == 127 or c == '"' or c == '\\' then
+                    made.add("\\" + hexDigit(code / 16) + hexDigit(code % 16));
+                else
+                    made.add(String(c));
+                end
+            end
+            self.defined.add("${name} = private unnamed_addr constant [${byteLength(text)} x i8] c\"${made.toString()}\"");
+            self.names[text] = name;
+            return name;
+        end
+
+        // The global that holds the String object of a text written in the program
+        function object(text as String) as String
+            var found = self.objects[text];
+            if found != null then
+                return found;
+            end
+            var data = self.bytes(text);
+            var name = "@c${self.objects.length}";
+            self.defined.add("${name} = internal global ptr null");
+            self.starts.add("  call void @nawa_rt_constant(ptr ${name}, ptr ${data}, i64 ${byteLength(text)})");
+            self.objects[text] = name;
+            return name;
+        end
+    end
+end
+
+function llvmType(kind as String) as String throws NotYet
+    return match kind
+        case "i64" => "i64";
+        case "f64" => "double";
+        case "bool" => "i1";
+        case "str" => "ptr";
+        else => llvmRefused("the type ${kind}");
+    end;
+end
+
+function llvmRefused(what as String) as String throws NotYet
+    throw new NotYet("llvm: ${what}");
+end
+
+// Writes one function
+class LlvmFunction
+    private
+        var code as Code = new Code("");
+        var texts as LlvmTexts = new LlvmTexts();
+        var numbers as Map of (String, Int) = [:];   // Each function's number, by name
+        var out as StringBuilder = new StringBuilder();
+        var values as Map of (Int, String) = [:];    // The registers that are constants
+        var temporaries as Int = 0;
+        var at as Int = 0;                           // The line of the instruction
+    end
+
+    public
+        function LlvmFunction(code as Code, texts as LlvmTexts, numbers as Map of (String, Int)) as Self
+            self.code = code;
+            self.texts = texts;
+            self.numbers = numbers;
+        end
+
+        function onLine(line as Int)
+            self.at = line;
+        end
+
+        function line(text as String)
+            self.out.add("  " + text + "\n");
+        end
+
+        function temporary(made as String) as String
+            self.temporaries += 1;
+            var name = "%t${self.temporaries}";
+            self.line("${name} = ${made}");
+            return name;
+        end
+
+        function value(r as Int) as String
+            return self.values[r] ?? "%r${r}";
+        end
+
+        // Stops the program with "message" when "condition" is true
+        function failIf(condition as String, message as String)
+            self.temporaries += 1;
+            var number = self.temporaries;
+            var name = self.texts.bytes(message);
+            self.line("br i1 ${condition}, label %bad${number}, label %good${number}");
+            self.out.add("bad${number}:\n");
+            self.line("store i64 ${self.at}, ptr @nawa_at");
+            self.line("call void @nawa_rt_fail(ptr ${name}, i64 ${byteLength(message)}, i64 ${self.at})");
+            self.line("unreachable");
+            self.out.add("good${number}:\n");
+        end
+
+        // Counts the call, for "stack overflow" and the calls an error shows
+        function call(number as Int, text as String)
+            var depth = self.temporary("load i64, ptr @nawa_depth");
+            var full = self.temporary("icmp sge i64 ${depth}, ${LLVM_DEPTH}");
+            self.failIf(full, "stack overflow");
+            var caller = self.temporary("sub i64 ${depth}, 1");
+            var place = self.temporary("getelementptr i64, ptr @nawa_lines, i64 ${caller}");
+            self.line("store i64 ${self.at}, ptr ${place}");
+            var id = self.temporary("getelementptr i32, ptr @nawa_ids, i64 ${depth}");
+            self.line("store i32 ${number}, ptr ${id}");
+            var inside = self.temporary("add i64 ${depth}, 1");
+            self.line("store i64 ${inside}, ptr @nawa_depth");
+            self.line(text);
+            self.line("store i64 ${depth}, ptr @nawa_depth");
+        end
+
+        function arithmetic(r as String, name as String, x as String, y as String)
+            if name == "add" or name == "sub" or name == "mul" then
+                var checked = match name
+                    case "add" => "sadd";
+                    case "sub" => "ssub";
+                    else => "smul";
+                end;
+                var both = self.temporary("call {i64, i1} @llvm.${checked}.with.overflow.i64(i64 ${x}, i64 ${y})");
+                var over = self.temporary("extractvalue {i64, i1} ${both}, 1");
+                self.failIf(over, "integer overflow");
+                self.line("${r} = extractvalue {i64, i1} ${both}, 0");
+                return;
+            end
+            // Division: by zero, and the one result that does not fit
+            var zero = self.temporary("icmp eq i64 ${y}, 0");
+            self.failIf(zero, "division by zero");
+            var least = self.temporary("icmp eq i64 ${x}, -9223372036854775808");
+            var minus = self.temporary("icmp eq i64 ${y}, -1");
+            var both = self.temporary("and i1 ${least}, ${minus}");
+            self.failIf(both, "integer overflow");
+            var done = "srem";
+            if name == "div" then
+                done = "sdiv";
+            end
+            self.line("${r} = ${done} i64 ${x}, ${y}");
+        end
+
+        function binary(target as Int, name as String, left as Int, right as Int) throws NotYet
+            var r = "%r${target}";
+            var x = self.value(left);
+            var y = self.value(right);
+            var kind = self.code.kinds[left];
+            var compare = match name
+                case "eq" => "eq";
+                case "ne" => "ne";
+                case "lt" => "slt";
+                case "le" => "sle";
+                case "gt" => "sgt";
+                case "ge" => "sge";
+                else => "";
+            end;
+            if compare != "" then
+                if kind == "i64" or kind == "bool" then
+                    self.line("${r} = icmp ${compare} ${llvmType(kind)} ${x}, ${y}");
+                else if kind == "f64" then
+                    // "!=" is true for what is not a number; the others are not
+                    var how = match name
+                        case "ne" => "une";
+                        case "eq" => "oeq";
+                        else => "o" + name;
+                    end;
+                    self.line("${r} = fcmp ${how} double ${x}, ${y}");
+                else
+                    throw new NotYet("llvm: comparing ${kind}");
+                end
+                return;
+            end
+            var made = self.code.kinds[target];
+            if made == "i64" and (name == "add" or name == "sub" or name == "mul" or name == "div" or name == "rem") then
+                self.arithmetic(r, name, x, y);
+            else if made == "f64" and (name == "add" or name == "sub" or name == "mul" or name == "div" or name == "rem") then
+                self.line("${r} = f${name} double ${x}, ${y}");
+            else
+                throw new NotYet("llvm: '${name}' on ${made}");
+            end
+        end
+
+        // "echo!" of one value
+        function print(value as Int) throws NotYet
+            var v = self.value(value);
+            var kind = self.code.kinds[value];
+            self.line("store i64 ${self.at}, ptr @nawa_at");
+            if kind == "i64" then
+                self.line("call void @nawa_rt_print_i64(i64 ${v}, i64 ${self.at})");
+            else if kind == "f64" then
+                self.line("call void @nawa_rt_print_f64(double ${v}, i64 ${self.at})");
+            else if kind == "bool" then
+                var byte = self.temporary("zext i1 ${v} to i8");
+                self.line("call void @nawa_rt_print_bool(i8 zeroext ${byte}, i64 ${self.at})");
+            else if kind == "str" then
+                self.line("call void @nawa_rt_print_text(ptr ${v}, i64 ${self.at})");
+            else
+                throw new NotYet("llvm: printing ${kind}");
+            end
+        end
+
+        function instruction(one as Inst) throws NotYet
+            var target = one.target;
+            var r = "%r${target}";
+            match one.op
+                case Constant(kind, written) then
+                    if kind == "str" then
+                        var holds = self.texts.object(unquoted(written));
+                        self.line("${r} = load ptr, ptr ${holds}");
+                    end
+                    // The other constants are put where they are used
+                case Load(slot) then
+                    self.line("${r} = load ${llvmType(self.code.localKinds[slot])}, ptr %l${slot}");
+                case Store(slot, value) then
+                    self.line("store ${llvmType(self.code.localKinds[slot])} ${self.value(value)}, ptr %l${slot}");
+                case Binary(name, left, right) then
+                    self.binary(target, name, left, right);
+                case Unary(name, value) then
+                    var v = self.value(value);
+                    var kind = self.code.kinds[value];
+                    if name == "not" and kind == "bool" then
+                        self.line("${r} = xor i1 ${v}, true");
+                    else if name == "neg" and kind == "f64" then
+                        self.line("${r} = fneg double ${v}");
+                    else if name == "neg" and kind == "i64" then
+                        self.arithmetic(r, "sub", "0", v);
+                    else
+                        throw new NotYet("llvm: '${name}' on ${kind}");
+                    end
+                case Call(name, args) then
+                    var number = self.numbers[name];
+                    if number == null then
+                        throw new NotYet("llvm: a call of ${name}");
+                    end
+                    var passed as Array of String = [];
+                    for a in args do
+                        passed.add("${llvmType(self.code.kinds[a])} ${self.value(a)}");
+                    end
+                    var written = "@nawa_f${number}(" + commas(passed) + ")";
+                    if target < 0 then
+                        self.call(number, "call void ${written}");
+                    else
+                        var given = llvmType(self.code.kinds[target]);
+                        self.call(number, "${r} = call ${given} ${written}");
+                    end
+                case Native(name, args) then
+                    if name != "Console.writeLine" or args.length != 1 then
+                        throw new NotYet("llvm: ${name}");
+                    end
+                    self.print(args[0]);
+                else
+                    throw new NotYet("llvm: this instruction");
+            end
+        end
+
+        function ending(block as Block) throws NotYet
+            match block.ending
+                case Jump(to) then
+                    self.line("br label %b${to}");
+                case Branch(cond, yes, no) then
+                    self.line("br i1 ${self.value(cond)}, label %b${yes}, label %b${no}");
+                case Give(value) then
+                    if value < 0 then
+                        self.line("ret void");
+                    else
+                        self.line("ret ${llvmType(self.code.kinds[value])} ${self.value(value)}");
+                    end
+                case MissingReturn then
+                    self.failIf("true", "'${self.code.name}' ended without 'return'");
+                    self.line("unreachable");
+                else
+                    throw new NotYet("llvm: errors that are thrown");
+            end
+        end
+
+        // What was written so far
+        function taken() as String
+            return self.out.toString();
+        end
+
+        // The function, as "@nawa_fN"
+        function write(number as Int) as String throws NotYet
+            // The constants first: a block may use one that a later block makes
+            for block in self.code.blocks do
+                for one in block.code do
+                    match one.op
+                        case Constant(kind, written) then
+                            if kind == "i64" or kind == "bool" then
+                                self.values[one.target] = written;
+                            else if kind == "f64" then
+                                self.values[one.target] = floatBits(Float(written) ?? 0.0);
+                            else if kind != "str" then
+                                throw new NotYet("llvm: a ${kind} constant");
+                            end
+                        else
+                    end
+                end
+            end
+            var params as Array of String = [];
+            for i in 0..<self.code.params do
+                params.add("${llvmType(self.code.kinds[i])} %r${i}");
+            end
+            var returns = "void";
+            if self.code.returns != "void" then
+                returns = llvmType(self.code.returns);
+            end
+            self.out.add("define internal ${returns} @nawa_f${number}(${commas(params)}) {\nstart:\n");
+            for i in 0..<self.code.localKinds.length do
+                self.line("%l${i} = alloca ${llvmType(self.code.localKinds[i])}");
+            end
+            self.line("br label %b0");
+            for i in 0..<self.code.blocks.length do
+                self.out.add("b${i}:\n");
+                var block = self.code.blocks[i];
+                for k in 0..<block.code.length do
+                    self.at = block.lines[k];
+                    self.instruction(block.code[k]);
+                end
+                self.ending(block);
+            end
+            self.out.add("}\n");
+            return self.out.toString();
+        end
+    end
+end
+
+// The whole program. "paths" and "sources" are the files it came from, so that
+// an error of the built program can show its line
+function llvmModule(codes as Array of Code, paths as Array of String,
+                    sources as Array of String) as String throws NotYet
+    var texts = new LlvmTexts();
+    var numbers as Map of (String, Int) = [:];
+    for i in 0..<codes.length do
+        numbers[codes[i].name] = i;
+    end
+    var entry = numbers["main"];
+    if entry == null then
+        throw new NotYet("llvm: a program without 'main'");
+    end
+    var out = new StringBuilder();
+    out.add(llvmDeclarations());
+    for i in 0..<codes.length do
+        out.add("\n" + new LlvmFunction(codes[i], texts, numbers).write(i));
+    end
+
+    // The script calls "main", as the VM does
+    var script = codes.length;
+    var start = new Code("script");
+    var caller = new LlvmFunction(start, texts, numbers);
+    caller.onLine(codes[entry].line);
+    caller.call(entry, "call void @nawa_f${entry}()");
+    out.add("\ndefine internal void @nawa_script() {\nstart:\n" + caller.taken() + "  ret void\n}\n");
+
+    out.add("\n");
+    out.add("@nawa_at = internal global i64 0\n");
+    out.add("@nawa_depth = internal global i64 1\n");
+    out.add("@nawa_ids = internal global [${LLVM_DEPTH} x i32] zeroinitializer\n");
+    out.add("@nawa_lines = internal global [${LLVM_DEPTH} x i64] zeroinitializer\n");
+    out.add("@nawa_selves = internal global [${LLVM_DEPTH} x ptr] zeroinitializer\n");
+    out.add("@nawa_error = internal global ptr null\n");
+    out.add("@nawa_roots = internal global ptr null\n");
+    out.add("\n");
+    out.add("define i32 @main() {\n");
+    out.add("  call void @nawa_rt_start()\n");
+    for i in 0..<paths.length do
+        var path = texts.bytes(paths[i]);
+        var source = texts.bytes(sources[i]);
+        out.add("  call void @nawa_rt_source(ptr ${path}, i64 ${byteLength(paths[i])}, ptr ${source}, i64 ${byteLength(sources[i])})\n");
+    end
+    out.add("  call void @nawa_rt_stack(ptr @nawa_depth, ptr @nawa_ids, ptr @nawa_lines, ptr @nawa_at)\n");
+    out.add("  call void @nawa_rt_roots(ptr @nawa_roots)\n");
+    out.add("  call void @nawa_rt_tasks(ptr @nawa_selves, ptr @nawa_error, ptr @nawa_roots, i64 ptrtoint (ptr null to i64))\n");
+    out.add("\n");
+    for i in 0..<codes.length do
+        var name = texts.bytes(codes[i].name);
+        out.add("  call void @nawa_rt_function(i32 ${i}, ptr ${name}, i64 ${byteLength(codes[i].name)})\n");
+    end
+    var name = texts.bytes("script");
+    out.add("  call void @nawa_rt_function(i32 ${script}, ptr ${name}, i64 6)\n");
+    for one in texts.starts do
+        out.add(one + "\n");
+    end
+    out.add("  store i32 ${script}, ptr @nawa_ids\n");
+    out.add("  call void @nawa_script()\n");
+    out.add("  call void @nawa_rt_tasks_finish()\n");
+    out.add("  call void @nawa_rt_finish()\n");
+    out.add("  ret i32 0\n");
+    out.add("}\n");
+    out.add("\n");
+    out.add("\n");
+    for one in texts.defined do
+        out.add(one + "\n");
+    end
+    return out.toString();
+end

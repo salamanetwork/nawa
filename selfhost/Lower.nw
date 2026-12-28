@@ -150,7 +150,7 @@ class Lowering
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
-        property extras as Array of String = [];    // The function values' code
+        property extras as Array of Code = [];    // The function values' code
         // The copies of generic methods: which are asked for, and which wait
         property copied as Set of String = new Set of String();
         property pending as Array of CopyAsked = [];
@@ -220,7 +220,7 @@ class Lowering
                 self.copied.add(called);
                 self.pending.add(new CopyAsked(self.extras.length, called, found, own, bound_,
                                                owner, visible));
-                self.extras.add("");
+                self.extras.add(new Code(""));
             end
             var values as Array of Int = [];
             if receiver >= 0 then
@@ -249,12 +249,12 @@ class Lowering
         // ------------------------------------------------ small helpers
         function value(kind as String, op as Op) as Int
             var answer = self.f.register(kind);
-            self.f.blocks[self.at].add(new Inst(answer, op));
+            self.f.blocks[self.at].add(new Inst(answer, op), self.f.line);
             return answer;
         end
 
         function effect(op as Op)
-            self.f.blocks[self.at].add(new Inst(-1, op));
+            self.f.blocks[self.at].add(new Inst(-1, op), self.f.line);
         end
 
         // Ends the current block and goes on in "next"
@@ -537,6 +537,7 @@ class Lowering
         end
 
         function statement(s as Stmt) as Void throws NotYet
+            self.f.line = s.line;
             match s.kind
                 case VarDecl(name, kind, value) then
                     if value.length == 0 then
@@ -1051,7 +1052,7 @@ class Lowering
             var place = -1;
             if self_ != "" then
                 place = self.extras.length;
-                self.extras.add("");
+                self.extras.add(new Code(""));
                 var back = declared;
                 if back == "" then
                     back = "void";
@@ -1090,9 +1091,9 @@ class Lowering
                 end
             end
             if place >= 0 then
-                self.extras[place] = trimLast(code.describe());
+                self.extras[place] = code;
             else
-                self.extras.add(trimLast(code.describe()));
+                self.extras.add(code);
             end
             var shape = writtenFunction(own, code.returns);
             return self.value(shape, Op.Closure(shown, captured));
@@ -2168,7 +2169,7 @@ class Lowering
             if not self.copied.contains(called) then
                 self.copied.add(called);
                 self.pending.add(new CopyAsked(self.extras.length, called, found, own, letters, "", false));
-                self.extras.add("");
+                self.extras.add(new Code(""));
             end
             return self.callOn(returns, Op.Call(called, values), called, values, found.mayThrow);
         end
@@ -3293,7 +3294,8 @@ end
 
 // The text of the NIR of every function of the program itself. "program" is
 // what prepare() (Prepare.nw) left
-function lower(program as ProgramTree) as String throws NotYet
+// Every function of the program, in the order "nawa ir" writes them
+function lowerCodes(program as ProgramTree) as Array of Code throws NotYet
     // The classes of the program itself; those of the library are not used yet
     var all as Map of (String, ClassDecl) = [:];
     var known = new Set of String();
@@ -3369,8 +3371,8 @@ function lower(program as ProgramTree) as String throws NotYet
             staticCalls["${one.name}.${m.code.name}"] = m.code;
         end
     end
-    var texts as Array of String = [];
-    var extras as Array of String = [];
+    var codes as Array of Code = [];
+    var extras as Array of Code = [];
     var copied = new Set of String();
     var pending as Array of CopyAsked = [];
     var shared = function(code as Code) as Lowering
@@ -3398,7 +3400,7 @@ function lower(program as ProgramTree) as String throws NotYet
         var code = new Code(decl.name);
         code.returns = kindName(decl.returns[0], known);
         shared(code).whole(decl);
-        texts.add(trimLast(code.describe()));
+        codes.add(code);
     end
     for one in own do
         var layout = layouts[one.name];
@@ -3408,7 +3410,7 @@ function lower(program as ProgramTree) as String throws NotYet
         var code = new Code(one.name);
         code.returns = "obj " + one.name;
         shared(code).construct(layout, one.fields);
-        texts.add(trimLast(code.describe()));
+        codes.add(code);
         for m in one.methods do
             if m.code.name == one.name or m.code.generics.length > 0 then
                 continue;
@@ -3416,12 +3418,12 @@ function lower(program as ProgramTree) as String throws NotYet
             var method = new Code("${one.name}.${m.code.name}");
             method.returns = kindName(m.code.returns[0], known);
             shared(method).member(layout, m.code, m.visible);
-            texts.add(trimLast(method.describe()));
+            codes.add(method);
         end
         if layout.invariants.length > 0 then
             var check_ = new Code("${one.name}.invariant");
             shared(check_).checks(layout);
-            texts.add(trimLast(check_.describe()));
+            codes.add(check_);
         end
     end
     // The static methods come after all the classes
@@ -3433,7 +3435,7 @@ function lower(program as ProgramTree) as String throws NotYet
             var code = new Code("${one.name}.${m.code.name}");
             code.returns = kindName(m.code.returns[0], known);
             shared(code).whole(m.code);
-            texts.add(trimLast(code.describe()));
+            codes.add(code);
         end
     end
     // A copy may ask for another, which then waits its turn
@@ -3454,18 +3456,23 @@ function lower(program as ProgramTree) as String throws NotYet
         else
             copier.whole(next.code);
         end
-        extras[next.at] = trimLast(code.describe());
+        extras[next.at] = code;
         done += 1;
     end
     for one in extras do
-        texts.add(one);
+        codes.add(one);
     end
+    return codes;
+end
+
+function lower(program as ProgramTree) as String throws NotYet
     var made = new StringBuilder();
-    for i in 0..<texts.length do
+    var codes = lowerCodes(program);
+    for i in 0..<codes.length do
         if i > 0 then
             made.add("\n\n");
         end
-        made.add(texts[i]);
+        made.add(trimLast(codes[i].describe()));
     end
     return made.toString();
 end
