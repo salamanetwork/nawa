@@ -34,6 +34,10 @@ fn pop_handle(stack: &mut Vec<Value>) -> Result<usize, String> {
 }
 
 
+// Said for bytecode that does not fit its own classes. The compiler never makes
+// it; a NIR module from a file must get an error here, not crash the VM
+const NO_SUCH: &str = "internal error: the object has no such member";
+
 pub fn run(
     program: &Bytecode,
     args: &[String],
@@ -456,7 +460,7 @@ fn execute(
                 stack.push(Value::Object(heap.allocate(class, program.field_counts[class])));
             }
             Op::GetField(index) => match pop(&mut stack)? {
-                Value::Object(handle) => match &heap.fields(handle)?[index] {
+                Value::Object(handle) => match heap.fields(handle)?.get(index).ok_or(NO_SUCH)? {
                     Value::Nothing => return Err("field has no value yet".into()),
                     value => stack.push(value.clone()),
                 },
@@ -465,7 +469,7 @@ fn execute(
             Op::SetField(index) => {
                 let value = pop(&mut stack)?;
                 match pop(&mut stack)? {
-                    Value::Object(handle) => heap.fields(handle)?[index] = value,
+                    Value::Object(handle) => *heap.fields(handle)?.get_mut(index).ok_or(NO_SUCH)? = value,
                     _ => return Err("internal error: not an object".into()),
                 }
             }
@@ -476,7 +480,9 @@ fn execute(
                 let Value::Object(handle) = stack[start] else {
                     return Err("internal error: not an object".into());
                 };
-                let index = program.vtables[heap.class_of(handle)?][slot];
+                let index = *program.vtables.get(heap.class_of(handle)?)
+                    .and_then(|table| table.get(slot))
+                    .ok_or(NO_SUCH)?;
                 let arguments = stack.split_off(start);
                 if frames.len() >= 10_000 {
                     return Err("stack overflow".into());
@@ -488,7 +494,9 @@ fn execute(
                 let Value::Object(handle) = stack[start] else {
                     return Err("internal error: not an object".into());
                 };
-                let index = program.named[heap.class_of(handle)?][&name];
+                let index = *program.named.get(heap.class_of(handle)?)
+                    .and_then(|table| table.get(&name))
+                    .ok_or(NO_SUCH)?;
                 let arguments = stack.split_off(start);
                 if frames.len() >= 10_000 {
                     return Err("stack overflow".into());
@@ -496,7 +504,7 @@ fn execute(
                 frames.push(Frame { function: index, ip: 0, slots: arguments });
             }
             Op::CheckInvariant => {
-                let object = frame.slots[0].clone();
+                let object = frame.slots.first().ok_or(NO_SUCH)?.clone();
                 let Value::Object(handle) = object else {
                     return Err("internal error: not an object".into());
                 };
@@ -507,7 +515,7 @@ fn execute(
                     program.functions[caller.function].is_method
                         && caller.slots.first() == Some(&object)
                 };
-                match program.invariants[heap.class_of(handle)?] {
+                match *program.invariants.get(heap.class_of(handle)?).ok_or(NO_SUCH)? {
                     Some(index) if !internal => {
                         frames.push(Frame { function: index, ip: 0, slots: vec![object] });
                     }

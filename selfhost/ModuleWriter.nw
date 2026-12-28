@@ -2,61 +2,199 @@
 // which "nawa run-module" runs on the VM (src/module.rs reads it). One item per
 // line, fields separated by tabs, and the version in the first line.
 //
-// Only what the script reaches is written: functions, locals and plain values.
-// Classes, statics, tests and "try" are not carried yet, and are refused.
+// Only what the script reaches is written: its functions and classes.
+// Statics, tests and "try" are not carried yet, and are refused.
 import Nawa.Text;
 import Nir;
 import Lower;
 
-// The text of the module; "paths" are the program's files, as lines count them
-function moduleText(codes as Array of Code, paths as Array of String) as String
-                    throws NotYet
-    var byName as Map of (String, Code) = [:];
-    for code in codes do
-        byName[code.name] = code;
+// What the script reaches: the functions and the classes still to be written
+class Reached
+    private
+        var seenCodes as Set of String = new Set of String();
+        var seenClasses as Set of String = new Set of String();
     end
-    // The script is the last code. "wanted" grows while it is read
-    var wanted as Array of Code = [codes[codes.length - 1]];
-    var seen = new Set of String();
-    seen.add(wanted[0].name);
-    var body = new StringBuilder();
-    var next = 0;
-    while next < wanted.length do
-        var code = wanted[next];
-        next += 1;
-        for name in moduleFunction(body, code) do
-            if not seen.contains(name) then
-                var called = byName[name];
-                if called == null then
-                    throw new NotYet("a call of '${name}' in a module");
+
+    public
+        property codes as Array of Code = [];
+        property classes as Array of Shape = [];
+        property shapes as Array of Shape;
+        property byName as Map of (String, Code) = [:];
+        property interfaces as Array of String = [];    // All that any class meets
+
+        function Reached(codes as Array of Code, shapes as Array of Shape) as Self
+            self.shapes = shapes;
+            for code in codes do
+                self.byName[code.name] = code;
+            end
+            for shape in shapes do
+                for one in shape.interfaces do
+                    if not self.interfaces.contains(one) then
+                        self.interfaces.add(one);
+                    end
                 end
-                seen.add(name);
-                wanted.add(called);
             end
         end
+
+        function call(name as String) as Void throws NotYet
+            if self.seenCodes.contains(name) then
+                return;
+            end
+            var called = self.byName[name];
+            if called == null then
+                throw new NotYet("a call of '${name}' in a module");
+            end
+            self.seenCodes.add(name);
+            self.codes.add(called);
+        end
+
+        // A class, its parent, and all that its objects may run
+        function use(name as String) as Void throws NotYet
+            if self.seenClasses.contains(name) then
+                return;
+            end
+            for shape in self.shapes do
+                if shape.name == name then
+                    self.seenClasses.add(name);
+                    self.classes.add(shape);
+                    if shape.parent != "" then
+                        self.use(shape.parent);
+                    end
+                    for kind in shape.kinds do
+                        if kind == "" then
+                            throw new NotYet("a field of '${name}' in a module");
+                        end
+                        self.kind(kind);
+                    end
+                    for method in shape.methods do
+                        self.call(method);
+                    end
+                    if shape.invariants then
+                        self.call("${name}.invariant");
+                    end
+                    return;
+                end
+            end
+            throw new NotYet("the class '${name}' in a module");
+        end
+
+        // A type as NIR writes it: the classes it names are used
+        function kind(written as String) as Void throws NotYet
+            if written.contains("obj ") then
+                for shape in self.shapes do
+                    if names(written, "obj " + shape.name) then
+                        self.use(shape.name);
+                    end
+                end
+            end
+            if written.contains("iface ") then
+                var known = false;
+                for one in self.interfaces do
+                    known = known or names(written, "iface " + one);
+                end
+                if not known then
+                    throw new NotYet("the type '${written}' in a module");
+                end
+            end
+        end
+
+        // A method runs on an object: invariants treat its own calls as inside
+        function isMethod(code as Code) as Bool
+            if code.params == 0 then
+                return false;
+            end
+            for shape in self.classes do
+                if code.kinds[0] == "obj " + shape.name then
+                    return shape.methods.contains(code.name) or code.name == shape.name
+                        or code.name == "${shape.name}.invariant";
+                end
+            end
+            return false;
+        end
+    end
+end
+
+// Is "part" in "written", with nothing more of a name after it?
+function names(written as String, part as String) as Bool
+    return written.endsWith(part) or written.contains(part + " ")
+        or written.contains(part + ",") or written.contains(part + ")");
+end
+
+// The text of the module; "paths" are the program's files, as lines count them
+function moduleText(codes as Array of Code, shapes as Array of Shape, paths as Array of String)
+                    as String throws NotYet
+    var reached = new Reached(codes, shapes);
+    // The script is the last code. The lists grow while they are read
+    reached.call(codes[codes.length - 1].name);
+    var bodies as Array of String = [];
+    var next = 0;
+    while next < reached.codes.length do
+        var body = new StringBuilder();
+        moduleFunction(body, reached.codes[next], reached);
+        bodies.add(body.toString());
+        next += 1;
     end
     var text = new StringBuilder();
-    text.add("nawa-module\t1\n");
+    text.add("nawa-module\t2\n");
     for path in paths do
         text.add("file\t${path}\n");
     end
-    text.add(body.toString());
-    text.add("end-module\t${wanted.length}\n");
+    // All the names of types come before any type that uses them
+    for one in reached.interfaces do
+        text.add("iface\t${one}\n");
+    end
+    for shape in reached.classes do
+        var parent = shape.parent;
+        if parent == "" then
+            parent = "-";
+        end
+        text.add("class\t${shape.name}\t${parent}\t${shape.isRecord}\n");
+    end
+    for shape in reached.classes do
+        text.add("in\t${shape.name}\n");
+        for i in 0..<shape.fields.length do
+            text.add("field\t${shape.fields[i]}\t${shape.kinds[i]}\n");
+        end
+        for method in shape.methods do
+            text.add("method\t${method}\n");
+        end
+        for one in shape.interfaces do
+            text.add("meets\t${one}\n");
+        end
+        if shape.invariants then
+            text.add("invariant\t${shape.name}.invariant\n");
+        end
+    end
+    for body in bodies do
+        text.add(body);
+    end
+    text.add("end-module\t${reached.codes.length}\n");
     return text.toString();
 end
 
-// Writes one function and gives the names it calls
-function moduleFunction(text as StringBuilder, code as Code) as Array of String throws NotYet
-    var calls as Array of String = [];
-    text.add("function\t${code.name}\t${code.params}\t${moduleKind(code.returns)}\n");
+// Writes one function, and notes what it calls and which classes it uses
+function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
+                        as Void throws NotYet
+    reached.kind(code.returns);
+    var method = "-";
+    for kind in code.kinds do
+        reached.kind(kind);
+    end
+    for kind in code.localKinds do
+        reached.kind(kind);
+    end
+    if reached.isMethod(code) then
+        method = "method";
+    end
+    text.add("function\t${code.name}\t${code.params}\t${code.returns}\t${method}\n");
     var kinds = new StringBuilder();
     kinds.add("regs");
     for kind in code.kinds do
-        kinds.add("\t" + moduleKind(kind));
+        kinds.add("\t" + kind);
     end
     text.add(kinds.toString() + "\n");
     for i in 0..<code.localNames.length do
-        text.add("local\t${code.localNames[i]}\t${moduleKind(code.localKinds[i])}\n");
+        text.add("local\t${code.localNames[i]}\t${code.localKinds[i]}\n");
     end
     for block in code.blocks do
         text.add("block\n");
@@ -66,7 +204,7 @@ function moduleFunction(text as StringBuilder, code as Code) as Array of String 
             if inst.target >= 0 then
                 target = "${inst.target}";
             end
-            text.add("i\t${block.lines[i]}\t${target}\t${moduleOperation(inst.op, calls)}\n");
+            text.add("i\t${block.lines[i]}\t${target}\t${moduleOperation(inst.op, reached)}\n");
         end
         var ending = match block.ending
             case Jump(to) => "jump\t${to}";
@@ -80,16 +218,6 @@ function moduleFunction(text as StringBuilder, code as Code) as Array of String 
         end
         text.add("end\t${block.line}\t${ending}\n");
     end
-    return calls;
-end
-
-function moduleKind(kind as String) as String throws NotYet
-    for word in ["obj ", "iface "] do
-        if kind.contains(word) then
-            throw new NotYet("the type '${kind}' in a module");
-        end
-    end
-    return kind;
 end
 
 function moduleReturn(value as Int) as String
@@ -107,8 +235,8 @@ function moduleRegisters(registers as Array of Int) as String
     return text.toString();
 end
 
-// The operation and its arguments, and in "calls" the names it calls
-function moduleOperation(op as Op, calls as Array of String) as String throws NotYet
+// The operation and its arguments; "reached" learns what it needs
+function moduleOperation(op as Op, reached as Reached) as String throws NotYet
     var text = match op
         case Constant(kind, written) => "const\t${kind}\t${written}";
         case Load(slot) => "load\t${slot}";
@@ -137,18 +265,33 @@ function moduleOperation(op as Op, calls as Array of String) as String throws No
         case Wrap(value) => "wrap\t${value}";
         case Unwrap(value) => "unwrap\t${value}";
         case Nothing(kind) => "nothing\t${kind}";
+        case NewOf(name) => "new\t${name}";
+        case GetField(object, place) => "getfield\t${object}\t${place}";
+        case SetField(object, place, value) => "setfield\t${object}\t${place}\t${value}";
+        case Virtual(name, place, args) => "virtual\t${name}\t${place}" + moduleRegisters(args);
+        case Interface(name, args) => "interface\t${name}" + moduleRegisters(args);
+        case IsA(value, kind) => "isa\t${value}\t${kind}";
+        case CheckInvariant => "checkinvariant";
         case Check(kind, value) => "check\t${kind}\t${value}";
         case CheckEqual(left, right) => "checkequal\t${left}\t${right}";
         else => "";
     end;
     if text == "" then
-        throw new NotYet("classes, statics and 'try' in a module");
+        throw new NotYet("statics and 'try' in a module");
     end
     match op
         case Call(name, args) then
-            calls.add(name);
+            reached.call(name);
         case Closure(name, captured) then
-            calls.add(name);
+            reached.call(name);
+        case NewOf(name) then
+            reached.use(name);
+        case Virtual(name, place, args) then
+            reached.use(name);
+        case IsA(value, kind) then
+            reached.kind(kind);
+        case Nothing(kind) then
+            reached.kind(kind);
         else
     end
     return text;

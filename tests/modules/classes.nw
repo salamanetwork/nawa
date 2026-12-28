@@ -1,0 +1,65 @@
+// Classes, records and interfaces, as a NIR module carries them
+import Nawa.IO;
+
+interface Speaker
+    function speak() as String;
+end
+
+record Point(x as Int, y as Int)
+end
+
+open class Animal implements Speaker
+    invariant self.energy >= 0
+
+    public
+        var name as String = "";
+        var energy as Int = 10;
+
+        function Animal(name as String) as Self
+            self.name = name;
+        end
+
+        open function speak() as String
+            return "${self.name}: ...";
+        end
+
+        function work(cost as Int) as Void
+            self.energy -= cost;
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        function Dog(name as String) as Self
+            super(name);
+        end
+
+        override function speak() as String
+            return "${self.name}: woof";
+        end
+    end
+end
+
+function hear(who as Speaker) as String
+    return who.speak();
+end
+
+function main() as Void
+    var animals as Array of Animal = [new Animal("x"), new Dog("rex")];
+    for a in animals do
+        echo! hear(a);
+        echo! a is Dog;
+    end
+    var p = new Point(1, 2);
+    echo! p;
+    echo! p == new Point(1, 2);
+    var one as Animal? = null;
+    echo! one?.name ?? "no one";
+    var d = animals[1];
+    d.work(3);
+    echo! d.energy;
+    var later = function() => d.speak();
+    echo! later();
+    d.work(20);
+end

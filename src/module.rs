@@ -18,10 +18,13 @@
 use crate::bytecode::{Bytecode, FunctionCode};
 use crate::limits::Limit;
 use crate::nir::*;
-use crate::sources::SourceFile;
+use crate::loader::LIBRARY;
+use crate::sources::{SourceFile, STRIDE};
 use std::collections::HashMap;
 
-const VERSION: &str = "1";
+const VERSION: &str = "2";
+const MAX_CLASSES: usize = 2_000;     // Of classes and of interfaces
+const MAX_MEMBERS: usize = 1_000;     // Fields or methods of one class
 
 // Limits far above any real program, so a wrong file cannot ask for huge
 // amounts of memory or time before it is refused
@@ -40,6 +43,8 @@ pub struct Unchecked {
     module: Module,
     entry: usize,
     files: Vec<String>, // In the order that line numbers count them
+    invariants: Vec<Option<usize>>, // Of each class: the function that checks
+    methods: Vec<bool>,             // Of each function: does it run on an object?
 }
 
 /// A module that passed "check"
@@ -53,8 +58,17 @@ impl Checked {
 }
 
 // A function as read: calls still hold names, as a function may come later
+// A class as written; its methods are names until all functions are read
+struct ClassDraft {
+    class: Class,
+    parent: Option<String>,
+    methods: Vec<String>,
+    invariant: Option<String>,
+}
+
 struct Draft {
     function: Function,
+    method: bool,
     calls: Vec<(usize, usize, String)>, // Block, instruction and the name called
 }
 
@@ -75,6 +89,9 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
     let mut files = Vec::new();
     let mut drafts: Vec<Draft> = Vec::new();
     let mut ended = false;
+    let mut names = Names::default();
+    let mut classes: Vec<ClassDraft> = Vec::new();
+    let mut current: Option<usize> = None; // The class that "in" opened
     for (number, line) in lines.enumerate() {
         let fields: Vec<&str> = line.split('\t').collect();
         let at = |e: String| format!("module line {}: {e}", number + 2);
@@ -86,9 +103,27 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
                 files.push(field(&fields, 1).map_err(at)?.to_string())
             }
             "function" if drafts.len() < MAX_FUNCTIONS => {
-                drafts.push(function(&fields).map_err(at)?)
+                drafts.push(function(&fields, &names).map_err(at)?)
             }
             "file" | "function" => return Err(at("too many files or functions".into())),
+            "iface" | "class" if !drafts.is_empty() || current.is_some() => {
+                return Err(at("names are declared before they are used".into()))
+            }
+            "iface" if names.interfaces.len() < MAX_CLASSES => {
+                names.interfaces.push(field(&fields, 1).map_err(at)?.to_string())
+            }
+            "class" if names.classes.len() < MAX_CLASSES => {
+                classes.push(class(&fields, &names).map_err(at)?);
+                names.classes.push(field(&fields, 1).map_err(at)?.to_string());
+            }
+            "iface" | "class" => return Err(at("too many classes".into())),
+            "in" if drafts.is_empty() => {
+                current = Some(names.class(field(&fields, 1).map_err(at)?).map_err(at)?)
+            }
+            "field" | "method" | "meets" | "invariant" if drafts.is_empty() => {
+                let place = current.ok_or_else(|| at("no class yet".into()))?;
+                member(&mut classes[place], &fields, &names).map_err(at)?;
+            }
             "end-module" => {
                 let said = number_of(&fields, 1).map_err(at)?;
                 if said != drafts.len() {
@@ -102,18 +137,64 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
                 if instructions > MAX_INSTRUCTIONS {
                     return Err(at("too many instructions".into()));
                 }
-                inside(draft, &fields).map_err(at)?;
+                inside(draft, &fields, &names).map_err(at)?;
             }
         }
     }
     if !ended {
         return Err("the module is cut short".into());
     }
-    link(drafts, files)
+    link(classes, drafts, files)
+}
+
+// "class Name Parent|- record": a parent is a class declared before this one
+fn class(fields: &[&str], names: &Names) -> Result<ClassDraft, String> {
+    let name = field(fields, 1)?.to_string();
+    if names.class(&name).is_ok() {
+        return Err(format!("the class '{name}' is written twice"));
+    }
+    let parent = match field(fields, 2)? {
+        "-" => None,
+        // It may be declared later: the number is set when all are known
+        other => Some(other.to_string()),
+    };
+    let class = Class {
+        name,
+        fields: Vec::new(),
+        methods: Vec::new(),
+        parent: None,
+        record: field(fields, 3)? == "true",
+        invariants: false,
+        interfaces: Vec::new(),
+    };
+    Ok(ClassDraft { class, methods: Vec::new(), invariant: None, parent })
+}
+
+// A line of the class that "in" opened
+fn member(draft: &mut ClassDraft, fields: &[&str], names: &Names) -> Result<(), String> {
+    let class = &mut draft.class;
+    if class.fields.len() + draft.methods.len() + class.interfaces.len() >= MAX_MEMBERS {
+        return Err("a class is too large".into());
+    }
+    match fields[0] {
+        "field" => {
+            let kind = kind(field(fields, 2)?, names)?;
+            class.fields.push((field(fields, 1)?.to_string(), kind));
+        }
+        "method" => draft.methods.push(field(fields, 1)?.to_string()),
+        "meets" => class.interfaces.push(field(fields, 1)?.to_string()),
+        _ => {
+            class.invariants = true;
+            draft.invariant = Some(field(fields, 1)?.to_string());
+        }
+    }
+    Ok(())
 }
 
 // Turns the names called into numbers, and finds where to start
-fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Unchecked, String> {
+fn link(
+    classes: Vec<ClassDraft>, drafts: Vec<Draft>, files: Vec<String>,
+) -> Result<Unchecked, String> {
     let mut places: HashMap<String, usize> = HashMap::new();
     for (place, draft) in drafts.iter().enumerate() {
         if places.insert(draft.function.name.clone(), place).is_some() {
@@ -121,9 +202,42 @@ fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Unchecked, String> {
         }
     }
     let entry = *places.get("script").ok_or("the module has no 'script' to start")?;
+    let find = |name: &String| {
+        places.get(name).copied().ok_or_else(|| format!("'{name}' is not in the module"))
+    };
+    let numbers: HashMap<String, usize> = classes.iter().enumerate()
+        .map(|(place, draft)| (draft.class.name.clone(), place))
+        .collect();
+    let mut linked = Vec::new();
+    let mut invariants = Vec::new();
+    for draft in classes {
+        let mut class = draft.class;
+        class.methods = draft.methods.iter().map(find).collect::<Result<_, _>>()?;
+        if let Some(parent) = &draft.parent {
+            let place = numbers.get(parent).ok_or_else(|| format!("no class '{parent}'"))?;
+            class.parent = Some(*place);
+        }
+        invariants.push(draft.invariant.as_ref().map(find).transpose()?);
+        linked.push(class);
+    }
     let mut functions = Vec::new();
-    for draft in drafts {
+    let mut methods = Vec::new();
+    for (place, draft) in drafts.into_iter().enumerate() {
+        methods.push(draft.method);
         let mut function = draft.function;
+        // Errors and stack traces call the function of an invariant by the class
+        if let Some(class) = invariants.iter().position(|i| *i == Some(place)) {
+            function.name = linked[class].name.clone();
+        }
+        // "|3" after a name only keeps it apart from another of the same line.
+        // A function value of the library itself is left out of stack traces
+        if let Some(cut) = function.name.find('|') {
+            function.name.truncate(cut);
+            let line = function.blocks.iter().flat_map(|b| &b.code).map(|i| i.line).find(|l| *l > 0);
+            if line.is_some_and(|l| l / STRIDE >= LIBRARY) {
+                function.name.clear();
+            }
+        }
         for (block, inst, name) in draft.calls {
             let place = *places.get(&name).ok_or_else(|| format!("'{name}' is not in the module"))?;
             match &mut function.blocks[block].code[inst].op {
@@ -134,8 +248,8 @@ fn link(drafts: Vec<Draft>, files: Vec<String>) -> Result<Unchecked, String> {
         }
         functions.push(function);
     }
-    let module = Module { classes: Vec::new(), statics: Vec::new(), functions };
-    Ok(Unchecked { module, entry, files })
+    let module = Module { classes: linked, statics: Vec::new(), functions };
+    Ok(Unchecked { module, entry, files, invariants, methods })
 }
 
 /// Checks all that the VM counts on: registers made before use, types that
@@ -154,11 +268,73 @@ pub fn check(unchecked: Unchecked) -> Result<Checked, String> {
     if !entry.params.is_empty() || entry.returns != Type::Void {
         return Err(invalid("'script' takes nothing and gives nothing".into()));
     }
+    classes_agree(&unchecked).map_err(invalid)?;
     verify::module(&unchecked.module).map_err(invalid)?;
     for f in &unchecked.module.functions {
         natives_match(f).map_err(|e| invalid(format!("in '{}': {e}", f.name)))?;
     }
     Ok(Checked(unchecked))
+}
+
+// An object of a class is also used as one of its parents: what the parent has
+// must be there, at the same places and with the same types
+fn classes_agree(unchecked: &Unchecked) -> Result<(), String> {
+    let module = &unchecked.module;
+    let classes = &module.classes;
+    // Is "from" the class itself or above it? Also false for a circle
+    let descends = |mut at: usize, from: usize| {
+        for _ in 0..=classes.len() {
+            if at == from {
+                return true;
+            }
+            let Some(parent) = classes[at].parent else { break };
+            at = parent;
+        }
+        false
+    };
+    // A function of a class takes an object of it (or of a class above) first
+    let takes = |index: usize, class: usize| -> Option<(Vec<&Type>, &Type)> {
+        let f = &module.functions[index];
+        let params: Vec<&Type> = f.params.iter().map(|r| f.regs.get(r.0)).collect::<Option<_>>()?;
+        match params.first() {
+            Some(Type::Obj(owner)) if descends(class, *owner) => {
+                Some((params[1..].to_vec(), &f.returns))
+            }
+            _ => None,
+        }
+    };
+    for (place, class) in classes.iter().enumerate() {
+        let wrong = |why: &str| format!("class '{}': {why}", class.name);
+        let mut at = class.parent;
+        for _ in 0..classes.len() {
+            at = at.and_then(|p| classes[p].parent);
+        }
+        if at.is_some() {
+            return Err(wrong("its parents go in a circle"));
+        }
+        for &method in &class.methods {
+            takes(method, place).ok_or_else(|| wrong("a method does not take its object"))?;
+        }
+        if let Some(check) = unchecked.invariants[place] {
+            match takes(check, place) {
+                Some((rest, Type::Void)) if rest.is_empty() => {}
+                _ => return Err(wrong("the invariant takes only its object")),
+            }
+        }
+        let Some(parent) = class.parent.map(|p| &classes[p]) else {
+            continue;
+        };
+        if !class.fields.starts_with(&parent.fields) || class.methods.len() < parent.methods.len() {
+            return Err(wrong("it does not have all that its parent has"));
+        }
+        for (&mine, &theirs) in class.methods.iter().zip(&parent.methods) {
+            let same = takes(mine, place) == takes(theirs, place);
+            if !same {
+                return Err(wrong("a method differs from the parent's"));
+            }
+        }
+    }
+    Ok(())
 }
 
 // The verifier does not know the runtime library: each call of it is checked
@@ -185,30 +361,84 @@ fn natives_match(f: &Function) -> Result<(), String> {
 /// The bytecode of a checked module
 pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
     let loaded = &checked.0;
-    let tables = bytegen::Tables { classes: &[], set: &|_| 0, method: &|_| None };
-    let mut functions = Vec::new();
+    let classes = &loaded.module.classes;
+
+    // A call through an interface names the method: each name has a number
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut named = Vec::new(); // Of each class: number of a name -> function
+    for class in classes {
+        let mut table = std::collections::HashMap::new();
+        for &method in &class.methods {
+            let full = &loaded.module.functions[method].name;
+            let short = full.rsplit_once('.').map_or(full.as_str(), |(_, short)| short);
+            let next = names.len();
+            table.insert(*names.entry(short).or_insert(next), method);
+        }
+        named.push(table);
+    }
+    // A name no class has can still be asked for; no object then answers
     for f in &loaded.module.functions {
+        for inst in f.blocks.iter().flat_map(|b| &b.code) {
+            if let Op::Call(Callee::Interface(name), _) = &inst.op {
+                let next = names.len();
+                names.entry(name).or_insert(next);
+            }
+        }
+    }
+
+    // For "is": which classes count as each class and each interface
+    let mut sets: Vec<&str> = classes.iter().map(|c| c.name.as_str()).collect();
+    for name in classes.iter().flat_map(|c| &c.interfaces) {
+        if !sets.contains(&name.as_str()) {
+            sets.push(name);
+        }
+    }
+    let counts = |class: usize, name: &str| {
+        let mut at = Some(class);
+        while let Some(c) = at.map(|i| &classes[i]) {
+            if c.name == name || c.interfaces.iter().any(|i| i == name) {
+                return true;
+            }
+            at = c.parent;
+        }
+        false
+    };
+    let class_sets: Vec<Vec<bool>> = sets.iter()
+        .map(|name| (0..classes.len()).map(|c| counts(c, name)).collect())
+        .collect();
+
+    let set = |name: &str| sets.iter().position(|s| *s == name).unwrap_or(usize::MAX);
+    let method = |name: &str| names.get(name).copied();
+    let tables = bytegen::Tables { classes, set: &set, method: &method };
+    let mut functions = Vec::new();
+    for (f, is_method) in loaded.module.functions.iter().zip(&loaded.methods) {
         let (chunk, _) = bytegen::chunk(f, &tables)?;
         functions.push(FunctionCode {
             name: f.name.clone(),
             arity: f.params.len(),
-            is_method: false,
+            is_method: *is_method,
             chunk,
         });
     }
     Ok(Bytecode {
         functions,
-        field_counts: Vec::new(),
-        vtables: Vec::new(),
-        named: Vec::new(),
-        invariants: Vec::new(),
+        field_counts: classes.iter().map(|c| c.fields.len()).collect(),
+        vtables: classes.iter().map(|c| c.methods.clone()).collect(),
+        named,
+        invariants: loaded.invariants.clone(),
         entry: loaded.entry,
         tests: Vec::new(),
         statements: Vec::new(),
         statics: Vec::new(),
         callables: Vec::new(),
-        shapes: Vec::new(),
-        class_sets: Vec::new(),
+        shapes: classes.iter()
+            .map(|c| crate::heap::Shape {
+                name: c.name.clone(),
+                fields: c.fields.iter().map(|(name, _)| name.clone()).collect(),
+                record: c.record,
+            })
+            .collect(),
+        class_sets,
     })
 }
 
@@ -246,8 +476,8 @@ fn regs(fields: &[&str], from: usize) -> Result<Vec<Reg>, String> {
 }
 
 // "function name params returns"
-fn function(fields: &[&str]) -> Result<Draft, String> {
-    let mut function = Function::new(field(fields, 1)?, &[], kind(field(fields, 3)?)?);
+fn function(fields: &[&str], names: &Names) -> Result<Draft, String> {
+    let mut function = Function::new(field(fields, 1)?, &[], kind(field(fields, 3)?, names)?);
     // The types come in the "regs" line; the parameters are the first of them
     // Captured variables of a lambda are parameters too, hence the larger limit
     let count = number_of(fields, 2)?;
@@ -256,11 +486,13 @@ fn function(fields: &[&str]) -> Result<Draft, String> {
     }
     function.params = (0..count).map(Reg).collect();
     function.blocks.clear();
-    Ok(Draft { function, calls: Vec::new() })
+    // Invariants treat a call between methods of one object as being inside it
+    let method = fields.get(4) == Some(&"method");
+    Ok(Draft { function, method, calls: Vec::new() })
 }
 
 // A line that belongs to the function being read
-fn inside(draft: &mut Draft, fields: &[&str]) -> Result<(), String> {
+fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), String> {
     let f = &mut draft.function;
     match fields[0] {
         "regs" => {
@@ -268,14 +500,14 @@ fn inside(draft: &mut Draft, fields: &[&str]) -> Result<(), String> {
                 if f.regs.len() >= MAX_REGISTERS {
                     return Err("too many registers".into());
                 }
-                f.regs.push(kind(text)?);
+                f.regs.push(kind(text, names)?);
             }
             if f.params.len() > f.regs.len() {
                 return Err("more parameters than registers".into());
             }
         }
         "local" if f.locals.len() < MAX_REGISTERS => {
-            f.locals.push((field(fields, 1)?.to_string(), kind(field(fields, 2)?)?))
+            f.locals.push((field(fields, 1)?.to_string(), kind(field(fields, 2)?, names)?))
         }
         "block" if f.blocks.len() < MAX_BLOCKS => f.blocks.push(Block::default()),
         "local" | "block" => return Err("too many locals or blocks".into()),
@@ -288,7 +520,7 @@ fn inside(draft: &mut Draft, fields: &[&str]) -> Result<(), String> {
             };
             let block = f.blocks.len().checked_sub(1).ok_or("no block yet")?;
             let target = result.and_then(|r| f.regs.get(r.0).cloned());
-            let (op, called) = operation(&fields[3..], target)?;
+            let (op, called) = operation(&fields[3..], target, names)?;
             if let Op::Load(l) | Op::Store(l, _) | Op::Clear(l) = op {
                 if l >= f.locals.len() {
                     return Err(format!("there is no local {l}"));
@@ -324,7 +556,9 @@ fn inside(draft: &mut Draft, fields: &[&str]) -> Result<(), String> {
 }
 
 // The operation and its arguments; a call also gives the name it calls
-fn operation(a: &[&str], target: Option<Type>) -> Result<(Op, Option<String>), String> {
+fn operation(
+    a: &[&str], target: Option<Type>, names: &Names,
+) -> Result<(Op, Option<String>), String> {
     let nowhere = Reg(0);
     let op = match field(a, 0)? {
         "const" => Op::Const(constant(field(a, 1)?, field(a, 2)?)?),
@@ -382,7 +616,7 @@ fn operation(a: &[&str], target: Option<Type>) -> Result<(Op, Option<String>), S
         "unwrap" => Op::Unwrap(reg(a, 1)?),
         "nothing" => {
             // "null" of "T?": the constant holds the T
-            match kind(field(a, 1)?)? {
+            match kind(field(a, 1)?, names)? {
                 Type::Opt(inner) => Op::Const(Const::Null(*inner)),
                 _ => match target {
                     Some(Type::Opt(inner)) => Op::Const(Const::Null(*inner)),
@@ -402,6 +636,26 @@ fn operation(a: &[&str], target: Option<Type>) -> Result<(Op, Option<String>), S
             };
             Op::Check(which, reg(a, 2).unwrap_or(nowhere))
         }
+        "new" => Op::New(names.class(field(a, 1)?)?),
+        "getfield" => Op::GetField(reg(a, 1)?, number_of(a, 2)?),
+        "setfield" => Op::SetField(reg(a, 1)?, number_of(a, 2)?, reg(a, 3)?),
+        "virtual" => {
+            let class = names.class(field(a, 1)?)?;
+            let args = regs(a, 3)?;
+            if args.is_empty() {
+                return Err("a method needs an object".into());
+            }
+            Op::Call(Callee::Virtual(class, number_of(a, 2)?), args)
+        }
+        "interface" => {
+            let args = regs(a, 2)?;
+            if args.is_empty() {
+                return Err("a method needs an object".into());
+            }
+            Op::Call(Callee::Interface(field(a, 1)?.to_string()), args)
+        }
+        "isa" => Op::Is(reg(a, 1)?, kind(field(a, 2)?, names)?),
+        "checkinvariant" => Op::CheckInvariant,
         "checkequal" => Op::CheckEqual(reg(a, 1)?, reg(a, 2)?),
         other => return Err(format!("unknown operation '{other}'")),
     };
@@ -477,20 +731,46 @@ fn unquoted(written: &str) -> Option<String> {
 }
 
 // A type, written as NIR writes it: "array str", "map str i64", "opt i64"
-fn kind(text: &str) -> Result<Type, String> {
+// The names that types may use: all are declared before the first type
+#[derive(Default)]
+struct Names {
+    classes: Vec<String>, // Their places are their numbers
+    interfaces: Vec<String>,
+}
+
+impl Names {
+    fn class(&self, name: &str) -> Result<usize, String> {
+        self.classes.iter().position(|c| c == name).ok_or_else(|| format!("no class '{name}'"))
+    }
+}
+
+// The longest declared name at the front of "rest": a name may hold spaces
+// ("Store of Account"), so it is not found by looking for the next one
+fn named<'a>(rest: &str, names: &'a [String]) -> Option<(usize, &'a str)> {
+    names.iter().enumerate()
+        .filter(|(_, name)| {
+            rest.strip_prefix(name.as_str())
+                .is_some_and(|after| after.is_empty() || after.starts_with([' ', ',', ')']))
+        })
+        .max_by_key(|(_, name)| name.len())
+        .map(|(place, name)| (place, name.as_str()))
+}
+
+fn kind(text: &str, names: &Names) -> Result<Type, String> {
     let mut rest = text;
     // Types are copied while they are checked, so each one is kept small
     let mut parts = 0;
-    let found = one_kind(&mut rest, 0, &mut parts)?;
+    let found = one_kind(&mut rest, 0, &mut parts, names)?;
     match rest.is_empty() {
         true => Ok(found),
         false => Err(format!("unknown type '{text}'")),
     }
 }
 
-// Reads one type off the front of "rest"
 // "(A, B)": the types of a tuple or the parameters of a function value
-fn kinds(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Vec<Type>, String> {
+fn kinds(
+    rest: &mut &str, depth: usize, parts: &mut usize, names: &Names,
+) -> Result<Vec<Type>, String> {
     let bad = || "a wrong list of types".to_string();
     *rest = rest.strip_prefix(" (").ok_or_else(bad)?;
     let mut found = Vec::new();
@@ -502,11 +782,14 @@ fn kinds(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Vec<Type>, 
         if !found.is_empty() {
             *rest = rest.strip_prefix(", ").ok_or_else(bad)?;
         }
-        found.push(one_kind(rest, depth + 1, parts)?);
+        found.push(one_kind(rest, depth + 1, parts, names)?);
     }
 }
 
-fn one_kind(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Type, String> {
+// Reads one type off the front of "rest"
+fn one_kind(
+    rest: &mut &str, depth: usize, parts: &mut usize, names: &Names,
+) -> Result<Type, String> {
     let all = *rest;
     let unknown = || format!("unknown type '{all}'");
     *parts += 1;
@@ -516,9 +799,9 @@ fn one_kind(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Type, St
     let end = rest.find([' ', ',', ')']).unwrap_or(rest.len());
     let word = &rest[..end];
     *rest = &rest[end..];
-    let mut next = |rest: &mut &str, parts: &mut usize| {
+    let next = |rest: &mut &str, parts: &mut usize| {
         *rest = rest.strip_prefix(' ').ok_or_else(unknown)?;
-        one_kind(rest, depth + 1, parts)
+        one_kind(rest, depth + 1, parts, names)
     };
     Ok(match word {
         "void" => Type::Void,
@@ -538,13 +821,22 @@ fn one_kind(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Type, St
             let key = next(rest, parts)?;
             Type::Map(Box::new(key), Box::new(next(rest, parts)?))
         }
-        "tuple" => Type::Tuple(kinds(rest, depth, parts)?),
+        "tuple" => Type::Tuple(kinds(rest, depth, parts, names)?),
         "fn" => {
-            let params = kinds(rest, depth, parts)?;
+            let params = kinds(rest, depth, parts, names)?;
             *rest = rest.strip_prefix(" ->").ok_or_else(unknown)?;
             Type::Fn(params, Box::new(next(rest, parts)?))
         }
-        // Objects are not carried yet
+        "obj" | "iface" => {
+            let all = rest.strip_prefix(' ').ok_or_else(unknown)?;
+            let declared = if word == "obj" { &names.classes } else { &names.interfaces };
+            let (place, name) = named(all, declared).ok_or_else(unknown)?;
+            *rest = &all[name.len()..];
+            match word {
+                "obj" => Type::Obj(place),
+                _ => Type::Iface(name.to_string()),
+            }
+        }
         _ => return Err(unknown()),
     })
 }
@@ -553,7 +845,7 @@ fn one_kind(rest: &mut &str, depth: usize, parts: &mut usize) -> Result<Type, St
 mod tests {
     use super::*;
 
-    const SMALL: &str = "nawa-module\t1\nfunction\tscript\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
+    const SMALL: &str = "nawa-module\t2\nfunction\tscript\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
 
     #[test]
     fn a_small_module_is_read() {
@@ -565,9 +857,9 @@ mod tests {
     fn a_wrong_module_is_refused_and_never_panics() {
         for (text, said) in [
             ("hello", "not a Nawa module"),
-            ("nawa-module\t2\n", "version 2 is not supported"),
-            ("nawa-module\t1\n", "cut short"),
-            ("nawa-module\t1\nend-module\t0\n", "no 'script'"),
+            ("nawa-module\t9\n", "version 9 is not supported"),
+            ("nawa-module\t2\n", "cut short"),
+            ("nawa-module\t2\nend-module\t0\n", "no 'script'"),
         ] {
             let error = read(text).err().unwrap();
             assert!(error.contains(said), "{text:?}: {error}");
@@ -610,14 +902,33 @@ mod tests {
 
     #[test]
     fn types_of_tuples_and_functions_are_read() {
-        assert_eq!(kind("tuple (i64, str)"), Ok(Type::Tuple(vec![Type::I64, Type::Str])));
-        assert_eq!(kind("fn () -> void"), Ok(Type::Fn(vec![], Box::new(Type::Void))));
-        assert!(kind("array fn (i64, opt tuple (str, str)) -> bool").is_ok());
+        let none = Names::default();
+        assert_eq!(kind("tuple (i64, str)", &none), Ok(Type::Tuple(vec![Type::I64, Type::Str])));
+        assert_eq!(kind("fn () -> void", &none), Ok(Type::Fn(vec![], Box::new(Type::Void))));
+        assert!(kind("array fn (i64, opt tuple (str, str)) -> bool", &none).is_ok());
         for wrong in ["tuple", "tuple (", "tuple (i64,str)", "fn (i64)", "tuple (i64, )"] {
-            assert!(kind(wrong).is_err(), "{wrong}");
+            assert!(kind(wrong, &none).is_err(), "{wrong}");
         }
         let huge = format!("tuple ({}i64)", "i64, ".repeat(MAX_PARTS));
-        assert!(kind(&huge).is_err());
+        assert!(kind(&huge, &none).is_err());
+    }
+
+    #[test]
+    fn a_name_in_a_type_may_hold_spaces() {
+        let names = Names { classes: vec!["Set".into(), "Set of String".into()], ..Names::default() };
+        let map = Type::Map(Box::new(Type::Obj(1)), Box::new(Type::Obj(0)));
+        assert_eq!(kind("map obj Set of String obj Set", &names), Ok(map));
+        assert!(kind("obj Settings", &names).is_err());
+    }
+
+    #[test]
+    fn a_class_must_have_what_its_parent_has() {
+        let classes = "class\tA\t-\tfalse\nclass\tB\tA\tfalse\nin\tA\nfield\tx\ti64\n";
+        let text = SMALL.replace("function", &format!("{classes}function"));
+        let error = read(&text).and_then(check).err().unwrap();
+        assert!(error.contains("all that its parent has"), "{error}");
+        let circle = SMALL.replace("function", "class\tA\tA\tfalse\nfunction");
+        assert!(read(&circle).and_then(check).err().unwrap().contains("circle"));
     }
 
     #[test]

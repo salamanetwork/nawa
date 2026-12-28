@@ -119,8 +119,13 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
         EnvExit => fixed(&[I64], Void),
         TimeNow => fixed(&[], I64),
         TimeSleep => fixed(&[I64], Void),
-        // Tasks need function values, which a module does not carry yet
-        TaskStart | TaskNumber | TaskPark | TaskWake | TaskPause => Err("tasks are not supported"),
+        TaskStart => match args {
+            [Type::Fn(params, returns)] if params.is_empty() && **returns == Void => Ok(Void),
+            _ => wrong(),
+        },
+        TaskNumber => fixed(&[], I64),
+        TaskPark | TaskWake => fixed(&[I64], Void),
+        TaskPause => fixed(&[], Void),
     }
 }
 

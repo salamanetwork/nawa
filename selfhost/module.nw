@@ -47,7 +47,7 @@ function main(args as Array of String) as Void
         var shapes as Array of Shape = [];
         var codes = lowerCodes(program, true, shapes);
         var lowered = Time.now();
-        var text = moduleText(codes, loader.paths);
+        var text = moduleText(codes, shapes, loader.paths);
         if not File.write(args[2], text) then
             stop("cannot write ${args[2]}");
         end
