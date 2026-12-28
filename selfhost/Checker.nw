@@ -375,7 +375,18 @@ function checkClass(globals as Globals, owner as ClassDecl) as Void throws Check
 end
 
 // The whole program, in the order of check_with in src/checker.rs
-function checkProgram(globals as Globals, program as ProgramTree) as Void throws CheckError
+// A unit is what can be checked by itself: a function, a class, a method added
+// by "extend" or a test. One that passed, and asked for no copy, would pass
+// again, so it goes into "done" and is left out of the next round. A unit that
+// stopped to ask for a copy stays out of "done"
+function passed(globals as Globals, done as Set of String, unit as String) as Void
+    if globals.requests.length == 0 then
+        done.add(unit);
+    end
+end
+
+function checkProgram(globals as Globals, program as ProgramTree,
+        done as Set of String) as Void throws CheckError
     for field in program.consts do
         var c = new Checker(globals, null);
         try
@@ -389,9 +400,12 @@ function checkProgram(globals as Globals, program as ProgramTree) as Void throws
         globals.addConst(field);
     end
     extensions(globals, program);
+    var place = 0;
     for a in globals.added do
         var f = a.method.code;
-        if f.isNative then
+        place += 1;
+        var unit = "added ${place}";
+        if f.isNative or done.contains(unit) then
             continue;
         end
         var c = new Checker(globals, null);
@@ -403,9 +417,14 @@ function checkProgram(globals as Globals, program as ProgramTree) as Void throws
         end
         c.generics = names;
         checkBody(c, f, false);
+        passed(globals, done, unit);
     end
     // Now the bodies. Every function gets a Checker of its own
     for f in program.functions do
+        var unit = "function ${f.name}";
+        if done.contains(unit) then
+            continue;
+        end
         var c = new Checker(globals, null);
         c.generics = f.generics;
         try
@@ -413,9 +432,15 @@ function checkProgram(globals as Globals, program as ProgramTree) as Void throws
         catch e as CheckError
             throw new CheckError(e.message + (program.notes[f.name] ?? ""));
         end
+        passed(globals, done, unit);
     end
     for owner in program.classes do
+        var unit = "class ${owner.name}";
+        if done.contains(unit) then
+            continue;
+        end
         checkClass(globals, owner);
+        passed(globals, done, unit);
     end
     // "throws A, B" names kinds of Error
     var all as Array of FunctionDecl = program.functions.copy();
@@ -450,8 +475,13 @@ function checkProgram(globals as Globals, program as ProgramTree) as Void throws
             throw new CheckError("line ${one.line}: there is already a test \"${one.name}\"");
         end
         named.add(one.name);
+        var unit = "test ${one.name}";
+        if done.contains(unit) then
+            continue;
+        end
         var c = new Checker(globals, null);
         checkBody(c, one, false);
+        passed(globals, done, unit);
     end
     var script = new Checker(globals, null);
     script.allow("Error");
@@ -487,7 +517,7 @@ function checkReport(program as ProgramTree) as String
     var made = "ok";
     try
         globals = declarations(program);
-        checkProgram(globals, program);
+        checkProgram(globals, program, new Set of String());
     catch e as CheckError
         made = "error " + e.message;
     end

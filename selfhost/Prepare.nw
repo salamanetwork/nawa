@@ -135,16 +135,24 @@ class Rewrite inherits Walker
     end
 end
 
-// Every place code can be. The templates themselves stay as written
-function rewriteProgram(program as ProgramTree, walk as Rewrite)
+// Every place code can be that may hold a call to rename. A unit in "done"
+// passed the check without asking for a copy, so it has none (see
+// checkProgram). The templates themselves stay as written
+function rewriteProgram(program as ProgramTree, walk as Rewrite, done as Set of String)
     for one in program.classes do
-        walk.classDecl(one);
+        if not done.contains("class ${one.name}") then
+            walk.classDecl(one);
+        end
     end
     for f in program.functions do
-        walk.functionDecl(f);
+        if not done.contains("function ${f.name}") then
+            walk.functionDecl(f);
+        end
     end
     for f in program.tests do
-        walk.functionDecl(f);
+        if not done.contains("test ${f.name}") then
+            walk.functionDecl(f);
+        end
     end
     for i in program.interfaces do
         for f in i.methods do
@@ -235,12 +243,19 @@ end
 function prepare(program as ProgramTree) as String
     var made as Map of (String, String) = [:];      // Types asked, and the copy
     var loops = 0;
+    var done = new Set of String(); // Checked, and not to be checked again
+    var before as Globals? = null;  // What the round before found out
     while true do
         var globals = new Globals();
         var failed = "";
         try
             globals = declarations(program);
-            checkProgram(globals, program);
+            var earlier = before;
+            if earlier != null then
+                globals.carry(earlier);
+            end
+            before = globals;
+            checkProgram(globals, program, done);
         catch e as CheckError
             failed = e.message;
         end
@@ -322,7 +337,7 @@ function prepare(program as ProgramTree) as String
             changes.add(new Change(request.node, "spawn", name, nothing, request.line));
         end
         var walk = new Rewrite(changes, loops);
-        rewriteProgram(program, walk);
+        rewriteProgram(program, walk, done);
         loops = walk.loops;
         for one in classes do
             program.addClasses(one);

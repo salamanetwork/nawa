@@ -116,6 +116,15 @@ class Globals
             self.narrowedIn[within(around)] = true;
         end
 
+        // What checking found out, kept for the next round: the units that
+        // passed are not checked again (see "prepare")
+        function carry(before as Globals)
+            self.narrows = before.narrows;
+            self.narrowedIn = before.narrowedIn;
+            self.untyped = before.untyped;
+            self.inferred = before.inferred;
+        end
+
         function addRequest(one as Request)
             self.requests.add(one);
         end

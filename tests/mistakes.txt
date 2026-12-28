@@ -338,3 +338,56 @@ import Nawa.IO; var v as Any = null;
 import Nawa.IO; var a as Array? of Int = null; for x in a do end
 ---
 import Nawa.IO; enum C define A; define B(x as Int); end function t() as Int throws return 1; end var c as C = C.A; match c case A, B(x) then end
+---
+import Nawa.IO;
+function id of T(x as T) as T return x; end
+function main() as Void
+    echo! id(1);
+    echo! id("a");
+    var n as Int = id("b");
+end
+---
+import Nawa.IO;
+function twice of T(x as T) as Void
+    echo! x + x;
+end
+function main() as Void
+    twice(1);
+    twice(true);
+end
+---
+import Nawa.IO;
+function id of T(x as T) as T return x; end
+function early() as Void
+    echo! id(1);
+end
+function late() as Void
+    echo! id(2) + "x";
+end
+function main() as Void
+    early();
+end
+---
+import Nawa.IO;
+function id of T(x as T) as T return x; end
+function made()
+    return id(5);
+end
+function main() as Void
+    var s as String = made();
+end
+---
+import Nawa.IO;
+function id of T(x as T) as T return x; end
+class Box
+    public
+        function get() as Int
+            return id(1);
+        end
+    end
+end
+function main() as Void
+    var t = spawn id(3);
+    echo! new Box().get() + t.value();
+    echo! missing;
+end
