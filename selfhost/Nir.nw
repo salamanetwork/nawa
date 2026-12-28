@@ -31,6 +31,7 @@ enum Op
     define Nothing(kind as String);                  // "null" of a "T?"
     define CheckInvariant;
     define Caught;                                   // The error that arrived
+    define NewMap(pairs as Array of Int);            // Key, value, key, value...
     define LoadStatic(name as String);               // "Class.field"
     define StoreStatic(name as String, value as Int);
     define HoldTrace;
@@ -197,6 +198,7 @@ class Code
                 case Nothing(kind) => "null." + kind.replace(" ", ".");
                 case CheckInvariant => "checkinvariant";
                 case Caught => "caught";
+                case NewMap(pairs) => "newmap [" + mapped(pairs) + "]";
                 case LoadStatic(name) => "loadstatic ${name}";
                 case StoreStatic(name, value) => "storestatic ${name}, %${value}";
                 case HoldTrace => "hold trace";
@@ -269,6 +271,16 @@ function invoked(answer as Int, called as String, args as Array of Int) as Strin
         return "%${answer} = " + text;
     end
     return text;
+end
+
+function mapped(pairs as Array of Int) as String
+    var written as Array of String = [];
+    var i = 0;
+    while i < pairs.length do
+        written.add("%${pairs[i]}: %${pairs[i + 1]}");
+        i += 2;
+    end
+    return commas(written);
 end
 
 function given(value as Int) as String

@@ -191,7 +191,7 @@ class Lowering
                 var held = self.fits(r, plainKind(wanted));
                 return self.value(wanted, Op.Wrap(held));
             end
-            if self.descends(found, wanted) then
+            if self.descends(found, wanted) or (wanted == "any" and found != "void") then
                 return self.value(wanted, Op.Wrap(r));
             end
             throw new NotYet("a ${found} where a ${wanted} goes");
@@ -216,6 +216,9 @@ class Lowering
                 case MatchOf(subject, arms, otherwise) then
                     return self.choose(subject, arms, otherwise, wanted);
                 case ListOf(items) then
+                    if plainKind(wanted) == "any" then
+                        throw new NotYet("an array that goes into Any");
+                    end
                     var item = itemKind(plainKind(wanted));
                     if item != "" then
                         var made as Array of Int = [];
@@ -224,6 +227,16 @@ class Lowering
                         end
                         var array = self.value(plainKind(wanted), Op.NewArray(made));
                         return self.fits(array, wanted);
+                    end
+                case MapOf(keys, values) then
+                    var plain = plainKind(wanted);
+                    if keyKind(plain) != "" then
+                        var pairs as Array of Int = [];
+                        for i in 0..<keys.length do
+                            pairs.add(self.expressionAs(keys[i], keyKind(plain)));
+                            pairs.add(self.expressionAs(values[i], valueKind(plain)));
+                        end
+                        return self.fits(self.value(plain, Op.NewMap(pairs)), wanted);
                     end
                 case NullValue then
                     if not wanted.startsWith("opt ") then
@@ -706,11 +719,17 @@ class Lowering
                     kind = self.f.localKinds[slot];
                 case Index(of_, at_) then
                     whole = self.sure(self.expression(of_));
-                    kind = itemKind(self.kindOf(whole));
-                    if kind == "" then
-                        throw new NotYet("assigning into a ${self.kindOf(whole)}");
+                    var mapped = self.kindOf(whole);
+                    kind = itemKind(mapped);
+                    var wanted = "i64";
+                    if keyKind(mapped) != "" then
+                        kind = valueKind(mapped);
+                        wanted = keyKind(mapped);
                     end
-                    key = self.expressionAs(at_, "i64");
+                    if kind == "" then
+                        throw new NotYet("assigning into a ${mapped}");
+                    end
+                    key = self.expressionAs(at_, wanted);
                 case Member(owner, name) then
                     var key_ = self.staticKey(owner, name);
                     var written = self.statics[key_];
@@ -892,6 +911,19 @@ class Lowering
                     return self.call(callee, args);
                 case CharValue(written) then
                     return self.value("char", Op.Constant("char", quotedChar(String(written))));
+                case MapOf(keys, values) then
+                    if keys.length == 0 then
+                        throw new NotYet("an empty map of no known type");
+                    end
+                    var key = self.expression(keys[0]);
+                    var held = self.expression(values[0]);
+                    var pairs = [key, held];
+                    for i in 1..<keys.length do
+                        pairs.add(self.expressionAs(keys[i], self.kindOf(key)));
+                        pairs.add(self.expressionAs(values[i], self.kindOf(held)));
+                    end
+                    var made = "map ${self.kindOf(key)} ${self.kindOf(held)}";
+                    return self.value(made, Op.NewMap(pairs));
                 case ListOf(items) then
                     if items.length == 0 then
                         throw new NotYet("an empty array of no known type");
@@ -909,10 +941,16 @@ class Lowering
                     if self.kindOf(whole) == "str" then
                         item = "char";
                     end
-                    if item == "" then
-                        throw new NotYet("indexing a ${self.kindOf(whole)}");
+                    var wanted = "i64";
+                    var mapped = self.kindOf(whole);
+                    if keyKind(mapped) != "" then
+                        wanted = keyKind(mapped);
+                        item = "opt " + plainKind(valueKind(mapped));
                     end
-                    var key = self.expressionAs(at_, "i64");
+                    if item == "" then
+                        throw new NotYet("indexing a ${mapped}");
+                    end
+                    var key = self.expressionAs(at_, wanted);
                     return self.value(item, Op.Index(whole, key));
                 case Slice(of_, from, to, inclusive) then
                     var whole = self.sure(self.expression(of_));
@@ -949,7 +987,7 @@ class Lowering
                     if kind.startsWith("obj ") then
                         return self.read(object, name);
                     end
-                    if name != "length" or (kind != "str" and itemKind(kind) == "") then
+                    if name != "length" or (kind != "str" and itemKind(kind) == "" and keyKind(kind) == "") then
                         throw new NotYet("'${name}' of a ${kind}");
                     end
                     return self.value("i64", Op.Length(object));
@@ -1216,6 +1254,8 @@ class Lowering
                 target = "Float";
             else if item != "" then
                 target = "Array";
+            else if keyKind(kind) != "" then
+                target = "Map";
             else
                 throw new NotYet("a method of a ${kind}");
             end
@@ -1249,9 +1289,11 @@ class Lowering
                 if args[i].name != "" then
                     throw new NotYet("named arguments");
                 end
-                values.add(self.expressionAs(args[i].value, memberKind(found.params[i].kind, item, self.known)));
+                var wanted = memberKind(found.params[i].kind, item, self.known,
+                                        keyKind(kind), valueKind(kind));
+                values.add(self.expressionAs(args[i].value, wanted));
             end
-            var returns = memberKind(found.returns[0], item, self.known);
+            var returns = memberKind(found.returns[0], item, self.known, keyKind(kind), valueKind(kind));
             var op = Op.Native("${target}.${name}", values);
             if returns == "void" then
                 self.effect(op);
@@ -1635,6 +1677,16 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
     if t.name == "Array" and t.inner.length == 1 then
         return "array " + kindName(t.inner[0], known);
     end
+    if t.name == "Map" and t.items.length == 2 then
+        var key = kindName(t.items[0], known);
+        if key.contains(" ") then
+            throw new NotYet("a Map with a key of ${key}");
+        end
+        return "map ${key} " + kindName(t.items[1], known);
+    end
+    if t.inner.length == 1 and known.contains("${t.name} of ${t.inner[0].name}") then
+        return "obj ${t.name} of ${t.inner[0].name}";
+    end
     if t.inner.length == 0 and t.items.length == 0 then
         match t.name
             case "Int" then
@@ -1643,6 +1695,10 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
                 return "f64";
             case "Bool" then
                 return "bool";
+            case "Char" then
+                return "char";
+            case "Any" then
+                return "any";
             case "String" then
                 return "str";
             case "Void" then
@@ -1679,6 +1735,28 @@ function plainKind(kind as String) as String
     return kind;
 end
 
+// "map K V": the key type has no spaces
+function keyKind(kind as String) as String
+    if not kind.startsWith("map ") then
+        return "";
+    end
+    var rest = kind[4..<kind.length];
+    for i in 0..<rest.length do
+        if rest[i] == ' ' then
+            return rest[0..<i];
+        end
+    end
+    return "";
+end
+
+function valueKind(kind as String) as String
+    var key = keyKind(kind);
+    if key == "" then
+        return "";
+    end
+    return kind[5 + key.length..<kind.length];
+end
+
 // The type of one element of an array, or "" for what is not an array
 function itemKind(kind as String) as String
     if kind.startsWith("array ") then
@@ -1688,12 +1766,21 @@ function itemKind(kind as String) as String
 end
 
 // The type of what an extension method gives or takes, where "T" is "item"
-function memberKind(t as TypeRef, item as String, known as Set of String) as String throws NotYet
-    if not t.nullable and t.name == "T" and t.inner.length == 0 then
-        return item;
+function memberKind(t as TypeRef, item as String, known as Set of String,
+                    key as String = "", value as String = "") as String throws NotYet
+    if not t.nullable and t.inner.length == 0 then
+        if t.name == "T" then
+            return item;
+        end
+        if t.name == "K" and key != "" then
+            return key;
+        end
+        if t.name == "V" and value != "" then
+            return value;
+        end
     end
     if not t.nullable and t.name == "Array" and t.inner.length == 1 then
-        return "array " + memberKind(t.inner[0], item, known);
+        return "array " + memberKind(t.inner[0], item, known, key, value);
     end
     return kindName(t, known);
 end
@@ -1797,6 +1884,19 @@ function lower(program as ProgramTree) as String throws NotYet
             all[one.name] = one;
             known.add(one.name);
             layOut(one, all, layouts);
+        end
+    end
+    // Of the library classes, these are used as they are
+    for one in program.classes do
+        if one.line >= 4000000000
+                and (one.name == "StringBuilder" or one.name.startsWith("Set of ")) then
+            all[one.name] = one;
+            known.add(one.name);
+            try
+                layOut(one, all, layouts);
+            catch e as NotYet
+                known.remove(one.name);
+            end
         end
     end
     for one in own do

@@ -834,6 +834,44 @@ function main() as Void
     end
     echo! name(5);
 end"##,
+    r##"import Nawa.IO;
+import Nawa.Text;
+
+function first(s as String) as Char
+    return s[0];
+end
+
+function main() as Void
+    var m as Map of (String, Int) = [:];
+    var n = ["a": 1, "b": 2];
+    m["x"] = 5;
+    m["x"] = (m["x"] ?? 0) + 1;
+    echo! m["x"] ?? 0;
+    var got = n["a"];
+    if got != null then
+        echo! got + 1;
+    end
+    echo! n.has("a");
+    echo! n.length;
+    n.remove("a");
+    for k in n.keys() do
+        echo! k;
+    end
+    var s = new Set of String();
+    s.add("q");
+    echo! s.contains("q");
+    var t = new StringBuilder();
+    t.add("a");
+    t.add(String(first("z")));
+    echo! t.toString() + "!";
+    echo! t.length;
+    var c as Char = 'x';
+    echo! c == 'x';
+    echo! c.isDigit();
+    for ch in "hi" do
+        echo! ch;
+    end
+end"##,
 ];
 
 #[test]
