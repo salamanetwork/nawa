@@ -17,6 +17,11 @@ enum Op
     define Concat(parts as Array of Int);
     define Call(name as String, args as Array of Int);
     define Native(name as String, args as Array of Int);
+    define NewArray(items as Array of Int);
+    define Index(whole as Int, key as Int);
+    define SetIndex(whole as Int, key as Int, value as Int);
+    define Slice(whole as Int, from as Int, to as Int, inclusive as Bool);
+    define Length(value as Int);
 end
 
 // "target" is a register, or -1 for an instruction that only does something
@@ -122,13 +127,19 @@ class Code
                 case Constant(kind, written) => "const.${kind} ${written}";
                 case Load(slot) => "load $" + self.localNames[slot];
                 case Store(slot, value) => "store $" + self.localNames[slot] + ", %${value}";
-                case Binary(name, left, right) => "${name}.${self.kinds[left]} %${left}, %${right}";
-                case Unary(name, value) => "${name}.${self.kinds[value]} %${value}";
-                case Convert(value) => "convert.${self.kinds[target]} %${value}";
+                case Binary(name, left, right) => "${name}.${self.kinds[left].replace(" ", ".")} %${left}, %${right}";
+                case Unary(name, value) => "${name}.${self.kinds[value].replace(" ", ".")} %${value}";
+                case Convert(value) => "convert.${self.kinds[target].replace(" ", ".")} %${value}";
                 case AsText(value) => "tostring %${value}";
                 case Concat(parts) => "concat " + registers(parts);
                 case Call(name, args) => "call ${name}(" + registers(args) + ")";
                 case Native(name, args) => "native ${name}(" + registers(args) + ")";
+                case NewArray(items) => "newarray [" + registers(items) + "]";
+                case Index(whole, key) => "index %${whole}, %${key}";
+                case SetIndex(whole, key, value) => "setindex %${whole}, %${key}, %${value}";
+                case Slice(whole, from, to, inclusive) =>
+                    "slice %${whole}, %${from}${dots(inclusive)}%${to}";
+                case Length(value) => "len %${value}";
             end;
         end
 
@@ -168,6 +179,13 @@ class Code
             return text.toString();
         end
     end
+end
+
+function dots(inclusive as Bool) as String
+    if inclusive then
+        return "..";
+    end
+    return "..<";
 end
 
 function given(value as Int) as String

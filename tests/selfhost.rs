@@ -331,6 +331,49 @@ const LOWERED: &[&str] = &[
      if on then return; end echo! -1; end \
      function main() as Void var x as Float = half(Float(7)); echo! Int(x); \
      show(String(x), x >= 1.5); const y = 2 ** 10; echo! y << 2 | 1; end",
+    r##"import Nawa.IO;
+function total(xs as Array of Int) as Int
+    var s = 0;
+    for x in xs do
+        s += x;
+    end
+    return s;
+end
+function main() as Void
+    var xs = [1, 2, 3];
+    var empty as Array of Int = [];
+    xs.add(4);
+    empty.add(total(xs));
+    xs[0] = 10;
+    xs[1] += xs[2] * 2;
+    echo! total(xs) + xs.length + empty.length;
+    echo! xs.contains(10);
+    echo! xs.removeAt(0);
+    var part = xs[0..<2];
+    echo! part;
+    xs.sort();
+end"##,
+    r##"import Nawa.IO;
+function words(line as String) as Array of String
+    return line.trim().split(" ");
+end
+function main() as Void
+    var made = words(" a bb c ");
+    var grid as Array of Array of Int = [[1], []];
+    grid[0].add(2);
+    grid[1] = [3, 4];
+    echo! grid[1][0] + grid.length;
+    echo! made.joinText(",").toUpper().replace("A", "x").repeat(2);
+    echo! made[1].length;
+    echo! made[1][0];
+    var n = 0;
+    for c in "a b" do
+        if c == ' ' or c == '\n' or c.isDigit() then
+            n += c.code();
+        end
+    end
+    echo! "${n} ${made} ${grid}".startsWith("1");
+end"##,
 ];
 
 #[test]

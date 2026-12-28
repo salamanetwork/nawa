@@ -35,6 +35,8 @@ class Lowering
     end
 
     public
+        property extensions as Array of ExtensionDecl = [];
+
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
             self.f = f;
@@ -94,6 +96,23 @@ class Lowering
             return r;
         end
 
+        // A value on its way to a known type: "[]" takes its type from there
+        function expressionAs(e as Expr, wanted as String) as Int throws NotYet
+            match e
+                case ListOf(items) then
+                    var item = itemKind(wanted);
+                    if item != "" then
+                        var made as Array of Int = [];
+                        for one in items do
+                            made.add(self.expressionAs(one, item));
+                        end
+                        return self.value(wanted, Op.NewArray(made));
+                    end
+                else
+            end
+            return self.fits(self.expression(e), wanted);
+        end
+
         // ------------------------------------------------ statements
         function block(body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
@@ -149,10 +168,12 @@ class Lowering
                         throw new NotYet("a range with a step");
                     end
                     self.countThrough(name, from, to, inclusive, body);
+                case ForEachIn(name, items, body) then
+                    self.through(name, items, body);
                 case ReturnWith(value) then
                     var answer = -1;
                     if value.length > 0 then
-                        answer = self.fits(self.expression(value[0]), self.f.returns);
+                        answer = self.expressionAs(value[0], self.f.returns);
                     end
                     // What follows a jump is never run, but has to go somewhere
                     var dead = self.f.block();
@@ -174,33 +195,106 @@ class Lowering
 
         function declareWith(name as String, kind as Array of TypeRef, value as Expr) as Void throws NotYet
             // The value comes first: the name is not in it yet
-            var answer = self.expression(value);
+            var answer = -1;
             if kind.length > 0 then
-                self.fits(answer, kindName(kind[0]));
+                answer = self.expressionAs(value, kindName(kind[0]));
+            else
+                answer = self.expression(value);
             end
             var slot = self.declare(name, self.kindOf(answer));
             self.effect(Op.Store(slot, answer));
         end
 
+        // "name = v", "a[i] += v" ...: the place is worked out first
         function assign(target as Expr, op as String, value as Expr) as Void throws NotYet
-            var name = "";
+            var slot = -1;
+            var whole = -1;
+            var key = -1;
+            var kind = "";
             match target
-                case Name(written) then
-                    name = written;
+                case Name(name) then
+                    slot = self.find(name);
+                    kind = self.f.localKinds[slot];
+                case Index(of_, at_) then
+                    whole = self.expression(of_);
+                    kind = itemKind(self.kindOf(whole));
+                    if kind == "" then
+                        throw new NotYet("assigning into a ${self.kindOf(whole)}");
+                    end
+                    key = self.expressionAs(at_, "i64");
                 else
                     throw new NotYet("assigning to this");
             end
-            var slot = self.find(name);
-            var kind = self.f.localKinds[slot];
             var answer = -1;
             if op == "Set" then
-                answer = self.fits(self.expression(value), kind);
+                answer = self.expressionAs(value, kind);
             else
-                var before = self.load(slot);
+                var before = -1;
+                if slot >= 0 then
+                    before = self.load(slot);
+                else
+                    before = self.value(kind, Op.Index(whole, key));
+                end
                 var added = self.fits(self.expression(value), kind);
+                if kind != "i64" and kind != "f64" and kind != "str" then
+                    throw new NotYet("'${op}=' on a ${kind}");
+                end
                 answer = self.value(kind, Op.Binary(op.toLower(), before, added));
             end
-            self.effect(Op.Store(slot, answer));
+            if slot >= 0 then
+                self.effect(Op.Store(slot, answer));
+            else
+                self.effect(Op.SetIndex(whole, key, answer));
+            end
+        end
+
+        // "for x in items": the items are copied, then counted through
+        function through(name as String, items as Expr, body as Array of Stmt) as Void throws NotYet
+            var outer = self.scope.length;
+            var all = self.expression(items);
+            var kind = self.kindOf(all);
+            var item = itemKind(kind);
+            var copy = all;
+            if kind == "str" then
+                item = "char";                      // A String cannot change
+            else if item == "" then
+                throw new NotYet("a loop over a ${kind}");
+            else
+                copy = self.value(kind, Op.Native("copy", [all]));
+            end
+            var whole = self.declare("for array", kind);
+            self.effect(Op.Store(whole, copy));
+            var now = self.load(whole);
+            var length = self.value("i64", Op.Length(now));
+            var end_ = self.declare("for end", "i64");
+            self.effect(Op.Store(end_, length));
+            var index = self.declare("for index", "i64");
+            var zero = self.number(0);
+            self.effect(Op.Store(index, zero));
+            var slot = self.declare(name, item);
+            var head = self.f.block();
+            var inside = self.f.block();
+            var step = self.f.block();
+            var out = self.f.block();
+            self.leave(Ending.Jump(head), head);
+            var at_ = self.load(index);
+            var last = self.load(end_);
+            var more = self.value("bool", Op.Binary("lt", at_, last));
+            self.leave(Ending.Branch(more, inside, out), inside);
+            var held = self.load(whole);
+            var place = self.load(index);
+            var found = self.value(item, Op.Index(held, place));
+            self.effect(Op.Store(slot, found));
+            self.loops.add(new Round(step, out));
+            self.block(body);
+            self.loops.removeAt(self.loops.length - 1);
+            self.leave(Ending.Jump(step), step);
+            var again = self.load(index);
+            var one = self.number(1);
+            var next = self.value("i64", Op.Binary("add", again, one));
+            self.effect(Op.Store(index, next));
+            self.leave(Ending.Jump(head), out);
+            self.forget(outer);
         end
 
         // "for i in a..<b": the test at the top, the step at the bottom
@@ -273,6 +367,49 @@ class Lowering
                     return self.binary(left, op, right);
                 case Call(callee, args) then
                     return self.call(callee, args);
+                case CharValue(written) then
+                    return self.value("char", Op.Constant("char", quotedChar(String(written))));
+                case ListOf(items) then
+                    if items.length == 0 then
+                        throw new NotYet("an empty array of no known type");
+                    end
+                    var first = self.expression(items[0]);
+                    var item = self.kindOf(first);
+                    var made = [first];
+                    for i in 1..<items.length do
+                        made.add(self.expressionAs(items[i], item));
+                    end
+                    return self.value("array " + item, Op.NewArray(made));
+                case Index(of_, at_) then
+                    var whole = self.expression(of_);
+                    var item = itemKind(self.kindOf(whole));
+                    if self.kindOf(whole) == "str" then
+                        item = "char";
+                    end
+                    if item == "" then
+                        throw new NotYet("indexing a ${self.kindOf(whole)}");
+                    end
+                    var key = self.expressionAs(at_, "i64");
+                    return self.value(item, Op.Index(whole, key));
+                case Slice(of_, from, to, inclusive) then
+                    var whole = self.expression(of_);
+                    var start = self.expressionAs(from, "i64");
+                    var last = self.expressionAs(to, "i64");
+                    var kind = self.kindOf(whole);
+                    if kind != "str" and itemKind(kind) == "" then
+                        throw new NotYet("a slice of a ${kind}");
+                    end
+                    return self.value(kind, Op.Slice(whole, start, last, inclusive));
+                case Member(owner, name) then
+                    if name != "length" then
+                        throw new NotYet("a field or a property");
+                    end
+                    var object = self.expression(owner);
+                    var kind = self.kindOf(object);
+                    if kind != "str" and itemKind(kind) == "" then
+                        throw new NotYet("the length of a ${kind}");
+                    end
+                    return self.value("i64", Op.Length(object));
                 else
                     throw new NotYet("this expression");
             end
@@ -352,9 +489,12 @@ class Lowering
                     if args.length != found.params.length then
                         throw new NotYet("default or missing arguments");
                     end
-                    var made = self.values(args);
-                    for i in 0..<made.length do
-                        self.fits(made[i], kindName(found.params[i].kind));
+                    var made as Array of Int = [];
+                    for i in 0..<args.length do
+                        if args[i].name != "" then
+                            throw new NotYet("named arguments");
+                        end
+                        made.add(self.expressionAs(args[i].value, kindName(found.params[i].kind)));
                     end
                     var returns = kindName(found.returns[0]);
                     if returns == "void" then
@@ -367,10 +507,68 @@ class Lowering
                         self.effect(Op.Native("Console.writeLine", self.values(args)));
                         return -1;
                     end
-                    throw new NotYet("a method call");
+                    return self.method(owner, name, args);
                 else
                     throw new NotYet("this call");
             end
+        end
+
+        // "value.name(...)": a method of the runtime library on a text or an array
+        function method(owner as Expr, name as String, args as Array of Arg) as Int throws NotYet
+            var receiver = self.expression(owner);
+            var kind = self.kindOf(receiver);
+            var item = itemKind(kind);
+            var target = "";
+            if kind == "str" then
+                target = "String";
+            else if kind == "char" then
+                target = "Char";
+            else if kind == "f64" then
+                target = "Float";
+            else if item != "" then
+                target = "Array";
+            else
+                throw new NotYet("a method of a ${kind}");
+            end
+            // The extension for exactly these items comes before the one for "T"
+            var found as FunctionDecl? = null;
+            var exact = false;
+            for extension in self.extensions do
+                var on = extension.target;
+                if on.name != target then
+                    continue;
+                end
+                var general = target == "Array" and on.inner[0].name == "T";
+                if target == "Array" and not general and kindOrNothing(on.inner[0]) != item then
+                    continue;
+                end
+                for one in extension.methods do
+                    if one.code.name == name and (found == null or (not general and not exact)) then
+                        found = one.code;
+                        exact = not general;
+                    end
+                end
+            end
+            if found == null or not found.isNative then
+                throw new NotYet("the method '${name}'");
+            end
+            if args.length != found.params.length then
+                throw new NotYet("default or missing arguments");
+            end
+            var values = [receiver];
+            for i in 0..<args.length do
+                if args[i].name != "" then
+                    throw new NotYet("named arguments");
+                end
+                values.add(self.expressionAs(args[i].value, memberKind(found.params[i].kind, item)));
+            end
+            var returns = memberKind(found.returns[0], item);
+            var op = Op.Native("${target}.${name}", values);
+            if returns == "void" then
+                self.effect(op);
+                return -1;
+            end
+            return self.value(returns, op);
         end
 
         function convert(name as String, args as Array of Arg) as Int throws NotYet
@@ -413,6 +611,9 @@ end
 
 // The NIR name of a written type
 function kindName(t as TypeRef) as String throws NotYet
+    if not t.nullable and t.name == "Array" and t.inner.length == 1 then
+        return "array " + kindName(t.inner[0]);
+    end
     if not t.nullable and t.inner.length == 0 and t.items.length == 0 then
         match t.name
             case "Int" then
@@ -429,6 +630,41 @@ function kindName(t as TypeRef) as String throws NotYet
         end
     end
     throw new NotYet("the type ${t.name}");
+end
+
+// The same, but "" for a type that is not handled
+function kindOrNothing(t as TypeRef) as String
+    try
+        return kindName(t);
+    catch e as NotYet
+        return "";
+    end
+end
+
+// The type of one element of an array, or "" for what is not an array
+function itemKind(kind as String) as String
+    if kind.startsWith("array ") then
+        return kind[6..<kind.length];
+    end
+    return "";
+end
+
+// The type of what an extension method gives or takes, where "T" is "item"
+function memberKind(t as TypeRef, item as String) as String throws NotYet
+    if not t.nullable and t.name == "T" and t.inner.length == 0 then
+        return item;
+    end
+    if not t.nullable and t.name == "Array" and t.inner.length == 1 then
+        return "array " + memberKind(t.inner[0], item);
+    end
+    return kindName(t);
+end
+
+// A Char as it is written in NIR
+function quotedChar(text as String) as String
+    var made = text.replace("\\", "\\\\").replace("'", "\\'");
+    made = made.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    return "'" + made + "'";
 end
 
 // A text as it is written in NIR
@@ -458,7 +694,9 @@ function lower(program as ProgramTree) as String throws NotYet
         end
         var code = new Code(decl.name);
         code.returns = kindName(decl.returns[0]);
-        new Lowering(functions, code).whole(decl);
+        var lowering = new Lowering(functions, code);
+        lowering.extensions = program.extensions;
+        lowering.whole(decl);
         var text = code.describe();
         texts.add(text[0..<text.length - 1]);      // Without its last new line
     end
