@@ -159,6 +159,7 @@ class Lowering
         property pending as Array of CopyAsked = [];
         property selfAs as String = "";          // The class a contract speaks of
         property narrows as Map of (String, String) = [:];  // Sized types to check
+        property narrowedIn as Map of (String, Bool) = [:]; // Statements with one
         property bound as Map of (String, String) = [:];    // What "T" is in a copy
         property untyped as Map of (String, TypeRef) = [:]; // Of lambda parameters
 
@@ -1136,6 +1137,7 @@ class Lowering
             made.copied = self.copied;
             made.pending = self.pending;
             made.narrows = self.narrows;
+            made.narrowedIn = self.narrowedIn;
             made.bound = self.bound;
             made.untyped = self.untyped;
             return made;
@@ -1557,7 +1559,7 @@ class Lowering
         function any(e as Expr) as Int throws NotYet
             // A case of an "enum" with data, as the checker found it
             if self.narrows.length > 0 then
-                var named = self.narrows["case " + narrowKey(self.here, e)] ?? "";
+                var named = self.noted("case ", e);
                 if named != "" then
                     var args as Array of Arg = [];
                     match e
@@ -1632,8 +1634,7 @@ class Lowering
                     var made = "map ${self.kindOf(key)} ${self.kindOf(held)}";
                     return self.value(made, Op.NewMap(pairs));
                 case ListOf(items) then
-                    if self.narrows.length > 0
-                        and self.narrows["list " + narrowKey(self.here, e)] != null then
+                    if self.noted("list ", e) != "" then
                         return self.expressionAs(e, "list");
                     end
                     if items.length == 0 then
@@ -1780,10 +1781,15 @@ class Lowering
 
         // The sized type this expression goes into, or ""
         function limitOn(e as Expr) as String
-            if self.narrows.length == 0 then
+            return self.noted("", e);
+        end
+
+        // What the checker noted about this expression, "" when nothing
+        function noted(kind as String, e as Expr) as String
+            if self.narrows.length == 0 or self.narrowedIn[within(self.here)] == null then
                 return "";
             end
-            return self.narrows[narrowKey(self.here, e)] ?? "";
+            return self.narrows[kind + narrowKey(self.here, e)] ?? "";
         end
 
         // The same for the target of "+=", which is checked once computed
@@ -1791,7 +1797,7 @@ class Lowering
             if self.narrows.length == 0 then
                 return value;
             end
-            var limit = self.narrows["target " + narrowKey(self.here, target)] ?? "";
+            var limit = self.noted("target ", target);
             return self.fitted(limit, value);
         end
 
@@ -1800,7 +1806,7 @@ class Lowering
             if self.narrows.length == 0 then
                 return value;
             end
-            var name = self.narrows["narrowed " + narrowKey(self.here, e)] ?? "";
+            var name = self.noted("narrowed ", e);
             if name == "" then
                 return value;
             end
@@ -3464,6 +3470,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         lowering.copied = copied;
         lowering.pending = pending;
         lowering.narrows = program.narrows;
+        lowering.narrowedIn = program.narrowedIn;
         lowering.untyped = program.untyped;
         return lowering;
     end;

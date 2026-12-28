@@ -660,8 +660,11 @@ class ProgramTree
             self.untyped = found;
         end
 
-        function keepNarrows(found as Map of (String, String))
+        property narrowedIn as Map of (String, Bool) = [:];   // Statements with one
+
+        function keepNarrows(found as Map of (String, String), in_ as Map of (String, Bool))
             self.narrows = found;
+            self.narrowedIn = in_;
         end
 
         property tests as Array of FunctionDecl = [];    // test "name" ... end

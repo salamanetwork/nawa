@@ -49,11 +49,15 @@ end
 // The name under which the checker remembers one expression. The tree has no
 // identity, so it is its text, inside the text of the statement around it
 function narrowKey(around as Array of Said, e as Expr) as String
-    var within = "";
-    for s in around do
-        within = s.text();
+    return within(around) + " " + e.describe();
+end
+
+// The text of the statement around an expression, "" outside any
+function within(around as Array of Said) as String
+    if around.length == 0 then
+        return "";
     end
-    return within + " " + e.describe();
+    return around[around.length - 1].text();
 end
 
 // A statement and its text. Writing a statement out writes all that is inside
@@ -103,8 +107,13 @@ class Globals
             self.untyped[key] = kind;
         end
 
-        function narrow(key as String, limit as String)
+        // The statements that have a key above. Writing an expression as text is
+        // slow, so it is only done inside one of these
+        property narrowedIn as Map of (String, Bool) = [:];
+
+        function narrow(around as Array of Said, key as String, limit as String)
             self.narrows[key] = limit;
+            self.narrowedIn[within(around)] = true;
         end
 
         function addRequest(one as Request)
@@ -542,7 +551,7 @@ open class Rules
             var declared = self.variables[at].ty.unwrapped();
             var plain = now.unwrapped();
             if not sameTy(declared, plain) then
-                self.globals.narrow("narrowed " + narrowKey(self.here, e), plain.show());
+                self.globals.narrow(self.here, "narrowed " + narrowKey(self.here, e), plain.show());
             end
         end
 

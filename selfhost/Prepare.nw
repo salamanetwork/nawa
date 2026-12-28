@@ -254,7 +254,7 @@ function prepare(program as ProgramTree) as String
                     end
                 end
             end
-            program.keepNarrows(globals.narrows);
+            program.keepNarrows(globals.narrows, globals.narrowedIn);
             program.keepUntyped(globals.untyped);
             return withoutCopies(failed);
         end
