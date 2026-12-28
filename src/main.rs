@@ -20,6 +20,7 @@ mod heap;
 mod lexer;
 mod limits;
 mod meter;
+mod module;
 mod system;
 mod llvm;
 mod nir;
@@ -134,6 +135,31 @@ fn test(path: &str, source: &str, files: &mut Vec<SourceFile>) -> Result<bool, S
     }
     println!("{} passed, {failed} failed", code.tests.len() - failed);
     Ok(failed == 0)
+}
+
+// "nawa run-module program.nwm [arguments]": loads a NIR module, checks it and
+// runs it on the VM. With NAWA_TIMINGS set it says how long loading took
+fn run_module(path: &str, args: &[String]) {
+    let start = std::time::Instant::now();
+    let loaded = module::read(&read_source(path)).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        process::exit(1);
+    });
+    let read = start.elapsed();
+    let code = module::bytecode(&loaded).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        process::exit(1);
+    });
+    if env::var_os("NAWA_TIMINGS").is_some() {
+        let both = start.elapsed();
+        eprintln!("read {read:?}, verify and bytecode {:?}", both - read);
+    }
+    if let Err(message) = vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout()) {
+        let files = module::sources(&loaded);
+        let main = loaded.files.first().map_or(path, String::as_str);
+        eprint!("{}", diagnostics::render(main, &files, &message));
+        process::exit(1);
+    }
 }
 
 // "nawa tokens file.nw": what the lexer reads, "line:column token" a line
@@ -336,6 +362,10 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "setup") {
         return setup(&args[1..]);
+    }
+    // Experimental: runs a NIR module written by the compiler in Nawa
+    if args.first().map_or(false, |a| a == "run-module") && args.len() >= 2 {
+        return run_module(&args[1], &args[2..]);
     }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);

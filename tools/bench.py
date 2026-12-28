@@ -106,6 +106,39 @@ for name, path, runs in programs:
 row("start: nawa hello.nw (VM)", [nawa, hello])
 row("start: native hello", [native])
 
+
+# The NIR module experiment (examples/module_poc): "nawa file.nw" against the
+# front end in Nawa writing a module and "nawa run-module" running it
+def functions(count):
+    text = "import Nawa.IO;\n"
+    for i in range(count):
+        text += f"""function work{i}(n as Int) as Int
+    var total = {i};
+    for k in 0..<n do
+        if k % 2 == 0 then total += k * 3; else total -= 1; end
+    end
+    var note = "work{i}: ${{total}}";
+    return total + note.length;
+end
+"""
+    text += "function main() as Void\n    var all = 0;\n"
+    text += "".join(f"    all += work{i}(10);\n" for i in range(count))
+    return text + "    echo! all;\nend\n"
+
+
+with open(os.path.join(root, "examples/module_poc/poc.nw"), encoding="utf-8") as file:
+    # Without the mistake it ends with, as a failed run is not timed
+    demo = write("demo.nw", file.read().replace("    echo! average(sum(nothing), nothing.length);\n", ""))
+writer = os.path.join(work, "writer" + EXE)
+subprocess.run([nawa, "build", os.path.join(root, "selfhost/module.nw"), "-o", writer], check=True)
+for name, path in (("demo", demo), ("functions-300", write("functions.nw", functions(300)))):
+    module = os.path.join(work, name + ".nwm")
+    row(f"run, current: {name}", [nawa, path])
+    script = os.path.join(root, "selfhost/module.nw")
+    row(f"module, front end on the VM: {name}", [nawa, script, library, path, module])
+    row(f"module, front end native: {name}", [writer, library, path, module])
+    row(f"module, run-module: {name}", [nawa, "run-module", module])
+
 report = f"### {platform.system()} {platform.machine()}, {os.cpu_count()} cores\n\n" + "\n".join(rows) + "\n"
 print(report)
 summary = os.environ.get("GITHUB_STEP_SUMMARY")

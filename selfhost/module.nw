@@ -1,0 +1,64 @@
+// EXPERIMENTAL (proof of concept): the front end in Nawa writes a program as a
+// NIR module, and the VM in Rust runs it:
+//
+//   nawa selfhost/module.nw lib/Nawa program.nw program.nwm
+//   nawa run-module program.nwm
+//
+// A fourth word "time" also says how long each step took.
+import Nawa.IO;
+import Nawa.Env;
+import Nawa.File;
+import Nawa.Time;
+import Loader;
+import Prepare;
+import Lower;
+import Nir;
+import Report;
+import ModuleWriter;
+
+function stop(message as String) as Void
+    Console.error(message);
+    Env.exit(1);
+end
+
+function main(args as Array of String) as Void
+    if args.length != 3 and args.length != 4 then
+        Console.error("usage: nawa selfhost/module.nw <library folder> <file.nw> <out.nwm> [time]");
+        Env.exit(2);
+    end
+    var file = args[1];
+    var loader = new Loader(args[0]);
+    try
+        var start = Time.now();
+        var program = loader.load(file);
+        var starts = false;
+        for f in program.functions do
+            starts = starts or f.name == "main";
+        end
+        if not starts then
+            stop(report(file, loader.paths, "there is no 'main' function"));
+        end
+        var loaded = Time.now();
+        var mistake = prepare(program);
+        if mistake != "" then
+            stop(report(file, loader.paths, mistake));
+        end
+        var checked = Time.now();
+        var shapes as Array of Shape = [];
+        var codes = lowerCodes(program, true, shapes);
+        var lowered = Time.now();
+        var text = moduleText(codes, loader.paths);
+        if not File.write(args[2], text) then
+            stop("cannot write ${args[2]}");
+        end
+        if args.length == 4 then
+            Console.error("load ${loaded - start} ms, check ${checked - loaded} ms, "
+                + "lower ${lowered - checked} ms, write ${Time.now() - lowered} ms, "
+                + "module ${text.length} characters");
+        end
+    catch e as LoadError
+        stop(report(file, loader.paths, e.message));
+    catch e as NotYet
+        stop(report(file, loader.paths, e.message));
+    end
+end

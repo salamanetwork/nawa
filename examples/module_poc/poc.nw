@@ -1,0 +1,40 @@
+// The demonstration program of the NIR module experiment: variables, functions,
+// arithmetic and conditions, and then a mistake while running, which must point
+// at its own line here:
+//
+//   nawa selfhost/module.nw lib/Nawa examples/module_poc/poc.nw poc.nwm
+//   nawa run-module poc.nwm
+import Nawa.IO;
+
+function grade(score as Int) as String
+    if score >= 90 then
+        return "excellent";
+    else if score >= 50 then
+        return "passed";
+    end
+    return "failed";
+end
+
+function sum(numbers as Array of Int) as Int
+    var total = 0;
+    for n in numbers do
+        total += n;
+    end
+    return total;
+end
+
+function average(total as Int, count as Int) as Int
+    return total / count;          // Fails when there is nothing to divide by
+end
+
+function main() as Void
+    var scores = [95, 72, 40];
+    var total = sum(scores);
+    echo! "total: ${total}";
+    echo! "average: ${average(total, scores.length)}";
+    for s in scores do
+        echo! "${s}: ${grade(s)}";
+    end
+    var nothing as Array of Int = [];
+    echo! average(sum(nothing), nothing.length);
+end

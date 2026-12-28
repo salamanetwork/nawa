@@ -1,0 +1,153 @@
+// EXPERIMENTAL (proof of concept): writes a program's NIR as a "NIR module",
+// which "nawa run-module" runs on the VM (src/module.rs reads it). One item per
+// line, fields separated by tabs, and the version in the first line.
+//
+// Only what the script reaches is written: functions, locals and plain values.
+// Classes, statics, tests and "try" are not carried yet, and are refused.
+import Nawa.Text;
+import Nir;
+import Lower;
+
+// The text of the module; "paths" are the program's files, as lines count them
+function moduleText(codes as Array of Code, paths as Array of String) as String
+                    throws NotYet
+    var byName as Map of (String, Code) = [:];
+    for code in codes do
+        byName[code.name] = code;
+    end
+    // The script is the last code. "wanted" grows while it is read
+    var wanted as Array of Code = [codes[codes.length - 1]];
+    var seen = new Set of String();
+    seen.add(wanted[0].name);
+    var body = new StringBuilder();
+    var next = 0;
+    while next < wanted.length do
+        var code = wanted[next];
+        next += 1;
+        for name in moduleFunction(body, code) do
+            if not seen.contains(name) then
+                var called = byName[name];
+                if called == null then
+                    throw new NotYet("a call of '${name}' in a module");
+                end
+                seen.add(name);
+                wanted.add(called);
+            end
+        end
+    end
+    var text = new StringBuilder();
+    text.add("nawa-module\t1\n");
+    for path in paths do
+        text.add("file\t${path}\n");
+    end
+    text.add(body.toString());
+    text.add("end-module\t${wanted.length}\n");
+    return text.toString();
+end
+
+// Writes one function and gives the names it calls
+function moduleFunction(text as StringBuilder, code as Code) as Array of String throws NotYet
+    var calls as Array of String = [];
+    text.add("function\t${code.name}\t${code.params}\t${moduleKind(code.returns)}\n");
+    var kinds = new StringBuilder();
+    kinds.add("regs");
+    for kind in code.kinds do
+        kinds.add("\t" + moduleKind(kind));
+    end
+    text.add(kinds.toString() + "\n");
+    for i in 0..<code.localNames.length do
+        text.add("local\t${code.localNames[i]}\t${moduleKind(code.localKinds[i])}\n");
+    end
+    for block in code.blocks do
+        text.add("block\n");
+        for i in 0..<block.code.length do
+            var inst = block.code[i];
+            var target = "-";
+            if inst.target >= 0 then
+                target = "${inst.target}";
+            end
+            text.add("i\t${block.lines[i]}\t${target}\t${moduleOperation(inst.op, calls)}\n");
+        end
+        var ending = match block.ending
+            case Jump(to) => "jump\t${to}";
+            case Branch(cond, yes, no) => "branch\t${cond}\t${yes}\t${no}";
+            case Give(value) => moduleReturn(value);
+            case MissingReturn => "missingreturn";
+            else => "";
+        end;
+        if ending == "" then
+            throw new NotYet("'try' and 'throw' in a module");
+        end
+        text.add("end\t${block.line}\t${ending}\n");
+    end
+    return calls;
+end
+
+function moduleKind(kind as String) as String throws NotYet
+    for word in ["obj ", "iface ", "tuple", "fn "] do
+        if kind.contains(word) then
+            throw new NotYet("the type '${kind}' in a module");
+        end
+    end
+    return kind;
+end
+
+function moduleReturn(value as Int) as String
+    if value < 0 then
+        return "ret\t-";
+    end
+    return "ret\t${value}";
+end
+
+function moduleRegisters(registers as Array of Int) as String
+    var text = new StringBuilder();
+    for r in registers do
+        text.add("\t${r}");
+    end
+    return text.toString();
+end
+
+// The operation and its arguments, and in "calls" the names it calls
+function moduleOperation(op as Op, calls as Array of String) as String throws NotYet
+    var text = match op
+        case Constant(kind, written) => "const\t${kind}\t${written}";
+        case Load(slot) => "load\t${slot}";
+        case Store(slot, value) => "store\t${slot}\t${value}";
+        case Clear(slot) => "clear\t${slot}";
+        case Binary(name, left, right) => "binary\t${name}\t${left}\t${right}";
+        case Unary(name, value) => "unary\t${name}\t${value}";
+        case Convert(value) => "convert\t${value}";
+        case AsText(value) => "astext\t${value}";
+        case NewList(items) => "newlist" + moduleRegisters(items);
+        case NewArray(items) => "newarray" + moduleRegisters(items);
+        case NewMap(pairs) => "newmap" + moduleRegisters(pairs);
+        case Fit(limit, value) => "fit\t${limit}\t${value}";
+        case Concat(parts) => "concat" + moduleRegisters(parts);
+        case Call(name, args) => "call\t${name}" + moduleRegisters(args);
+        case Closure(name, captured) => "closure\t${name}" + moduleRegisters(captured);
+        case CallValue(value, args) => "callvalue\t${value}" + moduleRegisters(args);
+        case Native(name, args) => "native\t${name}" + moduleRegisters(args);
+        case Index(whole, key) => "index\t${whole}\t${key}";
+        case SetIndex(whole, key, value) => "setindex\t${whole}\t${key}\t${value}";
+        case Slice(whole, from, to, inclusive) =>
+            "slice\t${whole}\t${from}\t${to}\t${inclusive}";
+        case Length(value) => "length\t${value}";
+        case Wrap(value) => "wrap\t${value}";
+        case Unwrap(value) => "unwrap\t${value}";
+        case Nothing(kind) => "nothing\t${kind}";
+        case Check(kind, value) => "check\t${kind}\t${value}";
+        case CheckEqual(left, right) => "checkequal\t${left}\t${right}";
+        else => "";
+    end;
+    if text == "" then
+        throw new NotYet("classes, statics and 'try' in a module");
+    end
+    match op
+        case Call(name, args) then
+            calls.add(name);
+        case Closure(name, captured) then
+            calls.add(name);
+        else
+    end
+    return text;
+end

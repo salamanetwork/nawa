@@ -3,7 +3,7 @@ name: Bench
 # numbers are read in the log and in the summary of the run
 on:
   push:
-    paths: ["tools/**", "selfhost/**", "src/**", "runtime/**", "lib/**", ".github/workflows/bench.yml"]
+    paths: ["tools/**", "examples/module_poc/**", "selfhost/**", "src/**", "runtime/**", "lib/**", ".github/workflows/bench.yml"]
 permissions:
   contents: read
 jobs:

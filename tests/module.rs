@@ -1,0 +1,81 @@
+// EXPERIMENTAL (proof of concept): the front end in Nawa writes a NIR module
+// (selfhost/module.nw) and the VM in Rust runs it (src/module.rs). For every
+// program it takes, it must do exactly what "nawa program.nw" does. A program
+// with something a module cannot carry yet must be refused, with "not yet".
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn nawa(words: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_nawa"))
+        .args(words)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn said(output: &Output) -> (Option<i32>, String, String) {
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).replace('\r', ""),
+        String::from_utf8_lossy(&output.stderr).replace('\r', ""),
+    )
+}
+
+fn nawa_files(folder: &str) -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(folder)).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "nw"))
+        .map(|path| path.strip_prefix(root).unwrap().to_path_buf())
+        .collect();
+    files.sort();
+    files
+}
+
+// Writes the module of "file". None: refused, as it has what is not carried yet
+fn written(file: &str, module: &str) -> Option<()> {
+    let made = nawa(&["selfhost/module.nw", "lib/Nawa", file, module]);
+    if made.status.success() {
+        return Some(());
+    }
+    let (_, _, why) = said(&made);
+    // A mistake in the program must be the one "nawa" reports
+    assert!(why.contains("not yet:") || why == said(&nawa(&[file])).2, "{file}: {why}");
+    None
+}
+
+#[test]
+fn a_module_runs_as_the_program_does() {
+    let module = std::env::temp_dir().join(format!("nawa-module-{}.nwm", std::process::id()));
+    let module = module.to_str().unwrap();
+
+    // The demonstration: the same output, and the mistake at the same line
+    let demo = "examples/module_poc/poc.nw";
+    written(demo, module).expect("the demonstration program is taken");
+    let ran = said(&nawa(&["run-module", module]));
+    assert_eq!(ran, said(&nawa(&[demo])));
+    assert!(ran.1.contains("95: excellent"), "{}", ran.1);
+    assert!(ran.2.contains("poc.nw:27:5: error: division by zero"), "{}", ran.2);
+    assert!(ran.2.contains("at main (examples/module_poc/poc.nw:39)"), "{}", ran.2);
+
+    // Every small program of the project that a module can carry
+    let mut same = 0;
+    for folder in ["examples", "tests/baseline", "tests/reuse"] {
+        for file in nawa_files(folder) {
+            let file = file.to_str().unwrap().replace('\\', "/");
+            let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&file));
+            let text = text.unwrap();
+            // Programs that read the clock or chance cannot be compared
+            if !text.contains("function main") || text.contains("Time.") || text.contains("Random.") {
+                continue;
+            }
+            if written(&file, module).is_some() {
+                assert_eq!(said(&nawa(&["run-module", module])), said(&nawa(&[&file])), "{file}");
+                same += 1;
+            }
+        }
+    }
+    assert!(same >= 10, "only {same} programs were taken");
+    let _ = std::fs::remove_file(module);
+}
