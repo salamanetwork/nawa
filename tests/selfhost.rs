@@ -872,6 +872,39 @@ function main() as Void
         echo! ch;
     end
 end"##,
+    r##"import Nawa.IO;
+
+const LIMIT = 10;
+const NAME as String = "nawa";
+
+open class Animal
+end
+
+class Dog inherits Animal
+    public
+        property name as String = "rex";
+
+        static function make() as Dog
+            return new Dog();
+        end
+    end
+end
+
+function main() as Void
+    echo! LIMIT * 2;
+    echo! NAME + "!";
+    var a as Animal = Dog.make();
+    var n as Float = 2.5;
+    echo! n * 2.0;
+    echo! (Int("12") ?? 0) + 1;
+    echo! Float("1.5") ?? 0.0;
+    var f = 5;
+    f %= 3;
+    echo! f << 2;
+    echo! f & 3 | 4 ^ 1;
+    echo! 7 / 2;
+    echo! -f;
+end"##,
 ];
 
 #[test]

@@ -109,6 +109,7 @@ class Lowering
         property statics as Map of (String, TypeRef) = [:];
         property staticCalls as Map of (String, FunctionDecl) = [:];
         property enums as Map of (String, EnumDecl) = [:];      // With plain values
+        property consts as Map of (String, FieldDecl) = [:];    // Outside any class
 
         function Lowering(functions as Map of (String, FunctionDecl), f as Code) as Self
             self.functions = functions;
@@ -145,6 +146,30 @@ class Lowering
                 else
                     return "";
             end
+        end
+
+        function isLocal(name as String) as Bool
+            for one in self.scope do
+                if one.name == name then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        // A constant outside any class is written out where it is used
+        function constantOf(field as FieldDecl) as Int throws NotYet
+            var hidden = self.scope;
+            self.scope = [];
+            var wanted = kindOrNothing(field.kind, self.known);
+            var made = -1;
+            if wanted == "" then
+                made = self.expression(field.fallback[0]);
+            else
+                made = self.expressionAs(field.fallback[0], wanted);
+            end
+            self.scope = hidden;
+            return made;
         end
 
         function declare(name as String, kind as String) as Int
@@ -888,6 +913,10 @@ class Lowering
                 case TextValue(written) then
                     return self.value("str", Op.Constant("str", quoted(written)));
                 case Name(name) then
+                    var fixed = self.consts[name];
+                    if fixed != null and not self.isLocal(name) then
+                        return self.constantOf(fixed);
+                    end
                     return self.load(self.find(name));
                 case Interpolation(parts) then
                     var texts as Array of Int = [];
@@ -1651,7 +1680,11 @@ class Lowering
                 return self.value("str", Op.AsText(value));
             end
             if from == "str" then
-                throw new NotYet("reading a number from text");
+                // A text may not be a number: the answer is "Int?" or "Float?"
+                if name == "Int" then
+                    return self.value("opt i64", Op.Convert(value));
+                end
+                return self.value("opt f64", Op.Convert(value));
             end
             if name == "Int" then
                 return self.value("i64", Op.Convert(value));
@@ -1913,6 +1946,10 @@ function lower(program as ProgramTree) as String throws NotYet
             known.add("${listed.name} as ${listed.base.name}");
         end
     end
+    var consts as Map of (String, FieldDecl) = [:];
+    for one in program.consts do
+        consts[one.name] = one;
+    end
     var statics as Map of (String, TypeRef) = [:];
     var staticCalls as Map of (String, FunctionDecl) = [:];
     for one in program.classes do
@@ -1934,6 +1971,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.statics = statics;
         lowering.staticCalls = staticCalls;
         lowering.enums = enums;
+        lowering.consts = consts;
         return lowering;
     end;
     for decl in program.functions do
