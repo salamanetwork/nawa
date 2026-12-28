@@ -559,6 +559,10 @@ pub extern "C" fn nawa_rt_equals(a: *const heap::Header, b: *const heap::Header)
 /// The text of a text, an object or null
 #[no_mangle]
 pub extern "C" fn nawa_rt_show(value: *const heap::Header) -> *mut heap::Header {
+    // A text is its own writing, and never changes: no copy is made
+    if heap::type_of(value) == -10 {
+        return value as *mut heap::Header;
+    }
     owned(heap::show(heap::Kind::Reference, value as u64))
 }
 
