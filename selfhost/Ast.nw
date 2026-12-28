@@ -654,6 +654,12 @@ class ProgramTree
         property statements as Array of Stmt = [];       // Written outside any function
         property narrows as Map of (String, String) = [:];    // Found by the checker
 
+        property untyped as Map of (String, TypeRef) = [:];
+
+        function keepUntyped(found as Map of (String, TypeRef))
+            self.untyped = found;
+        end
+
         function keepNarrows(found as Map of (String, String))
             self.narrows = found;
         end

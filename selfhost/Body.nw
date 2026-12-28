@@ -1701,6 +1701,8 @@ class Checker inherits Rules
                         throw new CheckError("write the type: ${p.name} as ...");
                     end
                     ty = known[number];
+                    var key = "${line} " + narrowKey(self.here, Expr.Name(p.name));
+                    self.globals.untype(key, writtenType(ty));
                 else
                     ty = c.resolve(p.kind[0]);
                 end

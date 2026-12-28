@@ -74,6 +74,13 @@ class Globals
         // The key is the line and the text of the expression (narrowKey)
         property narrows as Map of (String, String) = [:];
 
+        // What the parameters of a lambda with no types written turned out to be
+        property untyped as Map of (String, TypeRef) = [:];
+
+        function untype(key as String, kind as TypeRef)
+            self.untyped[key] = kind;
+        end
+
         function narrow(key as String, limit as String)
             self.narrows[key] = limit;
         end

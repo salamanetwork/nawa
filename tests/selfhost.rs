@@ -1230,6 +1230,176 @@ end"##,
     r##"import Nawa.IO; class Stack of T private var items as Array of T = []; end public function push(x as T) as Void self.items.add(x); end function pop() as T? if self.items.length == 0 then return null; end return self.items.removeAt(self.items.length - 1); end end end record Pair of (K, V)(key as K, value as V); function first of T(items as Array of T) as T? if items.length == 0 then return null; end return items[0]; end function pair of (A, B)(a as A, b as B) as Tuple of (A, B) return (a, b); end var s = new Stack of Int(); s.push(1); s.push(2); echo! s.pop() ?? 0; var t as Stack of String = new Stack of String(); t.push("x"); echo! t.pop() ?? ""; var p = new Pair of (String, Int)("a", 1); echo! p; echo! p == new Pair of (String, Int)("a", 1); var n = first([5, 6]); if n != null then echo! n + 1; end var (a, b) = pair("q", 2.5); echo! a.length; echo! b + 0.5;"##,
     r##"import Nawa.IO; class S public var n as Int = 2; function with of U(f as function(Int) as U) as U return f(self.n); end static function twice of T(v as T) as Array of T return [v, v]; end end end echo! new S().with(function(x as Int) => x * 10); echo! new S().with(function(x as Int) => "n${x}"); echo! S.twice("a");"##,
     r##"import Nawa.IO; extend String function longerThan(n as Int = 3) as Bool return self.length > n; end end extend Array of T function first() as T? if self.length == 0 then return null; end return self[0]; end function has2(x as T) as Bool return self.contains(x) and self.length >= 2; end mutating function twice(x as T) as Void self.add(x); self.add(x); end end extend Array of Int function sum() as Int var t = 0; for x in self do t += x; end return t; end end echo! "Nawa".longerThan(); echo! "Nawa".longerThan(n = 5); var a as Array of Int = []; echo! a.first() ?? -1; a.twice(4); echo! a.sum(); echo! a.has2(4); echo! ["x"].first() ?? "-"; var b as Array? of Int = null; echo! b?.sum() == null;"##,
+    r##"// Ranges as arrays, counting down and by steps, and ranges of characters
+import Nawa.IO;
+
+function kindOf(c as Char) as String
+    return match c
+        case 'a'..'z' => "lower";
+        case 'A'..'Z', '0'..'9' => "other";
+        else => "?";
+    end;
+end
+
+function rangesSection() as Void
+    echo! [1..5];
+    echo! [1..<5];
+    echo! "${[5..1]} ${[5..1 step -1]} ${[5..<1 step -2]} ${[0..10 step 3]}";
+    echo! "${['a'..'e']} ${['e'..'a' step -2]}";
+    echo! [0, 1..3, 9, ..[7]];
+
+    var step = 3;                       // "step" is a word only after a range
+    var made = [1..step];
+    made.add(4);
+    echo! made;
+
+    for i in 10..1 step -step do
+        echo! i;
+    end
+    for c in 'x'..<'z' do
+        echo! c;
+    end
+    for i in 1..20 step 4 do
+        if i == 5 then
+            continue;
+        end
+        if i > 12 then
+            break;
+        end
+        echo! i;
+    end
+
+    echo! "${kindOf('q')} ${kindOf('7')} ${kindOf('!')}";
+    // The codes between these two that are no characters are passed over
+    var gap = [Char.from(0xD7FF) ?? 'a'..Char.from(0xE000) ?? 'b'];
+    echo! gap.length;
+end"##,
+    r##"// Functions inside functions, and function values that change what is around
+import Nawa.IO;
+
+function counterFrom(start as Int) as function() as Int
+    return function() as Int
+        start += 1;
+        return start;
+    end;
+end
+
+function localsSection()
+    var next = counterFrom(10);
+    next();
+    echo! next();
+
+    var steps = 0;
+    var seen as Array of Int = [];
+    function factorial(x as Int) as Int
+        steps += 1;
+        if x <= 1 then
+            return 1;
+        end
+        seen.add(x);
+        return x * factorial(x - 1);
+    end
+    echo! factorial(5);
+    echo! "${steps} ${seen}";
+
+    var text = "";
+    function note(word as String)
+        text += word;
+    end
+    note("a");
+    note("b");
+    echo! text;
+end"##,
+    r##"import Nawa.IO; function double(x as Int) as Int return x * 2; end function apply(a as Array of Int, f as function(Int) as Int) as Array of Int var out as Array of Int = []; for x in a do out.add(f(x)); end return out; end function map of (A, B)(a as Array of A, f as function(A) as B) as Array of B var out as Array of B = []; for x in a do out.add(f(x)); end return out; end function adder(n as Int) as function(Int) as Int return function(x as Int) => x + n; end class C private var k as Int = 5; end public var op as function(Int) as Int = double; function all(a as Array of Int) as Array of Int return apply(a, function(x as Int) => x + self.k); end end end var r = apply([1, 2], double); echo! r[0] + r[1]; echo! adder(10)(1); var k = 3; var f = function(x as Int) => x * k; k = 100; echo! f(2); var s = map([1, 2], function(x as Int) => "n${x}"); echo! s[1]; var c = new C(); echo! c.all([1])[0]; echo! c.op(4); var say = function(t as String) as Void echo! t; end; say("hi"); var ops = ["d": double]; var g = ops["d"]; if g != null then echo! g(21); end var nested = function(a as Int) => function(b as Int) => a + b + k; echo! nested(1)(2); for i in 0..300 do var h = adder(i); if h(1) != i + 1 then echo! "bad"; end end"##,
+    r##"import Nawa.IO; function span(a as Array of Int) as Tuple of (Int, Int) return (a[0], a[a.length - 1]); end var (low, high) = span([3, 5, 9]); echo! low + high; var p = ("Ahmed", 40); echo! p[0].length; echo! p[1] + 1; var t as Tuple of (String?, List, Any) = (null, [1, "a"], 2.5); echo! t[0] ?? "none"; echo! t[1].length; var many as Array of Tuple of (Int, String) = [(1, "a"), (2, "b")]; for row in many do var (n, s) = row; echo! "${n}${s}"; end"##,
+    r##"import Nawa.IO; var line = Console.readLine(); var sum = 0; while line != null do sum += Int(line) ?? 0; line = Console.readLine(); end echo! sum;"##,
+    r##"import Nawa.IO; import Nawa.Decimal; var q = 3; var p = 2.50d; echo! p * q; echo! q * p; echo! q - p; echo! 10 / 4d; echo! p % 2; var t = 0d; t += q; t *= 2; t -= 1; echo! t; t /= 2; echo! t; echo! p > 2; echo! 3 <= p; echo! 5d == 5; echo! 5 != 5.00d; var m as Decimal? = 4d; echo! m == 4; var n as Int? = null; echo! n == p;"##,
+    r##"import Nawa.IO; import Nawa.Types.*; var big = UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0); echo! big; var u as UnsignedInteger = 5; u += 10; u *= 2; echo! u; echo! u / 4; echo! u > 29; echo! u == 30; echo! big >> 60; echo! Int(u) + 1; var list as Array of UnsignedInteger64 = [u, 1]; list.sort(); echo! list[0]; var a as Any = u; echo! a is UnsignedInteger64;"##,
+    r##"// A small invoice: Decimal for money, StringBuilder for the printout
+import Nawa.IO;
+import Nawa.Text;
+
+record Line(name as String, price as Decimal, quantity as Int);
+
+class Invoice
+    invariant self.total >= 0d
+
+    private
+        var lines as Array of Line = [];
+        var total as Decimal = 0d;
+    end
+
+    public
+        function add(line as Line) as Void
+            requires line.price > 0
+            requires line.quantity > 0
+            ensures self.total == old(self.total) + line.price * line.quantity
+
+            self.lines.add(line);
+            self.total += line.price * line.quantity;
+        end
+
+        function print(taxRate as Decimal) as String
+            requires taxRate >= 0d
+
+            var out = new StringBuilder();
+            var rule = "-".repeat(36);
+            out.addLine("Item".padRight(14) + "Qty".padLeft(6) + "Amount".padLeft(16));
+            out.addLine(rule);
+            for line in self.lines do
+                var amount = line.price * line.quantity;
+                out.addLine(line.name.padRight(14)
+                    + String(line.quantity).padLeft(6)
+                    + amount.toFixed(2).padLeft(16));
+            end
+            out.addLine(rule);
+
+            var tax = (self.total * taxRate).round(2);
+            out.addLine("Total".padRight(20) + self.total.toFixed(2).padLeft(16));
+            out.addLine("Tax".padRight(20) + tax.toFixed(2).padLeft(16));
+            out.addLine("Due".padRight(20) + (self.total + tax).toFixed(2).padLeft(16));
+            return out.toString();
+        end
+    end
+end
+
+// "name,price,quantity" gives a Line, or null if the text is not one
+function parse(text as String) as Line?
+    var parts = text.split(",");
+    if parts.length != 3 then
+        return null;
+    end
+    var price = Decimal(parts[1]);
+    var quantity = Int(parts[2].trim());
+    if price == null or quantity == null then
+        return null;
+    end
+    if price <= 0 or quantity <= 0 then
+        return null;
+    end
+    return new Line(parts[0].trim(), price, quantity);
+end
+
+function main(args as Array of String) as Void
+    var input = """
+        Switch, 149.99, 2
+        Patch cable, 3.50, 24
+        Router, 320, 1
+        Broken line
+        """;
+
+    var invoice = new Invoice();
+    for row in input.split("\n") do
+        var line = parse(row);
+        if line != null then
+            invoice.add(line);
+        else
+            echo! "skipped: ${row}";
+        end
+    end
+
+    echo! invoice.print(0.05d);
+end"##,
 ];
 
 #[test]

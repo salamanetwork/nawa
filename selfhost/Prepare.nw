@@ -255,6 +255,7 @@ function prepare(program as ProgramTree) as String
                 end
             end
             program.keepNarrows(globals.narrows);
+            program.keepUntyped(globals.untyped);
             return withoutCopies(failed);
         end
         var changes as Array of Change = [];

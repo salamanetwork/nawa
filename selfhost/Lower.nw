@@ -73,6 +73,14 @@ end
 record Kept(owner as String, condition as Expr)
 end
 
+// A range being counted through, and the blocks of one round of it
+record Counting(counter as Int, end_ as Int, step_ as Int, inclusive as Bool, chars as Bool,
+                kind as String)
+end
+
+record Turn(head as Int, again as Int, out as Int)
+end
+
 // A copy of a method that "extend" adds, still to be written at extras[at]
 record CopyAsked(at as Int, name as String, code as FunctionDecl, own as String,
                  bound as Map of (String, String), owner as String, visible as Bool)
@@ -149,6 +157,7 @@ class Lowering
         property selfAs as String = "";          // The class a contract speaks of
         property narrows as Map of (String, String) = [:];  // Sized types to check
         property bound as Map of (String, String) = [:];    // What "T" is in a copy
+        property untyped as Map of (String, TypeRef) = [:]; // Of lambda parameters
 
         function typed(t as TypeRef) as String throws NotYet
             return boundKind(t, self.bound, self.known);
@@ -206,7 +215,8 @@ class Lowering
             if receiver >= 0 then
                 own = self.kindOf(receiver);
             end
-            if not self.copied.contains(called) then
+            // The code of the library is not written out
+            if found.line < 4000000000 and not self.copied.contains(called) then
                 self.copied.add(called);
                 self.pending.add(new CopyAsked(self.extras.length, called, found, own, bound_,
                                                owner, visible));
@@ -348,6 +358,17 @@ class Lowering
             throw new NotYet("a ${found} where a ${wanted} goes");
         end
 
+        function towards(r as Int, both as String) as Int throws NotYet
+            var found = self.kindOf(r);
+            if found == both then
+                return r;
+            end
+            if found.startsWith("opt ") then
+                return self.value(both, Op.Convert(r));
+            end
+            return self.fits(r, both);
+        end
+
         // A value that is surely not null
         function sure(r as Int) as Int
             var kind = self.kindOf(r);
@@ -379,10 +400,8 @@ class Lowering
                         return self.fits(made, wanted);
                     end
                 case Lambda(params, returns, arrow, body, own, line) then
-                    if own == "" then
-                        var made = self.lambda(params, returns, arrow, body, line, wanted);
-                        return self.fits(made, wanted);
-                    end
+                    var made = self.lambda(params, returns, arrow, body, line, wanted, own);
+                    return self.fits(made, wanted);
                 case MatchOf(subject, arms, otherwise) then
                     return self.choose(subject, arms, otherwise, wanted);
                 case ListOf(items) then
@@ -403,6 +422,15 @@ class Lowering
                         end
                         var array = self.value(plainKind(wanted), Op.NewArray(made));
                         return self.fits(array, wanted);
+                    end
+                case TupleOf(items) then
+                    var parts = tupleKinds(plainKind(wanted));
+                    if parts.length == items.length then
+                        var made as Array of Int = [];
+                        for i in 0..<items.length do
+                            made.add(self.expressionAs(items[i], parts[i]));
+                        end
+                        return self.fits(self.value(plainKind(wanted), Op.NewTuple(made)), wanted);
                     end
                 case MapOf(keys, values) then
                     var plain = plainKind(wanted);
@@ -550,10 +578,23 @@ class Lowering
                     self.loops.removeAt(self.loops.length - 1);
                     self.leave(Ending.Jump(head), out);
                 case ForRange(name, from, to, step, inclusive, body) then
-                    if step.length > 0 then
-                        throw new NotYet("a range with a step");
+                    // A step, or a range of characters, needs the longer loop
+                    var start = self.sure(self.expression(from));
+                    if step.length > 0 or self.kindOf(start) == "char" then
+                        var outer = self.scope.length;
+                        var around = self.here;
+                        var range = self.rangeStart(start, to, step, inclusive);
+                        var item = self.declare(name, range.kind);
+                        var round = self.rangeHead(range, item);
+                        self.loops.add(new Round(round.again, round.out, self.waiting.length));
+                        self.block(body);
+                        self.loops.removeAt(self.loops.length - 1);
+                        self.here = around;
+                        self.rangeTail(range, round);
+                        self.forget(outer);
+                    else
+                        self.countThrough(name, start, to, inclusive, body);
                     end
-                    self.countThrough(name, from, to, inclusive, body);
                 case ForEachIn(name, items, body) then
                     self.through(name, items, body);
                 case ReturnWith(value) then
@@ -937,7 +978,7 @@ class Lowering
         // code is written after all the other functions
         function lambda(params as Array of LambdaParam, returns as Array of TypeRef,
                         arrow as Array of Expr, body as Array of Stmt, line as Int,
-                        wanted as String) as Int throws NotYet
+                        wanted as String, self_ as String = "") as Int throws NotYet
             var reads = new Reads();
             if arrow.length > 0 then
                 reads.expr(arrow[0]);
@@ -972,10 +1013,15 @@ class Lowering
             for i in 0..<params.length do
                 var kind = "";
                 if params[i].kind.length == 0 then
-                    if i >= known.length - 1 then
+                    var key = "${line} " + narrowKey(self.here, Expr.Name(params[i].name));
+                    var found = self.untyped[key];
+                    if i < known.length - 1 and known[i] != "?" then
+                        kind = known[i];
+                    else if found != null then
+                        kind = self.typed(found);
+                    else
                         throw new NotYet("a parameter with no type");
                     end
-                    kind = known[i];
                 else
                     kind = self.typed(params[i].kind[0]);
                 end
@@ -1000,6 +1046,25 @@ class Lowering
                 inner.effect(Op.Store(slot, i));
             end
             code.params = kinds.length;
+            // A local function calls itself through a value made from the same
+            // captures; its place among the others is taken before its body
+            var place = -1;
+            if self_ != "" then
+                place = self.extras.length;
+                self.extras.add("");
+                var back = declared;
+                if back == "" then
+                    back = "void";
+                end
+                var passed as Array of Int = [];
+                for i in 0..<captured.length do
+                    passed.add(i);
+                end
+                var kind = writtenFunction(own, back);
+                var me = inner.value(kind, Op.Closure(shown, passed));
+                var slot = inner.declare(self_, kind);
+                inner.effect(Op.Store(slot, me));
+            end
             if arrow.length > 0 then
                 var answer = -1;
                 if declared == "void" then
@@ -1024,7 +1089,11 @@ class Lowering
                     inner.close(Ending.MissingReturn);
                 end
             end
-            self.extras.add(trimLast(code.describe()));
+            if place >= 0 then
+                self.extras[place] = trimLast(code.describe());
+            else
+                self.extras.add(trimLast(code.describe()));
+            end
             var shape = writtenFunction(own, code.returns);
             return self.value(shape, Op.Closure(shown, captured));
         end
@@ -1044,6 +1113,8 @@ class Lowering
             made.copied = self.copied;
             made.pending = self.pending;
             made.narrows = self.narrows;
+            made.bound = self.bound;
+            made.untyped = self.untyped;
             return made;
         end
 
@@ -1301,10 +1372,10 @@ class Lowering
         end
 
         // "for i in a..<b": the test at the top, the step at the bottom
-        function countThrough(name as String, from as Expr, to as Expr, inclusive as Bool,
+        function countThrough(name as String, first as Int, to as Expr, inclusive as Bool,
                               body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            var start = self.fits(self.sure(self.expression(from)), "i64");
+            var start = self.fits(first, "i64");
             var limit = self.fits(self.expression(to), "i64");
             // A space in the name means user code can never reach it
             var end_ = self.declare("for end", "i64");
@@ -1336,6 +1407,127 @@ class Lowering
             self.forget(outer);
         end
 
+        // The ends and the step of a range, worked out once, before the first
+        // round. Characters are counted by their codes
+        function rangeStart(first as Int, to as Expr, step as Array of Expr, inclusive as Bool)
+                as Counting throws NotYet
+            var chars = self.kindOf(first) == "char";
+            var start = self.code_(first, chars);
+            var counter = self.declare("for counter", "i64");
+            self.effect(Op.Store(counter, start));
+            var limit = self.code_(self.sure(self.expression(to)), chars);
+            var end_ = self.declare("for end", "i64");
+            self.effect(Op.Store(end_, limit));
+            var by = -1;
+            if step.length > 0 then
+                by = self.expressionAs(step[0], "i64");
+            else
+                by = self.number(1);
+            end
+            var slot = self.declare("for step", "i64");
+            self.effect(Op.Store(slot, by));
+            var now = self.load(slot);
+            var zero = self.number(0);
+            var moves = self.value("bool", Op.Binary("ne", now, zero));
+            self.effect(Op.Check("step", moves));
+            var kind = "i64";
+            if chars then
+                kind = "char";
+            end
+            return new Counting(counter, end_, slot, inclusive, chars, kind);
+        end
+
+        function code_(value as Int, chars as Bool) as Int
+            if chars then
+                return self.value("i64", Op.Native("Char.code", [value]));
+            end
+            return value;
+        end
+
+        // The test of the next round, with one comparison for each direction;
+        // "item" gets the value. What follows in the block is the body
+        function rangeHead(range as Counting, item as Int) as Turn
+            var head = self.f.block();
+            var up = self.f.block();
+            var down = self.f.block();
+            var inside = self.f.block();
+            var again = self.f.block();
+            var out = self.f.block();
+            self.leave(Ending.Jump(head), head);
+            var by = self.load(range.step_);
+            var zero = self.number(0);
+            var rising = self.value("bool", Op.Binary("gt", by, zero));
+            self.leave(Ending.Branch(rising, up, down), up);
+            var below = "lt";
+            var above = "gt";
+            if range.inclusive then
+                below = "le";
+                above = "ge";
+            end
+            var now = self.load(range.counter);
+            var last = self.load(range.end_);
+            var more = self.value("bool", Op.Binary(below, now, last));
+            self.leave(Ending.Branch(more, inside, out), down);
+            var now2 = self.load(range.counter);
+            var last2 = self.load(range.end_);
+            var more2 = self.value("bool", Op.Binary(above, now2, last2));
+            self.leave(Ending.Branch(more2, inside, out), inside);
+            var value = -1;
+            if range.chars then
+                // The codes D800 to DFFF are no characters: they are passed over
+                var low = self.f.block();
+                var high = self.f.block();
+                var real = self.f.block();
+                var one = self.load(range.counter);
+                var from_ = self.number(55296);
+                var atLeast = self.value("bool", Op.Binary("ge", one, from_));
+                self.leave(Ending.Branch(atLeast, low, real), low);
+                var two = self.load(range.counter);
+                var until = self.number(57343);
+                var atMost = self.value("bool", Op.Binary("le", two, until));
+                self.leave(Ending.Branch(atMost, high, real), high);
+                self.leave(Ending.Jump(again), real);
+                var three = self.load(range.counter);
+                var found = self.value("opt char", Op.Native("charfrom", [three]));
+                value = self.sure(found);
+            else
+                value = self.load(range.counter);
+            end
+            self.effect(Op.Store(item, value));
+            return new Turn(head, again, out);
+        end
+
+        // After the body: one step on, and back to the test
+        function rangeTail(range as Counting, round as Turn)
+            self.leave(Ending.Jump(round.again), round.again);
+            var now = self.load(range.counter);
+            var by = self.load(range.step_);
+            var next = self.value("i64", Op.Binary("add", now, by));
+            self.effect(Op.Store(range.counter, next));
+            self.leave(Ending.Jump(round.head), round.out);
+        end
+
+        // "1..5" as a value: an array, filled by counting
+        function ranged(from as Expr, to as Expr, step as Array of Expr, inclusive as Bool)
+                as Int throws NotYet
+            var outer = self.scope.length;
+            var start = self.sure(self.expression(from));
+            var range = self.rangeStart(start, to, step, inclusive);
+            var empty as Array of Int = [];
+            var made = self.value("array " + range.kind, Op.NewArray(empty));
+            var all = self.declare("for range", "array " + range.kind);
+            self.effect(Op.Store(all, made));
+            var item = self.declare("for item", range.kind);
+            var round = self.rangeHead(range, item);
+            var whole = self.load(all);
+            var value = self.load(item);
+            self.effect(Op.Native("Array.add", [whole, value]));
+            self.rangeTail(range, round);
+            var filled = self.load(all);
+            self.forget(outer);
+            return filled;
+        end
+
         // ------------------------------------------------ expressions
         // A register, or -1 for a call that gives nothing
         function any(e as Expr) as Int throws NotYet
@@ -1363,6 +1555,8 @@ class Lowering
                     return self.value("bool", Op.Constant("bool", "${written}"));
                 case TextValue(written) then
                     return self.value("str", Op.Constant("str", quoted(written)));
+                case Span(from, to, step, inclusive) then
+                    return self.ranged(from, to, step, inclusive);
                 case Name(name) then
                     var top = self.functions[name];
                     if top != null and not self.isLocal(name) then
@@ -1540,10 +1734,7 @@ class Lowering
                     end
                     return self.value("bool", Op.IsA(r, self.typed(kind)));
                 case Lambda(params, returns, arrow, body, own, line) then
-                    if own != "" then
-                        throw new NotYet("a local function");
-                    end
-                    return self.lambda(params, returns, arrow, body, line, "");
+                    return self.lambda(params, returns, arrow, body, line, "", own);
                 case OrElse(left, right) then
                     return self.orElse(left, right);
                 case Safe(value, body) then
@@ -1559,7 +1750,7 @@ class Lowering
                     end
                     return self.make(owner, args);
                 else
-                    throw new NotYet("this expression");
+                    throw new NotYet("this expression ${e.describe()}");
             end
         end
 
@@ -1678,7 +1869,22 @@ class Lowering
                 var x = self.kindOf(a);
                 var y = self.kindOf(b);
                 // An Int next to a Decimal becomes one
-                if (x == "dec" or x == "u64") and y == "i64" then
+                var left_ = plainKind(x);
+                var right_ = plainKind(y);
+                var wide = "";
+                if (left_ == "dec" or left_ == "u64") and right_ == "i64" then
+                    wide = left_;
+                else if left_ == "i64" and (right_ == "dec" or right_ == "u64") then
+                    wide = right_;
+                end
+                if equality and wide != "" and (x != left_ or y != right_) then
+                    // One may be null, and stays so
+                    var both = "opt " + wide;
+                    a = self.towards(a, both);
+                    b = self.towards(b, both);
+                    x = both;
+                    y = both;
+                else if (x == "dec" or x == "u64") and y == "i64" then
                     b = self.fits(b, x);
                     y = x;
                 else if x == "i64" and (y == "dec" or y == "u64") then
@@ -1695,7 +1901,13 @@ class Lowering
                     end
                     a = self.sure(a);
                     b = self.sure(b);
-                    b = self.fits(b, self.kindOf(a));
+                    // Ordering an Int next to a Decimal that was nullable
+                    if wide != "" then
+                        a = self.fits(a, wide);
+                        b = self.fits(b, wide);
+                    else
+                        b = self.fits(b, self.kindOf(a));
+                    end
                 end
             end
             var kind = self.kindOf(a);
@@ -1883,7 +2095,12 @@ class Lowering
                     end
                     return self.send(owner, name, args);
                 else
-                    throw new NotYet("this call");
+                    // Any other expression that gives a function: "adder(1)(2)"
+                    var function_ = self.sure(self.expression(callee));
+                    if not self.kindOf(function_).startsWith("fn (") then
+                        throw new NotYet("this call");
+                    end
+                    return self.callValue(function_, args);
             end
         end
 
@@ -2017,6 +2234,16 @@ class Lowering
                     end
                 end
             end
+            if found == null and target == "Array" and name == "sort" then
+                // Every array of numbers or text is sorted by the same one
+                for extension in self.extensions do
+                    for one in extension.methods do
+                        if one.code.name == name and extension.target.name == "Array" then
+                            found = one.code;
+                        end
+                    end
+                end
+            end
             if found == null then
                 throw new NotYet("the method '${name}'");
             end
@@ -2097,7 +2324,14 @@ class Lowering
                             bound[gives.name] = made[made.length - 1];
                         end
                     else
-                        value = self.expressionAs(args[i].value, boundKind(written, bound, self.known));
+                        if namesGeneric(written, found.generics) and bound[written.name] == null then
+                            // "reduce(0, ...)": the value says what "A" is
+                            value = self.expression(args[i].value);
+                            bindFrom(written, self.kindOf(value), found.generics, bound);
+                        else
+                            value = self.expressionAs(args[i].value,
+                                                      boundKind(written, bound, self.known));
+                        end
                 end
                 passed.add(value);
             end
@@ -2215,9 +2449,6 @@ class Lowering
         function given(code as FunctionDecl, args as Array of Arg) as Array of Int throws NotYet
             var places as Array of Int = [];
             for param in code.params do
-                if param.rest then
-                    throw new NotYet("any number of arguments");
-                end
                 places.add(-1);
             end
             for position in 0..<args.length do
@@ -2324,6 +2555,13 @@ class Lowering
                 throw new NotYet("'super' here");
             end
             var place = layout.slotAt(name);
+            if place < 0 and layout.fieldAt(name) >= 0 then
+                // A field that holds a function
+                var field = layout.fieldAt(name);
+                var held = self.typed(layout.fields[field].kind);
+                var function_ = self.sure(self.value(held, Op.GetField(receiver, field)));
+                return self.callValue(function_, args);
+            end
             if place < 0 then
                 throw new NotYet("the method '${name}'");
             end
@@ -2568,7 +2806,8 @@ class Lowering
         end
 
         function convert(name as String, args as Array of Arg) as Int throws NotYet
-            var value = self.values(args)[0];
+            // What a check has shown not to be null is taken out first
+            var value = self.sure(self.values(args)[0]);
             var from = self.kindOf(value);
             if name == "String" then
                 return self.value("str", Op.AsText(value));
@@ -3075,11 +3314,15 @@ function lower(program as ProgramTree) as String throws NotYet
             layOut(one, all, layouts);
         end
     end
-    // Of the library classes, these are used as they are
+    // The library classes are used as they are. A parent may come after its
+    // child, so all the names are there first
     for one in program.classes do
-        if one.line >= 4000000000
-                and (one.name == "StringBuilder" or one.name.startsWith("Set of ")
-                    or one.name.startsWith("Result") or one.name.startsWith("Event of ")) then
+        if one.line >= 4000000000 then
+            all[one.name] = one;
+        end
+    end
+    for one in program.classes do
+        if one.line >= 4000000000 and one.name != "Error" then
             all[one.name] = one;
             known.add(one.name);
             try
@@ -3144,6 +3387,7 @@ function lower(program as ProgramTree) as String throws NotYet
         lowering.copied = copied;
         lowering.pending = pending;
         lowering.narrows = program.narrows;
+        lowering.untyped = program.untyped;
         return lowering;
     end;
     for decl in program.functions do
