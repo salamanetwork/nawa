@@ -74,7 +74,17 @@ fn native_types() {
     programs.sort();
     for source in programs {
         let name = source.to_str().unwrap();
-        let (out, program) = built.program(name);
+        // "ffi.nw" calls "ffi.c", which is compiled and linked with it
+        let program = built.scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+        let mut words = vec!["build", name, "-o", program.to_str().unwrap()];
+        let object = built.scratch.join("ffi.o");
+        if source.file_stem().is_some_and(|s| s == "ffi") {
+            let made = Command::new(clang()).args(["-c", "-O2", "tests/native/ffi.c", "-o"]).arg(&object)
+                .current_dir(root).output().unwrap();
+            assert!(made.status.success(), "{}", text(&made.stderr));
+            words.extend(["--link", object.to_str().unwrap()]);
+        }
+        let out = built.nawa(&words);
         assert!(out.status.success(), "{name}: {}", text(&out.stderr));
         let ran = Command::new(&program).current_dir(&built.scratch).output().unwrap();
         let wanted = std::fs::read_to_string(source.with_extension("expected")).unwrap();

@@ -76,6 +76,11 @@ pub fn write_runtime(folder: &Path) -> Result<(), String> {
 
 // Writes the IR and the runtime into a private folder and runs clang on them
 pub fn program(ir: &str, output: &Path) -> Result<(), String> {
+    program_with(ir, output, &[])
+}
+
+/// "libraries": what "--link" said, a name ("m") or a file ("ffi.o", "x.lib")
+pub fn program_with(ir: &str, output: &Path, libraries: &[String]) -> Result<(), String> {
     let folder = own_folder()?;
     let library = folder.join(runtime_name());
     let source = folder.join("program.ll");
@@ -86,6 +91,13 @@ pub fn program(ir: &str, output: &Path) -> Result<(), String> {
     let name = clang();
     let mut command = Command::new(&name);
     command.args(["-O2", "-Wno-override-module"]).arg(&source).arg(&library).arg("-o").arg(output);
+    for one in libraries {
+        if one.contains(['/', '\\', '.']) {
+            command.arg(one);
+        } else {
+            command.arg(format!("-l{one}"));
+        }
+    }
     command.args(closing_arguments());
     let ran = command.output();
     let _ = std::fs::remove_dir_all(&folder);

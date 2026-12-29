@@ -52,11 +52,16 @@ class NativeUses inherits Walker
         property filled as Set of String = new Set of String();        // ... with a value
         property casts as Set of String = new Set of String();
         property mistake as String = "";
+        property externals as Array of FunctionDecl = [];  // Written in C
         property used as Int = 0;
         property own as Set of String = new Set of String();   // The program's own names
 
         function NativeUses() as Self
             super();
+        end
+
+        function addExternals(f as FunctionDecl)
+            self.externals.add(f);
         end
 
         override function atLine(line as Int)
@@ -262,6 +267,7 @@ class NativeWriter
 
     public
         property names as Map of (String, String) = [:];   // Stand-in -> real
+        property calls as Array of String = [];            // The C functions, as natives
         property text as StringBuilder = new StringBuilder();
 
         function NativeWriter(uses as NativeUses, layouts as NativeTypes) as Self
@@ -437,8 +443,113 @@ class NativeWriter
             end
         end
 
+        // The letter of a type that C takes or gives ("" when it does not)
+        function cCode(t as TypeRef) as String
+            if isAddressName(t.name) then
+                return "p";
+            end
+            if t.nullable then
+                return "";
+            end
+            return match t.name
+                case "#Int8" => "a";
+                case "#Byte" => "b";
+                case "#Short" => "s";
+                case "#Word" => "w";
+                case "#Int32" => "i";
+                case "#UnsignedInteger32" => "u";
+                case "Int" => "l";
+                case "#UnsignedInteger64" => "q";
+                case "Bool" => "o";
+                case "#Float32" => "f";
+                case "Float" => "d";
+                case "#AnsiCharacter" => "c";
+                case "#WideCharacter" => "h";
+                case "Char" => "r";
+                else => "";
+            end;
+        end
+
+        // An "external function" becomes an unsafe function of the same name,
+        // which hands addresses over to C and makes pointers of what comes back
+        function external(f as FunctionDecl) as Void throws CheckError
+            if f.name == "main" or f.name.startsWith("nawa") then
+                throw new CheckError("external function '${f.name}': this name is the runtime's");
+            end
+            var codes = "v";
+            var gives = "Void";
+            if f.returns.length > 0 and f.returns[0].name != "Void" then
+                codes = self.cCode(f.returns[0]);
+                if codes == "" then
+                    throw new CheckError("external function '${f.name}' cannot give ${writtenNative(f.returns[0])} back: "
+                        + "C gives numbers, Bool, pointers and RawPointer");
+                end
+                gives = self.type_(f.returns[0]);
+            end
+            var inner = gives;
+            if codes == "p" then
+                inner = "Int";
+            end
+            var params as Array of String = [];
+            var held as Array of String = [];
+            var passed as Array of String = [];
+            var taken as Array of String = [];
+            var body = "";
+            for i in 0..<f.params.length do
+                var t = f.params[i].kind;
+                var code = self.cCode(t);
+                if code == "" then
+                    throw new CheckError("external function '${f.name}' cannot take ${writtenNative(t)}: "
+                        + "C takes numbers, Bool, pointers and RawPointer "
+                        + "(for a slice pass its .pointer() and .length)");
+                end
+                codes += code;
+                var me = f.params[i].name;
+                params.add("${me} as ${self.type_(t)}");
+                var given = me;
+                var type_ = self.type_(t);
+                if code == "p" then
+                    given = "nwC${i}";
+                    type_ = "Int";
+                    if t.nullable then
+                        body += "    var ${given} = 0;\n    if ${me} != null then\n        ${given} = ${me}.address;\n    end\n";
+                    else
+                        body += "    var ${given} = ${me}.address;\n";
+                    end
+                end
+                passed.add(given);
+                taken.add("x${i} as ${type_}");
+            end
+            var native_ = "x_${codes}_${f.name}";
+            self.calls.add("${native_}(${taken.joinText(", ")}) as ${inner}");
+            var call = "${self.native(native_)}(${passed.joinText(", ")})";
+            if codes.startsWith("v") then
+                body += "    ${call};\n";
+            else if codes.startsWith("p") then
+                var back = f.returns[0];
+                var missing = "${self.native("nullFound")}();";
+                if back.nullable then
+                    missing = "return null;";
+                end
+                body += "    var found = ${call};\n    if found == 0 then\n        ${missing}\n    end\n"
+                    + "    return new ${self.stand(back.name)}(found);\n";
+            else
+                body += "    return ${call};\n";
+            end
+            var me = "nwExt${self.calls.length}";
+            self.names[me] = f.name;
+            var answer = "";
+            if gives != "Void" then
+                answer = " as ${gives}";
+            end
+            self.text.add("unsafe function ${me}(${params.joinText(", ")})${answer}\n${body}end\n");
+        end
+
         function write() as Void throws CheckError
             self.complete();
+            for f in self.uses.externals do
+                self.external(f);
+            end
             for name in self.uses.order do
                 var t = self.uses.needed[name] ?? self.uses.bare("");
                 var me = self.stand(name);
@@ -536,6 +647,9 @@ class NativeWriter
             all.add("badSlice(from as Int, to as Int, length as Int) as Void");
             all.add("aligned(address as Int, align as Int) as Void");
             all.add("nullFound() as Void");
+            for one in self.calls do
+                all.add(one);
+            end
             self.text.add("class ${self.stand("native memory")}\n    public\n");
             for one in all do
                 self.text.add("        static native function ${one};\n");
@@ -562,8 +676,19 @@ function nativePointers(program as ProgramTree) as String
     for one in program.classes do
         uses.classDecl(one);
     end
+    var own as Array of FunctionDecl = [];
     for f in program.functions do
+        uses.atLine(f.line);
         uses.functionDecl(f);
+        if f.isExternal then
+            uses.note();
+            uses.addExternals(f);
+        else
+            own.add(f);
+        end
+    end
+    if uses.externals.length > 0 then
+        program.functions = own;
     end
     for f in program.tests do
         uses.functionDecl(f);
@@ -587,7 +712,7 @@ function nativePointers(program as ProgramTree) as String
     if uses.mistake != "" then
         return uses.mistake;
     end
-    if uses.order.length == 0 then
+    if uses.order.length == 0 and uses.externals.length == 0 then
         return "";
     end
     program.nativeLine = uses.used;

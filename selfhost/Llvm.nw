@@ -286,6 +286,39 @@ function llvmEscaped(text as String) as String
     return made.toString();
 end
 
+// What C sees for a letter of an external function
+function cellOfC(code as Char) as String
+    return match code
+        case 'a', 'b', 'c' => "i8";
+        case 's', 'w', 'h' => "i16";
+        case 'i', 'u', 'r' => "i32";
+        case 'o' => "i1";
+        case 'f' => "float";
+        case 'd' => "double";
+        case 'p' => "ptr";
+        case 'v' => "void";
+        else => "i64";
+    end;
+end
+
+function extensionOfC(code as Char) as String
+    return match code
+        case 'a', 's' => " signext";
+        case 'b', 'c', 'w', 'h', 'o' => " zeroext";
+        else => "";
+    end;
+end
+
+// What the same value is in the program
+function heldOfC(code as Char) as String
+    return match code
+        case 'o' => "i1";
+        case 'c', 'h', 'r' => "i32";
+        case 'f', 'd' => "double";
+        else => "i64";
+    end;
+end
+
 // The constant texts of the program, each made once
 class LlvmTexts
     private
@@ -297,6 +330,13 @@ class LlvmTexts
     public
         property defined as Array of String = [];
         property starts as Array of String = [];     // Run by "main" before the program
+
+        // A "declare" of a C function, once
+        function declare(line_ as String)
+            if not self.defined.contains(line_) then
+                self.defined.add(line_);
+            end
+        end
 
         // The global that holds the bytes of "text"
         function bytes(text as String) as String
@@ -1680,9 +1720,69 @@ class LlvmFunction
             end
         end
 
+        // A call of a C function. "coded" is the letters of what it gives and
+        // takes, "_", and its name (Pointers.nw). Numbers narrower than 32 bits
+        // say how they are widened, as C does
+        function externalCall(r as String, coded as String, v as Array of String)
+            var cut = coded.indexOf("_") ?? 0;
+            var called = coded[(cut + 1)..<coded.length];
+            var kinds as Array of String = [];
+            var given as Array of String = [];
+            for i in 0..<cut - 1 do
+                var code = coded[i + 1];
+                var cell = cellOfC(code);
+                var how = extensionOfC(code);
+                var held = heldOfC(code);
+                var value = v[i];
+                if code == 'p' then
+                    value = self.temporary("inttoptr i64 ${value} to ptr");
+                else if held != cell then
+                    var change = "trunc";
+                    if code == 'f' then
+                        change = "fptrunc";
+                    end
+                    value = self.temporary("${change} ${held} ${value} to ${cell}");
+                end
+                kinds.add("${cell}${how}");
+                given.add("${cell}${how} ${value}");
+            end
+            var code = coded[0];
+            var cell = cellOfC(code);
+            var how = extensionOfC(code).trim();
+            if how != "" then
+                how = how + " ";
+            end
+            var line_ = "declare ${how}${cell} @${called}(${kinds.joinText(", ")})";
+            self.world.texts.declare(line_);
+            var call = "call ${how}${cell} @${called}(${given.joinText(", ")})";
+            if code == 'v' then
+                self.line(call);
+                return;
+            end
+            var held = heldOfC(code);
+            if code == 'p' then
+                var found = self.temporary(call);
+                self.line("${r} = ptrtoint ptr ${found} to i64");
+            else if held == cell then
+                self.line("${r} = ${call}");
+            else
+                var found = self.temporary(call);
+                var change = match code
+                    case 'f' => "fpext";
+                    case 'a', 's', 'i' => "sext";
+                    else => "zext";
+                end;
+                self.line("${r} = ${change} ${cell} ${found} to ${held}");
+            end
+        end
+
         // Reading and writing native memory is one instruction; the rest is the
         // runtime's, which keeps what was allocated
         function nativeMemory(r as String, name as String, v as Array of String) throws NotYet
+            if name.startsWith("x_") then
+                self.externalCall(r, name["x_".length..<name.length], v);
+                return;
+            end
             if name.startsWith("load") or name.startsWith("store") then
                 var reading = name.startsWith("load");
                 var skip = 5;

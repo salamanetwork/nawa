@@ -13,6 +13,15 @@
 - لو محتاج معلومة مش هنا، اسأل عنها بدل ما تفترض.
 - شكل الرد المطلوب في آخر الملف.
 
+## آخر تحديث: NAWA Systems (29 ديسمبر 2026)
+
+- **واجهة Nawa (`selfhost/`) بقت الأساسية** لـ `nawa` (تشغيل واختبارات و REPL و build). واجهة Rust بقت Legacy و Stage 0 (`--legacy-front`)، والميزات الجديدة مابتتضافش لها. الأقسام اللي تحت اتكتبت قبل كده.
+- اتنفذ: `native record`، و pointers و `Slice`، و `unsafe`، وذاكرة يدوية، و `--check-memory`، و FFI بـ C ABI. للبرامج المبنية بس، على x86-64.
+- تصميم المؤشرات: مش جوه الـ checker. `selfhost/Pointers.nw` بيكتب لكل نوع `record` بلغة Nawa فيه العنوان، والقراءة والكتابة natives بتتحول لتعليمة LLVM واحدة.
+- الحدود: إنشاء مؤشر بيحجز object في الـ GC، ومفيش `addressOf` لمتغير محلي، ولا struct بالقيمة ولا callbacks ولا strings مباشرة في FFI.
+- المتطلبات المؤجلة للاستقلال: freestanding، و export C ABI، و object files، و runtime بـ Nawa، و GC مستقل، و backend native، و linker.
+- التفاصيل: [SYSTEMS](SYSTEMS.md).
+
 ## 1. الهدف والقيود
 
 | البند | التفاصيل |

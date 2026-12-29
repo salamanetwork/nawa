@@ -1,0 +1,46 @@
+// Calls of C: every number, Bool, pointers, and records laid out as C's
+import Nawa.IO;
+import Nawa.Types.*;
+
+native record Item(kind as Byte, size as Int32, weight as Float);
+
+external function c_int8(v as Int8) as Int8;
+external function c_byte(v as Byte) as Byte;
+external function c_short(v as Short) as Short;
+external function c_word(v as Word) as Word;
+external function c_int32(v as Int32) as Int32;
+external function c_uint32(v as UnsignedInteger32) as UnsignedInteger32;
+external function c_int64(v as Int) as Int;
+external function c_uint64(v as UnsignedInteger64) as UnsignedInteger64;
+external function c_not(v as Bool) as Bool;
+external function c_float(v as Float32) as Float32;
+external function c_double(v as Float) as Float;
+external function c_many(a as Int8, b as Int32, c as Float, d as Short, e as Float32, f as Int,
+                         g as Float, h as Byte, i as Int32, j as Float32, k as Float, l as Int) as Float;
+external function c_total(items as Pointer of Item, count as Int) as Float;
+external function c_fill(items as Pointer of Item, count as Int);
+external function c_find(values as Pointer of Int32, count as Int, wanted as Int32) as Pointer? of Int32;
+external function c_given(maybe as Pointer? of Int32) as Int32;
+
+// The C library itself
+external function abs(v as Int32) as Int32;
+
+function main()
+    unsafe
+        echo! "${c_int8(-100)} ${c_byte(200)} ${c_short(-30000)} ${c_word(60000)}";
+        echo! "${c_int32(-7)} ${c_uint32(4000000000)} ${c_int64(1000000000000)}";
+        echo! c_uint64(UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0));
+        echo! "${c_not(true)} ${c_not(false)} ${c_float(3.0)} ${c_double(1.25)}";
+        echo! "${c_many(-1, 2, 3.0, 4, 5.0, 6, 7.0, 8, 9, 10.0, 11.0, 12)}";
+        var items = Memory.allocate of Item(4);
+        c_fill(items.pointer(), items.length);
+        echo! "${items[3].size} ${c_total(items.pointer(), items.length)}";
+        Memory.free(items);
+        var values = Memory.allocate of Int32(3, 5);
+        values[2] = 9;
+        var found = c_find(values.pointer(), values.length, 9);
+        var missing = c_find(values.pointer(), values.length, 77);
+        echo! "${c_given(found)} ${c_given(missing)} ${missing == null} ${abs(-42)}";
+        Memory.free(values);
+    end
+end

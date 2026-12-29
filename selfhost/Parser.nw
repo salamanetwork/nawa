@@ -706,6 +706,8 @@ class Parser
                 program.addAliases(new AliasDecl(name, kind, line));
             else if self.isName("extend") and self.namedNext() then
                 program.addExtensions(self.extension());
+            else if self.isName("external") and next == TokenKind.Keyword("function") then
+                program.addFunctions(self.externalFunction());
             else if self.startsFunction() then
                 program.addFunctions(self.wholeFunction());
             else if self.isWord("end") or self.isWord("else") then
@@ -713,6 +715,24 @@ class Parser
             else
                 program.addStatements(self.statement());
             end
+        end
+
+        // "external function name(a as Int32, b as RawPointer) as Int32;": a
+        // function of a C library. Nothing is known of it, so it is unsafe
+        function externalFunction() as FunctionDecl throws ParseError, LexError
+            self.advance(); // external
+            var made = self.signature();
+            var plain = made.generics.length == 0 and made.errors.length == 0;
+            for one in made.params do
+                plain = plain and one.fallback.length == 0;
+            end
+            if not plain then
+                throw self.fail("an external function has no 'of', 'throws' or default values");
+            end
+            self.semicolon();
+            made.isExternal = true;
+            made.isUnsafe = true;
+            return made;
         end
 
         // "function name of T(a as X = 1, params b as Array of Y) as R throws E"

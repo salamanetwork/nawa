@@ -114,3 +114,10 @@
 ### اعتماد واجهة Nawa كواجهة وحيدة
 - `nawa` بقى يستخدم واجهة Nawa في التشغيل والاختبارات والـ REPL و `build`، لما `nawa-front` يكون جنبه.
 - واجهة Rust بقت Legacy و Stage 0: `--legacy-front`. الميزات الجديدة تتضاف لواجهة Nawa بس.
+
+### NAWA Systems (المراحل الأربع)
+- `native record` و `Int8` و `Memory.sizeOf/alignOf/offsetOf`، والتخطيط مطابق لـ C.
+- `Pointer of T` و `RawPointer` و `Slice of T` (و `?`)، و `unsafe`، و `Memory.allocate/free/copy/fill`.
+- `nawa build --check-memory`: ‏use-after-free و double free و leaks.
+- `external function` لاستدعاء C، و `nawa build --link`.
+- للبرامج المبنية فقط، وبواجهة Nawa وحدها. التفاصيل والحدود في [SYSTEMS](SYSTEMS.md).

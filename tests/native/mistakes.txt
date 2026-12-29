@@ -324,3 +324,49 @@ function main()
         var b = Memory.allocate of Byte(64000000);
     end
 end
+---
+// 'abs' is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+external function abs(v as Int32) as Int32;
+function main()
+    echo! abs(1);
+end
+---
+// cannot take String
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as String) as Int32;
+function main()
+end
+---
+// cannot take Slice of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+external function f(s as Slice of Int32);
+function main()
+end
+---
+// cannot give String back
+import Nawa.IO;
+import Nawa.Types.*;
+external function f() as String;
+function main()
+end
+---
+// this name is the runtime
+import Nawa.IO;
+import Nawa.Types.*;
+external function nawa_rt_start();
+function main()
+end
+---
+// no_such_function
+import Nawa.IO;
+import Nawa.Types.*;
+external function no_such_function();
+function main()
+    unsafe
+        no_such_function();
+    end
+end

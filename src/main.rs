@@ -82,6 +82,7 @@ fn build(
     nawa_front: bool,
 ) -> Result<(), String> {
     let mut output = None;
+    let mut libraries = Vec::new();
     let mut only_ir = false;
     let mut with_source = true;
     let mut options = options.iter();
@@ -92,6 +93,8 @@ fn build(
             "--no-source" => with_source = false,
             // The front end in Nawa reads this (selfhost/Llvm.nw)
             "--check-memory" => std::env::set_var("NAWA_CHECK_MEMORY", "1"),
+            // Where the program's "external function"s are
+            "--link" => libraries.push(options.next().ok_or("'--link' needs a library")?.clone()),
             other => return Err(format!("unknown option '{other}'")),
         }
     }
@@ -114,7 +117,7 @@ fn build(
     if only_ir {
         fs::write(&output, ir).map_err(|e| format!("{output}: {e}"))
     } else {
-        llvm::link::program(&ir, Path::new(&output))
+        llvm::link::program_with(&ir, Path::new(&output), &libraries)
     }
 }
 
@@ -382,7 +385,7 @@ const USAGE: &str = "usage: nawa [repl]
        nawa test <file.nw>
        nawa ir <file.nw>
        nawa tokens <file.nw>
-       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source] [--check-memory]
+       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source] [--check-memory] [--link <library>]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version

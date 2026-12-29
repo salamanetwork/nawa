@@ -1,0 +1,33 @@
+// Systems features: native records, slices of native memory and a call of C.
+// Built programs only:  nawa build examples/systems/reading.nw --check-memory
+import Nawa.IO;
+import Nawa.Types.*;
+
+// Laid out as the same "struct" of C
+native record Reading(sensor as Byte, value as Int32);
+
+// From the C library: nothing to link
+external function abs(v as Int32) as Int32;
+
+unsafe function largest(readings as Slice of Reading) as Int
+    var found = 0;
+    for i in 0..<readings.length do
+        var value = abs(readings[i].value);
+        if value > found then
+            found = value;
+        end
+    end
+    return found;
+end
+
+function main()
+    unsafe
+        var readings = Memory.allocate of Reading(5);
+        defer Memory.free(readings);
+        for i in 0..<readings.length do
+            readings[i] = new Reading(1, i * -10);
+        end
+        echo! "size ${Memory.sizeOf of Reading()}, largest ${largest(readings)}";
+        echo! "first two: ${largest(readings[0..<2])}";
+    end
+end
