@@ -1,0 +1,30 @@
+// "extend function" (docs/ar/FUNCTION-EXTENSIONS.md)
+import Nawa.IO;
+
+function sum(x as Int, y as Int) as Int
+    requires x >= 0
+    return x + y;
+end
+
+extend function sum(x as Int, y as Int, scale as Int = 1, offset as Int = 0) as Int
+    return base(x, y) * scale + offset;
+end
+
+function greet(name as String = "you")
+    echo!("hi ${name}");
+end
+
+extend function greet(name as String = "you", mark as String = "!")
+    base(name + mark);
+end
+
+function main()
+    echo!(sum(1, 2));
+    echo!(sum(1, 2, 10));
+    echo!(sum(1, 2, 10, 5));
+    echo!(sum(1, 2, offset = 100));
+    greet();
+    greet("a");
+    greet("b", "?");
+    greet(mark = ".");
+end

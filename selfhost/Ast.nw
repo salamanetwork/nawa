@@ -547,6 +547,10 @@ class FunctionDecl
         // "@deprecated" ("deprecated:why"), "@suppress(x)" ("suppress:x")
         property attributes as Array of String = [];
 
+        function rename(name as String)
+            self.name = name;
+        end
+
         function addAttribute(one as String)
             self.attributes.add(one);
         end

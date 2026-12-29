@@ -1,0 +1,179 @@
+// Extends.nw: "extend function" (docs/ar/FUNCTION-EXTENSIONS.md), a first,
+// limited form of it.
+//
+//   function sum(x as Int, y as Int) as Int ...
+//   extend function sum(x as Int, y as Int, scale as Int = 1) as Int
+//       return base(x, y) * scale;
+//   end
+//
+// The function itself is not changed. The extension is a function of its own,
+// named "sum#more", and a call goes to it only when "sum" could not take it:
+// more arguments than it has, or one by a name it does not have. "base" is the
+// original. Only the calls in the file of the extension see it.
+import Nawa.Text;
+import Ast;
+import Walk;
+
+// Lines of one file are numbered from this many times the file's number
+const FILE_LINES = 1000000;
+
+const EXTENDS_MARK = "extends";
+
+class CallsOfMore inherits Walker
+    private
+        var originals as Map of (String, FunctionDecl) = [:];
+        var files as Map of (String, Int) = [:];    // Where each extension is seen
+        var file as Int = 0;
+        var inside as String = "";      // The extension whose body this is
+    end
+
+    public
+        function CallsOfMore() as Self
+            super();
+        end
+
+        function add(original as FunctionDecl, file as Int)
+            self.originals[original.name] = original;
+            self.files[original.name] = file;
+        end
+
+        function within(name as String)
+            self.inside = name;
+        end
+
+        override function atLine(line as Int)
+            self.file = line / FILE_LINES;
+        end
+
+        // Is this a call "name" could not take?
+        function needsMore(f as FunctionDecl, args as Array of Arg) as Bool
+            if args.length > f.params.length then
+                return true;
+            end
+            for a in args do
+                if a.name != "" then
+                    var known = false;
+                    for p in f.params do
+                        known = known or p.name == a.name;
+                    end
+                    if not known then
+                        return true;
+                    end
+                end
+            end
+            return false;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(name) then
+                            if name == "base" and self.inside != "" then
+                                var target = node(ExprKind.Name(self.inside));
+                                return new Expr(e.id, ExprKind.Call(target, args));
+                            end
+                            var original = self.originals[name];
+                            var at = self.files[name];
+                            if original != null and at == self.file and self.needsMore(original, args) then
+                                var target = node(ExprKind.Name("${name}#more"));
+                                return new Expr(e.id, ExprKind.Call(target, args));
+                            end
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// What an extension must repeat of the original, or why it does not
+function extensionProblem(original as FunctionDecl, more as FunctionDecl) as String
+    var name = original.name;
+    var count = original.params.length;
+    if original.generics.length > 0 or more.generics.length > 0 then
+        return "'${name}' has 'of': it cannot be extended yet";
+    end
+    for p in original.params do
+        if p.rest then
+            return "'${name}' has 'params', which takes any more arguments: it cannot be extended yet";
+        end
+    end
+    if more.params.length <= count then
+        return "an extension of '${name}' adds parameters, after all of the original's";
+    end
+    for i in 0..<count do
+        var mine = more.params[i];
+        var its = original.params[i];
+        if mine.name != its.name or mine.kind.describe() != its.kind.describe() or mine.mode != its.mode then
+            return "parameter ${i + 1} of the extension of '${name}' must be '${its.name}', as the original has it";
+        end
+    end
+    for i in count..<more.params.length do
+        if more.params[i].fallback.length == 0 then
+            return "'${more.params[i].name}' is added by an extension: it needs a default";
+        end
+    end
+    if original.returns[0].describe() != more.returns[0].describe() then
+        return "an extension of '${name}' returns what '${name}' returns";
+    end
+    return "";
+end
+
+// Gives "" or the mistake as "<line>:1: <message>"
+function extendFunctions(program as ProgramTree) as String
+    var walk = new CallsOfMore();
+    var seen = new Set of String();
+    var extensions as Array of Int = [];
+    var functions = program.functions;
+    for i in 0..<functions.length do
+        var more = functions[i];
+        if not more.attributes.contains(EXTENDS_MARK) then
+            continue;
+        end
+        var name = more.name;
+        var original as FunctionDecl? = null;
+        for f in functions do
+            if f.name == name and not f.attributes.contains(EXTENDS_MARK) then
+                original = f;
+            end
+        end
+        if original == null then
+            return "${more.line}:1: there is no function '${name}' to extend";
+        end
+        if seen.contains(name) then
+            return "${more.line}:1: '${name}' is extended twice";
+        end
+        seen.add(name);
+        var problem = extensionProblem(original, more);
+        if problem != "" then
+            return "${more.line}:1: ${problem}";
+        end
+        walk.add(original, more.line / FILE_LINES);
+        extensions.add(i);
+    end
+    if extensions.length == 0 then
+        return "";
+    end
+    for i in extensions do
+        var more = functions[i];
+        walk.within(more.name);
+        walk.functionDecl(more);
+        more.rename("${more.name}#more");
+    end
+    walk.within("");
+    for i in 0..<functions.length do
+        if not extensions.contains(i) then
+            walk.functionDecl(functions[i]);
+        end
+    end
+    for f in program.tests do
+        walk.functionDecl(f);
+    end
+    for c in program.classes do
+        walk.classDecl(c);
+    end
+    program.statements = walk.block(program.statements);
+    return "";
+end

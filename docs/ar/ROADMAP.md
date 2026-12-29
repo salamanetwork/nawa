@@ -39,7 +39,7 @@
 | 1: المصفوفات | إغلاق الـ internal APIs، مراجعة GC roots، قياس، تخزين مضغوط، تحسين الوصول، metadata و API، وثائق | الخمسة الأولى تمت جزئيًا أو كليًا: انظر [ARRAYS](ARRAYS.md). ‏metadata و API الإضافية لم تبدأ |
 | 2: المتغيرات | [VARIABLE-SYSTEM](VARIABLE-SYSTEM.md) | **منفذة** |
 | 3: الملكية والمعاملات | [OWNERSHIP](OWNERSHIP.md)، [PARAMETER-SYSTEM](PARAMETER-SYSTEM.md) | **المعاملات منفذة**. الملكية تنتظر اعتماد الصيغ |
-| 4: سهولة اللغة | [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md)، [ATTRIBUTES](ATTRIBUTES.md)، [FUNCTION-EXTENSIONS](FUNCTION-EXTENSIONS.md) | وثائق فقط |
+| 4: سهولة اللغة | [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md)، [ATTRIBUTES](ATTRIBUTES.md)، [FUNCTION-EXTENSIONS](FUNCTION-EXTENSIONS.md) | التحذيرات والـ attributes و `;` الاختيارية **منفذة**، و function extensions ‏PoC |
 
 ## المرحلة 2: نظام المصفوفات — جارية (2.1 إلى 2.3)
 

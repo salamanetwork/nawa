@@ -894,6 +894,12 @@ class Parser
                 var kind = self.typeName();
                 self.semicolon();
                 program.addAliases(new AliasDecl(name, kind, line));
+            else if self.isName("extend") and next == TokenKind.Keyword("function") then
+                // "extend function f(...)" (Extends.nw)
+                self.advance();
+                var more = self.wholeFunction();
+                more.addAttribute("extends");
+                program.addFunctions(more);
             else if self.isName("extend") and self.namedNext() then
                 program.addExtensions(self.extension());
             else if self.isName("external") and next == TokenKind.Keyword("function") then

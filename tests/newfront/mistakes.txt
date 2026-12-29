@@ -446,3 +446,54 @@ function main()
     let x;
     var y = x;
 end
+---
+// there is no function 'f' to extend
+extend function f(a as Int = 1)
+end
+function main()
+end
+---
+// 'f' is extended twice
+function f()
+end
+extend function f(a as Int = 1)
+end
+extend function f(b as Int = 1)
+end
+function main()
+end
+---
+// it needs a default
+function f()
+end
+extend function f(a as Int)
+end
+function main()
+end
+---
+// as the original has it
+function f(x as Int)
+end
+extend function f(y as Int, a as Int = 1)
+end
+function main()
+end
+---
+// which takes any more arguments
+function f(params x as Array of Int)
+end
+extend function f(x as Array of Int, a as Int = 1)
+end
+function main()
+end
+---
+// requires
+function f(x as Int)
+    requires x > 0
+end
+extend function f(x as Int, a as Int = 1)
+    base(x);
+end
+function main()
+    f(-1, 2);
+end

@@ -19,6 +19,7 @@ import Ast;
 import Namespaces;
 import Expand;
 import Bindings;
+import Extends;
 import Report;
 import Nawa.Env;
 import Types;
@@ -317,7 +318,10 @@ class Loader
             catch e as MacroError
                 throw new LoadError("${e.line}:1: ${e.message}");
             end
-            var problem = bindVariables(program);
+            var problem = extendFunctions(program);
+            if problem == "" then
+                problem = bindVariables(program);
+            end
             // Warnings are asked for: "nawa --warnings", or "=error" to refuse
             var asked_ = Env.get("NAWA_WARNINGS");
             if asked_ != null and problem == "" then
