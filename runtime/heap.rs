@@ -169,6 +169,10 @@ pub fn frames(mut frame: *const Frame, found: &mut Vec<*mut Header>) {
     }
 }
 
+// Below this nothing is collected. A compiler makes many short-lived objects
+// while little stays alive; a lower limit made it collect again and again
+const SMALLEST: usize = 8 << 20;
+
 struct Heap {
     roots: *const *const Frame, // The program's pointer to the newest frame
     pinned: Vec<*mut Header>,   // Roots the runtime itself holds while working
@@ -188,7 +192,7 @@ thread_local! {
         classes: Vec::new(),
         objects: Vec::new(),
         used: 0,
-        threshold: 1 << 20,
+        threshold: SMALLEST,
         stress: std::env::var_os("NAWA_GC_STRESS").is_some(),
         collections: 0,
         peak: 0,
@@ -263,7 +267,7 @@ impl Heap {
         });
         self.objects = objects;
         self.used = used;
-        self.threshold = (used * 2).max(1 << 20);
+        self.threshold = (used * 2).max(SMALLEST);
     }
 
     // With NAWA_GC_STRESS a freed object is only poisoned, so a later use shows
@@ -432,6 +436,20 @@ impl Heap {
     /// "==": texts and records are equal when what is in them is, other
     /// objects when they are the same one
     fn equals(&self, a: *const Header, b: *const Header) -> bool {
+        // The common cases are answered at once: the list below is memory that
+        // would be asked for and given back on every "==" of two texts
+        if a == b {
+            return true;
+        }
+        if a.is_null() || b.is_null() {
+            return false;
+        }
+        // SAFETY: both are objects of the heap, as below
+        unsafe {
+            if (*a).kind == TEXT {
+                return (*b).kind == TEXT && read(a) == read(b);
+            }
+        }
         let mut pending = vec![(a, b)];
         while let Some((a, b)) = pending.pop() {
             if a == b {

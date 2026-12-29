@@ -201,6 +201,12 @@ function limitOf(written as String) as String
     return "";
 end
 
+// Made only when it is thrown: looking for the hint takes time, and nearly
+// every type that is written is a known one
+function unknownType(name as String) as String
+    return "unknown type '${name}'${hintFor(name)}";
+end
+
 function hintFor(name as String) as String
     if moreNames().has(name) then
         return "; write: import Nawa.Types.*;";
@@ -290,10 +296,9 @@ open class Rules
                 end
                 return Ty.TMap(key, value);
             end
-            var unknown = "unknown type '${t.name}'${hintFor(t.name)}";
             if t.items.length > 0 then
                 if t.name != "Tuple" then
-                    throw new CheckError(unknown);
+                    throw new CheckError(unknownType(t.name));
                 end
                 if t.items.length < 2 then
                     throw new CheckError("a Tuple needs at least two types");
@@ -307,7 +312,7 @@ open class Rules
                 end
                 var limit = limitOf(name);
                 if limit == "" then
-                    throw new CheckError(unknown);
+                    throw new CheckError(unknownType(t.name));
                 end
                 return limitType(limit);
             end
@@ -356,7 +361,7 @@ open class Rules
             if self.globals.enums.has(name) then
                 return Ty.TEnum(name);
             end
-            throw new CheckError(unknown);
+            throw new CheckError(unknownType(t.name));
         end
 
         // ------------------------------------------------ what goes where

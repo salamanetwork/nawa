@@ -256,6 +256,14 @@ impl Heap {
     /// "==": records are equal when their fields are, other objects when
     /// they are the same object
     pub fn equals(&self, a: &Value, b: &Value) -> bool {
+        // Only two objects need to be looked into. For the rest no list of
+        // pairs is made, which would ask for memory on every "=="
+        if a == b {
+            return true;
+        }
+        if !matches!((a, b), (Value::Object(_), Value::Object(_))) {
+            return false;
+        }
         let mut pending = vec![(a, b)];
         while let Some((a, b)) = pending.pop() {
             if a == b {

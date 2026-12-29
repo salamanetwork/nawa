@@ -14,6 +14,7 @@ class Reached
         var seenCodes as Set of String = new Set of String();
         var seenClasses as Set of String = new Set of String();
         var seenKinds as Set of String = new Set of String();
+        var used as Map of (String, Shape) = [:];   // "classes", by name
     end
 
     public
@@ -78,6 +79,7 @@ class Reached
                 if shape.name == name then
                     self.seenClasses.add(name);
                     self.classes.add(shape);
+                    self.used[name] = shape;
                     if shape.parent != "" then
                         self.use(shape.parent);
                     end
@@ -136,19 +138,25 @@ class Reached
             if code.params == 0 then
                 return false;
             end
-            for shape in self.classes do
-                if code.kinds[0] == "obj " + shape.name then
-                    return shape.methods.contains(code.name) or code.name == shape.name
-                        or code.name == "${shape.name}.invariant";
-                end
+            var first = code.kinds[0];
+            if not first.startsWith("obj ") then
+                return false;
             end
-            return false;
+            var shape = self.used[first[4..<first.length]];
+            if shape == null then
+                return false;
+            end
+            return shape.methods.contains(code.name) or code.name == shape.name
+                or code.name == "${shape.name}.invariant";
         end
     end
 end
 
 // Is "part" in "written", with nothing more of a name after it?
 function names(written as String, part as String) as Bool
+    if not written.contains(part) then
+        return false;
+    end
     return written.endsWith(part) or written.contains(part + " ")
         or written.contains(part + ",") or written.contains(part + ")");
 end
