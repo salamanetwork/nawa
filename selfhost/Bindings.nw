@@ -94,7 +94,8 @@ end
 
 
 // A name in scope. "number" is its place in "Paths", or -1 when not followed
-record Name_(name as String, mode as String, number as Int, depth as Int)
+// "line" is where a variable was declared, or 0 for a name never warned about
+record Name_(name as String, mode as String, number as Int, depth as Int, line as Int)
 end
 
 // The ways out of one loop
@@ -125,14 +126,49 @@ class Bindings inherits Walker
         var enums as Array of Array of String = [];    // The cases of each "enum"
         var takesRef as Map of (String, FunctionDecl) = [:];  // With a "by reference"
         var outer as Bool = false;      // Is the next function one outside classes
+        var used as Array of Bool = [];  // Was each name of "names" ever read
+        var quiet as Array of String = [];      // "line:suppress:x,y"
+        var silenced as Array of String = [];   // By "@suppress" on the function
+        var deprecated as Map of (String, String) = [:];    // Function, and why
     end
 
     public
         property mistake as String = "";
+        property warnings as Array of String = [];    // "line:1: [NW001] ..."
 
         function Bindings() as Self
             super();
             self.enums.add(["true", "false"]);
+        end
+
+        function quietAt(one as String)
+            self.quiet.add(one);
+        end
+
+        function isDeprecated(name as String, why as String)
+            self.deprecated[name] = why;
+        end
+
+        // A warning never stops a build, and is shown only when asked for.
+        // "@suppress" quiets warnings only, never a mistake
+        function warn(line as Int, kind as String, code as String, message as String)
+            if self.silent > 0 then
+                return;
+            end
+            for one in self.silenced do
+                if one.contains(kind) then
+                    return;
+                end
+            end
+            for one in self.quiet do
+                if one.startsWith("${line}:") and one.contains(kind) then
+                    return;
+                end
+            end
+            var made = "${line}:1: [${code}] ${message}";
+            if not self.warnings.contains(made) then
+                self.warnings.add(made);
+            end
         end
 
         function hasRefs(f as FunctionDecl)
@@ -179,20 +215,28 @@ class Bindings inherits Walker
         // "mode": "let", "immut", "auto" and "mut" are followed. The others only
         // say what may be done with the name: "var" (with a value), "const",
         // "fixed" (an "immut" parameter), "ref", "immut ref" and ""
-        function declare(name as String, mode as String, valued as Bool)
+        function declare(name as String, mode as String, valued as Bool, line as Int = 0)
+            self.used.add(false);
             if mode != "let" and mode != "immut" and mode != "auto" and mode != "mut" then
-                self.names.add(new Name_(name, mode, -1, self.depth));
+                self.names.add(new Name_(name, mode, -1, self.depth, line));
                 return;
             end
             var number = self.now.add(valued);
-            self.names.add(new Name_(name, mode, number, self.depth));
+            self.names.add(new Name_(name, mode, number, self.depth, line));
         end
 
         // The names declared after "mark" are gone, and what was known of them
         function forgetFrom(mark as Int)
             while self.names.length > mark do
                 var last = self.names[self.names.length - 1];
+                var read_ = self.used[self.used.length - 1];
+                self.used.removeAt(self.used.length - 1);
                 self.names.removeAt(self.names.length - 1);
+                // "_name" says it is meant; "x#" is made by a macro
+                if not read_ and last.line > 0 and not last.name.startsWith("_")
+                        and not last.name.contains("#") then
+                    self.warn(last.line, "unused", "NW001", "'${last.name}' is never used");
+                end
                 if last.number >= 0 then
                     self.now.removeLast();
                 end
@@ -215,6 +259,7 @@ class Bindings inherits Walker
             if at < 0 then
                 return;
             end
+            self.used[at] = true;
             var found = self.names[at];
             if (found.mode == "ref" or found.mode == "immut ref") and found.depth < self.depth then
                 self.wrong("'${name}' is 'by reference': a function value or 'defer' cannot use it");
@@ -276,6 +321,15 @@ class Bindings inherits Walker
             self.atLine(f.line);
             self.checkParams(f, outer);
             var names = self.names;
+            var used = self.used;
+            var silenced = self.silenced;
+            self.used = [];
+            self.silenced = [];
+            for one in f.attributes do
+                if one.startsWith("suppress:") then
+                    self.silenced.add(one);
+                end
+            end
             var now = self.now;
             var loops = self.loops;
             var depth = self.depth;
@@ -293,7 +347,10 @@ class Bindings inherits Walker
                 self.declare(p.name, mode, true);
             end
             super.functionDecl(f);
+            self.forgetFrom(0);
             self.names = names;
+            self.used = used;
+            self.silenced = silenced;
             self.now = now;
             self.loops = loops;
             self.depth = depth;
@@ -320,11 +377,11 @@ class Bindings inherits Walker
                     if made.length > 0 then
                         how = "var";
                     end
-                    self.declare(name, how, true);
+                    self.declare(name, how, true, self.line);
                     return StmtKind.VarDecl(name, type_, made);
                 case ConstDecl(name, type_, value) then
                     var made = self.expr(value);
-                    self.declare(name, "const", true);
+                    self.declare(name, "const", true, self.line);
                     return StmtKind.ConstDecl(name, type_, made);
                 case Unpack(names, value) then
                     var made = self.expr(value);
@@ -475,7 +532,7 @@ class Bindings inherits Walker
         function binding(mode as String, name as String, type_ as Array of TypeRef,
                          value as Array of Expr) as StmtKind
             var made = self.all(value);
-            self.declare(name, mode, made.length > 0);
+            self.declare(name, mode, made.length > 0, self.line);
             var written = type_;
             if written.length == 0 then
                 var none as Array of TypeRef = [];
@@ -667,6 +724,14 @@ class Bindings inherits Walker
                         self.wrong("'ref' is written only for a parameter 'by reference'");
                         return e;
                     end
+                    var why = self.deprecated[name];
+                    if why != null and self.position(name) < 0 then
+                        var more = "";
+                        if why != "" then
+                            more = ": ${why}";
+                        end
+                        self.warn(self.line, "deprecated", "NW002", "'${name}' is deprecated${more}");
+                    end
                     var target = callee;
                     if name == "" or not self.takesRef.has(name) then
                         target = self.expr(callee);
@@ -777,7 +842,15 @@ function bindVariables(program as ProgramTree) as String
     for f in program.tests do
         walk.functionDecl(f);
     end
+    for one in program.quiet do
+        walk.quietAt(one);
+    end
     for f in program.functions do
+        for one in f.attributes do
+            if one.startsWith("deprecated:") then
+                walk.isDeprecated(f.name, one["deprecated:".length..<one.length]);
+            end
+        end
         for p in f.params do
             if p.mode == "ref" or p.mode == "immut ref" then
                 walk.hasRefs(f);
@@ -800,6 +873,9 @@ function bindVariables(program as ProgramTree) as String
         for m in x.methods do
             walk.functionDecl(m.code);
         end
+    end
+    for one in walk.warnings do
+        program.addWarning(one);
     end
     return walk.mistake;
 end

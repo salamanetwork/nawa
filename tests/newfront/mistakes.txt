@@ -424,3 +424,25 @@ class C
 end
 function main()
 end
+---
+// unknown attribute '@inline'
+@inline
+function main()
+end
+---
+// there is no warning 'types' to suppress
+@suppress(types)
+function main()
+end
+---
+// '@deprecated' is written before a function
+function main()
+    @deprecated var x = 1;
+end
+---
+// 'x' may have no value here
+@suppress(unused)
+function main()
+    let x;
+    var y = x;
+end

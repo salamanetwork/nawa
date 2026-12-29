@@ -669,6 +669,7 @@ function symbolName(text as String) as String?
         case "." => "Dot";
         case "," => "Comma";
         case ";" => "Semicolon";
+        case "@" => "At";
         case ":" => "Colon";
         case "?" => "Question";
         case "(" => "LParen";

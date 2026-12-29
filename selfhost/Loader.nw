@@ -19,6 +19,8 @@ import Ast;
 import Namespaces;
 import Expand;
 import Bindings;
+import Report;
+import Nawa.Env;
 import Types;
 import Generics;
 import Pointers;
@@ -316,6 +318,24 @@ class Loader
                 throw new LoadError("${e.line}:1: ${e.message}");
             end
             var problem = bindVariables(program);
+            // Warnings are asked for: "nawa --warnings", or "=error" to refuse
+            var asked_ = Env.get("NAWA_WARNINGS");
+            if asked_ != null and problem == "" then
+                var shown = 0;
+                for one in program.warnings do
+                    // Not those of the standard library
+                    var place = locate(one);
+                    if place == null or place.line / 1000000 >= LIBRARY or self.paths.length == 0 then
+                        continue;
+                    end
+                    var text = report(self.paths[0], self.paths, one);
+                    Console.error(text.replace(": error: ", ": warning: "));
+                    shown += 1;
+                end
+                if shown > 0 and asked_ == "error" then
+                    problem = "${shown} warning(s), and warnings are errors here";
+                end
+            end
             if problem == "" then
                 problem = renameTypes(program, asked.contains("Nawa.Types"));
             end
@@ -429,6 +449,9 @@ function append(program as ProgramTree, part as ProgramTree)
     end
     for x in part.extensions do
         program.addExtensions(x);
+    end
+    for one in part.quiet do
+        program.addQuiet(one);
     end
     for t in part.tests do
         program.addTests(t);

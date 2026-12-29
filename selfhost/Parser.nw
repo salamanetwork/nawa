@@ -61,6 +61,10 @@ class Parser
         var splitElseIf as Int = 0;
         // Classes written inside expressions: "new class ... end"
         var anonymous as Array of ClassDecl = [];
+        // Attributes read, waiting for the function they are written before,
+        // and those of statements ("line:warning")
+        var attributes_ as Array of String = [];
+        var quiet_ as Array of String = [];
     end
 
     public
@@ -113,6 +117,21 @@ class Parser
         // The first word says which statement this is. When no word does, it
         // is an assignment or a call
         function statementKind() as StmtKind throws ParseError, LexError
+            if self.isSymbol("At") then
+                // The statement counts as starting where its attributes do
+                var line = self.line();
+                var names as Array of String = [];
+                while self.isSymbol("At") do
+                    names.add(self.attribute());
+                end
+                for one in names do
+                    if not one.startsWith("suppress:") then
+                        throw self.fail("'@deprecated' is written before a function");
+                    end
+                    self.quiet_.add("${line}:${one}");
+                end
+                return self.statementKind();
+            end
             if self.startsUnsafeBlock() then
                 var at = self.line();
                 self.advance(); // unsafe
@@ -743,6 +762,9 @@ class Parser
             for one in self.anonymous do
                 program.addClasses(one);
             end
+            for one in self.quiet_ do
+                program.addQuiet(one);
+            end
             return program;
         end
 
@@ -771,7 +793,64 @@ class Parser
 
         // The first word or two say what is declared here. Some of these words
         // ("abstract", "type", "extend") are ordinary names everywhere else
+        // "@unused", "@deprecated("why")", "@suppress(unused, deprecated)"
+        function attribute() as String throws ParseError, LexError
+            self.advance(); // @
+            var name = self.name();
+            if name == "unused" then
+                return "suppress:unused";
+            end
+            if name == "deprecated" then
+                var why = "";
+                if self.eat("LParen") then
+                    match self.peek()
+                        case Text(value) then
+                            why = value;
+                        else
+                            throw self.fail("'@deprecated' takes a text: why, or what to use");
+                    end
+                    self.advance();
+                    self.expect("RParen", "')'");
+                end
+                return "deprecated:${why}";
+            end
+            if name == "suppress" then
+                self.expect("LParen", "'('");
+                var names as Array of String = [];
+                while true do
+                    var one = self.name();
+                    if one != "unused" and one != "deprecated" then
+                        throw self.fail("there is no warning '${one}' to suppress: unused, deprecated");
+                    end
+                    names.add(one);
+                    if not self.eat("Comma") then
+                        break;
+                    end
+                end
+                self.expect("RParen", "')'");
+                return "suppress:${names.join(",")}";
+            end
+            throw self.fail("unknown attribute '@${name}'");
+        end
+
         function declaration(program as ProgramTree) throws ParseError, LexError
+            if self.isSymbol("At") then
+                while self.isSymbol("At") do
+                    self.attributes_.add(self.attribute());
+                end
+                // Before a function they are the function's; otherwise those of
+                // the statement that follows
+                if not self.startsFunction() then
+                    var line = self.line();
+                    for one in self.attributes_ do
+                        if not one.startsWith("suppress:") then
+                            throw self.fail("'@deprecated' is written before a function");
+                        end
+                        self.quiet_.add("${line}:${one}");
+                    end
+                    self.attributes_ = [];
+                end
+            end
             var next = self.peek(1);
             var classNext = next == TokenKind.Keyword("class") or next == TokenKind.Keyword("open");
             if self.isWord("const") then
@@ -1005,6 +1084,10 @@ class Parser
                 self.advance();
             end
             var made = self.signature();
+            for one in self.attributes_ do
+                made.addAttribute(one);
+            end
+            self.attributes_ = [];
             made.isUnsafe = unsafe_;
             self.contracts(made);
             made.body = self.block();

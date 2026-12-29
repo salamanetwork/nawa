@@ -544,6 +544,12 @@ class FunctionDecl
         property isUnsafe as Bool = false;               // Called in "unsafe" only
         property isExternal as Bool = false;             // Written in C (no body)
         property errors as Array of String = [];         // Which errors, if it says
+        // "@deprecated" ("deprecated:why"), "@suppress(x)" ("suppress:x")
+        property attributes as Array of String = [];
+
+        function addAttribute(one as String)
+            self.attributes.add(one);
+        end
 
         function addContracts(one as Contract)
             self.contracts.add(one);
@@ -741,6 +747,17 @@ class ProgramTree
         property functions as Array of FunctionDecl = [];
         property statements as Array of Stmt = [];       // Written outside any function
         property narrows as Map of (String, String) = [:];    // Found by the checker
+        // Statements with an attribute that quiets a warning: "line:warning"
+        property quiet as Array of String = [];
+        property warnings as Array of String = [];    // "line:1: [NW001] ..."
+
+        function addQuiet(one as String)
+            self.quiet.add(one);
+        end
+
+        function addWarning(one as String)
+            self.warnings.add(one);
+        end
 
         property untyped as Map of (Int, TypeRef) = [:];
 

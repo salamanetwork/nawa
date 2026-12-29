@@ -390,6 +390,7 @@ const USAGE: &str = "usage: nawa [repl]
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version
 The front end is the one in Nawa: \"nawa-front\", next to nawa (or NAWA_FRONT).
+\"--warnings\" (or \"--warnings-as-errors\") before any of these shows warnings.
 \"--legacy-front\" before any of these (or NAWA_LEGACY_FRONT=1) asks for the one in
 Rust instead. It is never used unasked.";
 
@@ -437,6 +438,13 @@ fn link(args: &[String]) {
 
 fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    // Warnings of the front end in Nawa (selfhost/Bindings.nw) are asked for;
+    // they never stop a program unless "as errors"
+    while let Some(one @ ("--warnings" | "--warnings-as-errors")) = args.first().map(String::as_str) {
+        let how = if one == "--warnings" { "1" } else { "error" };
+        env::set_var("NAWA_WARNINGS", how);
+        args.remove(0);
+    }
     // Which front end: "--legacy-front" or "--new-front" may say
     let asked = match args.first().map(String::as_str) {
         Some(one @ ("--legacy-front" | "--new-front")) => {

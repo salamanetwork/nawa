@@ -1,0 +1,37 @@
+// Warnings and attributes (docs/ar/ATTRIBUTES.md)
+import Nawa.IO;
+
+@deprecated("use add")
+function plus(a as Int, b as Int) as Int
+    return a + b;
+end
+
+function add(a as Int, b as Int) as Int
+    var unused = 1;
+    var _meant = 2;
+    @unused var quiet = 3;
+    @suppress(unused)
+    let also = 4;
+    var written = 0;
+    written = 5;
+    return a + b;
+end
+
+@suppress(deprecated, unused)
+function legacy() as Int
+    var x = 1;
+    return plus(1, 2);
+end
+
+function main()
+    echo!(add(1, 2) + legacy() + plus(3, 4));
+    for i in 0..<2 do
+        const k = 1;
+        var j = i;
+        echo!(j);
+    end
+    var f = function()
+        var inside = 1;
+    end;
+    f();
+end

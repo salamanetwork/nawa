@@ -67,6 +67,15 @@ fn the_new_front_behaves_as_nawa_does() {
         let built_out = Command::new(&program).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted);
     }
+    // Warnings are shown only when asked for, and do not stop the program
+    let warned = "tests/newfront/warnings.nw";
+    let (code, out, err) = run(root, &[warned], "");
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "13\n0\n1\n", ""));
+    let (code, _, err) = run(root, &["--warnings", warned], "");
+    assert_eq!((code, err.matches("warning: [NW001]").count(), err.matches("warning: [NW002]").count()),
+               (Some(0), 4, 1), "{err}");
+    let (code, out, err) = run(root, &["--warnings-as-errors", warned], "");
+    assert!(code != Some(0) && out.is_empty() && err.contains("warnings are errors here"), "{err}");
     for case in include_str!("newfront/mistakes.txt").replace("\r\n", "\n").split("---\n") {
         let said = case.lines().next().unwrap().trim_start_matches("// ");
         std::fs::write(scratch.join("wrong.nw"), case).unwrap();
