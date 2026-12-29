@@ -144,6 +144,97 @@ unsafe function busy(block as Slice of Int32, rounds as Int) as Int
     return total;
 end
 
+record Two(a as Pointer of Int32, b as Slice of Int32);
+
+struct Cursor(at as Pointer of Int32, rest as Slice of Int32);
+
+class Both of (L, R)
+    public
+        property left as L;
+        property right as R;
+
+        function Both(left as L, right as R) as Self
+            self.left = left;
+            self.right = right;
+        end
+    end
+end
+
+function pick of T(a as T, b as T, first as Bool) as T
+    if first then
+        return a;
+    end
+    return b;
+end
+
+function six(a as Any, b as Any, c as Any, d as Any, e as Any, f as Any) as Int
+    var found = 0;
+    for one in [a, b, c, d, e, f] do
+        if one is Pointer of Int32 or one is Slice of Int32 then
+            found += 1;
+        end
+    end
+    return found;
+end
+
+function refuse(p as Pointer of Int32) as Pointer of Int32 throws Error
+    throw new Error("refused");
+end
+
+// Boxes inside boxes, several made for one call, and an error half way
+function nested(block as Slice of Int32)
+    unsafe
+        var tables as Array of Array of Slice of Int32 = [[block[0..<1], block[1..<3]], [block[3..<8]]];
+        var total = 0;
+        for row in tables do
+            for part in row do
+                total += part.length + part[0];
+            end
+        end
+        echo! "nested ${total}";
+
+        var deep = (((block.at(1), block[1..<2]), [block.at(2)]), ["k": [block.at(3), block.at(4)]]);
+        var (inner, named) = deep;
+        var (pair, list) = inner;
+        var (p, s) = pair;
+        var kept = named["k"];
+        if kept != null then
+            echo! "deep ${p.read()} ${s[0]} ${list[0].read()} ${kept[1].read()}";
+        end
+
+        echo! "six ${six(block.at(0), block[0..<2], block.at(2), block[2..<4], block.at(4), block[4..<6])}";
+        echo! "mixed ${pick of Pointer of Int32(block.at(5), block.at(6), false).read()} ${pick(block[0..<3], block[0..<4], true).length}";
+        var both = new Both of (Pointer of Int32, Slice of Int32)(block.at(7), block[5..<8]);
+        echo! "both ${both.left.read()} ${both.right[0]}";
+
+        var two = new Two(block.at(2), block[6..<8]);
+        var twos = [two, new Two(block.at(3), block[0..<1])];
+        echo! "records ${twos[0].a.read()} ${twos[1].b.length} ${twos[0] == two}";
+        var cursor = new Cursor(block.at(0), block[1..<8]);
+        cursor.at = cursor.at.offset(1);
+        cursor.rest = cursor.rest[1..<cursor.rest.length];
+        echo! "struct ${cursor.at.read()} ${cursor.rest.length}";
+
+        var seen as Array of Pointer of Int32 = [];
+        for i in 0..<4 do
+            try
+                seen.add(block.at(i));
+                var more = [block.at(i), refuse(block.at(i))];
+                seen.add(more[0]);
+            catch error as Error
+                seen.add(block.at(i + 4));
+            end
+        end
+        var sum = 0;
+        for one in seen do
+            sum += one.read();
+        end
+        echo! "errors ${seen.length} ${sum}";
+        assert block.at(1) == block.at(1);
+        assert block[0..<2] == block[0..<2];
+    end
+end
+
 unsafe
     var block = Memory.allocate of Int32(8);
     defer Memory.free(block);
@@ -153,5 +244,6 @@ unsafe
     collections(block);
     objects(block);
     equality(block);
+    nested(block);
     echo! "busy ${busy(block, 100000)}";
 end

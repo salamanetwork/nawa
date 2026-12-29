@@ -17,4 +17,12 @@ closure 60
 true false true true false
 true false true
 0 0 -1
+nested 48
+deep 10 10 20 40
+six 6
+mixed 60 3
+both 70 50
+records 20 1 true
+struct 10 6
+errors 8 280
 busy 10500000

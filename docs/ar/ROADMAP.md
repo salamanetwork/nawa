@@ -29,7 +29,7 @@
 | تمثيل unboxed بلا GC (مؤشر 8 bytes، ‏Slice ‏16) و GC rooting | تم: [التفاصيل](NATIVE-REPRESENTATION.md) |
 | مراجعة pointer arithmetic وحدود الأمان والفاحص | تم: [نموذج الذاكرة](MEMORY-MODEL.md) |
 | رسائل رفض VM و REPL | تم: تقول `use 'nawa build'` |
-| **Target Data Layout** (غير x86-64) | لم يُنفَّذ: عرض العنوان `i64`. ينتقل مع طبقة target في 6.1 ما لم يُطلب قبلها |
+| Target Data Layout | الأساس تم (`selfhost/Target.nw`): x86-64 فقط. عرض العنوان في تعليمات `Llvm.nw` ينتقل في 6.1 |
 | حقول class/record تحمل المؤشر مُعلَّبًا | مرحلي: الكتابة تحجز |
 
 ## المرحلة 2: نظام المصفوفات — جارية (2.1 تمت)
@@ -50,7 +50,7 @@
 
 ## المرحلة 6: الاستقلال
 
-Backend Interface، ثم backend ‏x86-64، ثم object writers (ELF و PE/COFF)، ونقل الـ runtime و GC تدريجيًا، ثم linker.
+6.1 Backend Interface، ‏6.2 backend ‏x86-64، ‏6.3 object writers (ELF و PE/COFF)، ‏6.4 نقل الـ runtime و GC تدريجيًا، ‏6.5 linker خاص (مشروع منفصل لا يعطل ما قبله).
 
 ## المرحلة 7: المنظومة
 

@@ -8,21 +8,7 @@ import Nawa.Set;
 import Ast;
 import Walk;
 import Classes;
-
-// The bytes a value takes, and the number its address must be a multiple of
-record Layout(size as Int, align as Int)
-end
-
-// The size of a type that is not a record; 0 for any other name
-function scalarSize(name as String) as Int
-    return match name
-        case "Bool", "#Byte", "#Int8", "#AnsiCharacter" => 1;
-        case "#Short", "#Word", "#WideCharacter" => 2;
-        case "#Int32", "#UnsignedInteger32", "#Float32", "Char" => 4;
-        case "Int", "#UnsignedInteger64", "Float" => 8;
-        else => 0;
-    end;
-end
+import Target;
 
 // Written like a generic function, but a number known when building
 function isNativeQuestion(name as String) as Bool
@@ -105,15 +91,15 @@ class NativeTypes
             // A pointer is an address; "?" says it may be none
             if (t.name == "RawPointer" or t.name.startsWith("Pointer of "))
                     and t.inner.length == 0 then
-                return new Layout(8, 8);
+                return targetPointer();
             end
             if t.nullable then
                 throw new CheckError("${at}: a native value is never null");
             end
             if t.inner.length == 0 and t.items.length == 0 then
-                var size = scalarSize(t.name);
-                if size > 0 then
-                    return new Layout(size, size);
+                var scalar = targetScalar(t.name);
+                if scalar.size > 0 then
+                    return scalar;
                 end
                 if self.has(t.name) then
                     return self.layout(t.name);

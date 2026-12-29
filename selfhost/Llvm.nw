@@ -9,6 +9,7 @@
 import Nawa.Text;
 import Nawa.Env;
 import Nir;
+import Target;
 
 // The calls that are running are kept for error reports; as in the VM, there is
 // room for 10000
@@ -434,10 +435,10 @@ end
 function llvmType(kind as String) as String
     var words = llvmUnboxed(kind);
     if words == 1 then
-        return "i64";           // The width of an address: x86-64 only, so far
+        return targetAddressType();
     end
     if words == 2 then
-        return "{ i64, i64 }";  // The address and the length
+        return targetSliceType();    // The address and the length
     end
     if kind.startsWith("opt ") then
         // A reference is null itself; a number gets a flag beside it
@@ -1029,7 +1030,10 @@ class LlvmFunction
         var out as StringBuilder = new StringBuilder();
         var values as Map of (Int, String) = [:];    // The registers that are constants
         var temporaries as Int = 0;
-        var boxes as Int = 0;    // Pointers and slices made objects so far
+        // Which of the two places "box" uses now. A runtime call takes at most
+        // two objects made for it: a map's key and value, and the two sides of
+        // "assert a == b". The second of each says 1; all else is 0
+        var holdIn as Int = 0;
         var at as Int = 0;                           // The line of the instruction
         var constants as Set of Int = new Set of Int();
         var ints as Set of Int = new Set of Int();   // "u64" registers that hold an Int
@@ -1307,10 +1311,10 @@ class LlvmFunction
                 self.line("${r} = icmp ${signed} i64 ${x}, ${y}");
             else if equality and llvmUnboxed(a) == 2 and llvmUnboxed(b) == 2 then
                 // Both words: the null slice (0, 0) is not an empty one
-                var p = self.temporary("extractvalue { i64, i64 } ${x}, 0");
-                var q = self.temporary("extractvalue { i64, i64 } ${y}, 0");
-                var s = self.temporary("extractvalue { i64, i64 } ${x}, 1");
-                var t = self.temporary("extractvalue { i64, i64 } ${y}, 1");
+                var p = self.temporary("extractvalue ${targetSliceType()} ${x}, 0");
+                var q = self.temporary("extractvalue ${targetSliceType()} ${y}, 0");
+                var s = self.temporary("extractvalue ${targetSliceType()} ${x}, 1");
+                var t = self.temporary("extractvalue ${targetSliceType()} ${y}, 1");
                 var first = self.temporary("icmp eq i64 ${p}, ${q}");
                 var second = self.temporary("icmp eq i64 ${s}, ${t}");
                 var same = self.temporary("and i1 ${first}, ${second}");
@@ -1500,8 +1504,11 @@ class LlvmFunction
         end
 
         // A pointer or a slice where an object is wanted: a new record holding its
-        // words, or null. It is put in one of three places of the frame, so that
-        // the collector keeps it until the runtime has taken it
+        // words, or null. It is put in a place of the frame ("holdIn"), so that
+        // the collector keeps it until the runtime has taken it. That is enough:
+        // an item pushed into a collection, a tuple or a closure is that one's as
+        // soon as the call ends, and the collection is itself held ("hold"); a
+        // value wrapped into "Any" goes to a register, which has its own place
         function box(value as Int) as String
             var kind = self.kindOf(value);
             var bare = kind;
@@ -1514,11 +1521,10 @@ class LlvmFunction
             var address = x;
             var length = "";
             if llvmUnboxed(kind) == 2 then
-                address = self.temporary("extractvalue { i64, i64 } ${x}, 0");
-                length = self.temporary("extractvalue { i64, i64 } ${x}, 1");
+                address = self.temporary("extractvalue ${targetSliceType()} ${x}, 0");
+                length = self.temporary("extractvalue ${targetSliceType()} ${x}, 1");
             end
-            var place = "%bx${self.boxes % 3}";
-            self.boxes += 1;
+            var place = "%bx${self.holdIn}";
             var n = self.fresh();
             self.line("store ptr null, ptr ${place}");
             var missing = self.temporary("icmp eq i64 ${address}, 0");
@@ -1551,8 +1557,8 @@ class LlvmFunction
             var address = self.temporary("load i64, ptr ${first}");
             var second = self.slot(from, 1);
             var length = self.temporary("load i64, ptr ${second}");
-            var half = self.temporary("insertvalue { i64, i64 } zeroinitializer, i64 ${address}, 0");
-            self.line("${r} = insertvalue { i64, i64 } ${half}, i64 ${length}, 1");
+            var half = self.temporary("insertvalue ${targetSliceType()} zeroinitializer, i64 ${address}, 0");
+            self.line("${r} = insertvalue ${targetSliceType()} ${half}, i64 ${length}, 1");
         end
 
         // A collection that items are about to be put in is kept from now: an
@@ -1666,7 +1672,9 @@ class LlvmFunction
 
         function setMap(map as String, key_ as Int, value as Int) throws NotYet
             var k = self.pass(key_);
+            self.holdIn = 1;        // The key is still to be given
             var v = self.pass(value);
+            self.holdIn = 0;
             self.line("call void @nawa_rt_map_set(ptr ${map}, i64 ${k[0]}, i64 ${v[0]}, i32 ${v[1]})");
         end
 
@@ -1936,8 +1944,8 @@ class LlvmFunction
                 return;
             end
             if name.startsWith("makeSlice") then
-                var half = self.temporary("insertvalue { i64, i64 } zeroinitializer, i64 ${v[0]}, 0");
-                self.line("${r} = insertvalue { i64, i64 } ${half}, i64 ${v[1]}, 1");
+                var half = self.temporary("insertvalue ${targetSliceType()} zeroinitializer, i64 ${v[0]}, 0");
+                self.line("${r} = insertvalue ${targetSliceType()} ${half}, i64 ${v[1]}, 1");
                 return;
             end
             if name.startsWith("load") or name.startsWith("store") then
@@ -2157,7 +2165,9 @@ class LlvmFunction
             self.line("br i1 ${different}, label %bad${n}, label %good${n}");
             self.label("bad${n}");
             var a = self.shown(left);
+            self.holdIn = 1;
             var b = self.shown(right);
+            self.holdIn = 0;
             self.line("call void @nawa_rt_not_equal(i32 ${a[0]}, i64 ${a[1]}, i32 ${b[0]}, i64 ${b[1]}, i64 ${self.at})");
             self.line("unreachable");
             self.label("good${n}");
@@ -2186,7 +2196,7 @@ class LlvmFunction
                 if kind == "opt " + wanted then
                     var address = x;
                     if llvmUnboxed(kind) == 2 then
-                        address = self.temporary("extractvalue { i64, i64 } ${x}, 0");
+                        address = self.temporary("extractvalue ${targetSliceType()} ${x}, 0");
                     end
                     self.line("${r} = icmp ne i64 ${address}, 0");
                 else
@@ -2295,7 +2305,7 @@ class LlvmFunction
                 return;
             end
             if words == 2 then
-                self.line("${r} = extractvalue { i64, i64 } ${self.value(object)}, ${field}");
+                self.line("${r} = extractvalue ${targetSliceType()} ${self.value(object)}, ${field}");
                 return;
             end
             var place = self.placeOf(object, field);
@@ -2798,7 +2808,6 @@ class LlvmFunction
                 if llvmUnboxed(kind) > 0 then
                     names.add("%bx0");
                     names.add("%bx1");
-                    names.add("%bx2");
                     break;
                 end
             end

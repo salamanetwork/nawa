@@ -1,0 +1,38 @@
+// Target.nw: what depends on the machine a program is built for: how big a
+// value of native memory is, what its address must be a multiple of, and how
+// an address is held. Nothing else in the compiler should know these numbers.
+//
+// There is one target, x86-64 on Windows and Linux, and every size here is the
+// same on both (C's "long", which is not, has no Nawa name). Another machine
+// is another set of answers; choosing among them is for when there are two.
+// Objects the collector manages are the runtime's own affair, not this.
+
+// The bytes a value takes, and the number its address must be a multiple of
+record Layout(size as Int, align as Int)
+end
+
+// An address: a pointer, and the first word of a slice
+function targetPointer() as Layout
+    return new Layout(8, 8);
+end
+
+// A type that is not a record; size 0 for any other name
+function targetScalar(name as String) as Layout
+    var size = match name
+        case "Bool", "#Byte", "#Int8", "#AnsiCharacter" => 1;
+        case "#Short", "#Word", "#WideCharacter" => 2;
+        case "#Int32", "#UnsignedInteger32", "#Float32", "Char" => 4;
+        case "Int", "#UnsignedInteger64", "Float" => 8;
+        else => 0;
+    end;
+    return new Layout(size, size);
+end
+
+// The LLVM type of an address, of a length, and of a slice's two words
+function targetAddressType() as String
+    return "i64";
+end
+
+function targetSliceType() as String
+    return "{ i64, i64 }";
+end

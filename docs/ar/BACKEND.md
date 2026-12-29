@@ -21,8 +21,16 @@ NIR -> Llvm.nw -> LLVM IR -> clang + runtime (Rust) -> executable
 - نداءات الـ runtime (`nawa_rt_*`).
 - الأخطاء وتتبع النداءات.
 
-الخطوة 6.1: استخراج هذه القرارات من `Llvm.nw` إلى طبقة **target** (ومعها Target Data Layout)، ثم PoC ‏backend ‏x86-64 صغير. ‏LLVM يبقى.
+أول جزء من طبقة target موجود: `selfhost/Target.nw` (أحجام الأنواع والمحاذاة، ونوع العنوان والـ Slice). ما زال عرض العنوان مكتوبًا `i64` في تعليمات `Llvm.nw` نفسها، و `Int` في `Pointers.nw`: يتحرك مع استخراج الواجهة.
 
-## لاحقًا
+## الترتيب (كما في [ROADMAP](ROADMAP.md))
 
-ELF و PE/COFF writers، ثم linker منفصل، ثم نقل الـ runtime والـ GC تدريجيًا إلى NAWA.
+| | |
+| --- | --- |
+| 6.1 | Backend Interface و Runtime ABI (roots، نداءات، أخطاء)، و PoC |
+| 6.2 | ‏backend ‏x86-64 |
+| 6.3 | ELF و PE/COFF writers، والربط بـ linker موجود |
+| 6.4 | نقل الـ runtime و VM و GC تدريجيًا إلى NAWA |
+| 6.5 | linker خاص، ومعماريات أخرى، و debug info |
+
+الـ linker الخاص مشروع منفصل لا يعطل 6.2 ولا 6.4. ‏LLVM يبقى اختياريًا.
