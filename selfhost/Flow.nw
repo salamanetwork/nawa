@@ -212,10 +212,16 @@ function packRest(f as FunctionDecl, args as Array of Arg)
     if not last.rest then
         return;
     end
+    var named = false;
     for a in args do
         if a.name == last.name then
             return;             // Given by name, or done already
         end
+        named = named or a.name != "";
+    end
+    // Desugar.nw has done the plain calls of a plain function
+    if last.mode == "packed" and not named and args.length >= before then
+        return;
     end
     var extra as Array of Expr = [];
     var kept as Array of Arg = [];

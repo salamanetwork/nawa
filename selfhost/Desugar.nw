@@ -14,6 +14,115 @@ import Serial;
 import Boxing;
 import Generics;
 
+// ---------------------------------------------------------------- "params"
+// "sum(1, 2, 3)" of a function with "params" is "sum([1, 2, 3])"
+class Rest inherits Walker
+    private
+        var names as Map of (String, Int) = [:];    // Name, and how many come before
+        var library as Bool = false;                // The library means its own names
+    end
+
+    public
+        function Rest(names as Map of (String, Int)) as Self
+            super();
+            self.names = names;
+        end
+
+        override function atLine(line as Int)
+            self.library = line / 1000000 >= 4000;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            // The library is left alone: a program's "params" function may share
+            // a name with one of the library's calls
+            if self.library then
+                return e;
+            end
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(name) then
+                            var before = self.names[name];
+                            if before == null then
+                                return e;
+                            end
+                            for a in args do
+                                if a.name != "" then
+                                    return e;
+                                end
+                            end
+                            if args.length < before then
+                                return e;
+                            end
+                            var made as Array of Arg = [];
+                            var extra as Array of Expr = [];
+                            for i in 0..<args.length do
+                                if i < before then
+                                    made.add(args[i]);
+                                else
+                                    extra.add(args[i].value);
+                                end
+                            end
+                            made.add(new Arg("", joined(extra)));
+                            return node(ExprKind.Call(callee, made));
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Calls of a function with "params", by its name, are rewritten here, as the
+// front end in Rust does. Methods and constructors are found by the type of the
+// object, so the checker does theirs (packRest, in Flow.nw)
+function gatherParams(program as ProgramTree) as String
+    var rest as Map of (String, Int) = [:];
+    for f in program.functions do
+        if f.params.length > 0 then
+            if f.params[f.params.length - 1].rest then
+                rest[f.name] = f.params.length - 1;
+                // Tells the checker that these calls are packed already
+                var params = f.params;
+                var last = params[params.length - 1];
+                params[params.length - 1] = new ParamDecl(last.name, last.kind, last.fallback,
+                                                          true, "packed");
+            end
+        end
+    end
+    if rest.length == 0 then
+        return "";
+    end
+    var v = new Rest(rest);
+    for c in program.classes do
+        v.classDecl(c);
+    end
+    for f in program.functions do
+        v.functionDecl(f);
+    end
+    for f in program.tests do
+        v.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            v.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for c in program.consts do
+        consts.add(v.fieldDecl(c));
+    end
+    program.consts = consts;
+    program.statements = v.block(program.statements);
+    for x in program.extensions do
+        for m in x.methods do
+            v.functionDecl(m.code);
+        end
+    end
+    return "";
+end
+
 // ---------------------------------------------------------------- interfaces
 // One method a class owes because it implements an interface
 class Wanted
@@ -408,6 +517,7 @@ function desugarProgram(program as ProgramTree) as String
     if problem != "" then
         return problem;
     end
+    problem = gatherParams(program);
     if problem != "" then
         return problem;
     end

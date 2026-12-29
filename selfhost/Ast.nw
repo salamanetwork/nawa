@@ -502,7 +502,8 @@ record ParamDecl(name as String, kind as TypeRef, fallback as Array of Expr, res
                  mode as String)
     function describe() as String
         var said = "";
-        if self.mode != "" then
+        // ("packed" is the compiler's own note, not something written)
+        if self.mode != "" and self.mode != "packed" then
             said = " " + self.mode;
         end
         return "(${self.name} ${self.kind.describe()} ${maybeValue(self.fallback)} rest=${self.rest}${said})";

@@ -549,6 +549,11 @@ class Lexer
             while length > 0 do
                 if self.pos + length <= self.source.length then
                     var name = symbolName(self.source[self.pos..<self.pos + length]);
+                    // "@" starts an attribute, only right before its name; alone
+                    // it is the mistake it always was
+                    if name == "At" and not (self.peek(1) ?? ' ').isLetter() then
+                        name = null;
+                    end
                     if name != null then
                         self.skip(length);
                         return TokenKind.Symbol(name);
