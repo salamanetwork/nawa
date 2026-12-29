@@ -72,12 +72,14 @@ fn run(
     vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout())
 }
 
-// "nawa build file.nw [-o name] [--emit-llvm] [--no-source]": a program of its own
+// "nawa build file.nw [-o name] [--emit-llvm] [--no-source]": a program of its
+// own. "nawa_front" says which front end writes the IR
 fn build(
     path: &str,
     source: &str,
     options: &[String],
     files: &mut Vec<SourceFile>,
+    nawa_front: bool,
 ) -> Result<(), String> {
     let mut output = None;
     let mut only_ir = false;
@@ -91,19 +93,11 @@ fn build(
             other => return Err(format!("unknown option '{other}'")),
         }
     }
-    let tree = load(path, source, files)?;
-    if !tree.functions.iter().any(|f| f.name == "main") {
-        return Err("there is no 'main' function".into());
-    }
-    let (module, entry) = compiler::nir_program(&tree)?;
-    // Error reports of the built program show the line they are about
-    let embedded: Vec<SourceFile> = files.iter()
-        .map(|f| SourceFile {
-            path: f.path.clone(),
-            source: if with_source { f.source.clone() } else { String::new() },
-        })
-        .collect();
-    let ir = llvm::emit(&module, entry, &embedded)?;
+    let ir = if nawa_front {
+        front::ir(path, with_source)?
+    } else {
+        legacy_ir(path, source, with_source, files)?
+    };
     let stem = Path::new(path).file_stem().map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
     let ending = match () {
         _ if only_ir => ".ll",
@@ -120,6 +114,28 @@ fn build(
     } else {
         llvm::link::program(&ir, Path::new(&output))
     }
+}
+
+// The IR as the legacy front end writes it
+fn legacy_ir(
+    path: &str,
+    source: &str,
+    with_source: bool,
+    files: &mut Vec<SourceFile>,
+) -> Result<String, String> {
+    let tree = load(path, source, files)?;
+    if !tree.functions.iter().any(|f| f.name == "main") {
+        return Err("there is no 'main' function".into());
+    }
+    let (module, entry) = compiler::nir_program(&tree)?;
+    // Error reports of the built program show the line they are about
+    let embedded: Vec<SourceFile> = files.iter()
+        .map(|f| SourceFile {
+            path: f.path.clone(),
+            source: if with_source { f.source.clone() } else { String::new() },
+        })
+        .collect();
+    llvm::emit(&module, entry, &embedded)
 }
 
 // "nawa test file.nw": runs every "test" block. True if all of them pass.
@@ -157,9 +173,8 @@ fn run_module(path: &str, args: &[String], testing: bool, roots: &[std::path::Pa
     run_module_text(path, &read_source(path), args, testing, roots);
 }
 
-// "nawa --new-front file.nw [arguments]" and "nawa --new-front test file.nw":
-// the front end in Nawa instead of the one in Rust (experimental, front.rs)
-fn new_front(args: &[String]) {
+// "run", "test" and "repl" through the front end in Nawa (front.rs)
+fn nawa_front(args: &[String]) {
     if args.is_empty() || args == ["repl"] {
         let result = front_repl::Native::new().map(|mut front| {
             repl::run_with(&mut front, &mut io::stdin().lock(), &mut io::stdout())
@@ -173,13 +188,11 @@ fn new_front(args: &[String]) {
     }
     let testing = args.first().map_or(false, |a| a == "test");
     let rest = &args[usize::from(testing)..];
-    let other = ["repl", "build", "link", "setup", "ir", "tokens", "run-module"];
-    let Some(file) = rest.first().filter(|f| !other.contains(&f.as_str()) && !f.starts_with('-'))
-    else {
-        eprintln!("usage: nawa --new-front [repl | [test] <file.nw> [arguments]]");
+    let Some(file) = rest.first() else {
+        eprintln!("{USAGE}");
         process::exit(2);
     };
-    // A file that cannot be read is told in the words "nawa" uses
+    // A file that cannot be read is told in the words the legacy front uses
     read_source(file);
     match front::compile(file, testing) {
         Ok(made) => run_module_text(file, &made.module, &rest[1..], testing, &made.roots),
@@ -189,6 +202,12 @@ fn new_front(args: &[String]) {
         }
     }
 }
+
+// What the front end in Nawa does not take over: building goes through it too,
+// but is handled with the legacy build's options (see "build")
+const TOOLS: [&str; 11] = ["build", "link", "setup", "ir", "tokens", "run-module",
+    "expressions", "statements", "tree", "linked", "declarations"];
+const MORE_TOOLS: [&str; 6] = ["prepared", "checked", "--version", "-V", "--help", "-h"];
 
 fn run_module_text(path: &str, text: &str, args: &[String], testing: bool,
                    roots: &[std::path::PathBuf]) {
@@ -364,8 +383,9 @@ const USAGE: &str = "usage: nawa [repl]
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
-       nawa --new-front [test] <file.nw>   (experimental: the front end in Nawa)
-       nawa --version";
+       nawa --version
+The front end is the one in Nawa (nawa-front, next to nawa) when it is there.
+\"--legacy-front\" before any of these uses the one in Rust instead.";
 
 // "nawa setup [folder]": the standard library's files, the runtime and the
 // arguments for clang, so that nawac (selfhost/nawac.nw) works without "nawa"
@@ -411,8 +431,19 @@ fn link(args: &[String]) {
 
 fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
-    if args.first().map_or(false, |a| a == "--new-front") {
-        return new_front(&args[1..]);
+    // Which front end: "--legacy-front" or "--new-front" may say
+    let asked = match args.first().map(String::as_str) {
+        Some(one @ ("--legacy-front" | "--new-front")) => {
+            let new = one == "--new-front";
+            args.remove(0);
+            Some(new)
+        }
+        _ => None,
+    };
+    let in_nawa = asked.unwrap_or_else(front::available);
+    let first = args.first().map(String::as_str).unwrap_or("repl");
+    if in_nawa && !TOOLS.contains(&first) && !MORE_TOOLS.contains(&first) {
+        return nawa_front(&args);
     }
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");
@@ -471,7 +502,10 @@ fn tool() {
     }
     if !testing && !showing && !building {
         match args.first().map(String::as_str) {
-            Some("--version" | "-V") => return println!("nawa {}", env!("CARGO_PKG_VERSION")),
+            Some("--version" | "-V") => {
+                let front = if in_nawa { "Nawa" } else { "Rust, legacy" };
+                return println!("nawa {} (front end: {front})", env!("CARGO_PKG_VERSION"));
+            }
             Some("--help" | "-h") => return println!("{USAGE}"),
             _ => {}
         }
@@ -499,7 +533,7 @@ fn tool() {
                 true
             })
     } else if building {
-        build(&path, &source, &args, &mut files).map(|()| true)
+        build(&path, &source, &args, &mut files, in_nawa).map(|()| true)
     } else if testing {
         test(&path, &source, &mut files)
     } else {

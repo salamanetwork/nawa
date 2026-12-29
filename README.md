@@ -52,6 +52,20 @@ cargo run -- examples/classes.nw
 cargo run -- examples/inventory.nw
 ```
 
+The front end of the language is the one written in Nawa (`selfhost/`). `nawa` uses it for
+running, testing, the REPL and building when `nawa-front` is next to it (or `NAWA_FRONT`
+names it); otherwise it uses the legacy front end in Rust, which is Stage 0:
+
+```
+cargo build --release
+target/release/nawa --legacy-front build selfhost/module.nw -o target/release/nawa-front
+export NAWA_LIBRARY=$PWD/lib/Nawa
+target/release/nawa --version        # says which front end is used
+```
+
+`--legacy-front` asks for the Rust one. New language features are added to the Nawa front
+end only. `tools/dist.py` makes a folder with all that is needed.
+
 ## Features
 
 - Contracts: `requires`, `ensures`, `invariant`, `result`, `old()`; the invariants are
@@ -123,7 +137,9 @@ cargo run -- examples/inventory.nw
 
 ## Layout
 
-`loader` → `lexer` → `parser` → `expand` (macros) → `generics` → `checker` → `compiler` (layout) + `nir` (lower, verify, bytegen) → `vm` (+ `heap`, `builtins`)
+In `selfhost/`: `Loader` → `Lexer` → `Parser` → `Expand` (macros) → `Generics` → `Checker` →
+`Lower` (NIR), then either `ModuleWriter` for the VM in `src/` (`module` → `vm`) or `Llvm` for
+clang and the runtime in `runtime/`. `src/` also holds the legacy front end.
 
 The standard library is in `lib/`, written in Nawa. Its `native` functions are
 implemented in `src/builtins.rs`.

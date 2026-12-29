@@ -1,7 +1,7 @@
-// EXPERIMENTAL: "nawa --new-front" (src/front.rs) must behave as "nawa" does:
-// the same output, reports and exit code, for running, for "test" and in the
-// REPL. The
-// front end is built here as a distribution builds it, which needs clang.
+// The front end in Nawa, which "nawa" uses when it is there, must behave as the
+// legacy one in Rust does: the same output, reports and exit code, for running,
+// for "test", in the REPL and in built programs. It is built here as a
+// distribution builds it, which needs clang.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,7 +28,7 @@ fn the_new_front_behaves_as_nawa_does() {
     let scratch = std::env::temp_dir().join(format!("nawa-newfront-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let front: PathBuf = scratch.join(format!("nawa-front{}", std::env::consts::EXE_SUFFIX));
-    let built = Command::new(nawa).args(["build", "selfhost/module.nw", "-o"]).arg(&front)
+    let built = Command::new(nawa).args(["--legacy-front", "build", "selfhost/module.nw", "-o"]).arg(&front)
         .current_dir(root).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
 
@@ -49,10 +49,10 @@ fn the_new_front_behaves_as_nawa_does() {
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
     let same = |at: &Path, words: &[&str], typed: &str| {
-        let wanted = run(at, words, typed);
-        let mut new = vec!["--new-front"];
-        new.extend(words);
-        assert_eq!(run(at, &new, typed), wanted, "{words:?}");
+        let mut legacy = vec!["--legacy-front"];
+        legacy.extend(words);
+        // With NAWA_FRONT set, plain "nawa" is the front end in Nawa
+        assert_eq!(run(at, words, typed), run(at, &legacy, typed), "{words:?}");
     };
 
     // Programs that run, fail while running, and have "test" blocks
@@ -87,6 +87,24 @@ fn the_new_front_behaves_as_nawa_does() {
     std::fs::write(scratch.join("echo.nw"), echo).unwrap();
     same(&scratch, &["echo.nw", "one", "--test", "two words"], "typed\n");
 
+    // Built programs: "nawa build" goes through the front end in Nawa too
+    for (number, file) in ["tests/modules/values.nw", "examples/everything.nw"].iter().enumerate() {
+        if !root.join(file).is_file() {
+            continue;
+        }
+        let built = |name: &str, front: &[&str]| {
+            let program = scratch.join(format!("{name}{number}{}", std::env::consts::EXE_SUFFIX));
+            let mut words: Vec<&str> = front.to_vec();
+            words.extend(["build", file, "-o", program.to_str().unwrap()]);
+            let (code, _, errors) = run(root, &words, "");
+            assert_eq!(code, Some(0), "{file}: {errors}");
+            let out = Command::new(&program).current_dir(&scratch).stdin(Stdio::null())
+                .output().unwrap();
+            (out.status.code(), out.stdout, out.stderr)
+        };
+        assert_eq!(built("new", &[]), built("old", &["--legacy-front"]), "{file}");
+    }
+
     // The REPL: the same sessions, the same words (docs/ar/REPL-DESIGN.md)
     let sessions = scratch.join("sessions");
     std::fs::create_dir_all(sessions.join("m")).unwrap();
@@ -94,8 +112,8 @@ fn the_new_front_behaves_as_nawa_does() {
     for file in ["values", "types", "errors", "tasks"] {
         let typed = std::fs::read_to_string(root.join(format!("tests/repl/{file}.txt"))).unwrap();
         let typed = typed.replace('\r', "");
-        let wanted = run(&sessions, &["repl"], &typed);
-        assert_eq!(run(&sessions, &["--new-front", "repl"], &typed), wanted, "{file}");
+        let wanted = run(&sessions, &["--legacy-front", "repl"], &typed);
+        assert_eq!(run(&sessions, &["repl"], &typed), wanted, "{file}");
     }
 
     // Running is never repeated, however much is compiled again
@@ -104,7 +122,7 @@ fn the_new_front_behaves_as_nawa_does() {
         typed.push_str(&format!("var a{number} = {number}\n"));
     }
     typed.push_str("a29\n");
-    let (_, out, _) = run(&sessions, &["--new-front"], &typed);
+    let (_, out, _) = run(&sessions, &[], &typed);
     assert!(out.ends_with("29\n> \n"), "{out}");
     assert_eq!(std::fs::read_to_string(sessions.join("log.txt")).unwrap(), "once\n");
 
@@ -112,11 +130,11 @@ fn the_new_front_behaves_as_nawa_does() {
     let typed = "import m.util;\nvar f = function() => version()\n\
         File.write(\"m/util.nw\", \"function version() as String return \\\"new\\\"; end\")\n\
         f()\nversion()\n:reset\nimport m.util;\nversion()\n";
-    let (_, out, _) = run(&sessions, &["--new-front"], typed);
+    let (_, out, _) = run(&sessions, &[], typed);
     assert!(out.ends_with("true\n> old\n> old\n> > > new\n> \n"), "{out}");
 
     // "Env.exit" ends "nawa" with its code
-    assert_eq!(run(&sessions, &["--new-front"], "Env.exit(3)\n").0, Some(3));
+    assert_eq!(run(&sessions, &[], "Env.exit(3)\n").0, Some(3));
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

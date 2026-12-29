@@ -18,6 +18,7 @@ import Lower;
 import Nir;
 import Report;
 import ModuleWriter;
+import Compile;
 
 function stop(message as String) as Void
     Console.error(message);
@@ -99,7 +100,23 @@ function session(library as String, folder as String, count as Int) as Void
     stop(problem);
 end
 
+// "ir <library> <file> <out.ll> [no-source]": the program as LLVM IR, for
+// "nawa build". Without the source, reports of the built program quote no lines
+function ir(library as String, file as String, out as String, withSource as Bool) as Void
+    var made = compileToIr(library, file, withSource);
+    if made.mistake != "" then
+        stop(made.mistake);
+    end
+    if not File.write(out, made.ir) then
+        stop("cannot write ${out}");
+    end
+end
+
 function main(args as Array of String) as Void
+    if (args.length == 4 or args.length == 5) and args[0] == "ir" then
+        ir(args[1], args[2], args[3], args.length == 4);
+        return;
+    end
     if args.length == 2 and args[0] == "more" then
         more(args[1]);
         return;

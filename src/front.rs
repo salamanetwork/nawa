@@ -1,13 +1,16 @@
-//! EXPERIMENTAL: "nawa --new-front <file.nw>" runs a program through the front
-//! end written in Nawa instead of the one here in Rust.
+//! The front end of Nawa is the one written in Nawa (selfhost/). The one in Rust
+//! here is the legacy one: Stage 0, which builds the first "nawa-front", and
+//! what "--legacy-front" asks for.
 //!
 //! The front end is a program of its own, "nawa-front", made once by
-//! "nawa build selfhost/module.nw". It writes the program as a NIR module,
-//! which is loaded, checked and run on the VM as "nawa run-module" does. So a
-//! machine that runs it needs neither Rust nor LLVM.
+//! "nawa --legacy-front build selfhost/module.nw". To run a program it writes a
+//! NIR module, which is loaded, checked and run on the VM; to build one it
+//! writes LLVM IR, which clang makes a program of. So a machine that only runs
+//! programs needs neither Rust nor LLVM.
 //!
 //! It is found next to "nawa", with the library in "lib/Nawa" beside them;
-//! NAWA_FRONT and NAWA_LIBRARY name other places.
+//! NAWA_FRONT and NAWA_LIBRARY name other places. Where it is not there, "nawa"
+//! uses the legacy front end.
 
 use std::env;
 use std::fs;
@@ -43,13 +46,21 @@ pub fn private_folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// Is there a front end to use? One named by NAWA_FRONT counts even when it is
+/// not there, so that a wrong name is said and not passed over
+pub fn available() -> bool {
+    env::var_os("NAWA_FRONT").is_some()
+        || place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))
+            .is_ok_and(|front| front.is_file())
+}
+
 /// The front end and the library, when both are there
 pub fn installed() -> Result<(PathBuf, PathBuf), String> {
     let front = place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))?;
     let library = place("NAWA_LIBRARY", "lib/Nawa")?;
     if !front.is_file() {
         return Err(format!(
-            "the new front end is not at {} (make it with: nawa build selfhost/module.nw -o nawa-front)",
+            "the front end is not at {} (make it with: nawa --legacy-front build selfhost/module.nw -o nawa-front)",
             front.display()
         ));
     }
@@ -78,10 +89,32 @@ pub fn compile(file: &str, testing: bool) -> Result<Fronted, String> {
     match done.code() {
         Some(0) => {}
         Some(code) => process::exit(code),
-        None => return Err("the new front end stopped unexpectedly".into()),
+        None => return Err("the front end stopped unexpectedly".into()),
     }
-    let module = module.map_err(|e| format!("the new front end wrote no module: {e}"))?;
+    let module = module.map_err(|e| format!("the front end wrote no module: {e}"))?;
     // Lines of the program and of the library are quoted in reports, no others
     let own = Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
     Ok(Fronted { module, roots: vec![own.unwrap_or(Path::new(".")).to_path_buf(), library] })
+}
+
+/// The LLVM IR of the program in "file". Mistakes are reported as in "compile"
+pub fn ir(file: &str, with_source: bool) -> Result<String, String> {
+    let (front, library) = installed()?;
+    let folder = private_folder()?;
+    let out = folder.join("program.ll");
+    let mut command = Command::new(&front);
+    command.arg("ir").arg(&library).arg(file).arg(&out);
+    if !with_source {
+        command.arg("no-source");
+    }
+    let done = command.stdin(Stdio::null()).status();
+    let made = fs::read_to_string(&out);
+    let _ = fs::remove_dir_all(&folder);
+    let done = done.map_err(|e| format!("cannot run {}: {e}", front.display()))?;
+    match done.code() {
+        Some(0) => {}
+        Some(code) => process::exit(code),
+        None => return Err("the front end stopped unexpectedly".into()),
+    }
+    made.map_err(|e| format!("the front end wrote no IR: {e}"))
 }

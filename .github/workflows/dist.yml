@@ -19,13 +19,13 @@ jobs:
       - name: Run in a clean system, without Rust, LLVM or network
         run: |
           cp tests/modules/values.nw dist-check.nw
-          dist/nawa dist-check.nw > wanted.txt 2>&1 || true
+          dist/nawa --legacy-front dist-check.nw > wanted.txt 2>&1 || true
           docker pull -q debian:bookworm-slim
           # "2>&1" goes inside: docker passes stdout and stderr on separately, so
           # joined outside they may come in another order
           docker run --rm --network none -v "$PWD/dist:/opt/nawa:ro" -v "$PWD:/work:ro" -w /work \
             debian:bookworm-slim sh -c '! command -v clang && ! command -v cargo && \
-            /opt/nawa/nawa --new-front dist-check.nw 2>&1' > found.txt || true
+            /opt/nawa/nawa dist-check.nw 2>&1' > found.txt || true
           cat found.txt
           test -s wanted.txt && diff wanted.txt found.txt
       - name: What the programs load
@@ -59,8 +59,8 @@ jobs:
           Copy-Item tests\modules\values.nw dist-check.nw
           $env:PATH = "C:\Windows\System32"
           Remove-Item Env:NAWA_CLANG
-          $wanted = cmd /c "dist\nawa.exe dist-check.nw 2>&1" | Out-String
-          $found = cmd /c "dist\nawa.exe --new-front dist-check.nw 2>&1" | Out-String
+          $wanted = cmd /c "dist\nawa.exe --legacy-front dist-check.nw 2>&1" | Out-String
+          $found = cmd /c "dist\nawa.exe dist-check.nw 2>&1" | Out-String
           $found
           if ($wanted -ne $found) { exit 1 }
           # The libraries each program loads, to know what a machine must have
@@ -81,7 +81,7 @@ jobs:
           # From the same folder as inside the container, so that reports name the
           # file the same way
           Push-Location check
-          cmd /c "..\dist\nawa.exe dist-check.nw 2>&1" | Set-Content ..\wanted.txt
+          cmd /c "..\dist\nawa.exe --legacy-front dist-check.nw 2>&1" | Set-Content ..\wanted.txt
           Pop-Location
           @'
           @echo off
@@ -89,7 +89,7 @@ jobs:
           where clang cargo rustc && exit /b 2
           if exist C:\Windows\System32\vcruntime140.dll echo note: this image has the Visual C++ runtime
           cd /d C:\check
-          C:\nawa\nawa.exe --new-front dist-check.nw > C:\out\found.txt 2>&1
+          C:\nawa\nawa.exe dist-check.nw > C:\out\found.txt 2>&1
           '@ | Set-Content check\run.cmd -Encoding ascii
           New-Item -ItemType Directory out | Out-Null
           $image = "mcr.microsoft.com/windows/servercore:ltsc2025"

@@ -139,7 +139,7 @@ for name, path in (("demo", demo), ("functions-300", write("functions.nw", funct
     row(f"module, front end native: {name}", [writer, library, path, module])
     row(f"module, run-module: {name}", [nawa, "run-module", module])
 
-# The experimental "nawa --new-front" against the default and a built program:
+# The front end in Nawa ("--new-front") against the legacy one and a built program:
 # how long a user waits from the command to the end. On Windows the memory of
 # "--new-front" is that of "nawa" only: the front end is measured above
 os.environ["NAWA_FRONT"] = writer
@@ -154,7 +154,7 @@ for name, path, words in runs_of:
     good = (0, 1) if name == "netaudit" else (0,)
     program = os.path.join(work, "built-" + name + EXE)
     subprocess.run([nawa, "build", path, "-o", program], check=True)
-    row(f"run, VM: {name}", [nawa, path, *words], 3, good)
+    row(f"run, VM, legacy front: {name}", [nawa, "--legacy-front", path, *words], 3, good)
     row(f"run, --new-front: {name}", [nawa, "--new-front", path, *words], 3, good)
     row(f"run, native: {name}", [program, *words], 5, good)
 

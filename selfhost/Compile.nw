@@ -13,7 +13,7 @@ import Report;
 record Compiled(ir as String, mistake as String);
 
 // "library" is the folder of the standard library's files
-function compileToIr(library as String, file as String) as Compiled
+function compileToIr(library as String, file as String, withSource as Bool = true) as Compiled
     var loader = new Loader(library);
     try
         var program = loader.load(file);
@@ -31,7 +31,11 @@ function compileToIr(library as String, file as String) as Compiled
         end
         var sources as Array of String = [];
         for path in loader.paths do
-            sources.add(File.read(path) ?? "");
+            if withSource then
+                sources.add(File.read(path) ?? "");
+            else
+                sources.add("");
+            end
         end
         var shapes as Array of Shape = [];
         var codes = lowerCodes(program, true, shapes);
