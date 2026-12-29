@@ -63,9 +63,9 @@ null يبقى مرجعًا فارغًا ولا يُحجز له شيء. هذا ا
 | `assert a == b` عند الفشل | قيمتان ثم نداء يكتبهما (ويحجز نصوصًا) | ‏`%bx0` و `%bx1` |
 | `wrap` إلى `Any` أو interface | النتيجة في register | ‏`%bx0` ثم مكان الـ register في الـ frame. لا حجز بينهما |
 | كتابة field | ‏`store` مباشرة في الـ object | الـ object (register ممسوك) |
-| `echo!` و التحويل إلى نص و `"${p}"` | ‏`nawa_rt_show` يقرأ الـ object ويبني النص **ثم** يحجز | ‏`%bx0` |
+| `echo!` و التحويل إلى نص و `"${p}"` و `Decimal.toFixed` | ‏`nawa_rt_show` يقرأ الـ object ويبني النص | ‏`%bx0` طوال النداء |
 
-أعداد `T?` التي تُطبع تُعلَّب بـ `nawa_rt_box` في register بلا مكان، ثم تُمرر لـ `nawa_rt_show`: آمن لأن `show` ينتهي من قراءتها قبل أي حجز. **هذا شرط على الـ runtime:** ‏`nawa_rt_show` لا يحجز object قبل أن ينتهي من القراءة.
+**Invariant:** كل argument لـ `nawa_rt_show` هو GC root طوال النداء: إما register مرجعي له مكانه في الـ frame، أو object صُنع للطباعة فقط فيوضع في `%bx0` قبل النداء (`heldToShow` في `selfhost/Llvm.nw`). فلا يعتمد الأمان على متى يحجز الـ runtime. الـ backend القديم بـ Rust (Stage 0) لا يعرف المؤشرات، ويعتمد في `Decimal.toFixed` على أن `show` يقرأ قبل أن يحجز.
 
 المكانان كافيان لأن لا يوجد نداء runtime يأخذ أكثر من قيمتين مُعلَّبتين: كل ما يأخذ أكثر (نداء دالة بعدة معاملات `Any`) يمر بـ `wrap`، ولكل منها register خاص.
 

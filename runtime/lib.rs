@@ -669,7 +669,10 @@ pub extern "C" fn nawa_rt_show(value: *const heap::Header) -> *mut heap::Header 
     if heap::type_of(value) == -10 {
         return value as *mut heap::Header;
     }
-    owned(heap::show(heap::Kind::Reference, value as u64))
+    // "value" is a root of the built program (selfhost/Llvm.nw), so it lives
+    // through this call. Reading ends before the text is allocated as well
+    let written: String = heap::show(heap::Kind::Reference, value as u64);
+    owned(written)
 }
 
 /// -1 when "part" is not there

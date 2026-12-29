@@ -21,6 +21,14 @@ function fails(p as Pointer of Int32, q as Pointer of Int32) as Any throws
     throw new Error("stop after ${made.length}");
 end
 
+// An object made only to be written has no variable: the Decimal of "toFixed"
+function written()
+    var price = 12.3456d;
+    for round in 0..<3 do
+        echo!("${price.toFixed(2)} ${round}");
+    end
+end
+
 function run(block as Slice of Int32)
     unsafe
         for round in 0..<3 do
@@ -75,4 +83,5 @@ function main()
         run(block);
         Memory.free(block);
     end
+    written();
 end

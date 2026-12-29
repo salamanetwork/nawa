@@ -1194,7 +1194,7 @@ class LlvmFunction
             else if llvmIsFlagged(kind) then
                 var shown = self.shown(value);
                 var box = self.temporary("call ptr @nawa_rt_box(i32 ${shown[0]}, i64 ${shown[1]})");
-                self.line("${r} = call ptr @nawa_rt_show(ptr ${box})");
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${self.heldToShow(box)})");
             else
                 self.line("${r} = call ptr @nawa_rt_show(ptr ${x})");
             end
@@ -1573,6 +1573,14 @@ class LlvmFunction
             var length = self.temporary("load i64, ptr ${second}");
             var half = self.temporary("insertvalue ${targetSliceType()} zeroinitializer, i64 ${address}, 0");
             self.line("${r} = insertvalue ${targetSliceType()} ${half}, i64 ${length}, 1");
+        end
+
+        // An object made only to be written has no register of its own. It gets a
+        // place of the frame first: every argument of "nawa_rt_show" is a root, so
+        // the runtime may allocate at any moment of that call
+        function heldToShow(made as String) as String
+            self.line("store ptr ${made}, ptr %bx${self.holdIn}");
+            return made;
         end
 
         // A collection that items are about to be put in is kept from now: an
@@ -2132,7 +2140,7 @@ class LlvmFunction
                 self.line("${r} = call ptr @nawa_rt_decimal_round(ptr ${x}, i64 ${self.value(args[1])}, i64 ${self.at})");
             else if name == "Decimal.toFixed" then
                 var rounded = self.temporary("call ptr @nawa_rt_decimal_round(ptr ${x}, i64 ${self.value(args[1])}, i64 ${self.at})");
-                self.line("${r} = call ptr @nawa_rt_show(ptr ${rounded})");
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${self.heldToShow(rounded)})");
             else
                 throw new NotYet("llvm: ${name}");
             end
@@ -2154,7 +2162,7 @@ class LlvmFunction
             else if llvmIsFlagged(kind) then
                 var given = self.shown(value);
                 var box = self.temporary("call ptr @nawa_rt_box(i32 ${given[0]}, i64 ${given[1]})");
-                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${box})");
+                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${self.heldToShow(box)})");
                 self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
             else if kind == "char" then
                 self.line("call void @nawa_rt_print_char(i32 ${x}, i64 ${self.at})");
@@ -2821,7 +2829,7 @@ class LlvmFunction
             end
             // Where a pointer or a slice that was made an object is kept
             for kind in self.code.kinds do
-                if llvmUnboxed(kind) > 0 then
+                if llvmUnboxed(kind) > 0 or llvmIsFlagged(kind) or kind == "dec" then
                     names.add("%bx0");
                     names.add("%bx1");
                     break;
