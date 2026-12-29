@@ -208,6 +208,30 @@ function writtenGrid(rank as Int) as String
         at += "        at = at * self.n${i} + i${i};\n";
     end
 
+    // A matrix has rows and columns: all three give copies, not views
+    var matrix = "";
+    if rank == 2 then
+        matrix = "    function row(i as Int) as Array of nwT\n"
+            + "        if i < 0 or i >= self.n0 then self.sizes.requireInside(i, 0); end\n"
+            + "        var made as Array of nwT = [];\n"
+            + "        for j in 0..<self.n1 do made.add(self.items[i * self.n1 + j]); end\n"
+            + "        return made;\n"
+            + "    end\n"
+            + "    function column(j as Int) as Array of nwT\n"
+            + "        if j < 0 or j >= self.n1 then self.sizes.requireInside(j, 1); end\n"
+            + "        var made as Array of nwT = [];\n"
+            + "        for i in 0..<self.n0 do made.add(self.items[i * self.n1 + j]); end\n"
+            + "        return made;\n"
+            + "    end\n"
+            + "    function transpose() as nwGrid of nwT\n"
+            + "        var made as Array of nwT = [];\n"
+            + "        for j in 0..<self.n1 do\n"
+            + "            for i in 0..<self.n0 do made.add(self.items[i * self.n1 + j]); end\n"
+            + "        end\n"
+            + "        return new nwGrid of nwT(self.n1, self.n0, made, []);\n"
+            + "    end\n";
+    end
+
     return "class nwGrid of nwT\n"
         + "private\n"
         + "    var items as Array of nwT;\n"
@@ -275,6 +299,7 @@ function writtenGrid(rank as Int) as String
         + "    function toArray() as Array of nwT\n"
         + "        return self.items.copy();\n"
         + "    end\n"
+        + matrix
         + "end\n"
         + "end\n";
 end

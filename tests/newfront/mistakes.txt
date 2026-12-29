@@ -497,3 +497,15 @@ end
 function main()
     f(-1, 2);
 end
+---
+// index 5 is outside dimension 0 of size 2
+function main()
+    var m as Array of Int[2, 3];
+    var r = m.row(5);
+end
+---
+// no method 'transpose' in 'Array with rank 3 of Int'
+function main()
+    var m as Array of Int[2, 3, 4];
+    var t = m.transpose();
+end

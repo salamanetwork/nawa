@@ -28,7 +28,7 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 - **النوع:** الـ rank (من 1 إلى 64) ونوع العنصر جزء من النوع، والأحجام ليست منه. `Array of Int[100]` هي `Array with rank 1 of Int`، وليست `Array of Int`: حجمها ثابت ولا يوجد لها `add`.
 - **الصنع:** بكتابة الأحجام فقط. الـ constructor الداخلي لا يُنادى من البرنامج.
 - **التخزين:** متجاور row-major: آخر index هو الأسرع تغيرًا.
-- **الأعضاء:** `rank`، `length`، `isEmpty`، `shape()`، `strides()`، `fill(value)`، `copy()`، `toArray()`، `get(...)`، `set(..., value)`.
+- **الأعضاء:** `rank`، `length`، `isEmpty`، `shape()`، `strides()`، `fill(value)`، `copy()`، `toArray()`، `get(...)`، `set(..., value)`. وللـ rank 2 فقط: `row(i)` و `column(j)` و `transpose()`، وكلها **نسخ** لا views.
 - **نوع بلا أحجام** لا يحجز ذاكرة، والمتغير يحتاج قيمة قبل استعماله (الـ checker يرفض غير ذلك).
 - `Array of Double[,]` غير منفذة: `with rank` هي الصيغة.
 
@@ -148,7 +148,7 @@ var points as Array of Point[2, 2] = each function(row, column) => new Point(row
 | Iteration (`for x in`) | Core | تم |
 | Metadata الإضافية و API شامل | Standard Library | 2.4 |
 | Search، Sorting، Functional ops، Aggregation | Standard Library | الموجود في `Core` للديناميكية، والباقي 2.4 |
-| Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` فقط اليوم. الباقي 2.4 |
+| Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` (هي flatten)، و `transpose()` للـ rank 2. الباقي لم يبدأ |
 | Broadcasting، Vector/Matrix/Tensor ops، Statistics | `Nawa.Numerics` | لاحقًا |
 | Sparse | `Nawa.Numerics` | لاحقًا |
 | FFI للمصفوفات | Compiler Core | مع مرحلة FFI |

@@ -4,6 +4,7 @@
 
 ## 30 ديسمبر 2026
 
+- `row(i)` و `column(j)` و `transpose()` للمصفوفة المستطيلة ذات البعدين.
 - أول شكل محدود من `extend function` مع `base`: الأصل له الأولوية. التفاصيل في [FUNCTION-EXTENSIONS](FUNCTION-EXTENSIONS.md).
 - الـ `;` بقت اختيارية في آخر السطر، من غير تغيير معنى أي كود قديم. التفاصيل في [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md).
 - نظام تحذيرات (`--warnings`، ‏NW001 و NW002) و `@unused` و `@deprecated` و `@suppress`. التفاصيل في [ATTRIBUTES](ATTRIBUTES.md).

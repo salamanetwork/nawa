@@ -45,6 +45,19 @@
 
 `OwnedBuffer of Int32`، و `borrow data as ...`، و `borrow var data as ...`، و `take data as ...`. تُحسم مع [نظام المعاملات](PARAMETER-SYSTEM.md): نظام واحد للمراجع والاستعارة.
 
+## قرار مطلوب من المالك قبل التنفيذ (30 ديسمبر 2026)
+
+الدلالات معتمدة، لكن **لا صيغة معتمدة** لتعريف owned أو نقلها أو استعارتها، فلم يُنفذ شيء. المقترح:
+
+```nawa
+var buffer = owned Buffer of Int32(1024);   // تعريف
+var other = move buffer;                    // نقل؛ buffer بعدها غير صالح
+borrow other as view do ... end             // استعارة للقراءة
+borrow mut other as view do ... end         // استعارة حصرية للكتابة
+```
+
+`owned` و `move` و `borrow` تكون contextual. البداية بـ owned buffer فقط.
+
 ## التنفيذ والقبول
 
 pass مستقل بعد الـ type checker على control-flow graph، ويُنزَّل التحرير إلى نداءات صريحة في NIR. الاختبارات: **برنامج مرفوض لكل قاعدة أعلاه**، وبرامج مقبولة نظيفة تحت `--check-memory`. نجاح `--check-memory` ليس إثباتًا للـ borrow checker.

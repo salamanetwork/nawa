@@ -1,0 +1,16 @@
+// Rows, columns and the transpose of a rectangular array of rank 2
+import Nawa.IO;
+
+function main()
+    var m as Array of Int[2, 3] = each function(i, j) => i * 10 + j;
+    echo!(m.row(1));
+    echo!(m.column(2));
+    var t = m.transpose();
+    echo!(t.nested());
+    echo!(t.shape());
+    t[0, 0] = 99;
+    echo!("${m[0, 0]} ${t[0, 0]}");
+    var none as Array of String[0, 3] = "x";
+    echo!(none.column(1));
+    echo!(none.transpose().shape());
+end
