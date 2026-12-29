@@ -1,0 +1,45 @@
+var x = 2
+x + 3
+function f(a as Int) as Int
+ return a * x2();
+end
+function x2() as Int return 10; end
+f(x)
+echo! "once";
+var items = [1, 2];
+items.add(x);
+items
+class A public var n as Int = 1; static var made as Int = 7; end end
+var a = new A();
+var g = function(v as Int) => v + 1
+record P(x as Int);
+var p = new P(4)
+class B public static var other as Int = 9; end end
+function h() as Int return 100; end
+a.n
+g(41)
+p
+A.made + B.other + h()
+A.made = 8;
+class C public static var z as Int = 1; end end
+A.made
+function id of T(x as T) as T return x; end
+var i1 = id(1)
+var fn = function(y as Int) => y + i1
+throw new Error("boom");
+var i2 = id("s")
+var u as Any = 4
+if u is Int then u += 1; end
+fn(10)
+i2
+u == 5
+var y = 1
+y = "a"
+1 / 0
+if y == 1 then
+echo! "still here";
+end
+var q as Int = 1/0
+q
+var t = spawn h()
+t.wait()

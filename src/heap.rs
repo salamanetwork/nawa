@@ -173,6 +173,23 @@ impl Heap {
     }
 
     // For the REPL
+    /// The classes of the objects, and the functions of the function values,
+    /// that are still there
+    pub fn in_use(&self) -> (std::collections::BTreeSet<usize>, std::collections::BTreeSet<usize>) {
+        let (mut classes, mut functions) = (Default::default(), Default::default());
+        let note = |set: &mut std::collections::BTreeSet<usize>, number| set.insert(number);
+        for (tag, fields) in self.objects.iter().flatten() {
+            if *tag == CLOSURE {
+                if let Some(Value::Int(index)) = fields.first() {
+                    note(&mut functions, *index as usize);
+                }
+            } else if *tag < TUPLE {
+                note(&mut classes, *tag);
+            }
+        }
+        (classes, functions)
+    }
+
     /// After the program is compiled again, classes and functions may have
     /// new numbers
     pub fn renumber(&mut self, class: impl Fn(usize) -> usize, function: impl Fn(usize) -> usize) {

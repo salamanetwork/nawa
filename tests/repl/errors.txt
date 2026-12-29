@@ -1,0 +1,49 @@
+function add(a, b) return a + b; end
+var s = add("a", "b")
+var keep = function(x as Int) => x + 1
+function mk() as function(Int) as Int return function(y as Int) => y * 100; end
+var m = mk()
+class C public function get() as function(Int) as Int return function(z as Int) => z * 7; end end end
+var c = new C().get()
+function show of T(v as T) as function() as String return function() => "v=${v}"; end
+var sh = show("text")
+var n = add(1, 2)
+function sum(a, b) return add(a, b); end
+sum(2.5, 1.5)
+function early() as function(Int) as Int return function(k as Int) => k - 1; end
+var num = show(5)
+keep(1)
+m(1)
+c(1)
+sh()
+num()
+n
+s
+import m.util;
+twice(4)
+var boomer = function() => boom()
+boomer()
+:reset
+keep
+var keep = "another type"
+keep
+for i in 1..3 do
+  echo! i;
+end
+if true then
+
+var t = spawn function() as Void
+  Console.writeLine("in task");
+  Time.sleep(1);
+  Console.writeLine("task done");
+end;
+spawn keep.length()
+var ch = new Channel of Int()
+ch.receive()
+"after deadlock"
+var t2 = spawn keep.length()
+t2.wait()
+var z = missing
+z
+new Path()
+:quit

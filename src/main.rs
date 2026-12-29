@@ -15,6 +15,7 @@ mod dump;
 mod serial;
 mod diagnostics;
 mod front;
+mod front_repl;
 mod expand;
 mod generics;
 mod heap;
@@ -159,12 +160,23 @@ fn run_module(path: &str, args: &[String], testing: bool, roots: &[std::path::Pa
 // "nawa --new-front file.nw [arguments]" and "nawa --new-front test file.nw":
 // the front end in Nawa instead of the one in Rust (experimental, front.rs)
 fn new_front(args: &[String]) {
+    if args.is_empty() || args == ["repl"] {
+        let result = front_repl::Native::new().map(|mut front| {
+            repl::run_with(&mut front, &mut io::stdin().lock(), &mut io::stdout())
+        });
+        match result {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => eprintln!("{e}"),
+            Err(e) => eprintln!("{e}"),
+        }
+        process::exit(1);
+    }
     let testing = args.first().map_or(false, |a| a == "test");
     let rest = &args[usize::from(testing)..];
     let other = ["repl", "build", "link", "setup", "ir", "tokens", "run-module"];
     let Some(file) = rest.first().filter(|f| !other.contains(&f.as_str()) && !f.starts_with('-'))
     else {
-        eprintln!("usage: nawa --new-front [test] <file.nw> [arguments]");
+        eprintln!("usage: nawa --new-front [repl | [test] <file.nw> [arguments]]");
         process::exit(2);
     };
     // A file that cannot be read is told in the words "nawa" uses

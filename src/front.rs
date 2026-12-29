@@ -31,7 +31,7 @@ fn place(variable: &str, name: &str) -> Result<PathBuf, String> {
 
 // A new folder that only this user can look into. It must not be there yet, so
 // that nothing another user put at this name is used
-fn private_folder() -> Result<PathBuf, String> {
+pub fn private_folder() -> Result<PathBuf, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -43,9 +43,8 @@ fn private_folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Runs the front end on "file". A mistake in the program is reported by the
-/// front end itself, and then this ends with its exit code
-pub fn compile(file: &str, testing: bool) -> Result<Fronted, String> {
+/// The front end and the library, when both are there
+pub fn installed() -> Result<(PathBuf, PathBuf), String> {
     let front = place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))?;
     let library = place("NAWA_LIBRARY", "lib/Nawa")?;
     if !front.is_file() {
@@ -57,6 +56,13 @@ pub fn compile(file: &str, testing: bool) -> Result<Fronted, String> {
     if !library.is_dir() {
         return Err(format!("the library is not at {}", library.display()));
     }
+    Ok((front, library))
+}
+
+/// Runs the front end on "file". A mistake in the program is reported by the
+/// front end itself, and then this ends with its exit code
+pub fn compile(file: &str, testing: bool) -> Result<Fronted, String> {
+    let (front, library) = installed()?;
     let folder = private_folder()?;
     let out = folder.join("program.nwm");
     let mut command = Command::new(&front);

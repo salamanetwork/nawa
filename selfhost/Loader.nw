@@ -57,10 +57,13 @@ class Loader
         var library as String = "";     // The folder with Core.nw, IO.nw ...
         var folder as String = "";      // Of the main file: modules are looked up there
         var files as Int = 0;           // How many files of the program were read
+        var snapshots as String = "";   // In a REPL session: where copies are kept
+        var fresh as Map of (String, String) = [:];   // Module and text, read now
     end
 
     public
         property paths as Array of String = [];     // Of each file, in its number's order
+        property from as Array of String = [];      // The file read for each, in a session
         function Loader(library as String) as Self
             self.library = library;
         end
@@ -96,9 +99,21 @@ class Loader
         // Loads "a.b" from a/b.nw, which may hold declarations only
         function read(module as String) as ProgramTree throws LoadError
             var name = self.folder + module.replace(".", "/") + ".nw";
-            var source = File.read(name);
+            var taken = name;
+            // In a session a file stays as it was when first imported: values
+            // that are alive were made by that code
+            if self.snapshots != "" and File.exists(self.snapshot(module)) then
+                taken = self.snapshot(module);
+            end
+            var source = File.read(taken);
             if source == null then
                 throw new LoadError("cannot load module '${module}': ${name}");
+            end
+            if self.snapshots != "" then
+                self.from.add(taken);
+                if taken == name then
+                    self.fresh[module] = source;
+                end
             end
             var number = self.files;
             self.files += 1;
@@ -119,7 +134,16 @@ class Loader
             var names = [""];                               // Of each part; the main file has none
             var imports as Array of Array of String = [];   // What each part imports
             var modules as Map of (String, ModuleInfo) = [:];
-            var next = 0;
+            self.gather(program, parts, names, imports, modules);
+            self.join(program, parts, names, imports, modules);
+            return program;
+        end
+
+        // Follows the imports of the parts that "imports" does not have yet
+        function gather(program as ProgramTree, parts as Array of ProgramTree,
+                        names as Array of String, imports as Array of Array of String,
+                        modules as Map of (String, ModuleInfo)) as Void throws LoadError
+            var next = imports.length;
             while next < parts.length do
                 var wanted as Array of String = [];
                 for written in parts[next].imports do
@@ -151,6 +175,11 @@ class Loader
                 imports.add(wanted);
                 next += 1;
             end
+        end
+
+        function join(program as ProgramTree, parts as Array of ProgramTree,
+                      names as Array of String, imports as Array of Array of String,
+                      modules as Map of (String, ModuleInfo)) as Void throws LoadError
             // Names are resolved only now: "as" must know what the other file declares
             for i in 0..<parts.length do
                 var problem = resolveNames(parts[i], names[i], imports[i], modules);
@@ -159,7 +188,50 @@ class Loader
                 end
                 append(program, parts[i]);
             end
+        end
+
+        // The inputs of a REPL session, in order, as src/loader.rs
+        // "load_session": each is a file of its own, and the files it imports
+        // are numbered right after it, so earlier lines keep their numbers
+        function loadSession(folder as String, count as Int) as ProgramTree throws LoadError
+            self.snapshots = folder;
+            var program = new ProgramTree();
+            // A session may use the whole standard library without asking
+            for name in standardModules() do
+                program.addImports("Nawa.${name}");
+            end
+            var parts as Array of ProgramTree = [];
+            var names as Array of String = [];
+            var imports as Array of Array of String = [];
+            var modules as Map of (String, ModuleInfo) = [:];
+            for i in 0..<count do
+                var path = "${folder}/input-${i}.nw";
+                var source = File.read(path);
+                if source == null then
+                    throw new LoadError("cannot read ${path}");
+                end
+                var number = self.files;
+                self.files += 1;
+                self.paths.add("input");
+                self.from.add(path);
+                parts.add(self.parse(source, number));
+                names.add("");
+                self.gather(program, parts, names, imports, modules);
+            end
+            self.join(program, parts, names, imports, modules);
+            self.link(program);
             return program;
+        end
+
+        function snapshot(module as String) as String
+            return "${self.snapshots}/snap-${module}.nw";
+        end
+
+        // Once an input is accepted, the files it imported are kept
+        function keep() as Void
+            for module in self.fresh.keys() do
+                File.write(self.snapshot(module), self.fresh[module] ?? "");
+            end
         end
 
         // Adds the standard library the program asks for, then expands the macros

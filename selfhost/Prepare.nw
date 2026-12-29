@@ -204,6 +204,15 @@ function concrete(template as FunctionDecl, name as String, request as Request) 
     return made;
 end
 
+// A number that depends only on the text
+function numberOf(text as String) as Int
+    var number = 7;
+    for c in text do
+        number = (number * 131 + c.code()) % 2147483647;
+    end
+    return number;
+end
+
 function writtenAs(t as TypeRef) as String
     var mark = "";
     if t.nullable then
@@ -240,7 +249,9 @@ end
 
 // Checks the program, making the copies it asks for. Gives "" or the first
 // mistake; "program" is left as the one to translate
-function prepare(program as ProgramTree) as String
+// "stable": a copy's number comes from the types it is for, not from how many
+// were made before it. A REPL session needs that (see Lower.nw)
+function prepare(program as ProgramTree, stable as Bool = false) as String
     // No expression is in two places from here on
     rewriteProgram(program, new Unique(), new Set of String());
     var made as Map of (String, String) = [:];      // Types asked, and the copy
@@ -296,7 +307,14 @@ function prepare(program as ProgramTree) as String
                 if made.length >= COPY_LIMIT then
                     return "line ${request.line}: '${request.template}' keeps making new types";
                 end
-                name = "${request.template}#${made.length}";
+                var number = made.length;
+                if stable then
+                    number = numberOf(key);
+                end
+                name = "${request.template}#${number}";
+                if stable and made.values().contains(name) then
+                    return "line ${request.line}: two copies of '${request.template}' got one name";
+                end
                 var source as FunctionDecl? = null;
                 for f in program.templates do
                     if source == null and f.name == request.template then

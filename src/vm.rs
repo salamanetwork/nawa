@@ -13,6 +13,7 @@ use crate::decimal::Decimal;
 use crate::heap::{Heap, ARRAY, CLOSURE, LIST, MAP, TUPLE};
 use crate::builtins::Builtin;
 use crate::tasks::{Tasks, Why};
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -72,6 +73,15 @@ fn fresh(
 
 // The REPL compiles everything typed so far each time, then skips what already
 // ran; numbers may differ between compilations, so things are matched by name
+/// The functions, classes and static values of a program, each with what a
+/// value that uses it counts on
+#[derive(Default)]
+pub struct Shapes {
+    pub functions: HashMap<String, String>,
+    pub classes: HashMap<String, String>,
+    pub statics: HashMap<String, String>,
+}
+
 /// What a REPL keeps from one input to the next
 #[derive(Default)]
 pub struct Session {
@@ -83,9 +93,52 @@ pub struct Session {
     classes: Vec<String>,
     static_names: Vec<String>,
     callables: Vec<(usize, String)>,
+    shapes: Shapes,    // Only when the program came as a NIR module
 }
 
 impl Session {
+    /// May `next` take over? Every value that is alive must find the function
+    /// or the class it was made from, unchanged. Without this a value could
+    /// quietly run other code than it was made with
+    pub fn accepts(&self, next: &Shapes) -> Result<(), String> {
+        let refuse = |name: &str| {
+            let shown = name.split('|').next().unwrap_or(name);
+            Err(format!(
+                "this input would change '{shown}', which the session still uses; \
+                 :reset starts over"
+            ))
+        };
+        let (classes, functions) = self.heap.in_use();
+        for index in functions {
+            let Some((_, name)) = self.callables.iter().find(|(i, _)| *i == index) else {
+                continue;
+            };
+            if next.functions.get(name) != self.shapes.functions.get(name) {
+                return refuse(name);
+            }
+        }
+        for number in classes {
+            let Some(name) = self.classes.get(number) else {
+                continue;
+            };
+            if next.classes.get(name) != self.shapes.classes.get(name) {
+                return refuse(name);
+            }
+        }
+        for name in &self.static_names {
+            let now = next.statics.get(name);
+            if now.is_some() && now != self.shapes.statics.get(name) {
+                return refuse(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Kept for the next "accepts"
+    pub fn remember(&mut self, shapes: Shapes) {
+        self.shapes = shapes;
+    }
+
     /// Runs what `program` has beyond the programs before it
     pub fn resume(
         &mut self,
@@ -107,10 +160,15 @@ impl Session {
         for (place, (name, start, end)) in program.statics.iter().enumerate() {
             if let Some(old) = self.static_names.iter().position(|n| n == name) {
                 statics[place] = self.statics.get(old).cloned().unwrap_or(Value::Nothing);
-                code[*start] = Op::Jump(*end);
+                // A static that no code sets in this program has no range
+                if start < end {
+                    code[*start] = Op::Jump(*end);
+                }
             }
         }
-        let count = program.statements.len() - 1;
+        let Some(count) = program.statements.len().checked_sub(1) else {
+            return Err("internal error: no statements to run".into());
+        };
         let (first, next, end) = (
             program.statements[0],
             program.statements[self.done.min(count)],
@@ -873,6 +931,29 @@ fn compare<V: PartialOrd>(op: Op, a: V, b: V) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    // Names are stable, so no input should ever trip this. It is what stands
+    // between a mistake there and a value quietly running other code
+    #[test]
+    fn a_session_refuses_to_change_what_a_value_still_uses() {
+        let shapes = |signature: &str| {
+            let mut shapes = super::Shapes::default();
+            shapes.functions.insert("lambda|1".into(), signature.into());
+            shapes
+        };
+        let mut session = super::Session::default();
+        session.callables = vec![(3, "lambda|1".into())];
+        session.remember(shapes("(I64) I64"));
+        // Nothing alive yet: anything may follow
+        assert!(session.accepts(&super::Shapes::default()).is_ok());
+        let value = session.heap.allocate(super::CLOSURE, 1);
+        session.heap.fields(value).unwrap()[0] = super::Value::Int(3);
+        assert!(session.accepts(&shapes("(I64) I64")).is_ok());
+        for other in [shapes("(Str) I64"), super::Shapes::default()] {
+            let refused = session.accepts(&other).unwrap_err();
+            assert!(refused.contains("'lambda'"), "{refused}");
+        }
+    }
+
     use super::*;
     use crate::{compiler::compile, lexer::Lexer, parser::Parser};
 

@@ -20,10 +20,11 @@ use crate::limits::Limit;
 use crate::nir::*;
 use crate::loader::LIBRARY;
 use crate::sources::{SourceFile, STRIDE};
+use crate::vm::Shapes;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-const VERSION: &str = "3";
+const VERSION: &str = "4";
 const MAX_CLASSES: usize = 2_000;     // Of classes and of interfaces
 const MAX_MEMBERS: usize = 1_000;     // Fields or methods of one class
 
@@ -47,6 +48,11 @@ pub struct Unchecked {
     invariants: Vec<Option<usize>>, // Of each class: the function that checks
     methods: Vec<bool>,             // Of each function: does it run on an object?
     tests: Vec<(String, usize)>,    // Name, and the function that runs it
+    // Of each function: the name calls use, which no other function has
+    unique: Vec<String>,
+    // A REPL session's script: the block each part starts at, and the static
+    // value that starts there ("-" for a statement)
+    marks: Vec<(usize, String)>,
 }
 
 /// A module that passed "check"
@@ -85,6 +91,7 @@ struct Draft {
     method: bool,
     calls: Vec<(usize, usize, String)>, // Block, instruction and the name called
     shown: Option<String>,              // What reports say, if not the name
+    marks: Vec<(usize, String)>,        // "mark" lines
 }
 
 pub fn read(text: &str) -> Result<Unchecked, String> {
@@ -263,8 +270,16 @@ fn link(
         .collect::<Result<Vec<_>, String>>()?;
     let mut functions = Vec::new();
     let mut methods = Vec::new();
+    let mut unique = Vec::new();
+    let mut marks = Vec::new();
     for (place, draft) in drafts.into_iter().enumerate() {
         methods.push(draft.method);
+        unique.push(draft.function.name.clone());
+        if place == entry {
+            marks = draft.marks;
+        } else if !draft.marks.is_empty() {
+            return Err("only '@script' has marks".into());
+        }
         let mut function = draft.function;
         if let Some(shown) = draft.shown {
             function.name = shown;
@@ -300,7 +315,7 @@ fn link(
         functions.push(function);
     }
     let module = Module { classes: linked, statics, functions };
-    Ok(Unchecked { module, entry, files, invariants, methods, tests })
+    Ok(Unchecked { module, entry, files, invariants, methods, tests, unique, marks })
 }
 
 /// Checks all that the VM counts on: registers made before use, types that
@@ -477,8 +492,18 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
     let method = |name: &str| names.get(name).copied();
     let tables = bytegen::Tables { classes, set: &set, method: &method };
     let mut functions = Vec::new();
-    for (f, is_method) in loaded.module.functions.iter().zip(&loaded.methods) {
-        let (chunk, _) = bytegen::chunk(f, &tables)?;
+    let mut marked = Vec::new(); // Where each mark is in the script's code
+    for (place, (f, is_method)) in loaded.module.functions.iter().zip(&loaded.methods).enumerate()
+    {
+        let chunk = if place == loaded.entry && !loaded.marks.is_empty() {
+            let mut script = f.clone();
+            script.marks = loaded.marks.iter().map(|(block, _)| BlockId(*block)).collect();
+            let (chunk, starts) = bytegen::chunk(&script, &tables)?;
+            marked = starts;
+            chunk
+        } else {
+            bytegen::chunk(f, &tables)?.0
+        };
         functions.push(FunctionCode {
             name: f.name.clone(),
             arity: f.params.len(),
@@ -486,6 +511,21 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
             chunk,
         });
     }
+    // What a REPL session runs: the statements from their marks, and the
+    // static values with the code that first sets each
+    let statements: Vec<usize> = loaded.marks.iter().zip(&marked)
+        .filter(|((_, name), _)| name == "-")
+        .map(|(_, at)| *at)
+        .collect();
+    let statics = loaded.module.statics.iter()
+        .map(|(name, _)| {
+            let found = loaded.marks.iter().position(|(_, marked_name)| marked_name == name);
+            let range = found.and_then(|m| Some((*marked.get(m)?, *marked.get(m + 1)?)));
+            let (from, to) = range.unwrap_or((0, 0));
+            (name.clone(), from, to)
+        })
+        .collect();
+    let callables = loaded.unique.iter().cloned().enumerate().collect();
     Ok(Bytecode {
         functions,
         field_counts: classes.iter().map(|c| c.fields.len()).collect(),
@@ -494,9 +534,9 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
         invariants: loaded.invariants.clone(),
         entry: loaded.entry,
         tests: loaded.tests.clone(),
-        statements: Vec::new(),
-        statics: Vec::new(),
-        callables: Vec::new(),
+        statements,
+        statics,
+        callables,
         shapes: classes.iter()
             .map(|c| crate::heap::Shape {
                 name: c.name.clone(),
@@ -506,6 +546,51 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
             .collect(),
         class_sets,
     })
+}
+
+/// What the values of a REPL session depend on: every function, class and
+/// static value of the module, written so that two modules can be compared
+pub fn shapes(checked: &Checked) -> Shapes {
+    let loaded = &checked.0;
+    let classes = &loaded.module.classes;
+    let functions = loaded.module.functions.iter().zip(&loaded.unique)
+        .map(|(f, name)| {
+            let params: Vec<String> = f.params.iter()
+                .map(|r| f.regs.get(r.0).map_or(String::new(), |t| written(t, classes)))
+                .collect();
+            (name.clone(), format!("({}) {}", params.join(","), written(&f.returns, classes)))
+        })
+        .collect();
+    let classes_by_name = classes.iter()
+        .map(|c| {
+            let parent = c.parent.map_or("-", |p| classes[p].name.as_str());
+            let fields: Vec<String> = c.fields.iter()
+                .map(|(name, t)| format!("{name} {}", written(t, classes)))
+                .collect();
+            let shape = format!("{parent} {} {}", c.record, fields.join(","));
+            (c.name.clone(), shape)
+        })
+        .collect();
+    let statics = loaded.module.statics.iter()
+        .map(|(name, t)| (name.clone(), written(t, classes)))
+        .collect();
+    Shapes { functions, classes: classes_by_name, statics }
+}
+
+// A type with the names of its classes, not their numbers
+fn written(t: &Type, classes: &[Class]) -> String {
+    let list = |items: &[Type]| {
+        items.iter().map(|t| written(t, classes)).collect::<Vec<_>>().join(",")
+    };
+    match t {
+        Type::Obj(class) => format!("obj {}", classes[*class].name),
+        Type::Array(of) => format!("array {}", written(of, classes)),
+        Type::Opt(of) => format!("opt {}", written(of, classes)),
+        Type::Map(key, value) => format!("map {} {}", written(key, classes), written(value, classes)),
+        Type::Tuple(parts) => format!("tuple ({})", list(parts)),
+        Type::Fn(params, gives) => format!("fn ({}) {}", list(params), written(gives, classes)),
+        other => format!("{other:?}"),
+    }
 }
 
 /// The files that error reports quote. A module only names them, and it may
@@ -590,7 +675,7 @@ fn function(fields: &[&str], names: &Names) -> Result<Draft, String> {
     function.blocks.clear();
     // Invariants treat a call between methods of one object as being inside it
     let method = fields.get(4) == Some(&"method");
-    Ok(Draft { function, method, calls: Vec::new(), shown: None })
+    Ok(Draft { function, method, calls: Vec::new(), shown: None, marks: Vec::new() })
 }
 
 // The block that catches, if one of this function does
@@ -611,6 +696,15 @@ fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), Strin
                 return Err("a control character in a function name".into());
             }
             draft.shown = Some(name.to_string());
+        }
+        "mark" => {
+            let block = number_of(fields, 1)?;
+            // They come after the blocks, in the order of the program
+            let after = draft.marks.last().map_or(true, |(last, _)| *last < block);
+            if block >= f.blocks.len() || !after {
+                return Err("a mark is out of place".into());
+            }
+            draft.marks.push((block, field(fields, 2)?.to_string()));
         }
         "regs" => {
             for text in &fields[1..] {
@@ -1012,7 +1106,7 @@ fn one_kind(
 mod tests {
     use super::*;
 
-    const SMALL: &str = "nawa-module\t3\nfunction\t@script\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
+    const SMALL: &str = "nawa-module\t4\nfunction\t@script\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
 
     #[test]
     fn a_small_module_is_read() {
@@ -1025,8 +1119,8 @@ mod tests {
         for (text, said) in [
             ("hello", "not a Nawa module"),
             ("nawa-module\t9\n", "version 9 is not supported"),
-            ("nawa-module\t3\n", "cut short"),
-            ("nawa-module\t3\nend-module\t0\n", "no '@script'"),
+            ("nawa-module\t4\n", "cut short"),
+            ("nawa-module\t4\nend-module\t0\n", "no '@script'"),
         ] {
             let error = read(text).err().unwrap();
             assert!(error.contains(said), "{text:?}: {error}");

@@ -14,10 +14,62 @@ A block stays open until its 'end'; an empty line gives it up.
 :reset forgets everything, :quit leaves.
 ";
 
-// Read, check with all that came before, run what is new, repeat
+/// What a front end does for the REPL
+pub trait Inputs {
+    /// Does the text stop in the middle of something?
+    fn unfinished(&mut self, text: &str) -> bool;
+    /// Checks the input with all that came before and runs what is new
+    fn evaluate(
+        &mut self,
+        entry: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> std::io::Result<()>;
+    /// Forgets everything
+    fn reset(&mut self);
+}
+
+/// The REPL with the front end in Rust
 pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()> {
-    let mut accepted: Vec<String> = Vec::new();
-    let mut session = Session::default();
+    run_with(&mut Here::default(), input, out)
+}
+
+#[derive(Default)]
+struct Here {
+    accepted: Vec<String>,
+    session: Session,
+}
+
+impl Inputs for Here {
+    fn unfinished(&mut self, text: &str) -> bool {
+        is_unfinished(text)
+    }
+
+    fn evaluate(
+        &mut self,
+        entry: &str,
+        input: &mut dyn BufRead,
+        mut out: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        if self.accepted.len() + 100 >= LIBRARY {
+            return writeln!(out, "{TOO_LONG}");
+        }
+        evaluate(entry, &mut self.accepted, &mut self.session, input, &mut out)
+    }
+
+    fn reset(&mut self) {
+        *self = Here::default();
+    }
+}
+
+pub const TOO_LONG: &str = "this session is too long; type :reset";
+
+// Read, give to the front end, repeat
+pub fn run_with(
+    front: &mut dyn Inputs,
+    input: &mut dyn BufRead,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
     let mut typed = String::new();
     writeln!(out, "Nawa. :help for help, :quit to leave.")?;
     loop {
@@ -37,8 +89,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()>
                     continue;
                 }
                 ":reset" => {
-                    accepted.clear();
-                    session = Session::default();
+                    front.reset();
                     continue;
                 }
                 _ => {}
@@ -48,15 +99,11 @@ pub fn run(input: &mut dyn BufRead, out: &mut impl Write) -> std::io::Result<()>
         let given_up = line.is_empty();
         typed.push_str(line);
         typed.push('\n');
-        if !given_up && is_unfinished(&typed) {
+        if !given_up && front.unfinished(&typed) {
             continue;
         }
         let entry = std::mem::take(&mut typed);
-        if accepted.len() + 100 >= LIBRARY {
-            writeln!(out, "this session is too long; type :reset")?;
-            continue;
-        }
-        evaluate(&entry, &mut accepted, &mut session, input, out)?;
+        front.evaluate(&entry, input, out)?;
     }
 }
 

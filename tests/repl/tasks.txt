@@ -1,0 +1,12 @@
+var ch = new Channel of Int()
+function waiter(c as Channel of Int) as Void echo! "got ${c.receive() ?? -1}"; end
+spawn waiter(ch)
+spawn waiter(ch)
+ch.send(5)
+echo! "next"
+function sender(c as Channel of Int) as Void c.send(9); end
+spawn sender(ch)
+ch.receive()
+function zero(x as Int) as Void echo! 1 / x; end
+spawn zero(0)
+echo! "after"

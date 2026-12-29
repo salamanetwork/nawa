@@ -38,6 +38,7 @@ class ParseError inherits Error
     public
         property line as Int private set;
         property column as Int private set;
+        property atEnd as Bool = false;      // The text stopped in the middle
 
         function ParseError(message as String, line as Int, column as Int) as Self
             super(message);
@@ -2425,7 +2426,9 @@ class Parser
                 message += " (note: the 'if' on line ${line}, after 'else', has its own 'end'; for one chain write 'else if' on one line)";
             end
             var token = self.tokens[self.pos];
-            return new ParseError(message, token.line, token.column);
+            var made = new ParseError(message, token.line, token.column);
+            made.atEnd = token.kind == TokenKind.Eof;
+            return made;
         end
     end
 end

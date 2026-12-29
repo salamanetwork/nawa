@@ -106,10 +106,19 @@ class Code
         property localNames as Array of String = [];
         property localKinds as Array of String = [];
         property blocks as Array of Block = [];      // The first is where it starts
+        // Only in a REPL session's script: where each static value and each
+        // statement starts, and the static that starts there ("-" for none)
+        property marks as Array of Int = [];
+        property markNames as Array of String = [];
 
         function Code(name as String) as Self
             self.name = name;
             self.blocks.add(new Block());
+        end
+
+        function mark(block as Int, name as String)
+            self.marks.add(block);
+            self.markNames.add(name);
         end
 
         function register(kind as String) as Int
@@ -145,6 +154,10 @@ class Code
                 seen.add(false);
             end
             var work = [0];
+            // A marked block stays: a REPL jumps to it
+            for one in self.marks do
+                work.add(one);
+            end
             while work.length > 0 do
                 var number = work[work.length - 1];
                 work.removeAt(work.length - 1);
@@ -200,6 +213,11 @@ class Code
                 end
             end
             self.blocks = kept;
+            var moved as Array of Int = [];
+            for one in self.marks do
+                moved.add(numbers[one]);
+            end
+            self.marks = moved;
         end
 
         function operation(op as Op, target as Int) as String

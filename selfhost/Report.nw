@@ -19,11 +19,14 @@ import Loader;
 record Place(line as Int, column as Int, message as String);
 
 // "path" is the file that was asked for, "paths" every file read, by number
-function report(path as String, paths as Array of String, mistake as String) as String
-    return readable(reportAsWritten(path, paths, mistake));
+// "from" names the file to read the line in, when it is not the path shown
+function report(path as String, paths as Array of String, mistake as String,
+                from as Array of String = []) as String
+    return readable(reportAsWritten(path, paths, mistake, from));
 end
 
-function reportAsWritten(path as String, paths as Array of String, mistake as String) as String
+function reportAsWritten(path as String, paths as Array of String, mistake as String,
+                         from as Array of String) as String
     var plain = "${path}: error: ${mistake}";
     var place = locate(mistake);
     if place == null then
@@ -43,7 +46,11 @@ function reportAsWritten(path as String, paths as Array of String, mistake as St
         return plain;
     end
     var file = paths[number];
-    var lines = File.lines(file);
+    var read = file;
+    if number < from.length then
+        read = from[number];
+    end
+    var lines = File.lines(read);
     if lines == null or line < 1 or line > lines.length then
         return plain;
     end

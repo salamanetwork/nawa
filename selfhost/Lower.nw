@@ -152,6 +152,10 @@ class Lowering
         property consts as Map of (String, FieldDecl) = [:];    // Outside any class
         property interfaces as Map of (String, InterfaceDecl) = [:];
         property lambdas as Array of String = [];  // How many have a name
+        // A REPL session: names must stay the same when the program is lowered
+        // again with more in it, as live values hold code by name
+        property session as Bool = false;
+        property ordinals as Map of (String, Int) = [:];  // Function values of a line
         property extras as Array of Code = [];
         property withLibrary as Bool = false;   // A backend needs the library's copies too    // The function values' code
         // The copies of generic methods: which are asked for, and which wait
@@ -1109,6 +1113,14 @@ class Lowering
         // for one each name ends with "|" and a number of its own
         function lambdaName(line as Int) as String
             var shown = "function value at line ${line % 1000000}";
+            if self.session then
+                // The line (which holds the file), the code it is written in,
+                // and which one of that line it is: not a count of them all
+                var place = "${line}:${self.f.name.replace("|", "~")}";
+                var number = (self.ordinals[place] ?? 0) + 1;
+                self.ordinals[place] = number;
+                return "${shown}|${place}:${number}";
+            end
             if self.withLibrary then
                 self.lambdas.add(shown);
                 return "${shown}|${self.lambdas.length}";
@@ -1129,6 +1141,8 @@ class Lowering
             made.interfaces = self.interfaces;
             made.extras = self.extras;
             made.lambdas = self.lambdas;
+            made.session = self.session;
+            made.ordinals = self.ordinals;
             made.withLibrary = self.withLibrary;
             made.copied = self.copied;
             made.pending = self.pending;
@@ -2889,12 +2903,24 @@ class Lowering
                     if field.fallback.length > 0 then
                         self.f.line = one.line;
                         var kind = self.typed(field.kind);
+                        if self.session then
+                            self.mark("${one.name}.${field.name}");
+                        end
                         var value = self.expressionAs(field.fallback[0], kind);
                         self.effect(Op.StoreStatic("${one.name}.${field.name}", value));
                     end
                 end
             end
-            self.block(body);
+            if self.session then
+                // One by one, each from a mark: a REPL runs only the new ones
+                for s in body do
+                    self.mark("-");
+                    self.statement(s);
+                end
+                self.mark("-");
+            else
+                self.block(body);
+            end
             if main.length > 0 then
                 self.f.line = main[0].line;
                 var args as Array of Int = [];
@@ -2915,6 +2941,13 @@ class Lowering
             self.f.blocks[self.at].line = self.f.line;
             self.f.blocks[self.at].ending = Ending.Give(-1);
             self.f.prune();
+        end
+
+        // A new block, which a REPL session can start at
+        function mark(name as String)
+            var next = self.f.block();
+            self.leave(Ending.Jump(next), next);
+            self.f.mark(next, name);
         end
 
         // The whole of one function
@@ -3383,7 +3416,8 @@ end
 // what prepare() (Prepare.nw) left
 // Every function of the program, in the order "nawa ir" writes them
 function lowerCodes(program as ProgramTree, withLibrary as Bool,
-                    shapes as Array of Shape, withTests as Bool = false)
+                    shapes as Array of Shape, withTests as Bool = false,
+                    session as Bool = false)
                     as Array of Code throws NotYet
     // The classes of the program itself; those of the library are not used yet
     var all as Map of (String, ClassDecl) = [:];
@@ -3463,6 +3497,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
     var codes as Array of Code = [];
     var extras as Array of Code = [];
     var lambdas as Array of String = [];
+    var ordinals as Map of (String, Int) = [:];
     var copied = new Set of String();
     var pending as Array of CopyAsked = [];
     var shared = function(code as Code) as Lowering
@@ -3477,6 +3512,8 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         lowering.interfaces = interfaces;
         lowering.extras = extras;
         lowering.lambdas = lambdas;
+        lowering.session = session;
+        lowering.ordinals = ordinals;
         lowering.withLibrary = withLibrary;
         lowering.copied = copied;
         lowering.pending = pending;
@@ -3608,7 +3645,8 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
     if withLibrary then
         var main as Array of FunctionDecl = [];
         for f in program.functions do
-            if f.name == "main" then
+            // A REPL session never calls "main"
+            if f.name == "main" and not session then
                 main.add(f);
             end
         end

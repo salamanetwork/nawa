@@ -12,7 +12,7 @@
 | [Baseline](BASELINE.md) | نقطة الرجوع وأنواع الاختبارات |
 | [Profiling](PROFILE.md) | مترجم Nawa بطيء ليه، وبقد إيه؟ |
 | [NIR Module](NIR-MODULE.md) | تجربة: واجهة Nawa تكتب NIR و Rust يشغّله، ونتائجها |
-| [تصميم الـ REPL](REPL-DESIGN.md) | مسودة للمراجعة: REPL على واجهة Nawa |
+| [تصميم الـ REPL](REPL-DESIGN.md) | REPL على واجهة Nawa: التصميم والسلوك والقياس |
 | [RFC: ‏NAWA Systems](RFC-SYSTEMS.md) | مسودة للمراجعة: المؤشرات والذاكرة اليدوية و FFI |
 | [AI Handoff](AI-HANDOFF.md) | ملف استشارة لـ AI تاني: الوضع والقصور والقرارات |
 

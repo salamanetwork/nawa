@@ -1,0 +1,76 @@
+open class Sq
+    public
+        var side as Int = 0;
+        function Sq(s as Int) as Self
+            self.side = s;
+        end
+        open function area() as Int
+            return self.side * self.side;
+        end
+    end
+end
+var shapes as Array of Sq = [new Sq(2)]
+class Big inherits Sq
+    public
+        function Big() as Self
+            super(10);
+        end
+        override function area() as Int
+            var f = function(k as Int) => k + super.area();
+            return f(1);
+        end
+    end
+end
+shapes.add(new Big())
+for s in shapes do echo! s.area(); end
+enum Color
+    define Red;
+    define Green;
+end
+var col = Color.Green
+function name(c as Color) as String
+    return match c
+        case Color.Red => "r";
+        else => "g";
+    end;
+end
+name(col)
+function counter() as function() as Int
+    var n = 10;
+    return function() => n + 1;
+end
+var c1 = counter()
+class K
+    public
+        static var hits as Int = 0;
+        static function hit() as Void
+            K.hits += 1;
+        end
+    end
+end
+K.hit()
+class L
+    public
+        static var other as Int = 1;
+    end
+end
+K.hits
+c1()
+for s in shapes do echo! s.area(); end
+var deep = function(a as Int) => function(b as Int) => function(d as Int) => a * 100 + b * 10 + d
+var d1 = deep(1)
+var d2 = d1(2)
+class M public function m() as function(Int) as Int return function(a as Int) => a * 1000; end end end
+var mm = new M().m()
+d2(3)
+mm(3)
+record Pair(a as Int, b as String);
+var p = new Pair(1, "b")
+p
+p == new Pair(1, "b")
+function twice(v) return v + v; end
+var t1 = function() => twice("ab")
+function early() return twice(2.5); end
+t1()
+early()
+twice(7)

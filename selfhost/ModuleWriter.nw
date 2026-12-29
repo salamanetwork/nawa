@@ -207,7 +207,7 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         end
     end
     var text = new StringBuilder();
-    text.add("nawa-module\t3\n");
+    text.add("nawa-module\t4\n");
     for path in paths do
         text.add("file\t${path}\n");
     end
@@ -327,6 +327,9 @@ function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
             else
         end
         text.add("end\t${block.line}\t${ending}\n");
+    end
+    for i in 0..<code.marks.length do
+        text.add("mark\t${code.marks[i]}\t${code.markNames[i]}\n");
     end
 end
 

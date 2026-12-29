@@ -11,6 +11,8 @@ import Nawa.Env;
 import Nawa.File;
 import Nawa.Time;
 import Loader;
+import Lexer;
+import Parser;
 import Prepare;
 import Lower;
 import Nir;
@@ -22,7 +24,90 @@ function stop(message as String) as Void
     Env.exit(1);
 end
 
+// The forms an input of a REPL may stand for, the preferred one first, as
+// src/repl.rs "readings"
+function readings(entry as String) as Array of String
+    var text = entry.trim();
+    if text.endsWith(";") or text.endsWith("end") then
+        return [text];
+    end
+    // An expression (show its value), or else a statement
+    return ["if true then var it as Any? = ${text}\n; Console.writeLine(it); end",
+            "${text}\n;"];
+end
+
+// Why "text" does not parse, or null when it does
+function parseProblem(text as String) as ParseError?
+    try
+        var tokens = new Lexer(text.replace("\r", ""), 1).tokenize();
+        var parsed = new Parser(tokens).file();
+    catch e as ParseError
+        return e;
+    catch e as LexError
+        return new ParseError(e.message, e.line, e.column);
+    end
+    return null;
+end
+
+// "more <file>": exit code 3 when the text stops in the middle of something
+function more(file as String) as Void
+    var text = File.read(file) ?? "";
+    var problem = parseProblem(text);
+    if problem != null and problem.atEnd and parseProblem(text + ";") != null then
+        Env.exit(3);
+    end
+end
+
+// "session <library> <folder> <count>": the folder holds "input-0.nw" and on,
+// the last of them new. Writes "out.nwm", and in "taken" the form of the new
+// input that compiled
+function session(library as String, folder as String, count as Int) as Void
+    var newest = "${folder}/input-${count - 1}.nw";
+    var entry = File.read(newest) ?? "";
+    var problem = "";
+    var forms = readings(entry);
+    for i in 0..<forms.length do
+        // A form that does not even parse is not worth loading the library for
+        if i < forms.length - 1 and parseProblem(forms[i]) != null then
+            continue;
+        end
+        if not File.write(newest, forms[i]) then
+            stop("cannot write ${newest}");
+        end
+        var loader = new Loader(library);
+        try
+            var program = loader.loadSession(folder, count);
+            var mistake = prepare(program, true);
+            if mistake == "" then
+                var shapes as Array of Shape = [];
+                var codes = lowerCodes(program, true, shapes, false, true);
+                var text = moduleText(codes, shapes, loader.paths, []);
+                if not File.write("${folder}/out.nwm", text)
+                        or not File.write("${folder}/taken", forms[i]) then
+                    stop("cannot write the module in ${folder}");
+                end
+                loader.keep();
+                return;
+            end
+            problem = report("input", loader.paths, mistake, loader.from);
+        catch e as LoadError
+            problem = report("input", loader.paths, e.message, loader.from);
+        catch e as NotYet
+            problem = report("input", loader.paths, e.message, loader.from);
+        end
+    end
+    stop(problem);
+end
+
 function main(args as Array of String) as Void
+    if args.length == 2 and args[0] == "more" then
+        more(args[1]);
+        return;
+    end
+    if args.length == 4 and args[0] == "session" then
+        session(args[1], args[2], Int(args[3]) ?? 1);
+        return;
+    end
     if args.length != 3 and args.length != 4 then
         Console.error("usage: nawa selfhost/module.nw <library folder> <file.nw> <out.nwm> [time|test]");
         Env.exit(2);

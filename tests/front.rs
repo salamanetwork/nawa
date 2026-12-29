@@ -1,5 +1,6 @@
 // EXPERIMENTAL: "nawa --new-front" (src/front.rs) must behave as "nawa" does:
-// the same output, reports and exit code, for running and for "test". The
+// the same output, reports and exit code, for running, for "test" and in the
+// REPL. The
 // front end is built here as a distribution builds it, which needs clang.
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -85,5 +86,40 @@ fn the_new_front_behaves_as_nawa_does() {
                 echo! Console.readLine() ?? \"-\";\n    echo! args;\nend\n";
     std::fs::write(scratch.join("echo.nw"), echo).unwrap();
     same(&scratch, &["echo.nw", "one", "--test", "two words"], "typed\n");
+
+    // The REPL: the same sessions, the same words (docs/ar/REPL-DESIGN.md)
+    let sessions = scratch.join("sessions");
+    std::fs::create_dir_all(sessions.join("m")).unwrap();
+    std::fs::write(sessions.join("m/util.nw"), UTIL).unwrap();
+    for file in ["values", "types", "errors", "tasks"] {
+        let typed = std::fs::read_to_string(root.join(format!("tests/repl/{file}.txt"))).unwrap();
+        let typed = typed.replace('\r', "");
+        let wanted = run(&sessions, &["repl"], &typed);
+        assert_eq!(run(&sessions, &["--new-front", "repl"], &typed), wanted, "{file}");
+    }
+
+    // Running is never repeated, however much is compiled again
+    let mut typed = String::from("File.append(\"log.txt\", \"once\\n\")\n");
+    for number in 0..30 {
+        typed.push_str(&format!("var a{number} = {number}\n"));
+    }
+    typed.push_str("a29\n");
+    let (_, out, _) = run(&sessions, &["--new-front"], &typed);
+    assert!(out.ends_with("29\n> \n"), "{out}");
+    assert_eq!(std::fs::read_to_string(sessions.join("log.txt")).unwrap(), "once\n");
+
+    // An imported file stays as it was first read, until ":reset"
+    let typed = "import m.util;\nvar f = function() => version()\n\
+        File.write(\"m/util.nw\", \"function version() as String return \\\"new\\\"; end\")\n\
+        f()\nversion()\n:reset\nimport m.util;\nversion()\n";
+    let (_, out, _) = run(&sessions, &["--new-front"], typed);
+    assert!(out.ends_with("true\n> old\n> old\n> > > new\n> \n"), "{out}");
+
+    // "Env.exit" ends "nawa" with its code
+    assert_eq!(run(&sessions, &["--new-front"], "Env.exit(3)\n").0, Some(3));
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+const UTIL: &str = "function twice(x as Int) as Int\n    return x * 2;\nend\n\
+    function boom() as Int\n    return 1 / 0;\nend\n\
+    function version() as String\n    return \"old\";\nend\n";
