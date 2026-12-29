@@ -362,6 +362,8 @@ end
 enum StmtKind
     define VarDecl(name as String, kind as Array of TypeRef, value as Array of Expr);
     define ConstDecl(name as String, kind as Array of TypeRef, value as Expr);
+    // "let", "auto", "mut" or "immut"; Bindings.nw turns it into a VarDecl
+    define Binding(mode as String, name as String, kind as Array of TypeRef, value as Array of Expr);
     define IfChain(branches as Array of Branch, otherwise as Array of Stmt);
     define WhileLoop(condition as Expr, body as Array of Stmt);
     define ForRange(name as String, from as Expr, to as Expr, step as Array of Expr,
@@ -388,6 +390,8 @@ enum StmtKind
         return match self
             case VarDecl(name, kind, value) =>
                 "var ${name} ${maybeType(kind)} ${maybeValue(value)}";
+            case Binding(mode, name, kind, value) =>
+                "${mode} ${name} ${maybeType(kind)} ${maybeValue(value)}";
             case ConstDecl(name, kind, value) =>
                 "const ${name} ${maybeType(kind)} ${value.describe()}";
             case IfChain(branches, otherwise) => writtenIf(branches, otherwise);

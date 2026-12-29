@@ -142,6 +142,10 @@ class Variable
         property ty as Ty = Ty.TVoid;
         property narrowed as Ty? = null;    // What a check has shown it to be here
         property constant as Bool = false;
+        // "let x;" or "auto x;": "pending" until the first value gives the type,
+        // and "exact" from then on, so that the order of branches cannot matter
+        property pending as Bool = false;
+        property exact as Bool = false;
 
         function Variable(name as String, ty as Ty, narrowed as Ty? = null,
                           constant as Bool = false) as Self

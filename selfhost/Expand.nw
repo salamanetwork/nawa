@@ -77,6 +77,8 @@ class Hygiene inherits Walker
             match k
                 case VarDecl(name, type_, value) then
                     return StmtKind.VarDecl(self.renamed(name), type_, self.all(value));
+                case Binding(mode, name, type_, value) then
+                    return StmtKind.Binding(mode, self.renamed(name), type_, self.all(value));
                 case ConstDecl(name, type_, value) then
                     return StmtKind.ConstDecl(self.renamed(name), type_, self.expr(value));
                 case Unpack(names, value) then

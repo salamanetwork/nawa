@@ -1,0 +1,627 @@
+// Bindings.nw: "let", "auto", "mut" and "immut" (docs/ar/VARIABLE-SYSTEM.md).
+//
+// These are only in the front end in Nawa. This pass runs on the tree as it was
+// written, right after the macros. It does two jobs:
+//
+// 1. It follows every path through each function (definite assignment): such a
+//    variable is never read before it has a value, and a "let" is given one
+//    value only, on every path.
+// 2. It turns each of them into a plain "var", so that nothing after this pass
+//    knows about them. The one new thing is a variable whose type is not known
+//    yet: its type is written as "Deferred#", and the type checker fills it in
+//    from the first value.
+//
+// "var" and "const" are not followed: they keep the rules they always had.
+import Nawa.Text;
+import Ast;
+import Walk;
+
+const DEFERRED_TYPE = "Deferred#";
+
+// What is known at one point of a function, about the variables that are followed
+class Paths
+    public
+        property sure as Array of Bool = [];    // Has a value on every path here
+        property maybe as Array of Bool = [];   // Has a value on some path here
+        property live as Bool = true;           // Can this point be reached
+
+        function copy() as Paths
+            var made = new Paths();
+            made.sure = self.sure.copy();
+            made.maybe = self.maybe.copy();
+            made.live = self.live;
+            return made;
+        end
+
+        // Where several paths come together: this becomes what is known there.
+        // Only the first "count" variables are kept: the others were declared
+        // inside, and are gone
+        function meet(ways as Array of Paths, count as Int)
+            var sure_ as Array of Bool = [];
+            var maybe_ as Array of Bool = [];
+            var reached = false;
+            for i in 0..<count do
+                sure_.add(true);
+                maybe_.add(false);
+            end
+            for way in ways do
+                if not way.live then
+                    continue;           // It never gets here
+                end
+                reached = true;
+                for i in 0..<count do
+                    sure_[i] = sure_[i] and way.sure[i];
+                    maybe_[i] = maybe_[i] or way.maybe[i];
+                end
+            end
+            self.sure = sure_;
+            self.maybe = maybe_;
+            self.live = reached;
+        end
+
+        function add(valued as Bool) as Int
+            self.sure.add(valued);
+            self.maybe.add(valued);
+            return self.sure.length - 1;
+        end
+
+        function removeLast()
+            self.sure.removeAt(self.sure.length - 1);
+            self.maybe.removeAt(self.maybe.length - 1);
+        end
+
+        function give(number as Int)
+            self.sure[number] = true;
+            self.maybe[number] = true;
+        end
+
+        function mayHave(number as Int)
+            self.maybe[number] = true;
+        end
+
+        // "return", "break" and the like: nothing after this is reached
+        function stop()
+            self.live = false;
+        end
+    end
+end
+
+function pathsMeet(ways as Array of Paths, count as Int) as Paths
+    var made = new Paths();
+    made.meet(ways, count);
+    return made;
+end
+
+
+// A name in scope. "number" is its place in "Paths", or -1 when not followed
+record Name_(name as String, mode as String, number as Int, depth as Int)
+end
+
+// The ways out of one loop
+class Exits
+    public
+        property breaks as Array of Paths = [];
+        property continues as Array of Paths = [];
+
+        function broke(at as Paths)
+            self.breaks.add(at);
+        end
+
+        function goesRound(at as Paths)
+            self.continues.add(at);
+        end
+    end
+end
+
+class Bindings inherits Walker
+    private
+        var line as Int = 0;
+        var names as Array of Name_ = [];
+        var now as Paths = new Paths();
+        var loops as Array of Exits = [];
+        var depth as Int = 0;           // How many function values we are inside of
+        var silent as Int = 0;          // A first round of a loop reports nothing
+        var touched as Array of Int = [];   // Every variable given a value, in order
+        var enums as Array of Array of String = [];    // The cases of each "enum"
+    end
+
+    public
+        property mistake as String = "";
+
+        function Bindings() as Self
+            super();
+            self.enums.add(["true", "false"]);
+        end
+
+        function knows(members as Array of String)
+            if members.length > 0 then
+                self.enums.add(members);
+            end
+        end
+
+        // Do these cases cover every value of one "enum" (or of Bool)? Only
+        // then does a "match" without "else" always run one of its cases: a
+        // match on an Int may name constants and still fit none
+        function coversAll(covered as Array of String) as Bool
+            for members in self.enums do
+                var all = true;
+                for member in members do
+                    all = all and covered.contains(member);
+                end
+                if all then
+                    return true;
+                end
+            end
+            return false;
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        function wrong(message as String)
+            if self.mistake == "" and self.silent == 0 then
+                self.mistake = "${self.line}:1: ${message}";
+            end
+        end
+
+        // ------------------------------------------------ names
+        function declare(name as String, mode as String, valued as Bool)
+            if mode == "" then
+                self.names.add(new Name_(name, "", -1, self.depth));
+                return;
+            end
+            var number = self.now.add(valued);
+            self.names.add(new Name_(name, mode, number, self.depth));
+        end
+
+        // The names declared after "mark" are gone, and what was known of them
+        function forgetFrom(mark as Int)
+            while self.names.length > mark do
+                var last = self.names[self.names.length - 1];
+                self.names.removeAt(self.names.length - 1);
+                if last.number >= 0 then
+                    self.now.removeLast();
+                end
+            end
+        end
+
+        function position(name as String) as Int
+            var at = self.names.length - 1;
+            while at >= 0 do
+                if self.names[at].name == name then
+                    return at;
+                end
+                at -= 1;
+            end
+            return -1;
+        end
+
+        function read(name as String)
+            var at = self.position(name);
+            if at < 0 then
+                return;
+            end
+            var found = self.names[at];
+            if found.number >= 0 and self.now.live and not self.now.sure[found.number] then
+                self.wrong("'${name}' may have no value here: give it one on every path before this");
+            end
+        end
+
+        function write(name as String)
+            var at = self.position(name);
+            if at < 0 then
+                return;
+            end
+            var found = self.names[at];
+            if found.number < 0 then
+                return;
+            end
+            var once = found.mode == "let" or found.mode == "immut";
+            // A function value may run later, any number of times
+            // (One that has a value already, where the function value is
+            // written, has its type and may be changed like a "var")
+            if found.depth < self.depth and (once or not self.now.sure[found.number]) then
+                self.wrong("'${name}' cannot be given a value inside a function value or 'defer'");
+            end
+            if once and self.now.live and self.now.maybe[found.number] then
+                self.wrong("'${name}' is '${found.mode}': it takes one value, and may already have it here");
+            end
+            self.now.give(found.number);
+            self.touched.add(found.number);
+        end
+
+        // ------------------------------------------------ functions
+        override function functionDecl(f as FunctionDecl)
+            var names = self.names;
+            var now = self.now;
+            var loops = self.loops;
+            var depth = self.depth;
+            self.names = [];
+            self.now = new Paths();
+            self.loops = [];
+            self.depth = 0;
+            for p in f.params do
+                self.declare(p.name, "", true);
+            end
+            super.functionDecl(f);
+            self.names = names;
+            self.now = now;
+            self.loops = loops;
+            self.depth = depth;
+        end
+
+        // ------------------------------------------------ statements
+        override function block(body as Array of Stmt) as Array of Stmt
+            var mark = self.names.length;
+            var made as Array of Stmt = [];
+            for one in body do
+                made.add(self.statement(one));
+            end
+            self.forgetFrom(mark);
+            return made;
+        end
+
+        override function kind(k as StmtKind) as StmtKind
+            match k
+                case Binding(mode, name, type_, value) then
+                    return self.binding(mode, name, type_, value);
+                case VarDecl(name, type_, value) then
+                    var made = self.all(value);
+                    self.declare(name, "", true);
+                    return StmtKind.VarDecl(name, type_, made);
+                case ConstDecl(name, type_, value) then
+                    var made = self.expr(value);
+                    self.declare(name, "", true);
+                    return StmtKind.ConstDecl(name, type_, made);
+                case Unpack(names, value) then
+                    var made = self.expr(value);
+                    for name in names do
+                        self.declare(name, "", true);
+                    end
+                    return StmtKind.Unpack(names, made);
+                case Assign(target, op, value) then
+                    match target.kind
+                        case Name(name) then
+                            if op != "Set" then
+                                self.read(name);        // "x += 1" reads first
+                            end
+                            var made = self.expr(value);
+                            self.write(name);
+                            return StmtKind.Assign(target, op, made);
+                        else
+                    end
+                    return super.kind(k);
+                case IfChain(branches, otherwise) then
+                    var count = self.now.sure.length;
+                    var made as Array of Branch = [];
+                    var ends as Array of Paths = [];
+                    for one in branches do
+                        var condition = self.expr(one.condition);
+                        var before = self.now.copy();
+                        made.add(new Branch(condition, self.block(one.body)));
+                        ends.add(self.now);
+                        self.now = before;
+                    end
+                    var rest = self.block(otherwise);
+                    ends.add(self.now);
+                    self.now = pathsMeet(ends, count);
+                    return StmtKind.IfChain(made, rest);
+                case WhileLoop(condition, body) then
+                    var forever = match condition.kind
+                        case BoolValue(value) => value;
+                        else => false;
+                    end;
+                    self.widenByRound(condition, "", body);
+                    var test_ = self.expr(condition);
+                    var made = self.round("", body, forever);
+                    return StmtKind.WhileLoop(test_, made);
+                case ForRange(name, from, to, step, inclusive, body) then
+                    var low = self.expr(from);
+                    var high = self.expr(to);
+                    var by = self.all(step);
+                    self.widenByRound(node(ExprKind.BoolValue(false)), name, body);
+                    var made = self.round(name, body, false);
+                    return StmtKind.ForRange(name, low, high, by, inclusive, made);
+                case ForEachIn(name, items, body) then
+                    var over = self.expr(items);
+                    self.widenByRound(node(ExprKind.BoolValue(false)), name, body);
+                    var made = self.round(name, body, false);
+                    return StmtKind.ForEachIn(name, over, made);
+                case BreakLoop then
+                    if self.loops.length > 0 then
+                        self.loops[self.loops.length - 1].broke(self.now.copy());
+                    end
+                    self.now.stop();
+                    return k;
+                case ContinueLoop then
+                    if self.loops.length > 0 then
+                        self.loops[self.loops.length - 1].goesRound(self.now.copy());
+                    end
+                    self.now.stop();
+                    return k;
+                case ReturnWith(value) then
+                    var made = self.all(value);
+                    self.now.stop();
+                    return StmtKind.ReturnWith(made);
+                case ThrowError(value) then
+                    var made = self.expr(value);
+                    self.now.stop();
+                    return StmtKind.ThrowError(made);
+                case TryCatch(body, catches) then
+                    var count = self.now.sure.length;
+                    var start = self.now.copy();
+                    var mark = self.touched.length;
+                    var tried = self.block(body);
+                    var ends = [self.now];
+                    var given = self.touched.length;
+                    var made as Array of Catch = [];
+                    for one in catches do
+                        // An error may come from anywhere in the body: nothing
+                        // done there is sure, and all of it may have been done
+                        self.now = start.copy();
+                        for i in mark..<given do
+                            var number = self.touched[i];
+                            if number < count then
+                                self.now.mayHave(number);
+                            end
+                        end
+                        var scope = self.names.length;
+                        self.declare(one.name, "", true);
+                        self.atLine(one.line);
+                        made.add(new Catch(one.name, one.kind, self.block(one.body), one.line));
+                        self.forgetFrom(scope);
+                        ends.add(self.now);
+                    end
+                    self.now = pathsMeet(ends, count);
+                    return StmtKind.TryCatch(tried, made);
+                case MatchBlocks(subject, cases, otherwise) then
+                    var on = self.expr(subject);
+                    var count = self.now.sure.length;
+                    var before = self.now.copy();
+                    var made as Array of CaseBlock = [];
+                    var ends as Array of Paths = [];
+                    var covered as Array of String = [];
+                    for one in cases do
+                        self.now = before.copy();
+                        var mark = self.names.length;
+                        var patterns = self.matched(one.patterns);
+                        if one.guard.length == 0 then       // "when" may be false
+                            for p in one.patterns do
+                                covered.add(caseName(p));
+                            end
+                        end
+                        var guard = self.all(one.guard);
+                        made.add(new CaseBlock(patterns, guard, self.block(one.body)));
+                        self.forgetFrom(mark);
+                        ends.add(self.now);
+                    end
+                    var rest as Array of Array of Stmt = [];
+                    if otherwise.length > 0 then
+                        self.now = before.copy();
+                        rest.add(self.block(otherwise[0]));
+                        ends.add(self.now);
+                    else if not self.coversAll(covered) then
+                        ends.add(before);       // No case may fit
+                    end
+                    self.now = pathsMeet(ends, count);
+                    return StmtKind.MatchBlocks(on, made, rest);
+                case Deferred(later) then
+                    // It runs when the block is left, so it is read like a
+                    // function value, and gives nothing to what follows
+                    var before = self.now.copy();
+                    self.depth += 1;
+                    var made = self.statement(later);
+                    self.depth -= 1;
+                    self.now = before;
+                    return StmtKind.Deferred(made);
+                else
+            end
+            return super.kind(k);
+        end
+
+        function binding(mode as String, name as String, type_ as Array of TypeRef,
+                         value as Array of Expr) as StmtKind
+            var made = self.all(value);
+            self.declare(name, mode, made.length > 0);
+            var written = type_;
+            if written.length == 0 then
+                var none as Array of TypeRef = [];
+                if mode == "mut" then
+                    written = [new TypeRef("Any", false, none, none)];
+                else if made.length == 0 then
+                    written = [new TypeRef(DEFERRED_TYPE, false, none, none)];
+                end
+            end
+            return StmtKind.VarDecl(name, written, made);
+        end
+
+        // A loop may come round again: what one round may give is seen by the
+        // next. A first round, which reports nothing, finds that out
+        function widenByRound(condition as Expr, name as String, body as Array of Stmt)
+            var count = self.now.sure.length;
+            if count == 0 then
+                return;
+            end
+            var start = self.now.copy();
+            var mark = self.touched.length;
+            self.silent += 1;
+            self.expr(condition);
+            var exits = new Exits();
+            self.loops.add(exits);
+            var scope = self.names.length;
+            if name != "" then
+                self.declare(name, "", true);
+            end
+            self.block(body);
+            self.forgetFrom(scope);
+            self.loops.removeAt(self.loops.length - 1);
+            self.silent -= 1;
+            var ways = [self.now];
+            for way in exits.continues do
+                ways.add(way);
+            end
+            var again = pathsMeet(ways, count);
+            self.now = start;
+            if again.live then
+                for i in 0..<count do
+                    if again.maybe[i] then
+                        self.now.mayHave(i);
+                    end
+                end
+            end
+            while self.touched.length > mark do
+                self.touched.removeAt(self.touched.length - 1);
+            end
+        end
+
+        // One round of a loop, and what is known when the loop is over
+        function round(name as String, body as Array of Stmt, forever as Bool) as Array of Stmt
+            var count = self.now.sure.length;
+            var head = self.now.copy();
+            var exits = new Exits();
+            self.loops.add(exits);
+            var scope = self.names.length;
+            if name != "" then
+                self.declare(name, "", true);
+            end
+            var made = self.block(body);
+            self.forgetFrom(scope);
+            self.loops.removeAt(self.loops.length - 1);
+            var ways as Array of Paths = [];
+            for way in exits.breaks do
+                ways.add(way);
+            end
+            if not forever then
+                ways.add(head);         // The condition may be false at once
+            end
+            self.now = pathsMeet(ways, count);
+            return made;
+        end
+
+        // "case Shape.Circle(r)" declares "r"; other patterns are read
+        function matched(patterns as Array of Pattern) as Array of Pattern
+            for pattern in patterns do
+                match pattern
+                    case Value(value) then
+                        match value.kind
+                            case Call(callee, args) then
+                                for arg in args do
+                                    match arg.value.kind
+                                        case Name(name) then
+                                            self.declare(name, "", true);
+                                        else
+                                    end
+                                end
+                            else
+                                self.expr(value);
+                        end
+                    case Between(from, to) then
+                        self.expr(from);
+                        self.expr(to);
+                    case Test(question) then
+                        self.expr(question);
+                end
+            end
+            return patterns;
+        end
+
+        // ------------------------------------------------ expressions
+        override function expr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    self.read(name);
+                    return e;
+                case Lambda(params, returns, arrow, body, own, line) then
+                    var before = self.now.copy();
+                    var loops = self.loops;
+                    var mark = self.names.length;
+                    self.loops = [];
+                    self.depth += 1;
+                    if own != "" then
+                        self.declare(own, "", true);
+                    end
+                    for p in params do
+                        self.declare(p.name, "", true);
+                    end
+                    var made = super.expr(e);
+                    self.forgetFrom(mark);
+                    self.depth -= 1;
+                    self.loops = loops;
+                    self.now = before;
+                    return made;
+                case MatchOf(subject, arms, otherwise) then
+                    var on = self.expr(subject);
+                    var made as Array of Arm = [];
+                    for one in arms do
+                        var mark = self.names.length;
+                        var patterns = self.matched(one.patterns);
+                        var guard = self.all(one.guard);
+                        made.add(new Arm(patterns, guard, self.expr(one.value)));
+                        self.forgetFrom(mark);
+                    end
+                    return new Expr(e.id, ExprKind.MatchOf(on, made, self.all(otherwise)));
+                else
+            end
+            return super.expr(e);
+        end
+    end
+end
+
+// The name of the case a pattern stands for: "Red" for "Red", "Color.Red" and
+// "Color.Red(x)", "true" for true, and "" for a pattern that is not one
+function caseName(pattern as Pattern) as String
+    return match pattern
+        case Value(value) => match value.kind
+            case Call(callee, args) => lastName(callee);
+            else => lastName(value);
+        end;
+        else => "";
+    end;
+end
+
+function lastName(value as Expr) as String
+    return match value.kind
+        case Name(name) => name;
+        case Member(owner, name) => name;
+        case BoolValue(truth) => "${truth}";
+        else => "";
+    end;
+end
+
+// Gives "" or the mistake as "<line>:1: <message>"
+function bindVariables(program as ProgramTree) as String
+    var walk = new Bindings();
+    for one in program.enums do
+        walk.knows(one.names);
+    end
+    for c in program.classes do
+        var members as Array of String = [];
+        for one in c.cases do
+            var parts = one.split(".");
+            members.add(parts[parts.length - 1]);
+        end
+        walk.knows(members);
+    end
+    program.statements = walk.block(program.statements);
+    for f in program.tests do
+        walk.functionDecl(f);
+    end
+    for f in program.functions do
+        walk.functionDecl(f);
+    end
+    for c in program.classes do
+        walk.classDecl(c);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            walk.functionDecl(f);
+        end
+    end
+    for x in program.extensions do
+        for m in x.methods do
+            walk.functionDecl(m.code);
+        end
+    end
+    return walk.mistake;
+end

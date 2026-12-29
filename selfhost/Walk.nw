@@ -48,7 +48,7 @@ open class Walker
 
         // ------------------------------------------------ declarations
         // These are classes: their parts are replaced in place
-        function functionDecl(f as FunctionDecl)
+        open function functionDecl(f as FunctionDecl)
             self.atLine(f.line);
             var params as Array of ParamDecl = [];
             for p in f.params do
@@ -97,7 +97,7 @@ open class Walker
         end
 
         // ------------------------------------------------ statements
-        function block(body as Array of Stmt) as Array of Stmt
+        open function block(body as Array of Stmt) as Array of Stmt
             var made as Array of Stmt = [];
             for one in body do
                 made.add(self.statement(one));
@@ -115,6 +115,9 @@ open class Walker
                 case VarDecl(name, type_, value) then
                     var kinds = self.types(type_);
                     return StmtKind.VarDecl(name, kinds, self.all(value));
+                case Binding(mode, name, type_, value) then
+                    var kinds = self.types(type_);
+                    return StmtKind.Binding(mode, name, kinds, self.all(value));
                 case ConstDecl(name, type_, value) then
                     var kinds = self.types(type_);
                     return StmtKind.ConstDecl(name, kinds, self.expr(value));

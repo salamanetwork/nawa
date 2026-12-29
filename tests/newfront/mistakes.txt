@@ -105,3 +105,157 @@ end
 function main()
     var m as Array of Int[2] = each function(i) => "x";
 end
+---
+// 'x' may have no value here
+function main()
+    let x;
+    var y = x;
+end
+---
+// 'x' may have no value here
+function main(args as Array of String)
+    mut x;
+    if args.length > 0 then
+        x = 1;
+    end
+    var y = x;
+end
+---
+// 'x' is 'let': it takes one value, and may already have it here
+function main()
+    let x = 1;
+    x = 2;
+end
+---
+// 'x' is 'immut': it takes one value, and may already have it here
+function main()
+    immut x;
+    for i in 0..<3 do
+        x = i;
+    end
+end
+---
+// 'x' is 'let': it takes one value, and may already have it here
+function main(args as Array of String)
+    let x;
+    if args.length > 0 then
+        x = 1;
+    end
+    x = 2;
+end
+---
+// 'x' is 'let': it takes one value, and may already have it here
+function main(args as Array of String)
+    let x;
+    var i = 0;
+    while i < 3 do
+        i += 1;
+        if i == 2 then
+            x = i;
+        end
+    end
+end
+---
+// 'x' may have no value here
+function main()
+    auto x;
+    for i in 0..<3 do
+        x = i;
+    end
+    var y = x;
+end
+---
+// 'x' cannot be given a value inside a function value or 'defer'
+function main()
+    let x;
+    var f = function()
+        x = 1;
+    end;
+    f();
+end
+---
+// 'x' may have no value here
+function main()
+    auto x;
+    var f = function() as Int => x;
+    x = 1;
+end
+---
+// 'x' may have no value here
+function main()
+    let x;
+    try
+        x = risky();
+    catch err as Error
+    end
+    var y = x;
+end
+function risky() as Int
+    return 1;
+end
+---
+// 'x' is 'let': it takes one value, and may already have it here
+function main()
+    let x;
+    try
+        x = 1;
+    catch err as Error
+        x = 2;
+    end
+end
+---
+// 'x' may have no value here
+const ONE = 1;
+function main(args as Array of String)
+    let x;
+    match args.length
+        case ONE then
+            x = 1;
+    end
+    var y = x;
+end
+---
+// 'x' may have no value here
+enum C
+    define Red;
+    define Green;
+end
+function main()
+    let x;
+    var c = C.Red;
+    match c
+        case Red when 1 > 2 then
+            x = 1;
+        case Green then
+            x = 2;
+        else
+    end
+    var y = x;
+end
+---
+// 'x' is Int from its first value, this one is String
+function main(args as Array of String)
+    auto x;
+    if args.length > 0 then
+        x = 1;
+    else
+        x = "one";
+    end
+end
+---
+// 'x'
+function main()
+    let x;
+    x = null;
+end
+---
+// expected Int
+function main()
+    mut x as Int = "a";
+end
+---
+// 'x' is 'immut': it takes one value
+function main()
+    immut x = 1;
+    x += 1;
+end

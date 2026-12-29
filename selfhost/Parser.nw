@@ -124,6 +124,17 @@ class Parser
                 self.end_();
                 return StmtKind.BlockOf(body);
             end
+            // "let x", "auto x", "mut x", "immut x": these words mean something
+            // only here, before a name. Anywhere else they are ordinary names
+            if self.isName("let") or self.isName("auto") or self.isName("mut") or self.isName("immut") then
+                var named = match self.peek(1)
+                    case Ident(word) => true;
+                    else => false;
+                end;
+                if named then
+                    return self.binding();
+                end
+            end
             match self.peek()
                 case Keyword(word) then
                     if word == "var" then
@@ -232,6 +243,47 @@ class Parser
             end
         end
 
+        // let x;   auto x as Int = 1;   mut x = Unknown;
+        // "Unknown", as a type or as a value, says that it comes later
+        function binding() as StmtKind throws ParseError, LexError
+            var mode = self.name();
+            var name = self.name();
+            var kind as Array of TypeRef = [];
+            if self.word("as") then
+                if self.isName("Unknown") then
+                    self.advance();
+                else
+                    kind.add(self.typeName());
+                end
+            end
+            var value as Array of Expr = [];
+            if self.eat("Assign") then
+                var later = self.isName("Unknown") and self.peek(1) == TokenKind.Symbol("Semicolon");
+                if later then
+                    self.advance();
+                else if kind.length == 1 and self.isWord("new")
+                        and self.peek(1) == TokenKind.Symbol("LParen") then
+                    value.add(self.shortNew(kind[0]));
+                else
+                    value.add(self.expression());
+                end
+            end
+            self.semicolon();
+            return StmtKind.Binding(mode, name, kind, value);
+        end
+
+        // "new(1, 2)" where the type is already written
+        function shortNew(written as TypeRef) as Expr throws ParseError, LexError
+            self.advance();
+            self.advance();
+            var args = self.arguments("RParen");
+            var types = written.inner.copy();
+            for item in written.items do
+                types.add(item);
+            end
+            return node(ExprKind.NewObject(written.name, args, types));
+        end
+
         // var x as Int = 1;      var (a, b) = t;
         function varStatement() as StmtKind throws ParseError, LexError
             self.advance(); // var
@@ -249,14 +301,7 @@ class Parser
                 // "var p as Point = new(1, 2);": the class is written once
                 if kind.length == 1 and self.isWord("new")
                         and self.peek(1) == TokenKind.Symbol("LParen") then
-                    self.advance();
-                    self.advance();
-                    var args = self.arguments("RParen");
-                    var types = kind[0].inner.copy();
-                    for item in kind[0].items do
-                        types.add(item);
-                    end
-                    value.add(node(ExprKind.NewObject(kind[0].name, args, types)));
+                    value.add(self.shortNew(kind[0]));
                 else
                     value.add(self.expression());
                 end

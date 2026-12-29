@@ -1,0 +1,156 @@
+// "let", "auto", "mut", "immut" and "Unknown" (docs/ar/VARIABLE-SYSTEM.md)
+import Nawa.IO;
+
+class Point
+    public
+        var x as Int;
+        function Point(x as Int) as Self
+            self.x = x;
+        end
+    end
+end
+
+enum Colour
+    define Red;
+    define Green;
+end
+
+function pick(n as Int) as String
+    let word;
+    if n == 0 then
+        word = "zero";
+    else if n > 0 then
+        word = "more";
+    else
+        return "less";
+    end
+    return word;
+end
+
+function shade(c as Colour) as Int
+    immut value as Int;
+    match c
+        case Red then
+            value = 1;
+        case Green then
+            value = 2;
+    end
+    return value;
+end
+
+enum Figure
+    define Ring(radius as Int);
+    define Nothing;
+end
+
+function size(f as Figure) as Int
+    let n;
+    match f
+        case Ring(radius) then
+            n = radius;
+        case Nothing then
+            n = 0;
+    end
+    return n;
+end
+
+function sign(b as Bool) as Int
+    let n;
+    match b
+        case true then
+            n = 1;
+        case false then
+            n = -1;
+    end
+    return n;
+end
+
+function firstOver(limit as Int) as Int
+    let found;
+    var i = 0;
+    while true do
+        i += 1;
+        if i * i > limit then
+            found = i;
+            break;
+        end
+    end
+    return found;
+end
+
+function maybeName(b as Bool) as String?
+    if b then
+        return "n";
+    end
+    return null;
+end
+
+function main()
+    let a = 5;
+    let b = Unknown;
+    b = a * 2;
+    auto c as Unknown;
+    if a > 1 then
+        c = 10;
+    else
+        c = 20;
+    end
+    c += 1;
+    c = c * 2;
+    mut d;
+    d = 1;
+    echo!(d);
+    d = "now text";
+    mut e = 10;
+    e = "also any";
+    mut f as Int = 3;
+    f += 1;
+    immut g = [1, 2];
+    g.add(3);
+    auto h;
+    var i = 0;
+    while true do
+        i += 1;
+        if i == 3 then
+            h = "found at ${i}";
+            break;
+        end
+    end
+    for k in 0..<3 do
+        let square;
+        square = k * k;
+        echo!(square);
+    end
+    let p as Point = new(4);
+    auto q;
+    q = new Point(9);
+    let name;
+    try
+        name = pick(1);
+    catch err as Error
+        echo!(err.message);
+        return;
+    end
+    auto maybe;
+    maybe = maybeName(false);
+    maybe = null;
+    let never;
+    auto unused = Unknown;
+    var bump = function() as Int => c + 1;
+    auto counter = 0;
+    var inc = function()
+        counter += 1;
+    end;
+    inc();
+    inc();
+    let let = 3;
+    var mut = let + 1;
+    var Unknown = 4;
+    var auto = Unknown + mut;
+    echo!("${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${p.x} ${q.x}");
+    echo!("${name} ${pick(0)} ${pick(-1)} ${shade(Colour.Green)} ${maybe == null} ${bump()} ${counter} ${auto}");
+    echo!("${size(Figure.Ring(7))} ${sign(false)} ${firstOver(50)}");
+    mut u = Unknown;
+    u = 2.5;
+    echo!(u);
+end

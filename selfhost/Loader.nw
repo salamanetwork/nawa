@@ -18,6 +18,7 @@ import Parser;
 import Ast;
 import Namespaces;
 import Expand;
+import Bindings;
 import Types;
 import Generics;
 import Pointers;
@@ -314,7 +315,10 @@ class Loader
             catch e as MacroError
                 throw new LoadError("${e.line}:1: ${e.message}");
             end
-            var problem = renameTypes(program, asked.contains("Nawa.Types"));
+            var problem = bindVariables(program);
+            if problem == "" then
+                problem = renameTypes(program, asked.contains("Nawa.Types"));
+            end
             if problem == "" then
                 problem = gridTypes(program);
             end

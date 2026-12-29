@@ -547,6 +547,14 @@ class Lowering
             self.f.line = s.line;
             match s.kind
                 case VarDecl(name, kind, value) then
+                    // "let x;": its kind comes with its first value
+                    if value.length == 0 and kind.length == 1 and kind[0].name == "Deferred#" then
+                        // Marked empty, as a "var" without a value: the checks
+                        // of the module cannot see what Bindings.nw has proved
+                        var later = self.declare(name, "?");
+                        self.effect(Op.Clear(later));
+                        return;
+                    end
                     if value.length == 0 then
                         // No value yet: reading it is an error, also the next
                         // time round a loop
@@ -1214,6 +1222,20 @@ class Lowering
             var setter = -1;
             var layout as LoweredClass? = null;
             var field = "";
+            // The first value of "let x;" or "auto x;" says what it holds
+            match target.kind
+                case Name(name) then
+                    if op == "Set" and self.isLocal(name) then
+                        var waiting_ = self.find(name);
+                        if self.f.localKinds[waiting_] == "?" then
+                            var first = self.expression(value);
+                            self.f.retype(waiting_, self.kindOf(first));
+                            self.effect(Op.Store(waiting_, first));
+                            return;
+                        end
+                    end
+                else
+            end
             // "p.x = v" on a struct: "p" gets a copy, and the copy is changed
             var copyOf = -1;
             var held_ = "";
@@ -3767,6 +3789,15 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
             var layout = layouts[one.name];
             if layout != null then
                 shapes.add(shapeOf(layout, layouts, known, interfaces));
+            end
+        end
+    end
+    // A "let" or "auto" that was never given a value has no kind: it is never
+    // read either, so any will do
+    for code in codes do
+        for i in 0..<code.localKinds.length do
+            if code.localKinds[i] == "?" then
+                code.retype(i, "i64");
             end
         end
     end

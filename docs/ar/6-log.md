@@ -2,6 +2,10 @@
 
 بيتحدّث بعد كل خطوة شغل. الأحدث فوق.
 
+## 30 ديسمبر 2026
+
+- `let` و `immut` و `auto` و `mut` و `Unknown` اتنفذوا، مع definite assignment على كل المسارات. التفاصيل في [VARIABLE-SYSTEM](VARIABLE-SYSTEM.md). ‏`var` و `const` زي ما هم.
+
 ## 29 ديسمبر 2026
 
 - تحذير `unused_mut` على Windows اتصلح، والـ CI يفشل الآن على أي Rust warning.

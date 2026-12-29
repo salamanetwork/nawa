@@ -82,6 +82,8 @@ function declaredIn(body as Array of Stmt, into as Set of String)
         match s.kind
             case VarDecl(name, type_, value) then
                 into.add(name);
+            case Binding(mode, name, type_, value) then
+                into.add(name);
             case ConstDecl(name, type_, value) then
                 into.add(name);
             case Unpack(names, value) then
