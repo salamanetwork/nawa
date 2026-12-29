@@ -1,0 +1,78 @@
+// One part for each place where the code generator makes an object out of a
+// pointer or a slice (the table in docs/ar/NATIVE-REPRESENTATION.md). Run with
+// NAWA_GC_STRESS, which collects before every allocation: an object that
+// nothing holds is found dead
+import Nawa.IO;
+import Nawa.Types.*;
+
+class Kept
+    public
+        property value as Pointer? of Int32 = null;
+        property part as Slice? of Int32 = null;
+    end
+end
+
+function both(a as Any, b as Any, c as Any) as String
+    return "${a is Pointer of Int32} ${b is Slice of Int32} ${c is Pointer of Int32}";
+end
+
+function fails(p as Pointer of Int32, q as Pointer of Int32) as Any throws
+    var made as Array of Any = [p, q];
+    throw new Error("stop after ${made.length}");
+end
+
+function run(block as Slice of Int32)
+    unsafe
+        for round in 0..<3 do
+            // NewArray, NewList, NewTuple: the collection is held first
+            var array as Array of Pointer of Int32 = [block.at(0), block.at(1), block.at(2)];
+            var list as List = [block.at(1), block[2..<2 + 3], block.at(3)];
+            var tuple = (block.at(4), block[0..<0 + 2], block.at(5));
+            // NewMap, and a map that exists: the value is boxed, the key is not
+            var map = ["a": block.at(0), "b": block.at(1)];
+            map["c"] = block.at(2);
+            map["a"] = block.at(3);
+            // add and contains
+            array.add(block.at(6));
+            var found = array.contains(block.at(6));
+            // A closure that captures several
+            var one = block.at(1);
+            var two = block[1..<1 + 4];
+            var three = block.at(2);
+            var sum = function() as Int
+                unsafe
+                    return one.read() + two.get(0) + three.read();
+                end
+            end;
+            // A field
+            var kept = new Kept();
+            kept.value = block.at(7);
+            kept.part = block[4..<4 + 2];
+            // Into "Any", several in one call, and nested
+            var line = both(block.at(0), block[0..<0 + 1], block.at(1));
+            // Text of one, and printing one
+            var written = "${block.at(0) == array[0]} ${found} ${sum()}";
+            echo!(written);
+            echo!("${line} ${map.length} ${list.length} ${kept.value?.read() ?? 0}");
+            // "assert a == b" holds two at once
+            assert array[0] == block.at(0);
+            assert two == block[1..<1 + 4];
+            try
+                var never = fails(block.at(0), block.at(1));
+            catch e as Error
+                echo!(e.message);
+            end
+        end
+    end
+end
+
+function main()
+    unsafe
+        var block = Memory.allocate of Int32(8);
+        for i in 0..<8 do
+            block.set(i, i * 10);
+        end
+        run(block);
+        Memory.free(block);
+    end
+end

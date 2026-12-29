@@ -149,6 +149,14 @@ fn native_types() {
         .unwrap_or_else(|| panic!("{report}"));
     assert!(made < 1000, "{report}");
 
+    // One part for each place where an object is made of a pointer or a slice
+    let program = built.scratch.join(format!("roots{}", std::env::consts::EXE_SUFFIX));
+    let out = built.nawa(&["build", "tests/native/roots.nw", "-o", program.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let wanted = std::fs::read_to_string(root.join("tests/native/roots.expected")).unwrap().replace('\r', "");
+    let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
+    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+
     // "nawac" links as "nawa build" does
     let nawac = built.scratch.join(format!("nawac{}", std::env::consts::EXE_SUFFIX));
     let made = built.nawa(&["--legacy-front", "build", "selfhost/nawac.nw", "-o", nawac.to_str().unwrap()]);
