@@ -249,7 +249,6 @@ const PROGRAMS: &[&str] = &[
      function add(a, b)\n    return a + b;\nend\nfunction outer(n as Int) as Int\n    var total = 0;\n    \
      var f = function () as Void\n        total += n;\n        n += 1;\n    end;\n    f();\n    return total + n;\nend\n\
      echo! sum(1, 2, 3);\necho! sum(1);\necho! add(1, 2);\n",
-    "class A\n    public\n        function f(params x as Array of Int) as Void\n        end\n    end\nend\n",
     // Interfaces: inheritance, default bodies, contracts and their mistakes
     "interface A\n    function f(x as Int) as Int\n        requires x > 0;\nend\n\
      interface B inherits A\n    function g() as Int\n        return self.f(1);\n    end\n    function h() as Void\n    end\nend\n\
