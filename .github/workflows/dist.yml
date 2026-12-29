@@ -62,8 +62,13 @@ jobs:
           if ($wanted -ne $found) { exit 1 }
           # The libraries each program loads, to know what a machine must have
           $reader = Join-Path (Split-Path $clang) llvm-readobj.exe
-          & $reader --coff-imports dist\nawa.exe | Select-String "Name:"
-          & $reader --coff-imports dist\nawa-front.exe | Select-String "Name:"
+          foreach ($program in "dist\nawa.exe", "dist\nawa-front.exe") {
+            "== $program"
+            $loaded = & $reader --coff-imports $program | Select-String "Name:"
+            $loaded
+            # The Visual C++ package must not be needed
+            if ("$loaded" -match "VCRUNTIME|MSVCP") { exit 1 }
+          }
           exit 0
       - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
         shell: pwsh

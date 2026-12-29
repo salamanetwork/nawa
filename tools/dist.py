@@ -8,6 +8,8 @@ The folder gets "nawa" (the VM, and the compiler in Rust that is still the
 default), "nawa-front" (the front end written in Nawa, built to native code) and
 "lib/Nawa". Making it needs cargo and clang; NAWA_CLANG names another clang.
 """
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -31,10 +33,13 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     out = Path(sys.argv[1]).resolve()
-    subprocess.run(["cargo", "build", "--release"], cwd=ROOT, check=True)
+    env = dict(os.environ)
+    if sys.platform == "win32":
+        # The C runtime inside the program: no Visual C++ package to install
+        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
+    subprocess.run(["cargo", "build", "--release"], cwd=ROOT, check=True, env=env)
     metadata = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
                               cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    import json
     nawa = Path(json.loads(metadata)["target_directory"]) / "release" / f"nawa{EXE}"
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(nawa, out / nawa.name)
