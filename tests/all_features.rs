@@ -272,6 +272,11 @@ fn nothing_in_the_language_is_left_out() {
             if pattern.starts_with("(\"Scheduler\"") && name != "pause" {
                 continue;
             }
+            // What rectangular arrays are written with, in the front end in
+            // Nawa only: tests/newfront/grid.nw uses it
+            if name == "requireInside" {
+                continue;
+            }
             if !code.contains(&format!(".{name}(")) {
                 missing.push(format!(".{name}()"));
             }
