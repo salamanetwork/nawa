@@ -1399,6 +1399,10 @@ class Lowering
             var outer = self.scope.length;
             var all = self.sure(self.expression(items));
             var kind = self.kindOf(all);
+            if kind.startsWith("obj Array with rank ") then
+                all = self.read(all, "items");      // A rectangular array: row-major
+                kind = self.kindOf(all);
+            end
             var item = itemKind(kind);
             var copy = all;
             if kind == "str" then

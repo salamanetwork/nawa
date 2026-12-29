@@ -95,3 +95,13 @@ function main()
     var p as Array of Int[2, 2];
     p.shape().requireInside(1, 0);
 end
+---
+// argument 'each' of 'Array with rank 2 of Int': expected function(Int, Int) as Int
+function main()
+    var m as Array of Int[2, 2] = each function(i) => i;
+end
+---
+// argument 'each' of 'Array with rank 1 of Int': expected function(Int) as Int
+function main()
+    var m as Array of Int[2] = each function(i) => "x";
+end

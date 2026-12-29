@@ -1438,6 +1438,20 @@ fn the_checker_written_in_nawa_finds_the_same_mistakes() {
     same_as_rust("check.nw", "checked", &[], &programs);
 }
 
+// Only the front end in Nawa says how wide the items of an array are
+// ("newpacked Byte [...]"). The Rust one writes "newarray [...]" for the same
+// array, so the width is left out before the two are compared
+fn layout_dropped(output: String) -> String {
+    let mut pieces = output.split("newpacked ");
+    let mut text = pieces.next().unwrap_or("").to_string();
+    for piece in pieces {
+        let from = piece.find('[').unwrap_or(0);
+        text.push_str("newarray ");
+        text.push_str(&piece[from..]);
+    }
+    text
+}
+
 // Runs "selfhost/<script>" and "nawa <command>" on every program of the project
 // and on each of "programs": both must write the same
 // "more" are words given to the script after the file
@@ -1491,7 +1505,7 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
     // that message is compared
     let comparable = |output: String| match output.strip_prefix("error cannot load module ") {
         Some(rest) => rest.split(':').next().unwrap_or("").to_string(),
-        None => output,
+        None => layout_dropped(output),
     };
     for file in &files {
         let wanted = comparable(output(nawa, &[Path::new(command), file]));

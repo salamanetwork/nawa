@@ -1162,6 +1162,8 @@ class Checker inherits Rules
                         made = anyOrNull();
                     else if found.tag() == "Str" then
                         made = Ty.TChar;
+                    else if found.tag() == "Object" and isGridName(found.name()) then
+                        made = self.gridItem(found.name());     // In row-major order
                     else if found.tag() == "Optional" then
                         throw new CheckError("cannot loop over ${found.show()}; ${NULL_HINT}");
                     else
@@ -2158,6 +2160,18 @@ class Checker inherits Rules
                     end
                 else
             end
+        end
+
+        // What a rectangular array holds: the items of the array it is built on
+        function gridItem(name as String) as Ty throws CheckError
+            var info = self.globals.classes[name];
+            if info != null then
+                var found = info.field("items");
+                if found != null then
+                    return self.resolve(found.field.kind).inner();
+                end
+            end
+            throw new CheckError("cannot loop over ${name}");
         end
 
         function isConstantTarget(target as Expr) as Bool

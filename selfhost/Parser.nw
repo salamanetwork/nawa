@@ -293,13 +293,25 @@ class Parser
                 throw self.fail("an array has at most ${HIGHEST_RANK} dimensions");
             end
             var fill = node(ExprKind.Name("zero#"));
+            var mark = "shaped#";
             if self.eat("Assign") then
+                // "each function(...)" or "each name" makes every item with its
+                // own call. "each" alone is an ordinary name, as it always was
+                var named = match self.peek(1)
+                    case Ident(word) => true;
+                    case Keyword(word) => word == "function";
+                    else => false;
+                end;
+                if self.isName("each") and named then
+                    self.advance();
+                    mark = "shaped#each";
+                end
                 fill = node(ExprKind.ListOf([self.expression()]));
             end
             var owner = "Array with rank ${args.length}";
             // "shaped#" says this "new" was written by the sizes, the only way
             // one of these may be made (Grids.nw)
-            args.add(new Arg("shaped#", fill));
+            args.add(new Arg(mark, fill));
             self.semicolon();
             var element = written.inner[0];
             var none as Array of TypeRef = [];

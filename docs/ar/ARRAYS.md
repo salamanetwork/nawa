@@ -110,11 +110,23 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 
 المستطيلة ما زالت أبطأ من مصفوفة المصفوفات: هذا ما يبرر Typed load/store وإلغاء الـ virtual call، ولم يُقس نصيب كل منهما بعد.
 
-## Element factory (معتمدة كقدرة، وتحتاج RFC للصيغة)
+## Element factory: ‏`each`
 
-`var points as Array of Point[2, 2] = function(row, column) => new Point(row + column);`
+```text
+var numbers as Array of Int[100] = each function(index) => index * 2;
+var points as Array of Point[2, 2] = each function(row, column) => new Point(row + column);
+```
 
-مقترح: ترتيب row-major، والفشل يوقف التهيئة ولا تنتج مصفوفة. **مشكلة يجب حلها في الـ RFC:** إذا كان نوع العنصر نفسه دالة، تصير `= f` غامضة بين القيمة والـ factory. مقترح: كلمة صريحة، مثل `= each function(...)`.
+- ‏`each` كلمة سياقية: لها معناها فقط بعد `=` في تعريف بأحجام، وقبل `function` أو اسم. تظل اسمًا عاديًا في غير ذلك.
+- عدد المعاملات = الـ rank، بترتيب الأبعاد. تعبير الدالة يُحسب مرة واحدة، ثم تُنادى لكل عنصر بترتيب row-major. حجم صفري: لا نداء.
+- `= value` بلا `each`: قيمة واحدة مشتركة، تُحسب مرة.
+- الفشل أثناء التهيئة: المصفوفة لا تظهر للبرنامج لأن الـ constructor لم يرجع، والجامع يحرر ما صُنع. خطأ الـ runtime القاتل ينهي البرنامج.
+
+## القراءة بالترتيب والطباعة
+
+- ‏`for x in m`: كل العناصر row-major، على **نسخة** من العناصر كما في المصفوفة العادية.
+- ‏`m.nested()`: مصفوفات داخل مصفوفات بنفس القيم، ومنها الطباعة: `echo!(m.nested());`. ‏`echo!(m)` المباشرة لم تُنفذ.
+- ‏`Element Size` و `Data Byte Size` لم يُنفذا: يحتاجان حجم نوع عام وقت الترجمة، متطابقًا بين الـ VM والـ native.
 
 ## قائمة التنفيذ
 
@@ -128,11 +140,13 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 | Compact storage: كل الأنواع العددية و `Char` و `Bool` | Compiler Core | تم (الـ native) |
 | Compact storage: ‏native record | Compiler Core | لم يبدأ |
 | Typed load/store/index في NIR | Compiler Core | تصميم فقط |
-| Element factory | Compiler Core | RFC |
-| Printing و Array literals للمستطيلة | Library / Core | لم يبدأ |
+| Element factory ‏`each` | Compiler Core | تم |
+| Printing | Library | ‏`nested()` تم. ‏`echo!` المباشرة لم تبدأ |
+| Array literals للمستطيلة | Core | لم يبدأ |
 | Native arrays و Owned arrays | Compiler Core | بعد الملكية |
 | Borrowed views و Slicing و Row/Column views و Strided views | Compiler Core | بعد الملكية |
-| Iteration، Metadata، API شامل | Standard Library | 2.4 |
+| Iteration (`for x in`) | Core | تم |
+| Metadata الإضافية و API شامل | Standard Library | 2.4 |
 | Search، Sorting، Functional ops، Aggregation | Standard Library | الموجود في `Core` للديناميكية، والباقي 2.4 |
 | Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` فقط اليوم. الباقي 2.4 |
 | Broadcasting، Vector/Matrix/Tensor ops، Statistics | `Nawa.Numerics` | لاحقًا |

@@ -1,0 +1,43 @@
+// "each" makes every item of an array with its own call, "for x in" reads a
+// rectangular array in row-major order, "nested()" gives arrays inside arrays
+import Nawa.IO;
+
+class Point
+    public
+        var x as Int;
+        function Point(x as Int) as Self
+            self.x = x;
+        end
+    end
+end
+
+function tenfold(i as Int) as Int
+    return i * 10;
+end
+
+function main()
+    var numbers as Array of Int[5] = each function(index) => index * 2;
+    var named as Array of Int[3] = each tenfold;
+    var points as Array of Point[2, 2] = each function(row, column) => new Point(row + column);
+    points[0, 0] = new Point(100);
+    var cube as Array of Int[2, 3, 2] = each function(a, b, c) => a * 100 + b * 10 + c;
+    var none as Array of Int[0, 3] = each function(a, b) => a / 0;
+    var each = 7;
+    var same as Array of Int[2] = each;
+    echo!(numbers.nested());
+    echo!(named.nested());
+    echo!("${points[0, 0].x} ${points[0, 1].x} ${points[1, 1].x}");
+    echo!(cube.nested());
+    echo!("${none.length} ${none.nested()} ${same.nested()}");
+    echo!(cube.copy().nested());
+    loops();
+end
+function loops()
+    var total = 0;
+    var m as Array of Int[2, 3] = each function(r, c) => r * 3 + c;
+    for one in m do
+        total = total * 10 + one;
+        m[0, 0] = 99;
+    end
+    echo!("${total} ${m[0, 0]}");
+end

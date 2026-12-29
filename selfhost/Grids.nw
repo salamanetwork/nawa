@@ -73,16 +73,29 @@ class GridUses inherits Walker
                     end
                     // Its constructor trusts what it is given, so programs
                     // may not call it
-                    if args.length == 0 or args[args.length - 1].name != "shaped#" then
+                    var mark = "";
+                    if args.length > 0 then
+                        mark = args[args.length - 1].name;
+                    end
+                    if not mark.startsWith("shaped#") then
                         self.wrong("a rectangular array is made by writing its sizes: var m as Array of T[rows, columns]");
                         return e;
                     end
                     var made = args.copy();
                     var fill = args[args.length - 1].value;
-                    if isZeroMark(fill) then
-                        fill = node(ExprKind.ListOf([self.zeroOf(types[0])]));
+                    var none as Array of Expr = [];
+                    var nothing = node(ExprKind.ListOf(none));
+                    // The constructor takes the items, or what makes each one
+                    if mark == "shaped#each" then
+                        made[made.length - 1] = new Arg("", nothing);
+                        made.add(new Arg("", fill));
+                    else
+                        if isZeroMark(fill) then
+                            fill = node(ExprKind.ListOf([self.zeroOf(types[0])]));
+                        end
+                        made[made.length - 1] = new Arg("", fill);
+                        made.add(new Arg("", nothing));
                     end
-                    made[made.length - 1] = new Arg("", fill);
                     return node(ExprKind.NewObject(owner, made, types));
                 else
             end
@@ -146,6 +159,40 @@ function writtenGrid(rank as Int) as String
     var own = eachAxis(rank, "self.sizes[", "]");
     var indexes = eachAxis(rank, "i", " as Int");
     var places = eachAxis(rank, "i", "");
+    var numbers = "Int";
+    for i in 1..<rank do numbers += ", Int"; end
+    // The calls of "each", one loop inside the other: row-major order
+    var making = "";
+    for i in 0..<rank do
+        making += "for k${i} in 0..<d${i} do ";
+    end
+    making += "made.add(make(${eachAxis(rank, "k", "")})); ";
+    for i in 0..<rank do
+        making += "end ";
+    end
+    // The items once more, as arrays inside arrays
+    var deep = "nwT";
+    for i in 0..<rank do deep = "Array of ${deep}"; end
+    var nesting = "";
+    var inner = "nwT";
+    for i in 0..<rank do
+        var axis = rank - 1 - i;
+        var source = "self.items";
+        if axis < rank - 1 then
+            source = "level${axis + 1}";
+        end
+        inner = "Array of ${inner}";
+        nesting += "        var level${axis}_count = 1;\n";
+        for j in 0..<axis do
+            nesting += "        level${axis}_count *= self.sizes[${j}];\n";
+        end
+        nesting += "        var level${axis} as Array of ${inner} = [];\n"
+            + "        for block in 0..<level${axis}_count do\n"
+            + "            var part as ${inner} = [];\n"
+            + "            for one in 0..<self.sizes[${axis}] do part.add(${source}[block * self.sizes[${axis}] + one]); end\n"
+            + "            level${axis}.add(part);\n"
+            + "        end\n";
+    end
     var count = "d0";
     var at = "        var at = i0;\n";
     // The sizes are kept a second time as fields: the check of an index is
@@ -173,12 +220,15 @@ function writtenGrid(rank as Int) as String
         + "end\n"
         + "public\n"
         // "values" is every item in order, or one value for all of them
-        + "    function nwGrid(${sizes}, values as Array of nwT) as Self\n"
+        + "    function nwGrid(${sizes}, values as Array of nwT, each as Array of function(${numbers}) as nwT) as Self\n"
         + "        var shape = [${eachAxis(rank, "d", "")}];\n"
         + "        for size in shape do shape.requireInside(size, -1); end\n"
         + "        var count = ${count};\n"
         + "        var made as Array of nwT = [];\n"
-        + "        if values.length == 1 then\n"
+        + "        if each.length == 1 then\n"
+        + "            var make = each[0];\n"
+        + "            ${making}\n"
+        + "        else if values.length == 1 then\n"
         + "            for i in 0..<count do made.add(values[0]); end\n"
         + "        else\n"
         + "            assert values.length == count;\n"
@@ -216,7 +266,11 @@ function writtenGrid(rank as Int) as String
         + "    end\n"
         // Separate from this one; items that are objects are still shared
         + "    function copy() as nwGrid of nwT\n"
-        + "        return new nwGrid of nwT(${own}, self.items);\n"
+        + "        return new nwGrid of nwT(${own}, self.items, []);\n"
+        + "    end\n"
+        + "    function nested() as ${deep}\n"
+        + nesting
+        + "        return level0[0];\n"
         + "    end\n"
         + "    function toArray() as Array of nwT\n"
         + "        return self.items.copy();\n"
