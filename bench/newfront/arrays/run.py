@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Builds the array benchmarks and prints time, peak memory and GC collections.
-# Use: python3 bench/arrays/run.py <nawa> [runs]     (Linux only)
+# Use: python3 bench/newfront/arrays/run.py <nawa> [runs]     (Linux only)
 import os, pathlib, statistics, subprocess, sys, tempfile, time
 
 here = pathlib.Path(__file__).resolve().parent

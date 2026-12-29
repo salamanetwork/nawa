@@ -75,7 +75,7 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 
 ## القياس (29 ديسمبر 2026)
 
-`python3 bench/arrays/run.py <nawa>` على Linux x86-64، جهاز التطوير (الأوقات متذبذبة، خذها تقريبية):
+`python3 bench/newfront/arrays/run.py <nawa>` على Linux x86-64، جهاز التطوير (الأوقات متذبذبة، خذها تقريبية):
 
 | البرنامج | قبل | بعد |
 | --- | --- | --- |
