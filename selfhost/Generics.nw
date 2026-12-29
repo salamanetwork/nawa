@@ -25,6 +25,7 @@ function copyOfFunction(f as FunctionDecl) as FunctionDecl
     made.body = f.body;
     made.line = f.line;
     made.isNative = f.isNative;
+    made.isUnsafe = f.isUnsafe;
     made.generics = f.generics;
     made.bounds = f.bounds;
     made.mayThrow = f.mayThrow;
@@ -351,7 +352,11 @@ class Instances inherits Walker
                 case NewObject(owner, args, types) then
                     if not self.templates.has(owner) then
                         if types.length > 0 then
-                            self.note("'${owner}' is not generic");
+                            if owner == "Pointer" or owner == "Slice" or owner == "RawPointer" then
+                                self.note("a pointer or a slice is not made with 'new': use Memory.allocate, or a method of one");
+                            else
+                                self.note("'${owner}' is not generic");
+                            end
                         end
                         return e;
                     end

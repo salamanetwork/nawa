@@ -1,0 +1,623 @@
+// Pointers.nw: "Pointer of T", "RawPointer" and "Slice of T" (docs/ar/SYSTEMS.md).
+//
+// They are not built into the checker. For each one a program uses, a record is
+// written here in Nawa, holding the address (and, for a slice, the length).
+// So "?", narrowing, "==", generics and the collector treat them as any other
+// record. Reading and writing memory is left to the natives of one class, which
+// the LLVM backend turns into single instructions.
+//
+// The code is written with stand-in names ("nwN3"), as a program cannot write
+// "Pointer of Int32" as a name; a walk then puts the real names in.
+import Nawa.Text;
+import Nawa.Set;
+import Ast;
+import Walk;
+import Classes;
+import Lexer;
+import Parser;
+import Native;
+
+// Where the code written here is said to be: in the standard library
+const NATIVE_FILE = 4100;
+const NATIVE_STRIDE = 1000000;
+
+// The name of a type as a program writes it: "Int32", "Pointer? of Header"
+function writtenNative(t as TypeRef) as String
+    var name = plainName(t.name);
+    if t.nullable then
+        var space = name.indexOf(" of ");
+        if space == null then
+            return name + "?";
+        end
+        return name[0..<space] + "?" + name[space..<name.length];
+    end
+    return name;
+end
+
+function isAddressName(name as String) as Bool
+    return name == "RawPointer" or name.startsWith("Pointer of ");
+end
+
+// Walks the program: "Pointer of X" where a type is written becomes the single
+// name of its record, and the calls of "Memory" become calls of what is written
+class NativeUses inherits Walker
+    private
+        var line as Int = 0;
+    end
+
+    public
+        property needed as Map of (String, TypeRef) = [:];    // Name -> element
+        property order as Array of String = [];
+        property allocations as Set of String = new Set of String();   // Slices made
+        property filled as Set of String = new Set of String();        // ... with a value
+        property casts as Set of String = new Set of String();
+        property mistake as String = "";
+        property used as Int = 0;
+        property own as Set of String = new Set of String();   // The program's own names
+
+        function NativeUses() as Self
+            super();
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            self.atLine(s.line);
+            return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        function wrong(message as String)
+            if self.mistake == "" then
+                self.mistake = "line ${self.line}: ${message}";
+            end
+        end
+
+        function note()
+            if self.used == 0 then
+                self.used = self.line;
+            end
+        end
+
+        // Records that a type is needed, and gives its name
+        function need(kind as String, element as TypeRef) as String
+            var name = kind;
+            if kind != "RawPointer" then
+                name = "${kind} of ${writtenNative(element)}";
+            end
+            if self.needed[name] == null then
+                self.needed[name] = element;
+                self.order.add(name);
+            end
+            return name;
+        end
+
+        function bare(name as String) as TypeRef
+            var none as Array of TypeRef = [];
+            return new TypeRef(name, false, none, none);
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            if t.name == "RawPointer" and not self.own.contains(t.name)
+                    and t.inner.length == 0 and t.items.length == 0 then
+                self.note();
+                self.need("RawPointer", self.bare(""));
+                return t;
+            end
+            if (t.name == "Pointer" or t.name == "Slice") and not self.own.contains(t.name) then
+                self.note();
+                if t.inner.length != 1 then
+                    self.wrong("write the type: ${t.name} of ...");
+                    return t;
+                end
+                var element = t.inner[0];
+                var none as Array of TypeRef = [];
+                return new TypeRef(self.need(t.name, element), t.nullable, none, none);
+            end
+            return t;
+        end
+
+        function call(name as String, args as Array of Arg) as Expr
+            return node(ExprKind.Call(node(ExprKind.Name(name)), args));
+        end
+
+        function method(owner as Expr, name as String, args as Array of Arg) as Expr
+            return node(ExprKind.Call(node(ExprKind.Member(owner, name)), args));
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case NewObject(owner, args, types) then
+                    if (owner == "Pointer" or owner == "Slice" or owner == "RawPointer"
+                            or owner.startsWith("Pointer of ") or owner.startsWith("Slice of "))
+                            and not self.own.contains(owner) then
+                        self.wrong("a pointer or a slice is not made with 'new': use Memory.allocate, or a method of one");
+                    end
+                case Call(callee, args) then
+                    match callee.kind
+                        case Generic(name, types) then
+                            if name == "Memory.allocate" or name == "Memory.cast" then
+                                return self.generic(e, name, types, args);
+                            end
+                        case Member(owner, name) then
+                            match owner.kind
+                                case Name(of_) then
+                                    if of_ == "Memory" then
+                                        return self.memory(e, name, args);
+                                    end
+                                else
+                            end
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+
+        function generic(e as Expr, name as String, types as Array of TypeRef,
+                         args as Array of Arg) as Expr
+            self.note();
+            if types.length != 1 then
+                self.wrong("${name} takes one type after 'of'");
+                return e;
+            end
+            var element = types[0];
+            if name == "Memory.cast" then
+                if args.length != 1 then
+                    self.wrong("Memory.cast of T takes a RawPointer");
+                    return e;
+                end
+                self.need("RawPointer", self.bare(""));
+                var pointer = self.need("Pointer", element);
+                self.casts.add(pointer);
+                return self.call("cast of ${pointer}", args);
+            end
+            var slice = self.need("Slice", element);
+            if args.length == 1 then
+                self.allocations.add(slice);
+                return self.call("allocate of ${slice}", args);
+            end
+            if args.length == 2 then
+                self.filled.add(slice);
+                return self.call("filled of ${slice}", args);
+            end
+            self.wrong("Memory.allocate of T takes a count, and maybe the value to fill with");
+            return e;
+        end
+
+        // "Memory.free(x)" and the like are methods of what "x" is
+        function memory(e as Expr, name as String, args as Array of Arg) as Expr
+            if name == "free" and args.length == 1 then
+                return self.method(args[0].value, "release", []);
+            end
+            if name == "copy" and args.length == 2 then
+                return self.method(args[0].value, "copyFrom", [args[1]]);
+            end
+            if name == "fill" and args.length == 2 then
+                return self.method(args[0].value, "fill", [args[1]]);
+            end
+            if name == "addressOf" then
+                if args.length == 1 then
+                    match args[0].value.kind
+                        case Index(whole, at) then
+                            return self.method(whole, "at", [new Arg("", at)]);
+                        else
+                    end
+                end
+                self.wrong("Memory.addressOf takes an element of a slice: addressOf(block[i])");
+            end
+            return e;
+        end
+    end
+end
+
+// Puts the real names where the written code has stand-ins
+class NativeNames inherits Walker
+    private
+        var names as Map of (String, String) = [:];
+    end
+
+    public
+        function NativeNames(names as Map of (String, String)) as Self
+            super();
+            self.names = names;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            var found = self.names[t.name];
+            if found != null then
+                return new TypeRef(found, t.nullable, t.inner, t.items);
+            end
+            return t;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    var found = self.names[name];
+                    if found != null then
+                        return node(ExprKind.Name(found));
+                    end
+                case NewObject(owner, args, types) then
+                    var found = self.names[owner];
+                    if found != null then
+                        return node(ExprKind.NewObject(found, args, types));
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Writes the records and functions, in source
+class NativeWriter
+    private
+        var uses as NativeUses;
+        var layouts as NativeTypes;
+        var elements as Array of TypeRef = [];
+        var standIns as Map of (String, String) = [:];     // Real -> stand-in
+    end
+
+    public
+        property names as Map of (String, String) = [:];   // Stand-in -> real
+        property text as StringBuilder = new StringBuilder();
+
+        function NativeWriter(uses as NativeUses, layouts as NativeTypes) as Self
+            self.uses = uses;
+            self.layouts = layouts;
+        end
+
+        function stand(real as String) as String
+            var found = self.standIns[real];
+            if found != null then
+                return found;
+            end
+            var made = "nwN${self.names.length}";
+            self.standIns[real] = made;
+            self.names[made] = real;
+            return made;
+        end
+
+        // How a type is written in the code made here
+        function type_(t as TypeRef) as String
+            var name = self.stand(t.name);
+            if t.nullable then
+                name += "?";
+            end
+            return name;
+        end
+
+        function native(name as String) as String
+            return "${self.stand("native memory")}.${name}";
+        end
+
+        // Can memory of zeros be read as this type?
+        function zeroIsValid(t as TypeRef, seen as Set of String) as Bool
+            if isAddressName(t.name) then
+                return t.nullable;
+            end
+            var made = self.layouts.recordNamed(t.name);
+            if made != null and not seen.contains(t.name) then
+                seen.add(t.name);
+                for f in made.fields do
+                    if not self.zeroIsValid(f.kind, seen) then
+                        return false;
+                    end
+                end
+            end
+            return true;
+        end
+
+        // The number of the element's "load" and "store", written once
+        function element(t as TypeRef) as Int throws CheckError
+            for i in 0..<self.elements.length do
+                if self.elements[i].name == t.name and self.elements[i].nullable == t.nullable then
+                    return i;
+                end
+            end
+            var number = self.elements.length;
+            self.elements.add(t);
+            var load = "nwLoad${number}";
+            var store = "nwStore${number}";
+            self.names[load] = "load ${writtenNative(t)}";
+            self.names[store] = "store ${writtenNative(t)}";
+            var written = self.type_(t);
+            var body = "";
+            var stores = "";
+            if isAddressName(t.name) then
+                var made = self.stand(t.name);
+                var missing = "${self.native("nullFound")}();";
+                if t.nullable then
+                    missing = "return null;";
+                end
+                body = "    var found = ${self.native("load64")}(address);\n"
+                    + "    if found == 0 then\n        ${missing}\n    end\n"
+                    + "    return new ${made}(found);\n";
+                if t.nullable then
+                    stores = "    var held = 0;\n    if value != null then\n        held = value.address;\n    end\n"
+                        + "    ${self.native("store64")}(address, held);\n";
+                else
+                    stores = "    ${self.native("store64")}(address, value.address);\n";
+                end
+            else
+                var record_ = self.layouts.recordNamed(t.name);
+                if record_ != null then
+                    var parts as Array of String = [];
+                    for f in record_.fields do
+                        var inner = self.element(f.kind);
+                        var at = self.layouts.offset(t.name, f.name);
+                        parts.add("nwLoad${inner}(address + ${at})");
+                        stores += "    nwStore${inner}(address + ${at}, value.${f.name});\n";
+                    end
+                    body = "    return new ${self.stand(t.name)}(${parts.joinText(", ")});\n";
+                else
+                    var how = match t.name
+                        case "Bool" => "Bool";
+                        case "#Int8" => "8s";
+                        case "#Byte" => "8";
+                        case "#Short" => "16s";
+                        case "#Word" => "16";
+                        case "#Int32" => "32s";
+                        case "#UnsignedInteger32" => "32";
+                        case "Int" => "64";
+                        case "#UnsignedInteger64" => "U64";
+                        case "#Float32" => "F32";
+                        case "Float" => "F64";
+                        case "Char" => "Char32";
+                        case "#WideCharacter" => "Char16";
+                        case "#AnsiCharacter" => "Char8";
+                        else => "";
+                    end;
+                    var put = match how
+                        case "8s" => "8";
+                        case "16s" => "16";
+                        case "32s" => "32";
+                        else => how;
+                    end;
+                    body = "    return ${self.native("load" + how)}(address);\n";
+                    stores = "    ${self.native("store" + put)}(address, value);\n";
+                end
+            end
+            self.text.add("unsafe function ${load}(address as Int) as ${written}\n${body}end\n");
+            self.text.add("unsafe function ${store}(address as Int, value as ${written})\n${stores}end\n");
+            return number;
+        end
+
+        // Stops with what is wrong with an element's type
+        function check(owner as String, t as TypeRef) as Void throws CheckError
+            if isAddressName(t.name) then
+                return;
+            end
+            if t.nullable then
+                var space = owner.indexOf(" of ") ?? 0;
+                var kind = owner[0..<space];
+                var word = "slice";
+                if kind == "Pointer" then
+                    word = "pointer";
+                end
+                throw new CheckError("'${owner}' is not a type: a value in native memory is never null. "
+                    + "For a ${word} that may be null write '${kind}? of ${plainName(t.name)}'");
+            end
+            if t.name.startsWith("Slice of ") then
+                throw new CheckError("${owner}: a slice cannot be in native memory");
+            end
+            self.layouts.kind(t, owner);
+        end
+
+        // Also asks for the types the methods of those asked for give back
+        function complete() as Void throws CheckError
+            var at = 0;
+            while at < self.uses.order.length do
+                var name = self.uses.order[at];
+                var t = self.uses.needed[name];
+                at += 1;
+                if name == "RawPointer" or t == null then
+                    continue;
+                end
+                self.check(name, t);
+                if name.startsWith("Slice of ") then
+                    self.uses.need("Pointer", t);
+                end
+                self.uses.need("RawPointer", self.uses.bare(""));
+                self.pointed(t, new Set of String());
+            end
+        end
+
+        // The pointer types inside a record, which reading it makes
+        function pointed(t as TypeRef, seen as Set of String)
+            var made = self.layouts.recordNamed(t.name);
+            if made == null or seen.contains(t.name) then
+                return;
+            end
+            seen.add(t.name);
+            for f in made.fields do
+                self.pointed(f.kind, seen);
+            end
+        end
+
+        function write() as Void throws CheckError
+            self.complete();
+            for name in self.uses.order do
+                var t = self.uses.needed[name] ?? self.uses.bare("");
+                var me = self.stand(name);
+                if name == "RawPointer" then
+                    self.text.add("record ${me}(address as Int)\n"
+                        + "    function offset(bytes as Int) as ${me}\n"
+                        + "        return new ${me}(self.address + bytes);\n    end\n"
+                        + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
+                        + "end\n");
+                    continue;
+                end
+                var layout = self.layouts.kind(t, name);
+                var number = self.element(t);
+                var written = self.type_(t);
+                var raw = self.stand("RawPointer");
+                if name.startsWith("Pointer of ") then
+                    self.text.add("record ${me}(address as Int)\n"
+                        + "    unsafe function read() as ${written}\n        return nwLoad${number}(self.address);\n    end\n"
+                        + "    unsafe function write(value as ${written})\n        nwStore${number}(self.address, value);\n    end\n"
+                        + "    function offset(elements as Int) as ${me}\n"
+                        + "        return new ${me}(self.address + elements * ${layout.size});\n    end\n"
+                        + "    function raw() as ${raw}\n        return new ${raw}(self.address);\n    end\n"
+                        + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
+                        + "end\n");
+                    if self.uses.casts.contains(name) then
+                        var cast = "nwCast${number}";
+                        self.names[cast] = "cast of ${name}";
+                        self.text.add("unsafe function ${cast}(from as ${raw}) as ${me}\n"
+                            + "    ${self.native("aligned")}(from.address, ${layout.align});\n"
+                            + "    return new ${me}(from.address);\nend\n");
+                    end
+                    continue;
+                end
+                var pointer = self.stand("Pointer of ${writtenNative(t)}");
+                var place = "self.address + at * ${layout.size}";
+                var inside = "        if at < 0 or at >= self.length then\n"
+                    + "            ${self.native("outside")}(at, self.length);\n        end\n";
+                self.text.add("record ${me}(address as Int, length as Int)\n"
+                    + "    unsafe function get(at as Int) as ${written}\n${inside}"
+                    + "        return nwLoad${number}(${place});\n    end\n"
+                    + "    unsafe function set(at as Int, value as ${written})\n${inside}"
+                    + "        nwStore${number}(${place}, value);\n    end\n"
+                    + "    function slice(from as Int, to as Int) as ${me}\n"
+                    + "        if from < 0 or to < from or to > self.length then\n"
+                    + "            ${self.native("badSlice")}(from, to, self.length);\n        end\n"
+                    + "        return new ${me}(self.address + from * ${layout.size}, to - from);\n    end\n"
+                    + "    function at(at as Int) as ${pointer}\n${inside}"
+                    + "        return new ${pointer}(${place});\n    end\n"
+                    + "    function pointer() as ${pointer}\n        return new ${pointer}(self.address);\n    end\n"
+                    + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
+                    + "    unsafe function fill(value as ${written})\n"
+                    + "        for at in 0..<self.length do\n            nwStore${number}(${place}, value);\n        end\n    end\n"
+                    + "    unsafe function copyFrom(other as ${me})\n"
+                    + "        if other.length > self.length then\n"
+                    + "            ${self.native("badSlice")}(0, other.length, self.length);\n        end\n"
+                    + "        ${self.native("copy")}(self.address, other.address, other.length * ${layout.size});\n    end\n"
+                    + "end\n");
+                var make = "${self.native("allocate")}(count, ${layout.size}, ${layout.align})";
+                if self.uses.allocations.contains(name) then
+                    if not self.zeroIsValid(t, new Set of String()) then
+                        throw new CheckError("Memory.allocate of ${writtenNative(t)} holds a pointer that is never null, "
+                            + "so it needs a value to start with: Memory.allocate of T(count, value)");
+                    end
+                    var made = "nwNew${number}";
+                    self.names[made] = "allocate of ${name}";
+                    self.text.add("unsafe function ${made}(count as Int) as ${me}\n"
+                        + "    return new ${me}(${make}, count);\nend\n");
+                end
+                if self.uses.filled.contains(name) then
+                    var made = "nwFilled${number}";
+                    self.names[made] = "filled of ${name}";
+                    self.text.add("unsafe function ${made}(count as Int, value as ${written}) as ${me}\n"
+                        + "    var made = new ${me}(${make}, count);\n    made.fill(value);\n    return made;\nend\n");
+                end
+            end
+            self.natives();
+        end
+
+        function natives()
+            var all as Array of String = [];
+            var reads = ["8:Int", "8s:Int", "16:Int", "16s:Int", "32:Int", "32s:Int", "64:Int",
+                         "Bool:Bool", "Char8:Char", "Char16:Char", "Char32:Char",
+                         "U64:${self.stand("#UnsignedInteger64")}", "F32:Float", "F64:Float"];
+            for one in reads do
+                var parts = one.split(":");
+                all.add("load${parts[0]}(address as Int) as ${parts[1]}");
+                if not parts[0].endsWith("s") then
+                    all.add("store${parts[0]}(address as Int, value as ${parts[1]}) as Void");
+                end
+            end
+            all.add("allocate(count as Int, size as Int, align as Int) as Int");
+            all.add("free(address as Int) as Void");
+            all.add("copy(to as Int, from as Int, bytes as Int) as Void");
+            all.add("outside(at as Int, length as Int) as Void");
+            all.add("badSlice(from as Int, to as Int, length as Int) as Void");
+            all.add("aligned(address as Int, align as Int) as Void");
+            all.add("nullFound() as Void");
+            self.text.add("class ${self.stand("native memory")}\n    public\n");
+            for one in all do
+                self.text.add("        static native function ${one};\n");
+            end
+            self.text.add("    end\nend\n");
+        end
+    end
+end
+
+// Adds what the program's pointers and slices need. "" when all is well
+function nativePointers(program as ProgramTree) as String
+    var uses = new NativeUses();
+    for c in program.classes do
+        if c.line / NATIVE_STRIDE < 4000 then
+            uses.own.add(c.name);
+        end
+    end
+    for i in program.interfaces do
+        uses.own.add(i.name);
+    end
+    for e in program.enums do
+        uses.own.add(e.name);
+    end
+    for one in program.classes do
+        uses.classDecl(one);
+    end
+    for f in program.functions do
+        uses.functionDecl(f);
+    end
+    for f in program.tests do
+        uses.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            uses.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for one in program.consts do
+        consts.add(uses.fieldDecl(one));
+    end
+    program.consts = consts;
+    program.statements = uses.block(program.statements);
+    for extension in program.extensions do
+        for m in extension.methods do
+            uses.functionDecl(m.code);
+        end
+    end
+    if uses.mistake != "" then
+        return uses.mistake;
+    end
+    if uses.order.length == 0 then
+        return "";
+    end
+    program.nativeLine = uses.used;
+    try
+        var writer = new NativeWriter(uses, new NativeTypes(program));
+        writer.write();
+        var tokens = new Lexer(writer.text.toString(), NATIVE_FILE * NATIVE_STRIDE + 1).tokenize();
+        var made = new Parser(tokens).file();
+        var names = new NativeNames(writer.names);
+        for c in made.classes do
+            names.classDecl(c);
+            c.name = writer.names[c.name] ?? c.name;
+            for m in c.methods do
+                if m.code.name.startsWith("nwN") then
+                    m.code.name = c.name;       // Its constructor
+                end
+            end
+            program.addClasses(c);
+        end
+        for f in made.functions do
+            names.functionDecl(f);
+            f.name = writer.names[f.name] ?? f.name;
+            program.addFunctions(f);
+        end
+    catch e as CheckError
+        return "line ${uses.used}: ${e.message}";
+    catch e as ParseError
+        return "internal error in the code for pointers: ${e.message}";
+    catch e as LexError
+        return "internal error in the code for pointers: ${e.message}";
+    end
+    return "";
+end

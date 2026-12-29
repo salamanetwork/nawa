@@ -26,7 +26,8 @@ end
 
 // Written like a generic function, but a number known when building
 function isNativeQuestion(name as String) as Bool
-    return name == "Memory.sizeOf" or name == "Memory.alignOf" or name == "Memory.offsetOf";
+    return name == "Memory.sizeOf" or name == "Memory.alignOf" or name == "Memory.offsetOf"
+        or name == "Memory.allocate" or name == "Memory.cast";
 end
 
 // "#Byte" is written "Byte"
@@ -56,6 +57,10 @@ class NativeTypes
 
         function has(name as String) as Bool
             return self.records[name] != null;
+        end
+
+        function recordNamed(name as String) as ClassDecl?
+            return self.records[name];
         end
 
         // Throws when the record cannot be in native memory
@@ -97,6 +102,11 @@ class NativeTypes
         end
 
         function kind(t as TypeRef, at as String) as Layout throws CheckError
+            // A pointer is an address; "?" says it may be none
+            if (t.name == "RawPointer" or t.name.startsWith("Pointer of "))
+                    and t.inner.length == 0 then
+                return new Layout(8, 8);
+            end
             if t.nullable then
                 throw new CheckError("${at}: a native value is never null");
             end

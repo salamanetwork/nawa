@@ -110,6 +110,17 @@ class Parser
         // The first word says which statement this is. When no word does, it
         // is an assignment or a call
         function statementKind() as StmtKind throws ParseError, LexError
+            if self.startsUnsafeBlock() then
+                var at = self.line();
+                self.advance(); // unsafe
+                // The first statement marks the block; it does nothing
+                var body = [new Stmt(at, StmtKind.Evaluate(node(ExprKind.Name("unsafe#"))))];
+                for one in self.block() do
+                    body.add(one);
+                end
+                self.end_();
+                return StmtKind.BlockOf(body);
+            end
             match self.peek()
                 case Keyword(word) then
                     if word == "var" then
@@ -695,7 +706,7 @@ class Parser
                 program.addAliases(new AliasDecl(name, kind, line));
             else if self.isName("extend") and self.namedNext() then
                 program.addExtensions(self.extension());
-            else if self.isWord("function") then
+            else if self.startsFunction() then
                 program.addFunctions(self.wholeFunction());
             else if self.isWord("end") or self.isWord("else") then
                 throw self.fail("unexpected 'end' or 'else'");
@@ -814,8 +825,39 @@ class Parser
         end
 
         // A function with its body
+        // "function", or "unsafe function"
+        function startsFunction() as Bool
+            return self.isWord("function") or self.isUnsafeFunction();
+        end
+
+        function isUnsafeFunction() as Bool
+            return self.isName("unsafe") and self.peek(1) == TokenKind.Keyword("function");
+        end
+
+        // "unsafe" opens a block when what follows could not follow a name
+        function startsUnsafeBlock() as Bool
+            if not self.isName("unsafe") then
+                return false;
+            end
+            match self.peek(1)
+                case Ident(name) then
+                    return true;
+                case MacroName(name) then
+                    return true;
+                case Keyword(word) then
+                    return word != "is" and word != "and" and word != "or" and word != "as";
+                else
+                    return false;
+            end
+        end
+
         function wholeFunction() as FunctionDecl throws ParseError, LexError
+            var unsafe_ = self.isUnsafeFunction();
+            if unsafe_ then
+                self.advance();
+            end
             var made = self.signature();
+            made.isUnsafe = unsafe_;
             self.contracts(made);
             made.body = self.block();
             self.end_();
@@ -970,7 +1012,7 @@ class Parser
                 if self.isName("native") then
                     self.advance();
                     methods.add(new ExtensionMethod(self.nativeFunction(), mutating));
-                else if self.isWord("function") then
+                else if self.startsFunction() then
                     methods.add(new ExtensionMethod(self.wholeFunction(), mutating));
                 else
                     throw self.fail("expected 'function' or 'end'");
@@ -1265,7 +1307,7 @@ class Parser
                 self.propertyMember(visible, isOpen, overrides, into, stored);
                 return;
             end
-            if self.isWord("function") then
+            if self.startsFunction() then
                 into.addMethods(new MethodDecl(self.wholeFunction(), visible, isOpen, overrides));
             else if isOpen or overrides then
                 throw self.fail("expected 'function'");
@@ -1291,7 +1333,7 @@ class Parser
             if self.isName("native") then
                 self.advance();
                 into.addStaticMethods(new MethodDecl(self.nativeFunction(), visible));
-            else if self.isWord("function") then
+            else if self.startsFunction() then
                 into.addStaticMethods(new MethodDecl(self.wholeFunction(), visible));
             else
                 if not self.word("var") then
@@ -1422,7 +1464,7 @@ class Parser
             if not self.eat("Semicolon") then
                 self.invariants(made);
                 while not self.word("end") do
-                    if not self.isWord("function") then
+                    if not self.startsFunction() then
                         throw self.fail("expected 'function' or 'end'");
                     end
                     made.addMethods(new MethodDecl(self.wholeFunction(), true));

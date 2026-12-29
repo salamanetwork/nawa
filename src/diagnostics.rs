@@ -5,7 +5,33 @@ use crate::loader::{SourceFile, STRIDE};
 // All errors are plain text up to here; this adds the file name, the source line and "^"
 pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
     let (error, calls) = error.split_once("\n\u{1}").unwrap_or((error, ""));
+    let (error, calls) = at_the_caller(error, calls);
+    let (error, calls) = (error.as_str(), calls.as_str());
     readable(render_error(path, files, error) + &render_calls(files, calls))
+}
+
+// The file the compiler writes for pointers and slices (selfhost/Pointers.nw)
+const WRITTEN_FOR_POINTERS: usize = crate::loader::LIBRARY + 100;
+
+// An error inside that code is shown at the line of the program that called it,
+// and its functions are left out of the list of calls
+fn at_the_caller(error: &str, calls: &str) -> (String, String) {
+    let same = || (error.to_string(), calls.to_string());
+    let Some((line, _, message)) = locate(error) else {
+        return same();
+    };
+    if line / STRIDE != WRITTEN_FOR_POINTERS {
+        return same();
+    }
+    let kept: Vec<&str> = calls.split("\n\u{1}")
+        .filter(|call| call.rsplit_once('\u{1}')
+            .and_then(|(_, at)| at.parse::<usize>().ok())
+            .map_or(false, |at| at / STRIDE != WRITTEN_FOR_POINTERS))
+        .collect();
+    let Some(at) = kept.first().and_then(|call| call.rsplit_once('\u{1}')).map(|c| c.1) else {
+        return same();
+    };
+    (format!("line {at}: {message}"), kept.join("\n\u{1}"))
 }
 
 // Names the compiler made up, in words. No program can write "#"
@@ -146,6 +172,14 @@ mod tests {
         let line = crate::loader::LIBRARY * STRIDE + 13;
         let report = render("a.nw", &one(""), &format!("line {line}: boom"));
         assert_eq!(report, "Nawa.Core:13: error: boom\n");
+    }
+
+    #[test]
+    fn shows_the_caller_of_the_code_for_pointers() {
+        let made = WRITTEN_FOR_POINTERS * STRIDE + 7;
+        let error = format!("line {made}: boom\n\u{1}get\u{1}{made}\n\u{1}main\u{1}2");
+        let report = render("a.nw", &one("a\nb"), &error);
+        assert_eq!(report, "a.nw:2:1: error: boom\n  |\n2 | b\n  | ~\n");
     }
 
     #[test]

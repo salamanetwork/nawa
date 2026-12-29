@@ -36,6 +36,13 @@ function llvmDeclarations() as String
         "declare zeroext i8 @nawa_rt_dir_delete(ptr)",
         "declare zeroext i8 @nawa_rt_dir_exists(ptr)",
         "declare i64 @nawa_rt_memory_used()",
+        "declare i64 @nawa_rt_native_allocate(i64, i64, i64, i64)",
+        "declare void @nawa_rt_native_free(i64, i64)",
+        "declare void @nawa_rt_native_copy(i64, i64, i64)",
+        "declare void @nawa_rt_native_outside(i64, i64, i64)",
+        "declare void @nawa_rt_native_slice(i64, i64, i64, i64)",
+        "declare void @nawa_rt_native_aligned(i64, i64, i64)",
+        "declare void @nawa_rt_native_null(i64)",
         "declare void @nawa_rt_memory_limit(i64, i64)",
         "declare void @nawa_rt_function(i32, ptr, i64)",
         "declare void @nawa_rt_finish()",
@@ -1670,6 +1677,82 @@ class LlvmFunction
             end
         end
 
+        // Reading and writing native memory is one instruction; the rest is the
+        // runtime's, which keeps what was allocated
+        function nativeMemory(r as String, name as String, v as Array of String) throws NotYet
+            if name.startsWith("load") or name.startsWith("store") then
+                var reading = name.startsWith("load");
+                var skip = 5;
+                if reading then
+                    skip = 4;
+                end
+                var how = name[skip..<name.length];
+                var cell = match how
+                    case "8", "8s", "Bool", "Char8" => "i8";
+                    case "16", "16s", "Char16" => "i16";
+                    case "32", "32s", "Char32" => "i32";
+                    case "F32" => "float";
+                    case "F64" => "double";
+                    else => "i64";
+                end;
+                var at = self.temporary("inttoptr i64 ${v[0]} to ptr");
+                var held = match how
+                    case "Bool" => "i1";
+                    case "Char8", "Char16", "Char32" => "i32";
+                    case "F32", "F64" => "double";
+                    else => "i64";
+                end;
+                if reading then
+                    if held == cell then
+                        self.line("${r} = load ${cell}, ptr ${at}");
+                        return;
+                    end
+                    var found = self.temporary("load ${cell}, ptr ${at}");
+                    var change = match how
+                        case "F32" => "fpext";
+                        case "8s", "16s", "32s" => "sext";
+                        case "Bool" => "trunc";
+                        else => "zext";
+                    end;
+                    if how == "Bool" then
+                        self.line("${r} = icmp ne i8 ${found}, 0");
+                    else
+                        self.line("${r} = ${change} ${cell} ${found} to ${held}");
+                    end
+                    return;
+                end
+                var value = v[1];
+                if held != cell then
+                    var change = match how
+                        case "F32" => "fptrunc";
+                        case "Bool" => "zext";
+                        else => "trunc";
+                    end;
+                    value = self.temporary("${change} ${held} ${value} to ${cell}");
+                end
+                self.line("store ${cell} ${value}, ptr ${at}");
+                return;
+            end
+            match name
+                case "allocate" then
+                    self.line("${r} = call i64 @nawa_rt_native_allocate(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
+                case "free" then
+                    self.line("call void @nawa_rt_native_free(i64 ${v[0]}, i64 ${self.at})");
+                case "copy" then
+                    self.line("call void @nawa_rt_native_copy(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]})");
+                case "outside" then
+                    self.line("call void @nawa_rt_native_outside(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                case "badSlice" then
+                    self.line("call void @nawa_rt_native_slice(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
+                case "aligned" then
+                    self.line("call void @nawa_rt_native_aligned(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                case "nullFound" then
+                    self.line("call void @nawa_rt_native_null(i64 ${self.at})");
+                else
+                    throw new NotYet("llvm: native memory.${name}");
+            end
+        end
+
         // What the program asks of the system, the memory and the scheduler.
         // False when "name" is none of these
         function outside(target as Int, name as String, args as Array of Int) as Bool throws NotYet
@@ -1677,6 +1760,10 @@ class LlvmFunction
             var v as Array of String = [];
             for a in args do
                 v.add(self.value(a));
+            end
+            if name.startsWith("native memory.") then
+                self.nativeMemory(r, name["native memory.".length..<name.length], v);
+                return true;
             end
             var answered = llvmAnswered(name);
             if answered != "" then

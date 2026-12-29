@@ -78,6 +78,9 @@ function hasNative(owner as String, name as String) as Bool
         "Scheduler.pause", "File.read", "File.write", "File.append", "File.readBytes",
         "File.writeBytes", "File.exists", "File.delete", "Process.start", "Console.writeLine",
         "Math.approxEqual"];
+    if owner == "native memory" then
+        return true;            // Only the code of Pointers.nw can name it
+    end
     return all.contains("${owner}.${name}");
 end
 
@@ -795,7 +798,51 @@ class Checker inherits Rules
         // ------------------------------------------------ functions and blocks
         // One body: parameters become variables, contracts are checked as Bool,
         // and every path must return if there is a return type
+        // "unsafe function" is called only where "unsafe" was written
+        function permitted(f as FunctionDecl) as Void throws CheckError
+            if f.isUnsafe and self.unsafeDepth == 0 then
+                var name = f.name;
+                if name.startsWith("allocate of ") or name.startsWith("filled of ") then
+                    name = "Memory.allocate";
+                end
+                throw new CheckError("'${name}' is unsafe: call it inside 'unsafe ... end'");
+            end
+        end
+
+        // Is this a "Slice of T" of native memory?
+        function isNativeSlice(t as Ty) as Bool
+            match t
+                case TObject(owner) then
+                    var info = self.globals.classes[owner];
+                    return owner.startsWith("Slice of ") and info != null
+                        and info.def.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+                else
+                    return false;
+            end
+        end
+
+        // "block[i]": what the "get" of its class gives
+        function sliceElement(t as Ty, index as Expr) as Ty throws CheckError
+            if self.unsafeDepth == 0 then
+                throw new CheckError("reading or writing a ${t.show()} is unsafe: write it inside 'unsafe ... end'");
+            end
+            self.same(Ty.TInt, self.typeOf(index), "index");
+            var info = self.globals.classes[t.name()];
+            if info != null then
+                for one in info.def.methods do
+                    if one.code.name == "get" then
+                        return self.resolve(one.code.returns[0]);
+                    end
+                end
+            end
+            throw new CheckError("internal error: a slice without 'get'");
+        end
+
         function body(f as FunctionDecl, constructor as Bool) as Void throws CheckError
+            self.unsafeDepth = 0;
+            if f.isUnsafe then
+                self.unsafeDepth = 1;
+            end
             self.line = f.line;
             self.constructing = constructor;
             var written = f.returns[0];
@@ -1105,7 +1152,17 @@ class Checker inherits Rules
                 case MacroCall(name, args) then
                     throw new CheckError("internal error: macro not expanded");
                 case BlockOf(body) then
-                    self.block(body);
+                    if isUnsafeBlock(body) then
+                        var inside as Array of Stmt = [];
+                        for i in 1..<body.length do
+                            inside.add(body[i]);
+                        end
+                        self.unsafeDepth += 1;
+                        self.block(inside);
+                        self.unsafeDepth -= 1;
+                    else
+                        self.block(body);
+                    end
                 case MatchBlocks(subject, cases, otherwise) then
                     self.matchStatement(subject, cases, otherwise);
                 case Deferred(later) then
@@ -1661,6 +1718,7 @@ class Checker inherits Rules
                 info = null;
             end
             var c = new Checker(self.globals, info);
+            c.unsafeDepth = self.unsafeDepth;
             c.staticOf = self.staticOf;
             c.me = self.me;
             c.generics = self.generics.copy();
@@ -1989,6 +2047,7 @@ class Checker inherits Rules
                 self.checkMutable(object);
             end
             var f = added.method.code;
+            self.permitted(f);
             self.mayThrow(errorsOf(f), "'${name}'");
             var ordered = orderArgs(f, args);
             // The method's own names are read off the arguments
@@ -2160,6 +2219,9 @@ class Checker inherits Rules
                     var ty = self.typeOf(whole);
                     self.same(Ty.TInt, self.typeOf(low), "slice");
                     self.same(Ty.TInt, self.typeOf(high), "slice");
+                    if self.isNativeSlice(ty) then
+                        return ty;
+                    end
                     if not oneOf(ty, ["Array", "List", "Str"]) then
                         throw new CheckError("${ty.show()} cannot be sliced");
                     end
@@ -2272,6 +2334,9 @@ class Checker inherits Rules
                     for p in f.params do
                         params.add(self.resolve(p.kind));
                     end
+                    if f.isUnsafe then
+                        throw new CheckError("'${f.name}' is unsafe: it cannot be passed around as a value");
+                    end
                     return Ty.TFunction(params, self.resolve(f.returns[0]));
                 end
             end
@@ -2295,6 +2360,9 @@ class Checker inherits Rules
 
         function indexType(array as Expr, index as Expr) as Ty throws CheckError
             var whole = self.typeOf(array);
+            if self.isNativeSlice(whole) then
+                return self.sliceElement(whole, index);
+            end
             if whole.tag() == "Map" then
                 self.checkValue(whole.parts()[0], index, "key");
                 var value = whole.parts()[1];
@@ -2772,6 +2840,7 @@ class Checker inherits Rules
             if f == null then
                 throw new CheckError("this cannot be called");
             end
+            self.permitted(f);
             self.mayThrow(errorsOf(f), "'${f.name}'");
             if f.generics.length > 0 then
                 return self.genericCall(f, args);

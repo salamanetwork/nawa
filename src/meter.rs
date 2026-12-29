@@ -11,7 +11,7 @@ static LIMIT: AtomicU64 = AtomicU64::new(DEFAULT);
 static OVER: AtomicBool = AtomicBool::new(false);
 
 // An allocation never fails here; it raises a flag that the VM looks at between instructions
-fn took(bytes: usize) {
+pub fn took(bytes: usize) {
     if USED.fetch_add(bytes as u64, Relaxed) + bytes as u64 > LIMIT.load(Relaxed) {
         OVER.store(true, Relaxed);
     }
@@ -50,6 +50,12 @@ unsafe impl GlobalAlloc for Meter {
         }
         made
     }
+}
+
+/// Bytes given back that the allocator above did not see (runtime/native.rs)
+#[allow(dead_code)]
+pub fn gave_back(bytes: usize) {
+    USED.fetch_sub(bytes as u64, Relaxed);
 }
 
 /// Reads NAWA_MAX_MEMORY: a number of bytes, 0 for no limit

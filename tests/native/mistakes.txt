@@ -104,3 +104,212 @@ function main() as Void
     var r = new R(1);
     r.a = 2;
 end
+---
+// 'Memory.allocate' is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    var b = Memory.allocate of Int32(2);
+end
+---
+// reading or writing a Slice of Int32 is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+function f(s as Slice of Int32)
+    echo! s[0];
+end
+function main()
+end
+---
+// 'read' is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+function f(p as Pointer of Int32) as Int
+    return p.read();
+end
+function main()
+end
+---
+// 'f' is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+unsafe function f()
+end
+function main()
+    f();
+end
+---
+// cannot be passed around
+import Nawa.IO;
+import Nawa.Types.*;
+unsafe function f()
+end
+function main()
+    var g = f;
+end
+---
+// Pointer? of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    var p as Pointer of Int32? = null;
+end
+---
+// not made with 'new'
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    var p = new Pointer of Int32(1);
+end
+---
+// needs a value to start with
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var c = Memory.allocate of Pointer of Int32(2);
+    end
+end
+---
+// may be null
+import Nawa.IO;
+import Nawa.Types.*;
+function f(s as Slice? of Int32)
+    echo! s.length;
+end
+function main()
+end
+---
+// may be null
+import Nawa.IO;
+import Nawa.Types.*;
+function f(p as Pointer? of Int32)
+    unsafe
+        echo! p.read();
+    end
+end
+function main()
+end
+---
+// may be null
+import Nawa.IO;
+import Nawa.Types.*;
+function f(s as Slice? of Int32)
+    unsafe
+        Memory.free(s);
+    end
+end
+function main()
+end
+---
+// found Slice? of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+function f(s as Slice of Int32)
+end
+function main()
+    var n as Slice? of Int32 = null;
+    f(n);
+end
+---
+// a slice cannot be in native memory
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var c = Memory.allocate of Slice of Int32(2);
+    end
+end
+---
+// index 3 is outside a slice of 3
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        var i = 3;
+        b[i] = 1;
+    end
+end
+---
+// index -1 is outside
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        var i = -1;
+        echo! b[i];
+    end
+end
+---
+// index 0 is outside a slice of 0
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(0);
+        echo! b[0];
+    end
+end
+---
+// 2 to 9 is outside
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        var c = b[2..<9];
+    end
+end
+---
+// freed already
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        Memory.free(b);
+        Memory.free(b);
+    end
+end
+---
+// not the start of a block
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        Memory.free(b[1..<2]);
+    end
+end
+---
+// cannot allocate -1 elements
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var n = -1;
+        var b = Memory.allocate of Int32(n);
+    end
+end
+---
+// too large
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var n = 4000000000000000000;
+        var b = Memory.allocate of Int(n);
+    end
+end
+---
+// not a multiple of 4
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Byte(8);
+        var p = Memory.cast of Int32(b.pointer().raw().offset(1));
+    end
+end

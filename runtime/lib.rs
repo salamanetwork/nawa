@@ -31,12 +31,13 @@ mod heap;
 mod tasks;
 mod context;
 mod green;
+mod native;
 
 // What diagnostics.rs expects to find
 mod loader {
     pub use crate::sources::{SourceFile, STRIDE};
 
-    const LIBRARY: usize = 4_000; // As the loader has it
+    pub const LIBRARY: usize = 4_000; // As the loader has it
 
     pub fn users(line: usize) -> bool {
         line / STRIDE < LIBRARY

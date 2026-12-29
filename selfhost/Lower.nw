@@ -699,6 +699,14 @@ class Lowering
                     var holds = self.condition_(value);
                     self.effect(Op.Check("assert", holds));
                 case Evaluate(value) then
+                    // The mark of an "unsafe" block does nothing
+                    match value.kind
+                        case Name(name) then
+                            if name == "unsafe#" then
+                                return;
+                            end
+                        else
+                    end
                     self.any(value);
                 case BlockOf(body) then
                     self.block(body);
@@ -1227,6 +1235,7 @@ class Lowering
                 end
                 kind = self.typed(on.fields[place].kind);
             end
+            var sliced = false;             // "block[i] = v" of native memory
             match target.kind
                 case Name(name) then
                     slot = self.find(name);
@@ -1236,6 +1245,11 @@ class Lowering
                     var mapped = self.kindOf(whole);
                     kind = itemKind(mapped);
                     var wanted = "i64";
+                    if mapped.startsWith("obj Slice of ") then
+                        sliced = true;
+                        var on = self.classOf(mapped);
+                        kind = self.typed(on.slots[on.slotAt("get")].code.returns[0]);
+                    end
                     if keyKind(mapped) != "" then
                         kind = valueKind(mapped);
                         wanted = keyKind(mapped);
@@ -1282,7 +1296,11 @@ class Lowering
                 else if setter >= 0 then
                     before = self.read(object, field);
                 else
-                    before = self.value(kind, Op.Index(whole, key));
+                    if sliced then
+                        before = self.sliceCall(whole, "get", [key]);
+                    else
+                        before = self.value(kind, Op.Index(whole, key));
+                    end
                 end
                 before = self.sure(before);
                 var held = plainKind(kind);
@@ -1308,7 +1326,11 @@ class Lowering
                     self.virtualCall(layout, setter, [object, answer]);
                 end
             else
-                self.effect(Op.SetIndex(whole, key, answer));
+                if sliced then
+                    self.sliceCall(whole, "set", [key, answer]);
+                else
+                    self.effect(Op.SetIndex(whole, key, answer));
+                end
             end
             // The copy is checked like a new one, then takes the old one's place
             if copyOf >= 0 then
@@ -1664,6 +1686,9 @@ class Lowering
                     return self.value("array " + item, Op.NewArray(made));
                 case Index(of_, at_) then
                     var whole = self.sure(self.expression(of_));
+                    if self.kindOf(whole).startsWith("obj Slice of ") then
+                        return self.sliceCall(whole, "get", [self.expressionAs(at_, "i64")]);
+                    end
                     var item = itemKind(self.kindOf(whole));
                     if self.kindOf(whole) == "str" then
                         item = "char";
@@ -1693,6 +1718,13 @@ class Lowering
                     var start = self.expressionAs(from, "i64");
                     var last = self.expressionAs(to, "i64");
                     var kind = self.kindOf(whole);
+                    if kind.startsWith("obj Slice of ") then
+                        if inclusive then
+                            var one = self.value("i64", Op.Constant("i64", "1"));
+                            last = self.value("i64", Op.Binary("add", last, one));
+                        end
+                        return self.sliceCall(whole, "slice", [start, last]);
+                    end
                     if kind != "str" and itemKind(kind) == "" then
                         throw new NotYet("a slice of a ${kind}");
                     end
@@ -2487,6 +2519,16 @@ class Lowering
         end
 
         // Calls the method in place "place" of the object's table
+        // "block[i]" of native memory is a method of the slice's record
+        function sliceCall(whole as Int, method as String, values as Array of Int) as Int throws NotYet
+            var layout = self.classOf(self.kindOf(whole));
+            var given = [whole];
+            for one in values do
+                given.add(one);
+            end
+            return self.virtualCall(layout, layout.slotAt(method), given);
+        end
+
         function virtualCall(layout as LoweredClass, place as Int, values as Array of Int)
                 as Int throws NotYet
             var returns = self.typed(layout.slots[place].code.returns[0]);

@@ -1,0 +1,148 @@
+// Every spelling of a pointer and a slice type, null against empty, and the
+// narrowing that lets a nullable one be used
+import Nawa.IO;
+import Nawa.Types.*;
+
+native record Header(kind as Byte, size as Int32, next as Pointer? of Header);
+
+record Holder(
+    a as Pointer of Int32,
+    b as Pointer? of Int32,
+    c as Pointer of Pointer of Int32,
+    d as Pointer of Pointer? of Int32,
+    e as Pointer? of Pointer of Int32,
+    f as Pointer? of Pointer? of Int32,
+    g as RawPointer,
+    h as RawPointer?,
+    i as Slice of Int32,
+    j as Slice? of Int32,
+    k as Slice of Pointer of Int32,
+    l as Slice of Pointer? of Int32,
+    m as Slice? of Pointer of Int32,
+    n as Slice? of Pointer? of Int32);
+
+unsafe function sum(values as Slice of Int32) as Int
+    var total = 0;
+    for i in 0..<values.length do
+        total += values[i];
+    end
+    return total;
+end
+
+function first(values as Slice? of Int32) as Int
+    if values == null then
+        return -1;
+    end
+    if values.length == 0 then
+        return 0;
+    end
+    unsafe
+        return values[0];
+    end
+end
+
+function blocks()
+    unsafe
+        var block = Memory.allocate of Int32(10);
+        defer Memory.free(block);
+        block[0] = 100;
+        block[1] = 5;
+        block[1] += 7;
+        var p = block.pointer();
+        echo! "${p.read()} ${block[1]} ${block.length} ${sum(block)}";
+        p.offset(2).write(42);
+        var part = block[1..<3];
+        echo! "${part.length} ${part[0]} ${part[1]} ${block[0..2].length}";
+        var q = Memory.addressOf(block[2]);
+        echo! "${q.read()} ${first(block)}";
+
+        var other = Memory.allocate of Int32(10, -1);
+        defer Memory.free(other);
+        Memory.copy(other, block[0..<3]);
+        echo! "${other[0]} ${other[2]} ${other[3]}";
+        Memory.fill(other, 7);
+        echo! "${sum(other)}";
+    end
+end
+
+function records()
+    unsafe
+        var headers = Memory.allocate of Header(2);
+        headers[0] = new Header(3, 9, null);
+        headers[1] = new Header(4, 11, headers.at(0));
+        var back = headers[1].next;
+        if back != null then
+            echo! "next ${back.read().size} ${back.read().next == null}";
+        end
+        Memory.free(headers);
+    end
+end
+
+function all()
+    unsafe
+        var numbers = Memory.allocate of Int32(3, 8);
+        var one as Pointer of Int32 = numbers.pointer();
+        var maybe as Pointer? of Int32 = null;
+
+        var cells = Memory.allocate of Pointer of Int32(2, one);
+        var holes = Memory.allocate of Pointer? of Int32(2);
+        var pp as Pointer of Pointer of Int32 = cells.pointer();
+        var pq as Pointer of Pointer? of Int32 = holes.pointer();
+        var qp as Pointer? of Pointer of Int32 = null;
+        var qq as Pointer? of Pointer? of Int32 = null;
+        var raw as RawPointer = one.raw();
+        var noRaw as RawPointer? = null;
+        var sp as Slice of Pointer of Int32 = cells;
+        var sq as Slice of Pointer? of Int32 = holes;
+        var osp as Slice? of Pointer of Int32 = null;
+        var osq as Slice? of Pointer? of Int32 = null;
+
+        var held = new Holder(one, maybe, pp, pq, qp, qq, raw, noRaw,
+                              numbers, null, sp, sq, osp, osq);
+        echo! "${held.a.read()} ${held.b == null} ${held.c.read().read()} ${held.d.read() == null}";
+        echo! "${held.e == null} ${held.f == null} ${held.h == null} ${held.j == null}";
+        echo! "${held.k[1].read()} ${held.l[1] == null} ${held.m == null} ${held.n == null}";
+
+        maybe = one;
+        if maybe != null then
+            maybe.write(9);
+        end
+        sq[0] = maybe;
+        qp = pp;
+        qq = pq;
+        osp = sp;
+        osq = sq;
+        var found = pq.read();
+        if found != null and qp != null and qq != null then
+            echo! "${found.read()} ${qp.read().read()} ${qq.read() == null}";
+        end
+        if osp != null and osq != null then
+            echo! "${osp.length} ${osq[0] == null} ${osq[1] == null}";
+        end
+
+        var again = Memory.cast of Int32(raw);
+        echo! "${again.read()} ${raw.offset(4) == again.offset(1).raw()}";
+
+        Memory.free(cells);
+        Memory.free(holes);
+        Memory.free(numbers);
+    end
+end
+
+function empties()
+    unsafe
+        var empty = Memory.allocate of Int32(0);
+        var none as Slice? of Int32 = null;
+        var some as Slice? of Int32 = empty;
+        echo! "${empty.length} ${none == null} ${some == null}";
+        echo! "${first(none)} ${first(empty)}";
+        Memory.free(empty);
+    end
+end
+
+function main()
+    blocks();
+    records();
+    all();
+    empties();
+end

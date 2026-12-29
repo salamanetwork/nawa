@@ -20,6 +20,7 @@ import Namespaces;
 import Expand;
 import Types;
 import Generics;
+import Pointers;
 import Desugar;
 
 // What stops the loading, already written the way it is shown
@@ -315,6 +316,9 @@ class Loader
             var problem = renameTypes(program, asked.contains("Nawa.Types"));
             if problem == "" then
                 problem = expandGenerics(program);
+            end
+            if problem == "" then
+                problem = nativePointers(program);
             end
             if problem == "" then
                 problem = desugarProgram(program);

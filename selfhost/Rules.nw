@@ -230,6 +230,7 @@ open class Rules
         property noBody as Bool = false;        // An abstract method
         property me as Ty? = null;              // The type of "self" inside "extend"
         property mutating as Bool = false;      // In a "mutating" method of "extend"
+        property unsafeDepth as Int = 0;        // Inside how many "unsafe"
         property generics as Array of String = [];
         property constructing as Bool = false;
         property captured as Int = 0;           // Variables below this were copied

@@ -145,7 +145,15 @@ function shownOptional(held as Ty) as String
     if held.tag() == "Array" then
         return "Array? of " + held.inner().show();
     end
-    return held.show() + "?";
+    var shown = held.show();
+    // "Pointer? of Int32": the "?" of a pointer or a slice is after its first word
+    if shown.startsWith("Pointer of ") or shown.startsWith("Slice of ") then
+        var space = shown.indexOf(" of ");
+        if space != null then
+            return shown[0..<space] + "?" + shown[space..<shown.length];
+        end
+    end
+    return shown + "?";
 end
 
 function shownList(items as Array of Ty) as String

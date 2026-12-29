@@ -489,6 +489,7 @@ class FunctionDecl
         property generics as Array of String = [];       // "function f of T"
         property bounds as Array of String = [];         // "T:Comparable"
         property mayThrow as Bool = false;               // It says "throws"
+        property isUnsafe as Bool = false;               // Called in "unsafe" only
         property errors as Array of String = [];         // Which errors, if it says
 
         function addContracts(one as Contract)
