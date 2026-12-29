@@ -1,0 +1,22 @@
+// The same work as "grid.nw" with arrays of arrays
+import Nawa.IO;
+
+function main()
+    var rows as Array of Array of Int = [];
+    for r in 0..<2000 do
+        var row as Array of Int = [];
+        for c in 0..<2000 do
+            row.add((r + c) % 100);
+        end
+        rows.add(row);
+    end
+    var total = 0;
+    for round in 0..<5 do
+        for r in 0..<2000 do
+            for c in 0..<2000 do
+                total += rows[r][c];
+            end
+        end
+    end
+    echo!("${total}");
+end

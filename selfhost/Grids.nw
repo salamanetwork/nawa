@@ -148,17 +148,24 @@ function writtenGrid(rank as Int) as String
     var places = eachAxis(rank, "i", "");
     var count = "d0";
     var at = "        var at = i0;\n";
-    var checks = "        self.sizes.requireInside(i0, 0);\n";
+    // The sizes are kept a second time as fields: the check of an index is
+    // then two comparisons, and the runtime is called only to report a mistake
+    var fields = "    var n0 as Int;\n";
+    var given = "        self.n0 = d0;\n";
+    var checks = "        if i0 < 0 or i0 >= self.n0 then self.sizes.requireInside(i0, 0); end\n";
     for i in 1..<rank do
         count += " * d${i}";
-        checks += "        self.sizes.requireInside(i${i}, ${i});\n";
-        at += "        at = at * self.sizes[${i}] + i${i};\n";
+        fields += "    var n${i} as Int;\n";
+        given += "        self.n${i} = d${i};\n";
+        checks += "        if i${i} < 0 or i${i} >= self.n${i} then self.sizes.requireInside(i${i}, ${i}); end\n";
+        at += "        at = at * self.n${i} + i${i};\n";
     end
 
     return "class nwGrid of nwT\n"
         + "private\n"
         + "    var items as Array of nwT;\n"
         + "    var sizes as Array of Int;\n"
+        + fields
         + "    function position(${indexes}) as Int\n"
         + checks + at
         + "        return at;\n"
@@ -178,6 +185,7 @@ function writtenGrid(rank as Int) as String
         + "            for one in values do made.add(one); end\n"
         + "        end\n"
         + "        self.sizes = shape;\n"
+        + given
         + "        self.items = made;\n"
         + "    end\n"
         + "    property rank as Int get return ${rank}; end end\n"

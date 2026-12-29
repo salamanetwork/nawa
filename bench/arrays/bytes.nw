@@ -1,0 +1,15 @@
+// 16 million Byte: what the size of one item costs in memory
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var data as Array of Byte[16000000];
+    var total = 0;
+    for i in 0..<data.length do
+        data[i] = 1;
+    end
+    for i in 0..<data.length do
+        total += Int(data[i]);
+    end
+    echo!("${total}");
+end

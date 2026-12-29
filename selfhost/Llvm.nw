@@ -418,6 +418,19 @@ function llvmIsReference(kind as String) as Bool
 end
 
 // heap::Kind in the runtime
+// What "nawa_rt_array" is told: the kind of the items, and above it the bytes
+// of one item when the array can be packed (runtime/storage.rs). That is so for
+// numbers, Bool and Char that cannot be null
+function llvmArrayCode(kind as String) as Int
+    var width = match kind
+        case "i64", "u64", "f64" => 8;
+        case "char" => 4;
+        case "bool" => 1;
+        else => 0;
+    end;
+    return llvmHeapKind(kind) + width * 256;
+end
+
 function llvmHeapKind(kind as String) as Int
     if kind.startsWith("opt ") then
         return llvmHeapKind(kind[4..<kind.length]);
@@ -2607,7 +2620,7 @@ class LlvmFunction
                     if kind.startsWith("array ") then
                         of_ = kind[6..<kind.length];
                     end
-                    self.line("${r} = call ptr @nawa_rt_array(i32 ${llvmHeapKind(of_)})");
+                    self.line("${r} = call ptr @nawa_rt_array(i32 ${llvmArrayCode(of_)})");
                     self.hold(target);
                     for item in items do
                         self.push(r, item);

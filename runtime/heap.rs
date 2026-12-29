@@ -3,6 +3,7 @@
 //
 // The roots are the "shadow stack": every function with references keeps them
 // in a frame on its own stack, and links it to the caller's.
+use crate::storage::Storage;
 use crate::text::Text;
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::cell::RefCell;
@@ -47,13 +48,13 @@ struct TextObject {
     text: Text,
 }
 
-/// Arrays, maps, tuples and boxed values. Every value takes two words: its
-/// bits, and whether it is there (not null)
+/// Arrays, maps, tuples and boxed values. How the values are laid out is up to
+/// "Storage": two words each, or packed in an array of numbers
 #[repr(C)]
 struct ItemsObject {
     header: Header,
     codes: Vec<Kind>, // Array: the element's. Map: key, value. Tuple: each one's
-    data: Vec<u64>,
+    data: Storage,
     index: HashMap<Key, usize>, // Map: the place of each key's pair
 }
 
@@ -136,7 +137,7 @@ fn layout(slots: usize) -> Layout {
         .unwrap_or_else(|_| broken())
 }
 
-fn broken() -> ! {
+pub(crate) fn broken() -> ! {
     eprintln!("internal error: dead object");
     std::process::exit(70);
 }
@@ -213,7 +214,7 @@ impl Heap {
             } else if (*object).kind == TEXT {
                 size(&(*object.cast::<TextObject>()).text)
             } else if holds((*object).kind) {
-                64 + (*object.cast::<ItemsObject>()).data.len() * 8
+                64 + (*object.cast::<ItemsObject>()).data.size()
             } else {
                 let class = (*object.cast::<ObjectHeader>()).class as usize;
                 16 + self.classes[class].slots() * 8
@@ -248,9 +249,12 @@ impl Heap {
                     pending.extend(self.classes[class].references().map(|i| *slots.add(i) as *mut Header));
                 } else if holds((*object).kind) {
                     let items = &*object.cast::<ItemsObject>();
-                    for (i, pair) in items.data.chunks(2).enumerate() {
-                        if items.code(i) == Kind::Reference && pair[1] != 0 {
-                            pending.push(pair[0] as *mut Header);
+                    // A packed array never holds references
+                    if let Storage::Words(words) = &items.data {
+                        for (i, pair) in words.chunks(2).enumerate() {
+                            if items.code(i) == Kind::Reference && pair[1] != 0 {
+                                pending.push(pair[0] as *mut Header);
+                            }
                         }
                     }
                 }
@@ -284,7 +288,7 @@ impl Heap {
             }
             if holds(kind) {
                 let items = &mut *object.cast::<ItemsObject>();
-                items.data = Vec::new();
+                items.data = Storage::Words(Vec::new());
                 items.index = HashMap::new();
             }
         } else if kind == DECIMAL {
@@ -345,7 +349,7 @@ impl Heap {
         self.make_room();
         self.used += 64;
         let header = Header { kind, marked: 0, space: HEAP, dead: 0 };
-        let object = ItemsObject { header, codes, data: Vec::new(), index: HashMap::new() };
+        let object = ItemsObject { header, codes, data: Storage::Words(Vec::new()), index: HashMap::new() };
         let object = Box::into_raw(Box::new(object)).cast::<Header>();
         self.objects.push(object);
         object
@@ -401,18 +405,20 @@ impl Heap {
     fn write_items(&self, items: &ItemsObject, depth: usize, text: &mut String) {
         let kind = items.header.kind;
         if kind == BOXED {
-            return self.write_value(items.code(0), items.data[0], depth, text);
+            return self.write_value(items.code(0), items.data.get(0).0, depth, text);
         }
         text.push(if kind == TUPLE { '(' } else { '[' });
-        let removed = |i: usize| kind == MAP && items.data[(i - i % 2) * 2 + 1] == 0;
-        let shown = items.data.chunks(2).enumerate().filter(|(i, _)| !removed(*i));
-        for (place, (i, pair)) in shown.enumerate() {
+        // A removed key of a map is marked as not there
+        let removed = |i: usize| kind == MAP && !items.data.get(i - i % 2).1;
+        let shown = (0..items.data.len()).filter(|i| !removed(*i));
+        for (place, i) in shown.enumerate() {
             if place > 0 {
                 // A map's values follow their keys
                 text.push_str(if kind == MAP && i % 2 == 1 { ": " } else { ", " });
             }
-            let code = if pair[1] == 0 { Kind::Null } else { items.code(i) };
-            self.write_value(code, pair[0], depth + 1, text);
+            let (bits, present) = items.data.get(i);
+            let code = if present { items.code(i) } else { Kind::Null };
+            self.write_value(code, bits, depth + 1, text);
         }
         if kind == MAP && items.index.is_empty() {
             text.push(':');
@@ -483,7 +489,7 @@ impl Heap {
                         return false;
                     }
                     let (x, y) = (items(a), items(b));
-                    let same = x.codes == y.codes && same_bits(x.codes[0], x.data[0], y.data[0]);
+                    let same = x.codes == y.codes && same_bits(x.codes[0], x.data.get(0).0, y.data.get(0).0);
                     if !same {
                         return false;
                     }
@@ -544,7 +550,8 @@ impl ItemsObject {
     }
 
     fn value(&self, i: usize) -> Value {
-        Value { bits: self.data[i * 2], present: self.data[i * 2 + 1] != 0 }
+        let (bits, present) = self.data.get(i);
+        Value { bits, present }
     }
 
     fn key(&self, value: Value) -> Key {
@@ -678,9 +685,16 @@ pub fn new_items(kind: u8, codes: Vec<Kind>) -> *mut Header {
     THE_HEAP.with(|heap| heap.borrow_mut().new_items(kind, codes))
 }
 
+/// An empty array; "width" is the bytes of a packed item, or 0
+pub fn new_array(code: Kind, width: usize) -> *mut Header {
+    let object = new_items(ARRAY, vec![code]);
+    unsafe { items_mut(object).data = Storage::of_width(width) };
+    object
+}
+
 pub fn boxed(code: Kind, bits: u64) -> *mut Header {
     let object = new_items(BOXED, vec![code]);
-    unsafe { items_mut(object).data = vec![bits, 1] };
+    unsafe { items_mut(object).data = Storage::Words(vec![bits, 1]) };
     object
 }
 
@@ -708,13 +722,14 @@ pub fn length(object: *const Header) -> usize {
     if items.header.kind == MAP {
         return items.index.len();
     }
-    items.data.len() / 2
+    items.data.len()
 }
 
 pub fn push(array: *mut Header, value: Value) {
     let items = unsafe { items_mut(array) };
-    items.data.extend([value.bits, u64::from(value.present)]);
-    grown(16);
+    items.data.push(value.bits, value.present);
+    let width = items.data.width();
+    grown(width);
 }
 
 /// A tuple's next item, of its own type
@@ -729,21 +744,20 @@ pub fn get(object: *const Header, at: usize) -> Value {
 
 pub fn set(object: *mut Header, at: usize, value: Value) {
     let items = unsafe { items_mut(object) };
-    items.data[at * 2] = value.bits;
-    items.data[at * 2 + 1] = u64::from(value.present);
+    items.data.set(at, value.bits, value.present);
 }
 
 pub fn remove_at(array: *mut Header, at: usize) -> Value {
     let items = unsafe { items_mut(array) };
     let value = items.value(at);
-    items.data.drain(at * 2..at * 2 + 2);
+    items.data.remove(at);
     value
 }
 
 pub fn contains(array: *const Header, wanted: Value) -> bool {
     let items = unsafe { items(array) };
     let code = items.codes.first().copied().unwrap_or(Kind::Null);
-    (0..items.data.len() / 2).any(|i| {
+    (0..items.data.len()).any(|i| {
         let item = items.value(i);
         item.present == wanted.present
             && (!item.present
@@ -758,7 +772,12 @@ pub fn contains(array: *const Header, wanted: Value) -> bool {
 pub fn sort(array: *mut Header) {
     let items = unsafe { items_mut(array) };
     let code = items.codes[0];
-    let mut pairs: Vec<[u64; 2]> = items.data.chunks(2).map(|p| [p[0], p[1]]).collect();
+    let mut pairs: Vec<[u64; 2]> = (0..items.data.len())
+        .map(|at| {
+            let (bits, present) = items.data.get(at);
+            [bits, u64::from(present)]
+        })
+        .collect();
     pairs.sort_by(|a, b| {
         let (x, y) = (a[0], b[0]);
         match code {
@@ -777,12 +796,14 @@ pub fn sort(array: *mut Header) {
             _ => x.cmp(&y),
         }
     });
-    items.data = pairs.concat();
+    for (at, pair) in pairs.into_iter().enumerate() {
+        items.data.set(at, pair[0], pair[1] != 0);
+    }
 }
 
 /// A new array or map with the same codes and these words
-fn with_data(kind: u8, codes: Vec<Kind>, data: Vec<u64>) -> *mut Header {
-    grown(data.len() * 8);
+fn with_data(kind: u8, codes: Vec<Kind>, data: Storage) -> *mut Header {
+    grown(data.size());
     let made = new_items(kind, codes);
     unsafe { items_mut(made).data = data };
     made
@@ -791,17 +812,17 @@ fn with_data(kind: u8, codes: Vec<Kind>, data: Vec<u64>) -> *mut Header {
 /// The elements from "start" up to "end". "array" must be in the roots
 pub fn part(array: *const Header, start: usize, end: usize) -> *mut Header {
     let items = unsafe { items(array) };
-    with_data(items.header.kind, items.codes.clone(), items.data[start * 2..end * 2].to_vec())
+    with_data(items.header.kind, items.codes.clone(), items.data.part(start, end))
 }
 
 /// The keys (0) or values (1) of a map, which must be in the roots
 pub fn map_items(map: *const Header, which: usize) -> *mut Header {
     let items = unsafe { items(map) };
-    let data = items.data.chunks(4)
+    let data = items.data.words().chunks(4)
         .filter(|p| p[1] != 0)
         .flat_map(|p| [p[which * 2], p[which * 2 + 1]])
         .collect();
-    with_data(ARRAY, vec![items.codes[which]], data)
+    with_data(ARRAY, vec![items.codes[which]], Storage::Words(data))
 }
 
 fn place(map: *const Header, key: u64) -> Option<usize> {
@@ -826,9 +847,9 @@ pub fn map_set(map: *mut Header, key: u64, value: Value) {
         None => {
             let items = unsafe { items_mut(map) };
             let wanted = items.key(Value { bits: key, present: true });
-            let next = items.data.len() / 4;
+            let next = items.data.words().len() / 4;
             items.index.insert(wanted, next);
-            items.data.extend([key, 1, value.bits, u64::from(value.present)]);
+            items.data.words_mut().extend([key, 1, value.bits, u64::from(value.present)]);
             grown(64);
         }
     }
@@ -842,19 +863,20 @@ pub fn map_remove(map: *mut Header, key: u64) -> bool {
         return false;
     };
     // A removed pair stays as a hole: its key is not "present"
-    items.data[at * 4..at * 4 + 4].fill(0);
+    items.data.words_mut()[at * 4..at * 4 + 4].fill(0);
     // Not more holes than pairs
-    if items.data.len() / 4 > 2 * items.index.len() {
+    if items.data.words().len() / 4 > 2 * items.index.len() {
         close_holes(items);
     }
     true
 }
 
 fn close_holes(items: &mut ItemsObject) {
-    let data = std::mem::take(&mut items.data);
-    items.data = data.chunks(4).filter(|p| p[1] != 0).flatten().copied().collect();
-    let keys: Vec<Key> = (0..items.data.len() / 4)
-        .map(|at| items.key(Value { bits: items.data[at * 4], present: true }))
+    let data = std::mem::take(items.data.words_mut());
+    let kept: Vec<u64> = data.chunks(4).filter(|p| p[1] != 0).flatten().copied().collect();
+    *items.data.words_mut() = kept;
+    let keys: Vec<Key> = (0..items.data.words().len() / 4)
+        .map(|at| items.key(Value { bits: items.data.words()[at * 4], present: true }))
         .collect();
     items.index = keys.into_iter().enumerate().map(|(at, key)| (key, at)).collect();
 }
@@ -897,7 +919,7 @@ pub fn unbox(object: *const Header) -> u64 {
     if items.header.kind != BOXED {
         broken();
     }
-    items.data[0]
+    items.data.get(0).0
 }
 
 /// The first field of an Error

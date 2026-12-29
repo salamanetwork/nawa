@@ -1,0 +1,53 @@
+// Arrays of numbers, Bool and Char are packed in a built program
+// (runtime/storage.rs). Everything an array can do is done here, and the VM,
+// which does not pack, has to print the same
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var ints = [5, 3, -1, 9223372036854775807, 0 - 9223372036854775807];
+    ints.add(4);
+    ints.removeAt(1);
+    ints[0] = 7;
+    ints.sort();
+    echo!("${ints} ${ints.length} ${ints.contains(4)} ${ints.contains(3)}");
+    echo!("${ints[1..<3]} ${ints.copy()}");
+
+    var floats = [2.5, -0.5, 1.5];
+    floats.sort();
+    floats.add(3.25);
+    echo!("${floats} ${floats.contains(1.5)} ${floats[1..^1]}");
+
+    var flags = [true, false, true];
+    flags.add(false);
+    flags[1] = true;
+    flags.removeAt(0);
+    echo!("${flags} ${flags.contains(false)} ${flags.copy()}");
+
+    var letters = ['n', 'a', 'w', 'a', 'é', '✓'];
+    letters.sort();
+    letters.removeAt(0);
+    echo!("${letters} ${letters.contains('✓')} ${letters[1..<3]}");
+
+    var bytes as Array of Byte = [Byte(255), Byte(0), Byte(7)];
+    bytes.sort();
+    echo!("${bytes}");
+
+    // Arrays that hold null keep two words for each item
+    var maybe as Array of Int? = [1, null, 3];
+    maybe.add(null);
+    maybe[0] = null;
+    maybe[1] = 2;
+    echo!("${maybe} ${maybe.contains(null)}");
+
+    // Arrays inside arrays, and many small ones for the collector
+    var rows as Array of Array of Bool = [];
+    for i in 0..<200 do
+        rows.add([i % 2 == 0, i % 3 == 0]);
+    end
+    echo!("${rows[198]} ${rows.length}");
+
+    var grid as Array of Char[2, 3] = 'x';
+    grid[1, 2] = 'y';
+    echo!("${grid.toArray()}");
+end

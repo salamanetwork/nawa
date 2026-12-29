@@ -1,0 +1,20 @@
+// A rectangular array of 4 million Int: written once, read 5 times
+import Nawa.IO;
+
+function main()
+    var m as Array of Int[2000, 2000];
+    for r in 0..<2000 do
+        for c in 0..<2000 do
+            m[r, c] = (r + c) % 100;
+        end
+    end
+    var total = 0;
+    for round in 0..<5 do
+        for r in 0..<2000 do
+            for c in 0..<2000 do
+                total += m[r, c];
+            end
+        end
+    end
+    echo!("${total}");
+end

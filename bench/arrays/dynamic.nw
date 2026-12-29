@@ -1,0 +1,16 @@
+// A dynamic "Array of Int": 4 million items, built with "add", read 5 times
+import Nawa.IO;
+
+function main()
+    var items as Array of Int = [];
+    for i in 0..<4000000 do
+        items.add(i % 100);
+    end
+    var total = 0;
+    for round in 0..<5 do
+        for i in 0..<items.length do
+            total += items[i];
+        end
+    end
+    echo!("${total}");
+end
