@@ -3,13 +3,15 @@
 // freeing what was not allocated, or twice, is an error and not damage
 use crate::{fail, meter};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-// A block in use: its bytes and its alignment
+// A block in use: its bytes, its alignment, and the line that asked for it
 struct Block {
     size: usize,
     align: usize,
+    line: i64,
 }
 
 // By the address it starts at
@@ -17,6 +19,39 @@ static BLOCKS: Mutex<BTreeMap<usize, Block>> = Mutex::new(BTreeMap::new());
 
 fn blocks() -> std::sync::MutexGuard<'static, BTreeMap<usize, Block>> {
     BLOCKS.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+// "nawa build --check-memory": every read and write is looked up, freed blocks
+// are kept for a while so that using them is seen, and what is left is listed
+static CHECKING: AtomicBool = AtomicBool::new(false);
+
+// Freed blocks that are still held: start -> (bytes, alignment, line of free)
+struct Freed {
+    blocks: BTreeMap<usize, (usize, usize, i64)>,
+    order: VecDeque<usize>,
+    bytes: usize,
+}
+
+static FREED: Mutex<Freed> =
+    Mutex::new(Freed { blocks: BTreeMap::new(), order: VecDeque::new(), bytes: 0 });
+const KEPT: usize = 16 << 20;
+
+fn freed() -> std::sync::MutexGuard<'static, Freed> {
+    FREED.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+fn checking() -> bool {
+    CHECKING.load(Ordering::Relaxed)
+}
+
+/// After an error the program stops: no list of what was left
+pub fn stop_checking() {
+    CHECKING.store(false, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_checking() {
+    CHECKING.store(true, Ordering::Relaxed);
 }
 
 #[no_mangle]
@@ -42,7 +77,8 @@ pub extern "C" fn nawa_rt_native_allocate(count: i64, size: i64, align: i64, lin
             fail(line, &message);
         }
     }
-    blocks().insert(at as usize, Block { size: layout.size(), align: layout.align() });
+    let site = if checking() { crate::users_line(line) } else { 0 };
+    blocks().insert(at as usize, Block { size: layout.size(), align: layout.align(), line: site });
     at as i64
 }
 
@@ -50,10 +86,80 @@ pub extern "C" fn nawa_rt_native_allocate(count: i64, size: i64, align: i64, lin
 pub extern "C" fn nawa_rt_native_free(address: i64, line: i64) {
     let start = address as usize;
     let Some(block) = blocks().remove(&start) else {
+        let before = freed().blocks.get(&start).map(|&(_, _, at)| at);
+        if let Some(at) = before {
+            fail(line, &format!("double free: this memory was freed at {}", crate::place(at)));
+        }
         fail(line, "freeing memory that is not allocated: freed already, or not the start of a block");
     };
     meter::gave_back(block.size);
-    unsafe { dealloc(start as *mut u8, Layout::from_size_align_unchecked(block.size, block.align)) };
+    if !checking() {
+        unsafe { release(start, block.size, block.align) };
+        return;
+    }
+    // Spoilt, and held back until many more bytes were freed
+    unsafe { std::ptr::write_bytes(start as *mut u8, 0xDD, block.size) };
+    let site = crate::users_line(line);
+    let mut held = freed();
+    held.blocks.insert(start, (block.size, block.align, site));
+    held.order.push_back(start);
+    held.bytes += block.size;
+    while held.bytes > KEPT {
+        let Some(oldest) = held.order.pop_front() else { break };
+        if let Some((size, align, _)) = held.blocks.remove(&oldest) {
+            held.bytes -= size;
+            unsafe { release(oldest, size, align) };
+        }
+    }
+}
+
+unsafe fn release(start: usize, size: usize, align: usize) {
+    dealloc(start as *mut u8, Layout::from_size_align_unchecked(size, align));
+}
+
+// Before a read or a write, when checking
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_check(address: i64, bytes: i64, line: i64) {
+    let (start, bytes) = (address as usize, bytes as usize);
+    if bytes == 0 {
+        return;
+    }
+    let end = start.saturating_add(bytes);
+    let inside = blocks().range(..=start).next_back()
+        .map_or(false, |(&at, block)| end <= at + block.size);
+    if inside {
+        return;
+    }
+    let freed_at = freed().blocks.range(..=start).next_back()
+        .filter(|(&at, &(size, _, _))| start < at + size)
+        .map(|(_, &(_, _, line))| line);
+    if let Some(at) = freed_at {
+        fail(line, &format!("use after free: this memory was freed at {}", crate::place(at)));
+    }
+    fail(line, &format!("{bytes} bytes at this address are not inside allocated memory"));
+}
+
+/// Called when the program ends well: what was allocated and never freed
+pub fn report_leaks() {
+    if !checking() {
+        return;
+    }
+    let left = blocks();
+    if left.is_empty() {
+        return;
+    }
+    // By the place that allocated them: (blocks, bytes)
+    let mut places: BTreeMap<i64, (usize, usize)> = BTreeMap::new();
+    for block in left.values() {
+        let one = places.entry(block.line).or_default();
+        one.0 += 1;
+        one.1 += block.size;
+    }
+    let bytes: usize = left.values().map(|b| b.size).sum();
+    eprintln!("memory leak: {bytes} bytes in {} blocks were never freed", left.len());
+    for (line, (count, size)) in places {
+        eprintln!("  {size} bytes in {count} blocks, allocated at {}", crate::place(line));
+    }
 }
 
 #[no_mangle]

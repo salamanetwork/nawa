@@ -1,0 +1,55 @@
+// use after free: this memory was freed at
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        Memory.free(b);
+        echo! b[0];
+    end
+end
+---
+// use after free
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        var p = b.at(1);
+        Memory.free(b);
+        p.write(4);
+    end
+end
+---
+// double free: this memory was freed at
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        Memory.free(b);
+        Memory.free(b);
+    end
+end
+---
+// not inside allocated memory
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(3);
+        b.pointer().offset(3).write(1);
+        Memory.free(b);
+    end
+end
+---
+// 36 bytes in 3 blocks, allocated at
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        for i in 0..<3 do
+            var b = Memory.allocate of Int32(3);
+        end
+    end
+end

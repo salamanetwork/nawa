@@ -91,6 +91,24 @@ fn calls(line: i64) -> String {
     text
 }
 
+// The line of the program itself that led to "line": not one of the code the
+// compiler writes for pointers
+fn users_line(line: i64) -> i64 {
+    calls(line).split("\n\u{1}")
+        .filter_map(|call| call.rsplit_once('\u{1}'))
+        .filter_map(|(_, at)| at.parse::<i64>().ok())
+        .find(|&at| (at as usize) < loader::LIBRARY * sources::STRIDE)
+        .unwrap_or(line)
+}
+
+// "file:line" of a line number
+fn place(line: i64) -> String {
+    let files = lock(&FILES);
+    let line = line as usize;
+    files.get(line / sources::STRIDE)
+        .map_or("the standard library".into(), |f| format!("{}:{}", f.path, line % sources::STRIDE))
+}
+
 // The compiler passes text as a place and a length, always valid UTF-8
 unsafe fn text<'a>(at: *const u8, length: usize) -> &'a str {
     std::str::from_utf8_unchecked(std::slice::from_raw_parts(at, length))
@@ -107,6 +125,7 @@ fn fail(line: i64, message: &str) -> ! {
 
 // The same, when the innermost call is at another line than the one shown
 fn fail_at(line: i64, inner: i64, message: &str) -> ! {
+    native::stop_checking();
     let _ = std::io::stdout().flush();
     let files = FILES.lock().unwrap_or_else(|broken| broken.into_inner());
     let path = files.first().map_or("", |f| &f.path);
@@ -242,6 +261,7 @@ pub unsafe extern "C" fn nawa_rt_function(id: i32, name: *const u8, length: usiz
 #[no_mangle]
 pub extern "C" fn nawa_rt_finish() {
     let _ = std::io::stdout().flush();
+    native::report_leaks();
     if std::env::var_os("NAWA_GC_STATS").is_some() {
         let (collections, objects, peak) = heap::statistics();
         eprintln!("gc: {collections} collections, {objects} objects left, peak {peak} KB");

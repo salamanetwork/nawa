@@ -313,3 +313,14 @@ function main()
         var p = Memory.cast of Int32(b.pointer().raw().offset(1));
     end
 end
+---
+// memory
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    Memory.limit(4000000);
+    unsafe
+        var b = Memory.allocate of Byte(64000000);
+    end
+end

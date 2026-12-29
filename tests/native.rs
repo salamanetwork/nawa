@@ -100,5 +100,26 @@ fn native_types() {
         };
         assert!(errors.contains(said), "{case}\n{errors}");
     }
+    // With "--check-memory": each must say this, when it runs
+    let checked = include_str!("native/checked.txt").replace("\r\n", "\n");
+    for case in checked.split("---\n") {
+        let said = case.lines().next().unwrap().trim_start_matches("// ");
+        std::fs::write(&wrong, case).unwrap();
+        let program = built.scratch.join(format!("checked{}", std::env::consts::EXE_SUFFIX));
+        let out = built.nawa(&["build", wrong.to_str().unwrap(), "--check-memory", "-o", program.to_str().unwrap()]);
+        assert!(out.status.success(), "{case}\n{}", text(&out.stderr));
+        let errors = text(&Command::new(&program).output().unwrap().stderr);
+        assert!(errors.contains(said), "{case}\n{errors}");
+    }
+    // The programs above are clean: checking them changes nothing
+    for name in ["tests/native/pointers", "tests/native/memory"] {
+        let program = built.scratch.join(format!("clean{}", std::env::consts::EXE_SUFFIX));
+        let out = built.nawa(&["build", &format!("{name}.nw"), "--check-memory", "-o", program.to_str().unwrap()]);
+        assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+        let ran = Command::new(&program).output().unwrap();
+        let wanted = std::fs::read_to_string(root.join(format!("{name}.expected"))).unwrap();
+        assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}");
+        assert_eq!(text(&ran.stderr), "", "{name}");
+    }
     let _ = std::fs::remove_dir_all(&built.scratch);
 }

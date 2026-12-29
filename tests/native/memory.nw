@@ -1,0 +1,57 @@
+// Native memory beside the collector: pointers and slices are its objects, the
+// blocks they point to are not
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+native record Node(id as Int, weight as Float);
+
+record Table(rows as Slice of Node, first as Pointer of Node);
+
+function fill(count as Int) as Table
+    unsafe
+        var rows = Memory.allocate of Node(count);
+        for i in 0..<count do
+            rows[i] = new Node(i, 0.5);
+        end
+        return new Table(rows, rows.pointer());
+    end
+end
+
+// Many short-lived objects, so that the collector runs while blocks are held
+function churn(table as Table) as Int
+    var total = 0;
+    var held as Array of Pointer of Node = [];
+    for round in 0..<200 do
+        for i in 0..<table.rows.length do
+            var one = table.rows.at(i);
+            if i % 100 == 0 then
+                held.add(one);
+            end
+            unsafe
+                total += one.read().id;
+            end
+        end
+        if held.length > 500 then
+            held = [];
+        end
+    end
+    return total;
+end
+
+function main()
+    var table = fill(1000);
+    echo! "${churn(table)}";
+    unsafe
+        echo! "${table.first.read().weight} ${table.rows[999].id}";
+        Memory.free(table.rows);
+    end
+    // Allocating and freeing again and again does not add up
+    for i in 0..<5000 do
+        unsafe
+            var block = Memory.allocate of Byte(100000);
+            Memory.free(block);
+        end
+    end
+    echo! "done";
+end

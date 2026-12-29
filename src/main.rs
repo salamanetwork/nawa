@@ -90,6 +90,8 @@ fn build(
             "-o" => output = Some(options.next().ok_or("'-o' needs a name")?.clone()),
             "--emit-llvm" => only_ir = true,
             "--no-source" => with_source = false,
+            // The front end in Nawa reads this (selfhost/Llvm.nw)
+            "--check-memory" => std::env::set_var("NAWA_CHECK_MEMORY", "1"),
             other => return Err(format!("unknown option '{other}'")),
         }
     }
@@ -380,7 +382,7 @@ const USAGE: &str = "usage: nawa [repl]
        nawa test <file.nw>
        nawa ir <file.nw>
        nawa tokens <file.nw>
-       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
+       nawa build <file.nw> [-o name] [--emit-llvm] [--no-source] [--check-memory]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version

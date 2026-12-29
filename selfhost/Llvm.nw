@@ -7,6 +7,7 @@
 // (the "shadow stack"). An error that was thrown waits in @nawa_error; each
 // call that can throw is followed by a look at it.
 import Nawa.Text;
+import Nawa.Env;
 import Nir;
 
 // The calls that are running are kept for error reports; as in the VM, there is
@@ -43,6 +44,8 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_native_slice(i64, i64, i64, i64)",
         "declare void @nawa_rt_native_aligned(i64, i64, i64)",
         "declare void @nawa_rt_native_null(i64)",
+        "declare void @nawa_rt_native_checking()",
+        "declare void @nawa_rt_native_check(i64, i64, i64)",
         "declare void @nawa_rt_memory_limit(i64, i64)",
         "declare void @nawa_rt_function(i32, ptr, i64)",
         "declare void @nawa_rt_finish()",
@@ -1695,6 +1698,15 @@ class LlvmFunction
                     case "F64" => "double";
                     else => "i64";
                 end;
+                if Env.get("NAWA_CHECK_MEMORY") != null then
+                    var bytes = match cell
+                        case "i8" => 1;
+                        case "i16" => 2;
+                        case "i32", "float" => 4;
+                        else => 8;
+                    end;
+                    self.line("call void @nawa_rt_native_check(i64 ${v[0]}, i64 ${bytes}, i64 ${self.at})");
+                end
                 var at = self.temporary("inttoptr i64 ${v[0]} to ptr");
                 var held = match how
                     case "Bool" => "i1";
@@ -1735,10 +1747,17 @@ class LlvmFunction
             end
             match name
                 case "allocate" then
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @nawa_rt_native_checking()");
+                    end
                     self.line("${r} = call i64 @nawa_rt_native_allocate(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
                 case "free" then
                     self.line("call void @nawa_rt_native_free(i64 ${v[0]}, i64 ${self.at})");
                 case "copy" then
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @nawa_rt_native_check(i64 ${v[0]}, i64 ${v[2]}, i64 ${self.at})");
+                        self.line("call void @nawa_rt_native_check(i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
+                    end
                     self.line("call void @nawa_rt_native_copy(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]})");
                 case "outside" then
                     self.line("call void @nawa_rt_native_outside(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
