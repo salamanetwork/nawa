@@ -1,0 +1,72 @@
+name: Dist
+# The experimental distribution: built here, then tried where there is neither
+# Rust nor LLVM
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    # An older system, so that the programs also run on newer ones
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install LLVM 23
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 23
+          echo "NAWA_CLANG=clang-23" >> "$GITHUB_ENV"
+      - run: python3 tools/dist.py dist
+      - name: Run in a clean system, without Rust, LLVM or network
+        run: |
+          cp tests/modules/values.nw dist-check.nw
+          dist/nawa dist-check.nw > wanted.txt 2>&1 || true
+          docker run --rm --network none -v "$PWD/dist:/opt/nawa:ro" -v "$PWD:/work:ro" -w /work \
+            debian:bookworm-slim sh -c '! command -v clang && ! command -v cargo && \
+            /opt/nawa/nawa --new-front dist-check.nw' > found.txt 2>&1 || true
+          cat found.txt
+          test -s wanted.txt && diff wanted.txt found.txt
+      - name: What the programs load
+        run: ldd dist/nawa dist/nawa-front
+      - run: tar -czf nawa-linux-x64.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nawa-linux-x64
+          path: nawa-linux-x64.tar.gz
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install LLVM 23.1.7
+        shell: pwsh
+        run: |
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-win64.msi"
+          Invoke-WebRequest $url -OutFile llvm.msi
+          $done = Start-Process msiexec -ArgumentList '/i llvm.msi /qn INSTALL_ROOT=C:\llvm23' -Wait -PassThru
+          if ($done.ExitCode -ne 0) { exit $done.ExitCode }
+          $clang = Get-ChildItem C:\llvm23, 'C:\Program Files\LLVM' -Recurse -Filter clang.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $version = & $clang.FullName --version
+          if ("$version" -notmatch 'version 23\.') { exit 1 }
+          "NAWA_CLANG=$($clang.FullName)" >> $env:GITHUB_ENV
+      - run: python tools/dist.py dist
+      - name: Run with neither Rust nor LLVM on the path
+        shell: pwsh
+        run: |
+          $clang = $env:NAWA_CLANG
+          Copy-Item tests\modules\values.nw dist-check.nw
+          $env:PATH = "C:\Windows\System32"
+          Remove-Item Env:NAWA_CLANG
+          $wanted = cmd /c "dist\nawa.exe dist-check.nw 2>&1" | Out-String
+          $found = cmd /c "dist\nawa.exe --new-front dist-check.nw 2>&1" | Out-String
+          $found
+          if ($wanted -ne $found) { exit 1 }
+          # The libraries each program loads, to know what a machine must have
+          $reader = Join-Path (Split-Path $clang) llvm-readobj.exe
+          & $reader --coff-imports dist\nawa.exe | Select-String "Name:"
+          & $reader --coff-imports dist\nawa-front.exe | Select-String "Name:"
+          exit 0
+      - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nawa-windows-x64
+          path: nawa-windows-x64.zip

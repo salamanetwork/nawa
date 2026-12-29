@@ -14,6 +14,7 @@ mod desugar;
 mod dump;
 mod serial;
 mod diagnostics;
+mod front;
 mod expand;
 mod generics;
 mod heap;
@@ -147,16 +148,44 @@ fn run_tests(code: &bytecode::Bytecode, path: &str, files: &[SourceFile]) -> boo
 // runs it on the VM. "run-module --test" runs its "test" blocks as "nawa test"
 // does. With NAWA_TIMINGS set it says how long loading took
 fn run_module(path: &str, args: &[String], testing: bool, roots: &[std::path::PathBuf]) {
+    // A huge file is not even read into memory
+    if fs::metadata(path).is_ok_and(|m| m.len() > 64 << 20) {
+        eprintln!("{path}: the module is too large");
+        process::exit(1);
+    }
+    run_module_text(path, &read_source(path), args, testing, roots);
+}
+
+// "nawa --new-front file.nw [arguments]" and "nawa --new-front test file.nw":
+// the front end in Nawa instead of the one in Rust (experimental, front.rs)
+fn new_front(args: &[String]) {
+    let testing = args.first().map_or(false, |a| a == "test");
+    let rest = &args[usize::from(testing)..];
+    let other = ["repl", "build", "link", "setup", "ir", "tokens", "run-module"];
+    let Some(file) = rest.first().filter(|f| !other.contains(&f.as_str()) && !f.starts_with('-'))
+    else {
+        eprintln!("usage: nawa --new-front [test] <file.nw> [arguments]");
+        process::exit(2);
+    };
+    // A file that cannot be read is told in the words "nawa" uses
+    read_source(file);
+    match front::compile(file, testing) {
+        Ok(made) => run_module_text(file, &made.module, &rest[1..], testing, &made.roots),
+        Err(message) => {
+            eprintln!("{file}: {message}");
+            process::exit(1);
+        }
+    }
+}
+
+fn run_module_text(path: &str, text: &str, args: &[String], testing: bool,
+                   roots: &[std::path::PathBuf]) {
     let start = std::time::Instant::now();
     let refuse = |e: String| -> ! {
         eprintln!("{path}: {e}");
         process::exit(1);
     };
-    // A huge file is not even read into memory
-    if fs::metadata(path).is_ok_and(|m| m.len() > 64 << 20) {
-        refuse("the module is too large".into());
-    }
-    let unchecked = module::read(&read_source(path)).unwrap_or_else(|e| refuse(e));
+    let unchecked = module::read(text).unwrap_or_else(|e| refuse(e));
     let read = start.elapsed();
     let checked = module::check(unchecked).unwrap_or_else(|e| refuse(e));
     let verified = start.elapsed();
@@ -323,6 +352,7 @@ const USAGE: &str = "usage: nawa [repl]
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
+       nawa --new-front [test] <file.nw>   (experimental: the front end in Nawa)
        nawa --version";
 
 // "nawa setup [folder]": the standard library's files, the runtime and the
@@ -369,6 +399,9 @@ fn link(args: &[String]) {
 
 fn tool() {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map_or(false, |a| a == "--new-front") {
+        return new_front(&args[1..]);
+    }
     let testing = args.first().map_or(false, |a| a == "test");
     let showing = args.first().map_or(false, |a| a == "ir");
     let building = args.first().map_or(false, |a| a == "build");

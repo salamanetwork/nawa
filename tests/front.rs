@@ -1,0 +1,89 @@
+// EXPERIMENTAL: "nawa --new-front" (src/front.rs) must behave as "nawa" does:
+// the same output, reports and exit code, for running and for "test". The
+// front end is built here as a distribution builds it, which needs clang.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn nawa_files(folder: &Path) -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(folder).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "nw"))
+        .map(|path| path.to_str().unwrap().replace('\\', "/"))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn the_new_front_behaves_as_nawa_does() {
+    let nawa = env!("CARGO_BIN_EXE_nawa");
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let scratch = std::env::temp_dir().join(format!("nawa-newfront-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let front: PathBuf = scratch.join(format!("nawa-front{}", std::env::consts::EXE_SUFFIX));
+    let built = Command::new(nawa).args(["build", "selfhost/module.nw", "-o"]).arg(&front)
+        .current_dir(root).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let run = |at: &Path, words: &[&str], typed: &str| {
+        let mut child = Command::new(nawa)
+            .args(words)
+            .current_dir(at)
+            .env("NAWA_FRONT", &front)
+            .env("NAWA_LIBRARY", root.join("lib/Nawa"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\r', "");
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let same = |at: &Path, words: &[&str], typed: &str| {
+        let wanted = run(at, words, typed);
+        let mut new = vec!["--new-front"];
+        new.extend(words);
+        assert_eq!(run(at, &new, typed), wanted, "{words:?}");
+    };
+
+    // Programs that run, fail while running, and have "test" blocks
+    for folder in ["tests/modules", "tests/baseline", "examples"] {
+        for file in nawa_files(&root.join(folder)) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            // Programs that read the clock or chance cannot be compared
+            if text.contains("Time.") || text.contains("Random.") {
+                continue;
+            }
+            let file = file[root.to_str().unwrap().len() + 1..].to_string();
+            same(root, &[&file], "");
+            if text.contains("test \"") {
+                same(root, &["test", &file], "");
+            }
+        }
+    }
+
+    // Every mistake is reported in the same words, with the same exit code
+    let mistakes = include_str!("mistakes.txt").replace("\r\n", "\n");
+    let mut wrong: Vec<&str> = mistakes.split("\n---\n").collect();
+    wrong.push("function main() as Void\n    var x = (1 + ;\nend\n");
+    for text in wrong {
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        same(&scratch, &["wrong.nw"], "");
+    }
+    same(&scratch, &["missing.nw"], "");
+
+    // Arguments and the input are the program's
+    let echo = "import Nawa.IO;\nfunction main(args as Array of String) as Void\n    \
+                echo! Console.readLine() ?? \"-\";\n    echo! args;\nend\n";
+    std::fs::write(scratch.join("echo.nw"), echo).unwrap();
+    same(&scratch, &["echo.nw", "one", "--test", "two words"], "typed\n");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
