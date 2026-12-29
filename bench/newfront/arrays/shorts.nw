@@ -1,0 +1,17 @@
+// 2 bytes an item
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var data as Array of Short = [];
+    for i in 0..<4000000 do
+        data.add(Short(100));
+    end
+    var total = 0;
+    for round in 0..<4 do
+        for i in 0..<data.length do
+            total += Int(data[i]);
+        end
+    end
+    echo!("${total}");
+end

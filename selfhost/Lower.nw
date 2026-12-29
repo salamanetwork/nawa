@@ -430,7 +430,7 @@ class Lowering
                         for one in items do
                             made.add(self.expressionAs(one, item));
                         end
-                        var array = self.value(plainKind(wanted), Op.NewArray(made));
+                        var array = self.value(plainKind(wanted), self.newArray(e, made));
                         return self.fits(array, wanted);
                     end
                 case TupleOf(items) then
@@ -1584,6 +1584,16 @@ class Lowering
             self.leave(Ending.Jump(round.head), round.out);
         end
 
+        // The array that "[...]" makes. The checker noted it when the items
+        // are of a sized type, which may be packed
+        function newArray(e as Expr, items as Array of Int) as Op
+            var element = self.noted("packed ", e);
+            if element == "" then
+                return Op.NewArray(items);
+            end
+            return Op.NewPacked(items, element);
+        end
+
         // "1..5" as a value: an array, filled by counting
         function ranged(from as Expr, to as Expr, step as Array of Expr, inclusive as Bool)
                 as Int throws NotYet
@@ -1697,7 +1707,7 @@ class Lowering
                     for i in 1..<items.length do
                         made.add(self.expressionAs(items[i], item));
                     end
-                    return self.value("array " + item, Op.NewArray(made));
+                    return self.value("array " + item, self.newArray(e, made));
                 case Index(of_, at_) then
                     var whole = self.sure(self.expression(of_));
                     if self.kindOf(whole).startsWith("obj Slice of ") then

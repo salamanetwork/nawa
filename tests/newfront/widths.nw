@@ -1,0 +1,46 @@
+// Every width an array can be packed at (runtime/storage.rs): the ends of each
+// range come back as they were, in the VM and in a built program
+import Nawa.IO;
+import Nawa.Types.*;
+
+function total(values as Array of Byte) as Int
+    var sum = 0;
+    for one in values do sum += Int(one); end
+    return sum;
+end
+
+function last of T(values as Array of T) as T
+    var made as Array of T = [];
+    for one in values do made.add(one); end
+    made[0] = values[values.length - 1];
+    return made[0];
+end
+
+function main()
+    var bytes as Array of Byte = [0, 255, 7];
+    var small as Array of Int8 = [-128, 127, -1];
+    var shorts as Array of Short = [-32768, 32767];
+    var words as Array of Word = [65535, 0];
+    var ints as Array of Int32 = [-2147483648, 2147483647];
+    var unsigned as Array of UnsignedInteger32 = [4294967295, 1];
+    var floats as Array of Float32 = [];
+    floats.add(Float32(0.1));
+    floats.add(Float32(-2.5));
+    var empty as Array of Byte = [];
+    for i in 0..<300 do empty.add(Byte(9)); end
+    var grid as Array of Int8[3, 4];
+    grid[2, 3] = -5;
+    bytes[2] = 200;
+    bytes.add(1);
+    var part = small[1..<3];
+    echo!("${bytes} ${small} ${shorts} ${words}");
+    echo!("${ints} ${unsigned} ${floats}");
+    echo!("${total(bytes)} ${empty.length} ${empty[299]} ${grid[2, 3]} ${grid[0, 0]} ${part}");
+    var sorted = ints.copy();
+    sorted.add(-7);
+    sorted.sort();
+    var signed = small.copy();
+    signed.sort();
+    echo!("${sorted} ${signed} ${last(small)} ${last(floats)} ${last(words)}");
+    echo!("${small.contains(-128)} ${floats[0] == Float32(0.1)} ${shorts.copy()}");
+end

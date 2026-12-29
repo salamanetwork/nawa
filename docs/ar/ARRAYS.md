@@ -61,30 +61,54 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 
 `runtime/storage.rs` يحدد تخطيط عناصر **كل** مصفوفة (الديناميكية والمستطيلة):
 
-| النوع | bytes للعنصر (كان 16) |
-| --- | --- |
-| `Int`، `UnsignedInteger64`، `Float`، والأنواع الأضيق حاليًا | 8 |
-| `Char` | 4 |
-| `Bool` | 1 |
-| `T?`، والنصوص والـ objects، و `List` و `Map` و tuple | 16 |
+| النوع | bytes للعنصر | التوسيع إلى 8 bytes |
+| --- | --- | --- |
+| `Bool`، `Byte`، `Bit`، `AnsiCharacter` | 1 | أصفار |
+| `Int8` | 1 | إشارة |
+| `Short` | 2 | إشارة |
+| `Word`، `WideCharacter` | 2 | أصفار |
+| `Int32` | 4 | إشارة |
+| `UnsignedInteger32`، `Char` | 4 | أصفار |
+| `Float32` | 4 | `f32` إلى `f64` |
+| `Int`، `UnsignedInteger64`، `Float` | 8 | |
+| `T?`، والنصوص والـ objects، و `List` و `Map` و tuple | 16 | |
 
-- الجامع لا يقرأ المضغوط أبدًا، فلا يمكن أن يفسر عددًا على أنه مرجع.
-- النمو والـ reference semantics والنسخ والحدود كما هي. الـ VM لا يضغط، ونتيجته نفسها (`tests/newfront/packed.nw`).
-- **`Byte` و `Int8` و `Int32` و `Float32` ما زالت 8 bytes:** ‏NIR لا يحمل عرض العنصر. الخطوة التالية: إضافة element layout إلى NIR.
+**واصف التخزين** (في الـ runtime): العرض، وطريقة التوسيع (ومنها الإشارة). المحاذاة = العرض. تصنيف الـ GC: الجامع يقرأ الـ 16 byte فقط.
+
+**كيف يصل العرض:** ‏`Byte` يصبح `i64` في NIR. الـ type checker يسجل النوع المحدد لكل `[...]`، فيُنتج الـ lowering تعليمة `newpacked` ([Module نسخة 5](NIR-MODULE.md)). القراءة والكتابة والنمو لا تحتاج معلومة: المصفوفة نفسها تعرف تخطيطها.
+
+**لا قطع للقيم:** قيمة لا تعود كما هي من الصيغة الضيقة (أو `null`) تحول المصفوفة كلها إلى 16 byte أولًا. المترجم لا يسمح بذلك (`Array of Byte` ليست `Array of Int`)، وإن حدث فالخسارة ذاكرة فقط. لذلك لا يمكن لعدم تطابق الواصف أن يغير قيمة.
+
+- الـ VM لا يضغط، ونتيجته نفسها (`tests/newfront/packed.nw` و `widths.nw`).
 - المضغوط **لا** يعني أن عنوانه يصلح للـ C: ‏`add` قد تنقله.
+- **`native record` داخل مصفوفة** لم يبدأ.
+- `Float32(1)` من `Int` لا يُبنى بعد (`not yet: llvm: i64 into Float32`)، وهو قصور سابق لهذه المرحلة.
+
+## Typed load/store (تصميم، لم يُنفذ)
+
+اليوم كل `data[i]` نداء runtime يقرأ الواصف. المقترح، إذا أثبت القياس الحاجة:
+
+1. ‏NIR: ‏`load.elem <layout>` و `store.elem <layout>` بعد فحص صريح للـ index. الـ layout نفسه المستعمل في `newpacked`.
+2. شرط: عنوان البيانات ثابت خلال الوصول. ‏`add` تنقله، فيُعاد قراءته بعد أي نداء.
+3. شرط: تخطيط المصفوفة معروف وقت الترجمة، فيُلغى التوسيع التلقائي لهذه الأنواع أو يبقى فحصه.
+4. الـ backend يولد `getelementptr` و `load` و `sext`/`zext`/`fpext`. لا يعتمد على AST.
 
 ## القياس (29 ديسمبر 2026)
 
-`python3 bench/newfront/arrays/run.py <nawa>` على Linux x86-64، جهاز التطوير (الأوقات متذبذبة، خذها تقريبية):
+`python3 bench/newfront/arrays/run.py <nawa>` يطبع إصدار nawa و clang والجهاز. البناء بـ `nawa build` كما هو، وتشغيلة تسخين لا تُحسب، ثم 5: الوسيط [الأقل – الأعلى]. Linux x86-64، ‏2 CPUs، ‏clang 18.1.3 (الأوقات متذبذبة).
 
-| البرنامج | قبل | بعد |
+| البرنامج | الوقت | الذاكرة |
 | --- | --- | --- |
-| ديناميكية 4 مليون `Int` | 0.21 s، ‏96 MB | 0.12–0.15 s، ‏33 MB |
-| مصفوفة مصفوفات 2000×2000 | 0.33 s، ‏66 MB | 0.24–0.27 s، ‏35 MB |
-| مستطيلة 2000×2000 | 0.53 s، ‏96 MB | 0.39 s، ‏33 MB |
-| ‏16 مليون `Byte` | 0.73 s، ‏279 MB | 0.62–0.70 s، ‏157 MB |
+| ‏16 مليون `Byte` | 0.49 s [0.45–0.50] | 18 MB (كانت 157، وقبل الضغط 279) |
+| ‏4 مليون `Short` | 0.16 s [0.15–0.17] | 16 MB |
+| ‏4 مليون `Int32` | 0.10 s [0.09–0.14] | 18 MB |
+| ‏4 مليون `Int` (ديناميكية) | 0.13 s [0.12–0.14] | 33 MB (كانت 96) |
+| ‏4 مليون `Int?` | 0.16 s [0.15–0.18] | 96 MB |
+| مليون `String` (نفس النص) | 0.04 s [0.04–0.05] | 26 MB |
+| مصفوفة مصفوفات 2000×2000 | 0.23 s [0.20–0.23] | 35 MB |
+| مستطيلة 2000×2000 | 0.35 s [0.30–0.48] | 33 MB |
 
-المستطيلة ما زالت أبطأ من مصفوفة المصفوفات. القراءة والكتابة ما زالتا نداء runtime لكل عنصر: ‏Typed NIR operations للـ load/store هي التحسين التالي.
+المستطيلة ما زالت أبطأ من مصفوفة المصفوفات: هذا ما يبرر Typed load/store وإلغاء الـ virtual call، ولم يُقس نصيب كل منهما بعد.
 
 ## Element factory (معتمدة كقدرة، وتحتاج RFC للصيغة)
 
@@ -101,10 +125,9 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 | Fixed-size، Multidimensional، Runtime dimensions | Compiler Core | تم |
 | Rank، Shape، Strides، Multi-index، Bounds checking، Initialization | Compiler Core | تم |
 | Copy | Compiler Core | تم للمستطيلة |
-| Compact storage: ‏Int و Float و Char و Bool | Compiler Core | تم (الـ native) |
-| Compact storage: ‏Byte و Int8 و Int32 و Float32 | Compiler Core | يحتاج element layout في NIR |
+| Compact storage: كل الأنواع العددية و `Char` و `Bool` | Compiler Core | تم (الـ native) |
 | Compact storage: ‏native record | Compiler Core | لم يبدأ |
-| Typed load/store/index في NIR | Compiler Core | لم يبدأ |
+| Typed load/store/index في NIR | Compiler Core | تصميم فقط |
 | Element factory | Compiler Core | RFC |
 | Printing و Array literals للمستطيلة | Library / Core | لم يبدأ |
 | Native arrays و Owned arrays | Compiler Core | بعد الملكية |

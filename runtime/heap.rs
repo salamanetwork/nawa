@@ -686,9 +686,9 @@ pub fn new_items(kind: u8, codes: Vec<Kind>) -> *mut Header {
 }
 
 /// An empty array; "width" is the bytes of a packed item, or 0
-pub fn new_array(code: Kind, width: usize) -> *mut Header {
+pub fn new_array(code: Kind, width: u32, widening: u32) -> *mut Header {
     let object = new_items(ARRAY, vec![code]);
-    unsafe { items_mut(object).data = Storage::of_width(width) };
+    unsafe { items_mut(object).data = Storage::of_layout(width, widening) };
     object
 }
 

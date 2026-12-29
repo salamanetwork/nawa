@@ -207,7 +207,7 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         end
     end
     var text = new StringBuilder();
-    text.add("nawa-module\t4\n");
+    text.add("nawa-module\t5\n");
     for path in paths do
         text.add("file\t${path}\n");
     end
@@ -369,6 +369,7 @@ function moduleOperation(op as Op, reached as Reached) as String throws NotYet
         case AsText(value) => "astext\t${value}";
         case NewList(items) => "newlist" + moduleRegisters(items);
         case NewArray(items) => "newarray" + moduleRegisters(items);
+        case NewPacked(items, element) => "newpacked\t${element}" + moduleRegisters(items);
         case NewMap(pairs) => "newmap" + moduleRegisters(pairs);
         case NewTuple(items) => "newtuple" + moduleRegisters(items);
         case TupleGet(tuple, place) => "tupleget\t${tuple}\t${place}";

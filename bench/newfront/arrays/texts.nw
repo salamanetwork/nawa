@@ -1,0 +1,17 @@
+// managed references: 16 bytes an item
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var data as Array of String = [];
+    for i in 0..<1000000 do
+        data.add("x");
+    end
+    var total = 0;
+    for round in 0..<4 do
+        for i in 0..<data.length do
+            total += data[i].length;
+        end
+    end
+    echo!("${total}");
+end

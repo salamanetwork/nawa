@@ -418,9 +418,19 @@ function llvmIsReference(kind as String) as Bool
 end
 
 // heap::Kind in the runtime
-// What "nawa_rt_array" is told: the kind of the items, and above it the bytes
-// of one item when the array can be packed (runtime/storage.rs). That is so for
-// numbers, Bool and Char that cannot be null
+// What "nawa_rt_array" is told: the kind of the items in the low byte; above
+// it the bytes of one item when the array can be packed (runtime/storage.rs),
+// then how a packed item becomes 8 bytes again: 0 zeros, 1 its sign, 2 it is a
+// Float32. Numbers, Bool and Char that cannot be null are packed
+function llvmPackedCode(kind as String, element as String) as Int
+    var widening = match element
+        case "Int8", "Short", "Int32" => 1;
+        case "Float32" => 2;
+        else => 0;
+    end;
+    return llvmHeapKind(kind) + targetScalar("#" + element).size * 256 + widening * 65536;
+end
+
 function llvmArrayCode(kind as String) as Int
     var width = match kind
         case "i64", "u64", "f64" => 8;
@@ -1583,6 +1593,14 @@ class LlvmFunction
             return made;
         end
 
+        function newArray(target as Int, code as Int, items as Array of Int) throws NotYet
+            self.line("%r${target} = call ptr @nawa_rt_array(i32 ${code})");
+            self.hold(target);
+            for item in items do
+                self.push("%r${target}", item);
+            end
+        end
+
         // A collection that items are about to be put in is kept from now: an
         // item that is made an object for it must not collect the collection
         function hold(target as Int)
@@ -2628,11 +2646,10 @@ class LlvmFunction
                     if kind.startsWith("array ") then
                         of_ = kind[6..<kind.length];
                     end
-                    self.line("${r} = call ptr @nawa_rt_array(i32 ${llvmArrayCode(of_)})");
-                    self.hold(target);
-                    for item in items do
-                        self.push(r, item);
-                    end
+                    self.newArray(target, llvmArrayCode(of_), items);
+                case NewPacked(items, element) then
+                    var of_ = self.kindOf(target)[6..<self.kindOf(target).length];
+                    self.newArray(target, llvmPackedCode(of_, element), items);
                 case NewList(items) then
                     self.line("${r} = call ptr @nawa_rt_list()");
                     self.hold(target);

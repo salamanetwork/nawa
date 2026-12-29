@@ -24,7 +24,11 @@ use crate::vm::Shapes;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-const VERSION: &str = "4";
+const VERSION: &str = "5";
+const SIZED: [&str; 10] = [
+    "Bit", "Byte", "Int8", "Short", "Word", "Int32", "UnsignedInteger32", "Float32",
+    "AnsiCharacter", "WideCharacter",
+];
 const MAX_CLASSES: usize = 2_000;     // Of classes and of interfaces
 const MAX_MEMBERS: usize = 1_000;     // Fields or methods of one class
 
@@ -830,6 +834,15 @@ fn operation(
         "astext" => Op::ToString(reg(a, 1)?),
         "newlist" => Op::NewList(regs(a, 1)?),
         "newarray" => Op::NewArray(regs(a, 1)?),
+        // An array of a sized type. The VM keeps every item as it is, so only
+        // the name is checked: the layout matters to built programs
+        "newpacked" => {
+            let element = a.get(1).copied().unwrap_or("");
+            if !SIZED.contains(&element) {
+                return Err(format!("unknown sized type '{element}'"));
+            }
+            Op::NewArray(regs(a, 2)?)
+        }
         "newtuple" => {
             let items = regs(a, 1)?;
             if items.len() > MAX_PARTS {
@@ -1106,7 +1119,7 @@ fn one_kind(
 mod tests {
     use super::*;
 
-    const SMALL: &str = "nawa-module\t4\nfunction\t@script\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
+    const SMALL: &str = "nawa-module\t5\nfunction\t@script\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
 
     #[test]
     fn a_small_module_is_read() {
@@ -1119,8 +1132,8 @@ mod tests {
         for (text, said) in [
             ("hello", "not a Nawa module"),
             ("nawa-module\t9\n", "version 9 is not supported"),
-            ("nawa-module\t4\n", "cut short"),
-            ("nawa-module\t4\nend-module\t0\n", "no '@script'"),
+            ("nawa-module\t5\n", "cut short"),
+            ("nawa-module\t5\nend-module\t0\n", "no '@script'"),
         ] {
             let error = read(text).err().unwrap();
             assert!(error.contains(said), "{text:?}: {error}");

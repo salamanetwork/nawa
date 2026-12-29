@@ -20,6 +20,9 @@ enum Op
     define Call(name as String, args as Array of Int);
     define Native(name as String, args as Array of Int);
     define NewArray(items as Array of Int);
+    // An array of a sized type: "element" ("Byte", "Int32") says how many bytes
+    // one item takes, which the kind "i64" alone has forgotten
+    define NewPacked(items as Array of Int, element as String);
     define Index(whole as Int, key as Int);
     define SetIndex(whole as Int, key as Int, value as Int);
     define Slice(whole as Int, from as Int, to as Int, inclusive as Bool);
@@ -237,6 +240,7 @@ class Code
                 case Call(name, args) => "call ${name}(" + registers(args) + ")";
                 case Native(name, args) => "native ${name}(" + registers(args) + ")";
                 case NewArray(items) => "newarray [" + registers(items) + "]";
+                case NewPacked(items, element) => "newpacked ${element} [" + registers(items) + "]";
                 case NewList(items) => "newlist [" + registers(items) + "]";
                 case Index(whole, key) => "index %${whole}, %${key}";
                 case SetIndex(whole, key, value) => "setindex %${whole}, %${key}, %${value}";

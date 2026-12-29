@@ -1474,6 +1474,7 @@ class Checker inherits Rules
                 case ListOf(items) then
                     if plain.tag() == "Array" then
                         var element = plain.inner();
+                        self.notePacked(e, element);
                         for item in items do
                             self.checkValue(element, item, what);
                         end
@@ -2147,6 +2148,18 @@ class Checker inherits Rules
             end
         end
 
+        // "[...]" whose items are of a sized type: written down for "Lower",
+        // which only knows their base type
+        function notePacked(e as Expr, element as Ty)
+            match element
+                case TSized(limit) then
+                    if targetScalar("#" + limit).size > 0 then
+                        self.globals.narrow("packed " + narrowKey(e), limit);
+                    end
+                else
+            end
+        end
+
         function isConstantTarget(target as Expr) as Bool
             match target.kind
                 case Name(name) then
@@ -2249,6 +2262,7 @@ class Checker inherits Rules
                     for i in 1..<items.length do
                         self.checkValue(element, items[i], "array element");
                     end
+                    self.notePacked(e, element);
                     return Ty.TArray(element);
                 case Index(array, index) then
                     return self.indexType(array, index);

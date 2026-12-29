@@ -725,8 +725,8 @@ unsafe fn give(to: *mut u64, value: heap::Value) {
 #[no_mangle]
 pub extern "C" fn nawa_rt_array(code: u32) -> *mut heap::Header {
     // The low byte is the kind of the items; above it, the bytes one item
-    // takes in a packed array, or 0
-    heap::new_array(heap::Kind::of(code & 0xFF), (code >> 8) as usize)
+    // takes in a packed array (or 0), and then how it is widened again
+    heap::new_array(heap::Kind::of(code & 0xFF), (code >> 8) & 0xFF, code >> 16)
 }
 
 #[no_mangle]
