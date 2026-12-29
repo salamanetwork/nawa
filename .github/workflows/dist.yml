@@ -76,7 +76,11 @@ jobs:
         run: |
           New-Item -ItemType Directory check | Out-Null
           Copy-Item tests\modules\values.nw check\dist-check.nw
-          cmd /c "dist\nawa.exe check\dist-check.nw 2>&1" | Set-Content wanted.txt
+          # From the same folder as inside the container, so that reports name the
+          # file the same way
+          Push-Location check
+          cmd /c "..\dist\nawa.exe dist-check.nw 2>&1" | Set-Content ..\wanted.txt
+          Pop-Location
           @'
           @echo off
           rem None of these may be there, or the machine is not clean
