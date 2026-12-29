@@ -100,3 +100,8 @@
 ### تشغيل تجريبي وتوزيع
 - `nawa --new-front` يشغّل البرنامج بواجهة Nawa (مبنية native)، و `tools/dist.py` يجمع ما يحتاجه جهاز بدون Rust أو LLVM.
 - التفاصيل وجدول التوافق في [NIR Module](NIR-MODULE.md). الـ REPL لسه بواجهة Rust فقط.
+
+### قرارات الدفعة والمرحلة التالية
+- ميزانية أداء للواجهة الجديدة، وتحسين `==` بين النصوص وتلميحات الأنواع وكاتب الـ Module وحد الـ GC. الأرقام في [NIR Module](NIR-MODULE.md) قسم 12.
+- التوزيعة اتجربت في Windows container نظيف.
+- مسودتين للمراجعة، من غير تنفيذ: [تصميم الـ REPL](REPL-DESIGN.md) و [RFC لـ NAWA Systems](RFC-SYSTEMS.md).
