@@ -44,7 +44,7 @@ def peak_memory(process):
     return usage.ru_maxrss // 1024
 
 
-def measure(command, runs=RUNS):
+def measure(command, runs=RUNS, good=(0,)):
     times, memory = [], 0
     for _ in range(runs):
         started = time.perf_counter()
@@ -54,7 +54,7 @@ def measure(command, runs=RUNS):
         used = peak_memory(process)
         times.append(time.perf_counter() - started)
         memory = max(memory, used)
-        if process.returncode != 0:
+        if process.returncode not in good:
             sys.exit(f"failed ({process.returncode}): {command}")
     return statistics.median(times), min(times), memory
 
@@ -93,8 +93,8 @@ subprocess.run([nawa, "build", hello, "-o", native], check=True)
 rows = ["| what | median s | best s | peak MB |", "|---|---|---|---|"]
 
 
-def row(what, command, runs=RUNS):
-    median, best, memory = measure(command, runs)
+def row(what, command, runs=RUNS, good=(0,)):
+    median, best, memory = measure(command, runs, good)
     rows.append(f"| {what} | {median:.3f} | {best:.3f} | {memory} |")
 
 
@@ -138,6 +138,39 @@ for name, path in (("demo", demo), ("functions-300", write("functions.nw", funct
     row(f"module, front end on the VM: {name}", [nawa, script, library, path, module])
     row(f"module, front end native: {name}", [writer, library, path, module])
     row(f"module, run-module: {name}", [nawa, "run-module", module])
+
+# The experimental "nawa --new-front" against the default and a built program:
+# how long a user waits from the command to the end. On Windows the memory of
+# "--new-front" is that of "nawa" only: the front end is measured above
+os.environ["NAWA_FRONT"] = writer
+os.environ["NAWA_LIBRARY"] = library
+row("start: nawa --new-front hello.nw", [nawa, "--new-front", hello])
+# netaudit reads configuration files: those of its own tests
+fixtures = os.path.join(root, "examples/netaudit/fixtures")
+configs = [os.path.join(fixtures, name) for name in sorted(os.listdir(fixtures)) if name.endswith(".conf")]
+runs_of = [("netaudit", os.path.join(root, "examples/netaudit/netaudit.nw"), configs)]
+runs_of += [(name, os.path.join(root, "bench", name + ".nw"), []) for name in ("fib", "float", "loop", "primes")]
+for name, path, words in runs_of:
+    good = (0, 1) if name == "netaudit" else (0,)
+    program = os.path.join(work, "built-" + name + EXE)
+    subprocess.run([nawa, "build", path, "-o", program], check=True)
+    row(f"run, VM: {name}", [nawa, path, *words], 3, good)
+    row(f"run, --new-front: {name}", [nawa, "--new-front", path, *words], 3, good)
+    row(f"run, native: {name}", [program, *words], 5, good)
+
+# The largest program there is: the compiler written in Nawa, through each way
+module = os.path.join(work, "compiler.nwm")
+row("module, front end native: compiler", [writer, library, os.path.join(root, "selfhost/build.nw"), module], 5)
+os.environ["NAWA_TIMINGS"] = "1"
+loaded = subprocess.run([nawa, "run-module", module], capture_output=True, text=True).stderr
+del os.environ["NAWA_TIMINGS"]
+row("build the front end itself (nawa build module.nw)",
+    [nawa, "build", os.path.join(root, "selfhost/module.nw"), "-o", writer + "-again" + EXE], 3)
+
+sizes = ", ".join(f"{name} {os.path.getsize(path) / (1 << 20):.1f} MB"
+                  for name, path in (("nawa", nawa if os.path.exists(nawa) else nawa + EXE), ("nawa-front", writer)))
+rows.append("")
+rows.append(f"Sizes: {sizes}. Loading the compiler's module: {loaded.splitlines()[0] if loaded else '-'}")
 
 report = f"### {platform.system()} {platform.machine()}, {os.cpu_count()} cores\n\n" + "\n".join(rows) + "\n"
 print(report)

@@ -13,6 +13,7 @@ class Reached
     private
         var seenCodes as Set of String = new Set of String();
         var seenClasses as Set of String = new Set of String();
+        var seenKinds as Set of String = new Set of String();
     end
 
     public
@@ -106,6 +107,12 @@ class Reached
 
         // A type as NIR writes it: the classes it names are used
         function kind(written as String) as Void throws NotYet
+            // Every register names its type, and only a few hundred differ:
+            // each is looked through once
+            if self.seenKinds.contains(written) then
+                return;
+            end
+            self.seenKinds.add(written);
             if written.contains("obj ") then
                 for shape in self.shapes do
                     if names(written, "obj " + shape.name) then
