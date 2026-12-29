@@ -14,6 +14,7 @@
 | [NIR Module](NIR-MODULE.md) | تجربة: واجهة Nawa تكتب NIR و Rust يشغّله، ونتائجها |
 | [تصميم الـ REPL](REPL-DESIGN.md) | REPL على واجهة Nawa: التصميم والسلوك والقياس |
 | [RFC: ‏NAWA Systems](RFC-SYSTEMS.md) | القرار المعتمد لميزات الأنظمة |
+| [خارطة الطريق المعتمدة](ROADMAP.md) | القرارات والمراحل وحالتها |
 | [NAWA Systems](SYSTEMS.md) | المؤشرات و Slice و `unsafe` وفحص الذاكرة واستدعاء C |
 | [AI Handoff](AI-HANDOFF.md) | ملف استشارة لـ AI تاني: الوضع والقصور والقرارات |
 

@@ -46,21 +46,13 @@ pub fn private_folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Is there a front end to use? One named by NAWA_FRONT counts even when it is
-/// not there, so that a wrong name is said and not passed over
-pub fn available() -> bool {
-    env::var_os("NAWA_FRONT").is_some()
-        || place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))
-            .is_ok_and(|front| front.is_file())
-}
-
 /// The front end and the library, when both are there
 pub fn installed() -> Result<(PathBuf, PathBuf), String> {
     let front = place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))?;
     let library = place("NAWA_LIBRARY", "lib/Nawa")?;
     if !front.is_file() {
         return Err(format!(
-            "the front end is not at {} (make it with: nawa --legacy-front build selfhost/module.nw -o nawa-front)",
+            "the front end is not at {}\nmake it with:  nawa --legacy-front build selfhost/module.nw -o nawa-front\nor ask for the old front end in Rust:  nawa --legacy-front ...",
             front.display()
         ));
     }

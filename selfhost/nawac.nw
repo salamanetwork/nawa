@@ -70,9 +70,18 @@ function runtimeName() as String
 end
 
 // Gives the IR and the runtime to clang; what went wrong, or "" when nothing did
-function link(home as String, ir as String, output as String, level as String) as String
+function link(home as String, ir as String, output as String, level as String,
+              libraries as Array of String) as String
     var clang = Env.get("NAWA_CLANG") ?? "clang";
     var args = [level, "-Wno-override-module", ir, Path.join(home, runtimeName()), "-o", output];
+    // "--link": a file as it is, a name as "-l" (as "nawa build" does)
+    for one in libraries do
+        if one.contains("/") or one.contains("\\") or one.contains(".") then
+            args.add(one);
+        else
+            args.add("-l" + one);
+        end
+    end
     // What "nawa setup" knows the runtime needs on this system
     for line in File.lines(Path.join(home, "clang.args")) ?? [] do
         args.add(line);
@@ -88,7 +97,8 @@ function link(home as String, ir as String, output as String, level as String) a
 end
 
 // Everything that happens inside the work folder; what went wrong, or ""
-function buildIn(folder as String, file as String, output as String, level as String) as String
+function buildIn(folder as String, file as String, output as String, level as String,
+                 libraries as Array of String) as String
     var home = homeFolder();
     var library = Path.join(home, "library");
     if not File.exists(Path.join(library, "Core.nw")) or
@@ -103,18 +113,29 @@ function buildIn(folder as String, file as String, output as String, level as St
     if not File.write(ir, made.ir) then
         return "cannot write ${ir}";
     end
-    return link(home, ir, output, level);
+    return link(home, ir, output, level, libraries);
 end
 
 function main(all as Array of String) as Void
     var level = "-O2";
     var args as Array of String = [];
+    var libraries as Array of String = [];
+    var linking = false;
     for one in all do
-        if one == "--fast" then
+        if linking then
+            libraries.add(one);
+            linking = false;
+        else if one == "--link" then
+            linking = true;
+        else if one == "--fast" then
             level = "-O0";
         else
             args.add(one);
         end
+    end
+    if linking then
+        Console.error("'--link' needs a library");
+        Env.exit(2);
     end
     var output = "";
     if args.length == 1 then
@@ -122,7 +143,7 @@ function main(all as Array of String) as Void
     else if args.length == 3 and args[1] == "-o" then
         output = args[2];
     else
-        Console.error("usage: nawac [--fast] <file.nw> [-o name]");
+        Console.error("usage: nawac [--fast] [--link library] <file.nw> [-o name]");
         Env.exit(2);
     end
     var file = args[0];
@@ -135,7 +156,7 @@ function main(all as Array of String) as Void
         Console.error("cannot make ${folder}");
         Env.exit(1);
     end
-    var wrong = buildIn(folder, file, output, level);
+    var wrong = buildIn(folder, file, output, level, libraries);
     removeWork(folder);
     if wrong != "" then
         Console.error(wrong);

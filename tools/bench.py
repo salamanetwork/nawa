@@ -77,6 +77,9 @@ def generics(copies):
     return text + "end\n"
 
 
+# The rows that say nothing about a front end are of the one in Rust, which is
+# only used when asked for
+os.environ["NAWA_LEGACY_FRONT"] = "1"
 hello = write("hello.nw", "import Nawa.IO;\nfunction main() as Void\n    echo! \"hi\";\nend\n")
 programs = [
     ("hello", hello, RUNS),

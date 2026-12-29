@@ -22,7 +22,8 @@ native record Header(kind as Byte, size as UnsignedInteger32);
 | `Int` و `UnsignedInteger64` و `Float` | 8 |
 
 - كل حقل على محاذاته، وحجم الـ record مضاعف لأكبر محاذاة فيه.
-- ممنوع: `String` و `Array` والـ classes وأي نوع `?`، و record بلا حقول أو بـ `of` أو يحوي نفسه.
+- ممنوع: `String` و `Array` والـ classes، و record بلا حقول أو بـ `of` أو يحوي نفسه.
+- `?` مسموح للمؤشرات وحدها (`Pointer?` و `RawPointer?`، وتُخزن 0 لـ null)، لا للأعداد ولا للـ records.
 - `Int8` جديد: من -128 إلى 127، ويعمل كنوع عددي عادي في الـ VM أيضًا.
 
 ```
@@ -169,4 +170,4 @@ nawa build app.nw --link m            # مكتبة بالاسم: -lm
 - `native record` يُمرَّر **بمؤشر** فقط.
 - غير مدعوم: `String` و Slice مباشرة، و struct بالقيمة، و callbacks، و varargs، وتحميل وقت التشغيل، و export من Nawa إلى C.
 - C له buffer خاص للطباعة: قد يختلف ترتيب `printf` و `echo!`.
-- `nawac` لا يقبل `--link` بعد.
+- `nawac` يقبل `--link` أيضًا. فحص الذاكرة معه بالمتغير `NAWA_CHECK_MEMORY=1`.

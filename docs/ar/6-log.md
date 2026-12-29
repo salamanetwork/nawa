@@ -121,3 +121,8 @@
 - `nawa build --check-memory`: ‏use-after-free و double free و leaks.
 - `external function` لاستدعاء C، و `nawa build --link`.
 - للبرامج المبنية فقط، وبواجهة Nawa وحدها. التفاصيل والحدود في [SYSTEMS](SYSTEMS.md).
+
+### أساس الأنظمة، الدفعة الأولى
+- `nawa` لا يرجع لمترجم Rust من نفسه: لو `nawa-front` مش موجود يقول كده ويقف.
+- `nawac` بقى يقبل `--link`. و `offset` ما يصنعش مؤشر عنوانه 0.
+- خارطة الطريق المعتمدة في [ROADMAP](ROADMAP.md).

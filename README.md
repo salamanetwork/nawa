@@ -53,8 +53,8 @@ cargo run -- examples/inventory.nw
 ```
 
 The front end of the language is the one written in Nawa (`selfhost/`). `nawa` uses it for
-running, testing, the REPL and building when `nawa-front` is next to it (or `NAWA_FRONT`
-names it); otherwise it uses the legacy front end in Rust, which is Stage 0:
+running, testing, the REPL and building, from `nawa-front` next to it (or `NAWA_FRONT`).
+When it is missing, `nawa` says so and stops. Make it once after building:
 
 ```
 cargo build --release
@@ -63,8 +63,10 @@ export NAWA_LIBRARY=$PWD/lib/Nawa
 target/release/nawa --version        # says which front end is used
 ```
 
-`--legacy-front` asks for the Rust one. New language features are added to the Nawa front
-end only. `tools/dist.py` makes a folder with all that is needed.
+The legacy front end in Rust is Stage 0, and is used only when asked for: `--legacy-front`,
+or `NAWA_LEGACY_FRONT=1` (which `.cargo/config.toml` sets for `cargo run` and `cargo test`).
+New language features are added to the Nawa front end only. `tools/dist.py` makes a folder
+with all that is needed.
 
 ## Features
 

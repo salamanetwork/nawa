@@ -556,7 +556,9 @@ class NativeWriter
                 if name == "RawPointer" then
                     self.text.add("record ${me}(address as Int)\n"
                         + "    function offset(bytes as Int) as ${me}\n"
-                        + "        return new ${me}(self.address + bytes);\n    end\n"
+                        + "        var moved = self.address + bytes;\n"
+                        + "        if moved == 0 then\n            ${self.native("nullFound")}();\n        end\n"
+                        + "        return new ${me}(moved);\n    end\n"
                         + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
                         + "end\n");
                     continue;
@@ -570,7 +572,9 @@ class NativeWriter
                         + "    unsafe function read() as ${written}\n        return nwLoad${number}(self.address);\n    end\n"
                         + "    unsafe function write(value as ${written})\n        nwStore${number}(self.address, value);\n    end\n"
                         + "    function offset(elements as Int) as ${me}\n"
-                        + "        return new ${me}(self.address + elements * ${layout.size});\n    end\n"
+                        + "        var moved = self.address + elements * ${layout.size};\n"
+                        + "        if moved == 0 then\n            ${self.native("nullFound")}();\n        end\n"
+                        + "        return new ${me}(moved);\n    end\n"
                         + "    function raw() as ${raw}\n        return new ${raw}(self.address);\n    end\n"
                         + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
                         + "end\n");

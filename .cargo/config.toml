@@ -1,0 +1,5 @@
+# Tests run the "nawa" that was just built, which has no "nawa-front" beside it.
+# This asks for the front end in Rust, out loud; "nawa" alone never turns to it.
+# tests/front.rs and tests/native.rs set NAWA_FRONT, which wins.
+[env]
+NAWA_LEGACY_FRONT = "1"

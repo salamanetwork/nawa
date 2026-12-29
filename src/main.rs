@@ -389,8 +389,9 @@ const USAGE: &str = "usage: nawa [repl]
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version
-The front end is the one in Nawa (nawa-front, next to nawa) when it is there.
-\"--legacy-front\" before any of these uses the one in Rust instead.";
+The front end is the one in Nawa: \"nawa-front\", next to nawa (or NAWA_FRONT).
+\"--legacy-front\" before any of these (or NAWA_LEGACY_FRONT=1) asks for the one in
+Rust instead. It is never used unasked.";
 
 // "nawa setup [folder]": the standard library's files, the runtime and the
 // arguments for clang, so that nawac (selfhost/nawac.nw) works without "nawa"
@@ -445,7 +446,11 @@ fn tool() {
         }
         _ => None,
     };
-    let in_nawa = asked.unwrap_or_else(front::available);
+    // The front end in Nawa, always. The one in Rust only when it is asked for:
+    // there is no quiet turning back to it when "nawa-front" is missing
+    let legacy = env::var_os("NAWA_LEGACY_FRONT").is_some_and(|v| v == "1")
+        && env::var_os("NAWA_FRONT").is_none();
+    let in_nawa = asked.unwrap_or(!legacy);
     let first = args.first().map(String::as_str).unwrap_or("repl");
     if in_nawa && !TOOLS.contains(&first) && !MORE_TOOLS.contains(&first) {
         return nawa_front(&args);

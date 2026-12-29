@@ -141,3 +141,22 @@ fn the_new_front_behaves_as_nawa_does() {
 const UTIL: &str = "function twice(x as Int) as Int\n    return x * 2;\nend\n\
     function boom() as Int\n    return 1 / 0;\nend\n\
     function version() as String\n    return \"old\";\nend\n";
+
+// "nawa" never turns to the front end in Rust by itself
+#[test]
+fn a_missing_front_end_is_said_and_not_replaced() {
+    let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));
+    let beside = nawa.with_file_name(format!("nawa-front{}", std::env::consts::EXE_SUFFIX));
+    if beside.is_file() {
+        return;
+    }
+    let out = Command::new(nawa).arg("examples/demo.nw")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("NAWA_LEGACY_FRONT")
+        .env_remove("NAWA_FRONT")
+        .stdin(Stdio::null())
+        .output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{said}");
+    assert!(said.contains("the front end is not at") && said.contains("--legacy-front"), "{said}");
+}

@@ -131,5 +131,22 @@ fn native_types() {
         assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}");
         assert_eq!(text(&ran.stderr), "", "{name}");
     }
+    // "nawac" links as "nawa build" does
+    let nawac = built.scratch.join(format!("nawac{}", std::env::consts::EXE_SUFFIX));
+    let made = built.nawa(&["--legacy-front", "build", "selfhost/nawac.nw", "-o", nawac.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let home = built.scratch.join("home");
+    let made = built.nawa(&["setup", home.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let program = built.scratch.join(format!("by-nawac{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&nawac)
+        .arg("--link").arg(built.scratch.join("ffi.o"))
+        .arg(root.join("tests/native/ffi.nw")).arg("-o").arg(&program)
+        .env("NAWA_HOME", &home)
+        .output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let ran = Command::new(&program).output().unwrap();
+    let wanted = std::fs::read_to_string(root.join("tests/native/ffi.expected")).unwrap();
+    assert_eq!(text(&ran.stdout), wanted.replace('\r', ""));
     let _ = std::fs::remove_dir_all(&built.scratch);
 }
