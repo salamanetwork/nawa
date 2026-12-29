@@ -34,6 +34,9 @@ import Ast;
 import Rewrite;
 
 // What is wrong, and where. The same messages as src/parser.rs
+// The largest N of "Array with depth N of T"
+const DEEPEST_ARRAY = 64;
+
 class ParseError inherits Error
     public
         property line as Int private set;
@@ -2343,6 +2346,10 @@ class Parser
             var name = self.qualified();
             // "Array? of Int" may be null itself; "Array of Int?" holds nulls
             var nullable = self.eat("Question");
+            // "with" and "depth" are not reserved: they mean this only here
+            if name == "Array" and self.isName("with") then
+                return self.arrayOfDepth(nullable);
+            end
             var after as Array of TypeRef = [];   // ("of" is a reserved word)
             var items as Array of TypeRef = [];
             if self.word("of") then
@@ -2357,6 +2364,36 @@ class Parser
                 end
             end
             return new TypeRef(name, nullable, after, items);
+        end
+
+        // "Array with depth 3 of Int" is another way to write
+        // "Array of Array of Array of Int": one type, and nothing later knows
+        // which was written. A "?" after "Array" is the outer array's
+        function arrayOfDepth(nullable as Bool) as TypeRef throws ParseError, LexError
+            self.advance(); // with
+            if not self.isName("depth") then
+                throw self.fail("expected 'depth': write Array with depth N of T");
+            end
+            self.advance();
+            var depth = 0;
+            match self.peek()
+                case IntNumber(value) then
+                    depth = value;
+                else
+            end
+            if depth < 1 or depth > DEEPEST_ARRAY then
+                throw self.fail("the depth of an array is a number from 1 to ${DEEPEST_ARRAY}");
+            end
+            self.advance();
+            if not self.word("of") then
+                throw self.fail("expected 'of'");
+            end
+            var element = self.typeName();
+            var none as Array of TypeRef = [];
+            for i in 1..<depth do
+                element = new TypeRef("Array", false, [element], none);
+            end
+            return new TypeRef("Array", nullable, [element], none);
         end
 
         // function(Int, String) as Bool

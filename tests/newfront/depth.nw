@@ -1,0 +1,57 @@
+// "Array with depth N of T" is "Array of Array of ... T": the same type, written
+// shorter. Only the front end in Nawa has it (tests/front.rs runs this file)
+import Nawa.IO;
+
+function total(rows as Array of Array of Int) as Int
+    var sum = 0;
+    for row in rows do
+        for one in row do
+            sum += one;
+        end
+    end
+    return sum;
+end
+
+function first of T(items as Array with depth 2 of T) as T
+    return items[0][0];
+end
+
+class Grid
+    public
+        property cells as Array with depth 3 of Int = [];
+        property maybe as Array? with depth 2 of String = null;
+
+        function fill()
+            self.cells.add([[4, 5], [6]]);
+            self.cells[0][1].add(9);
+        end
+    end
+end
+
+function main()
+    var one as Array with depth 1 of Int = [1, 2, 3];
+    var two as Array with depth 2 of Int = [[1], [2, 3], []];
+    var same as Array of Array of Int = two;
+    echo! "${one} ${same} ${total(two)} ${first(two)}";
+
+    var grid = new Grid();
+    echo! "${grid.cells.length} ${grid.maybe == null}";
+    grid.fill();
+    echo! grid.cells;
+
+    // Nothing inside is made until it is given
+    var deep as Array with depth 40 of Int = [];
+    echo! deep.length;
+
+    var a as Array with depth 18 of Int = [[[[[[[[[[[[[[[[[[7]]]]]]]]]]]]]]]]]];
+    var b as Array with depth 20 of Int = [[[[[[[[[[[[[[[[[[[[8]]]]]]]]]]]]]]]]]]]];
+    a[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0] += 1;
+    echo! "${a[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0]} ${b[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0]}";
+    var most as Array with depth 64 of Int = [];
+    echo! most.length;
+
+    // The words are names everywhere else
+    var with = 2;
+    var depth = 3;
+    echo! with * depth;
+end

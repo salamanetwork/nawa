@@ -1,0 +1,19 @@
+// the depth of an array is a number from 1 to 64
+function main()
+    var a as Array with depth 0 of Int = [];
+end
+---
+// the depth of an array is a number from 1 to 64
+function main()
+    var a as Array with depth 65 of Int = [];
+end
+---
+// expected 'depth'
+function main()
+    var a as Array with 3 of Int = [];
+end
+---
+// expected Array of Int, found Int
+function main()
+    var a as Array with depth 2 of Int = [1];
+end
