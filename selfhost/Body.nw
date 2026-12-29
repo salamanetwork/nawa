@@ -2073,6 +2073,12 @@ class Checker inherits Rules
                 end
             end
             var added = chosen ?? other;
+            // What the code written for rectangular arrays uses (Grids.nw) is
+            // not for programs
+            if added != null and not here and name == "requireInside"
+                    and added.method.code.line / STRIDE_OF_FILE >= FIRST_LIBRARY then
+                added = null;
+            end
             if added == null then
                 throw new CheckError("${receiver.show()} has no method '${name}'");
             end

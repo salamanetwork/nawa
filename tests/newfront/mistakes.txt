@@ -84,3 +84,14 @@ end
 function main()
     var p as Array of Int[2, 0 - 1];
 end
+---
+// a rectangular array is made by writing its sizes
+function main()
+    var p as Array with rank 2 of Int = new(1, 2, [0]);
+end
+---
+// Array of Int has no method 'requireInside'
+function main()
+    var p as Array of Int[2, 2];
+    p.shape().requireInside(1, 0);
+end

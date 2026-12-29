@@ -297,7 +297,9 @@ class Parser
                 fill = node(ExprKind.ListOf([self.expression()]));
             end
             var owner = "Array with rank ${args.length}";
-            args.add(new Arg("", fill));
+            // "shaped#" says this "new" was written by the sizes, the only way
+            // one of these may be made (Grids.nw)
+            args.add(new Arg("shaped#", fill));
             self.semicolon();
             var element = written.inner[0];
             var none as Array of TypeRef = [];
