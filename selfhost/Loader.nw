@@ -364,7 +364,7 @@ function script(part as ProgramTree) as Void throws LoadError
     var texts = new TypeRef("Array", false, [new TypeRef("String", false, none, none)], none);
     var made = new FunctionDecl();
     made.name = "main";
-    made.params = [new ParamDecl("args", texts, nothing, false)];
+    made.params = [new ParamDecl("args", texts, nothing, false, "")];
     made.returns = [new TypeRef("Void", false, none, none)];
     made.body = part.statements;
     made.line = line;

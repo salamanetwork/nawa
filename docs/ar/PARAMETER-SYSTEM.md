@@ -1,44 +1,43 @@
 # نظام المعاملات المتقدم
 
-**الحالة:** الأهداف معتمدة (29 ديسمبر 2026). صيغ `by value` و `by reference` و `borrow` و `take` **غير نهائية**.
+**الحالة:** `mut` و `immut` و `by value` و `by reference` و `ref` و `params` **منفذة** في واجهة Nawa (30 ديسمبر 2026). ‏`borrow` و `take` غير معتمدة وغير منفذة.
 
-## الموجود اليوم (جُرِّب على هذا الإصدار)
+## `mut` و `immut`
 
-| القدرة | الحالة |
-| --- | --- |
-| أنواع صريحة، واستنتاج `function add(a, b)` | موجود |
-| Default و named arguments | موجود |
-| `params` و `..list` في دوال خارج الـ class، ومنها العامة و `Array of Any` | موجود. يمكن دمج عدة spread وقيم في نداء واحد |
-| `params` في methods و static و constructors و interfaces | **غير موجود**: "'params' is for functions outside a class" |
-| Default مع `params` في نفس الدالة | **مرفوض** اليوم |
-| `params` ليس الأخير | مرفوض |
-| Nullable، و generic constraints | موجود |
-| إعادة إسناد المعامل داخل الدالة | **مسموحة** اليوم |
+```nawa
+function f(mut x, mut y as Int, immut z)
+```
 
-## المعتمد
+- ‏`mut x` بلا نوع: `Any`. ‏`mut y as Int`: كالمعامل العادي (المعاملات قابلة للتعديل أصلًا).
+- ‏`immut`: لا يُعاد إسناده داخل الدالة. لا يعني تجميد الكائن الذي يشير إليه.
+- معامل بلا محددات: كما هو اليوم.
 
-- ‏`immut`: لا يُعاد إسناده. لا يعني تجميد الكائنات التي يصل إليها.
-- ‏`mut`: يُعاد إسناده. مع نوع صريح يلتزم به.
-- التمرير الحالي بلا محددات لا يتغير: لا deep copy.
-- أنماط المرجع: قراءة فقط أو قابلة للتعديل، على مكان تخزين صالح، بلا تسرب، بقواعد aliasing.
-- `params` واحد، وأخير. ‏C varargs موضوع FFI منفصل.
+## `by reference`
 
-## أسئلة مفتوحة لمالك اللغة
+```nawa
+function calculate(immut x as Int by value, mut y as Int by reference)
+    y = x * 2;
+end
 
-1. بما أن المعاملات قابلة للتعديل اليوم، فـ `mut x as Int` لا يغيّر شيئًا، و `immut` هو القيد الجديد. هل هذا هو المقصود؟ (مقترح: نعم.)
-2. ‏`mut x` **بلا نوع** كمعامل: المعتمد للمتغيرات أنه `Any`، لكن معاملًا بلا نوع يُستنتج اليوم. (مقترح: `Any` لأن `mut` مكتوبة صراحة، فلا يتغير كود قديم.)
-3. ‏`by reference`: هل تُكتب عند النداء أيضًا (مثل `calculate(x, ref y)`)؟ (مقترح: نعم، ليظهر التعديل للقارئ.)
+var total = 0;
+calculate(10, ref total);
+```
 
-## قواعد مقترحة للـ variadic
+- التنفيذ: المتغير يصبح box مشتركًا (نفس ما يحدث لمتغير تغيّره function value)، فالتعديل يظهر فورًا ويبقى حتى لو خرجت الدالة بـ exception.
+- ‏`ref` **contextual**: ‏`var ref = 1;` يعمل.
+- ‏`ref` تقبل متغيرًا محليًا معرَّفًا بقيمة (`var x = ...` أو `let`/`mut` بقيمة فورية أو معاملًا). لا fields ولا عناصر مصفوفة ولا `const` ولا قيم مؤقتة.
+- ‏`let` و `immut` تُمرَّر فقط إلى `immut ... by reference`.
+- النوع يجب أن يطابق تمامًا: لا `Int` إلى `Any` ولا إلى `Int?`.
+- ممنوع: نفس المتغير مرتين في نداء واحد، و function value أو `defer` تستعمل معاملًا `by reference`، وتمريره إلى `spawn`، وأخذ الدالة كقيمة.
+- في الإصدار الأول: الدوال خارج الـ class فقط، بلا `of`، وبلا default. ‏named arguments تعمل: `swap(b = ref x, a = ref y)`.
+- العلاقة مع الـ borrow checker: لا يوجد بعد. عند تنفيذ [Ownership](OWNERSHIP.md) يصبح `by reference` استعارة حصرية.
 
-Default قبل `params` مسموح فقط إذا أمكن حل النداء دون لبس: الموضعية تملأ الثابتة أولًا ثم `params`. تسمية `params` بالاسم تمنع الموضعية الزائدة.
+## `params`
 
-## قائمة التنفيذ
+يعمل الآن في دوال الـ class، والـ static، والـ constructors، والـ interfaces، والـ generic classes، ومع default قبله:
 
-| البند | يعتمد على | الحالة |
-| --- | --- | --- |
-| `params` في methods و static و constructors و interfaces و generic classes | لا شيء | غير منفذ |
-| Default مع `params` | لا شيء | غير منفذ |
-| `immut` و `mut` | نظام المتغيرات | غير منفذ |
-| `by value` / `by reference` | RFC | غير منفذ |
-| `borrow` / `take` | [Ownership](OWNERSHIP.md) | غير منفذ |
+```nawa
+function tagged(tag as String = "t", params n as Array of Int) as String
+```
+
+الموضعية تملأ الثابتة أولًا ثم `params`. التمرير بالاسم (`parts = some`) يعطي المصفوفة كما هي. عند النداء عبر function value لا يوجد `params`: تُمرَّر مصفوفة.

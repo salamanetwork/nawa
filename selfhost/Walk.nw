@@ -53,7 +53,7 @@ open class Walker
             var params as Array of ParamDecl = [];
             for p in f.params do
                 var kind = self.typeRef(p.kind);
-                params.add(new ParamDecl(p.name, kind, self.all(p.fallback), p.rest));
+                params.add(new ParamDecl(p.name, kind, self.all(p.fallback), p.rest, p.mode));
             end
             f.params = params;
             f.returns = self.types(f.returns);

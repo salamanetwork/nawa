@@ -1,0 +1,74 @@
+// Parameters: "mut", "immut", "by reference" with "ref" at the call (docs/ar/PARAMETER-SYSTEM.md)
+import Nawa.IO;
+
+function calculate(immut x as Int by value, mut y as Int by reference)
+    y = x * 2;
+end
+
+function swap(a as Int by reference, b as Int by reference)
+    var t = a;
+    a = b;
+    b = t;
+end
+
+function grow(items as Array of String by reference, name as String)
+    items = [..items, name];
+end
+
+function look(immut total as Int by reference) as Int
+    return total + 1;
+end
+
+function twice(n as Int by reference)
+    bump(ref n);
+    bump(ref n);
+end
+
+function bump(n as Int by reference)
+    ensures n > 0
+    n += 1;
+end
+
+function loose(mut x, mut y as Int, immut z)
+    x = "text";
+    y += 1;
+    echo!("${x} ${y} ${z}");
+end
+
+function scaled(mut x as Int) as Int
+    var f = function() as Int => x;
+    x *= 10;
+    return f() + x;
+end
+
+function main()
+    var outcome as Int = 0;
+    calculate(10, ref outcome);
+    echo!(outcome);
+    var a = 1;
+    var b = 2;
+    swap(ref a, ref b);
+    echo!("${a} ${b}");
+    swap(b = ref a, a = ref b);
+    echo!("${a} ${b}");
+    var list = ["a"];
+    grow(ref list, "b");
+    echo!(list);
+    echo!(look(ref a));
+    let fixed = 5;
+    echo!(look(ref fixed));
+    var n = 0;
+    twice(ref n);
+    echo!(n);
+    var add = function() => n + 1;
+    echo!(add());
+    for i in 0..<3 do
+        bump(ref n);
+    end
+    echo!(n);
+    loose(1, 2, 3);
+    echo!(scaled(2));
+    var ref = 1;
+    var mut = ref + 1;
+    echo!(mut);
+end

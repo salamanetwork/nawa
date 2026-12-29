@@ -14,142 +14,6 @@ import Serial;
 import Boxing;
 import Generics;
 
-// ---------------------------------------------------------------- "params"
-// "sum(1, 2, 3)" of a function with "params" is "sum([1, 2, 3])"
-class Rest inherits Walker
-    private
-        var names as Map of (String, Int) = [:];    // Name, and how many come before
-        var library as Bool = false;                // The library means its own names
-    end
-
-    public
-        function Rest(names as Map of (String, Int)) as Self
-            super();
-            self.names = names;
-        end
-
-        override function atLine(line as Int)
-            self.library = line / 1000000 >= 4000;
-        end
-
-        override function atExpr(e as Expr) as Expr
-            // The library is left alone: a program's "params" function may share
-            // a name with one of the library's calls
-            if self.library then
-                return e;
-            end
-            match e.kind
-                case Call(callee, args) then
-                    match callee.kind
-                        case Name(name) then
-                            var before = self.names[name];
-                            if before == null then
-                                return e;
-                            end
-                            for a in args do
-                                if a.name != "" then
-                                    return e;
-                                end
-                            end
-                            if args.length < before then
-                                return e;
-                            end
-                            var made as Array of Arg = [];
-                            var extra as Array of Expr = [];
-                            for i in 0..<args.length do
-                                if i < before then
-                                    made.add(args[i]);
-                                else
-                                    extra.add(args[i].value);
-                                end
-                            end
-                            made.add(new Arg("", joined(extra)));
-                            return node(ExprKind.Call(callee, made));
-                        else
-                    end
-                else
-            end
-            return e;
-        end
-    end
-end
-
-function hasRest(f as FunctionDecl) as Bool
-    for p in f.params do
-        if p.rest then
-            return true;
-        end
-    end
-    return false;
-end
-
-// Only functions outside a class may have "params": a method call is found by
-// the type of the object, which is not known yet
-function gatherParams(program as ProgramTree) as String
-    var members as Array of FunctionDecl = [];
-    for c in program.classes do
-        for m in c.methods do
-            members.add(m.code);
-        end
-        for m in c.staticMethods do
-            members.add(m.code);
-        end
-    end
-    for x in program.extensions do
-        for m in x.methods do
-            members.add(m.code);
-        end
-    end
-    for i in program.interfaces do
-        for f in i.methods do
-            members.add(f);
-        end
-    end
-    for f in members do
-        if hasRest(f) then
-            return "${f.line}:1: 'params' is for functions outside a class";
-        end
-    end
-    var rest as Map of (String, Int) = [:];
-    for f in program.functions do
-        if f.params.length > 0 then
-            if f.params[f.params.length - 1].rest then
-                rest[f.name] = f.params.length - 1;
-            end
-        end
-    end
-    if rest.length == 0 then
-        return "";
-    end
-    var v = new Rest(rest);
-    for c in program.classes do
-        v.classDecl(c);
-    end
-    for f in program.functions do
-        v.functionDecl(f);
-    end
-    for f in program.tests do
-        v.functionDecl(f);
-    end
-    for i in program.interfaces do
-        for f in i.methods do
-            v.functionDecl(f);
-        end
-    end
-    var consts as Array of FieldDecl = [];
-    for c in program.consts do
-        consts.add(v.fieldDecl(c));
-    end
-    program.consts = consts;
-    program.statements = v.block(program.statements);
-    for x in program.extensions do
-        for m in x.methods do
-            v.functionDecl(m.code);
-        end
-    end
-    return "";
-end
-
 // ---------------------------------------------------------------- interfaces
 // One method a class owes because it implements an interface
 class Wanted
@@ -544,7 +408,6 @@ function desugarProgram(program as ProgramTree) as String
     if problem != "" then
         return problem;
     end
-    problem = gatherParams(program);
     if problem != "" then
         return problem;
     end
@@ -608,7 +471,7 @@ function desugarProgram(program as ProgramTree) as String
             var noContracts as Array of Contract = [];
             f.contracts = noContracts;
             var self_ = new TypeRef(i.name, false, noTypes, noTypes);
-            var params = [new ParamDecl("self", self_, none, false)];
+            var params = [new ParamDecl("self", self_, none, false, "")];
             for p in f.params do
                 params.add(p);
             end

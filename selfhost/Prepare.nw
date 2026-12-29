@@ -190,7 +190,7 @@ function concrete(template as FunctionDecl, name as String, request as Request) 
                 end
             end
         end
-        params.add(new ParamDecl(p.name, kind, p.fallback, p.rest));
+        params.add(new ParamDecl(p.name, kind, p.fallback, p.rest, p.mode));
     end
     made.params = params;
     // The walk also gives the copy a tree of its own, so that renaming a call

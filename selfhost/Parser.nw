@@ -863,12 +863,31 @@ class Parser
                     if rest then
                         throw self.fail("'params' is the last parameter");
                     end
+                    // "mut x", "immut x": only words when a name follows
+                    var mode = "";
+                    if (self.isName("mut") or self.isName("immut")) and self.namedNext() then
+                        mode = self.name();
+                    end
                     var name = self.name();
                     // Without "as" the type is what each call gives
                     var kind = namedType("");
                     var typed = self.word("as");
                     if typed then
                         kind = self.typeName();
+                    end
+                    // "x as Int by reference" (the call writes "ref")
+                    if typed and self.isName("by") then
+                        self.advance();
+                        var how = self.name();
+                        if how == "reference" then
+                            if mode == "immut" then
+                                mode = "immut ref";
+                            else
+                                mode = "ref";
+                            end
+                        else if how != "value" then
+                            throw self.fail("expected 'by value' or 'by reference'");
+                        end
                     end
                     var fallback as Array of Expr = [];
                     if self.eat("Assign") then
@@ -878,7 +897,7 @@ class Parser
                     if not typed and (given or here) then
                         throw self.fail("a parameter with no type takes no default and is not 'params'");
                     end
-                    if not given and defaults then
+                    if not given and defaults and not here then
                         throw self.fail("parameters with defaults must come last");
                     end
                     if here and (kind.name != "Array" or given) then
@@ -887,7 +906,10 @@ class Parser
                     untyped = untyped or not typed;
                     defaults = defaults or given;
                     rest = here;
-                    params.add(new ParamDecl(name, kind, fallback, here));
+                    if (mode == "ref" or mode == "immut ref") and (given or here) then
+                        throw self.fail("a parameter 'by reference' takes no default and is not 'params'");
+                    end
+                    params.add(new ParamDecl(name, kind, fallback, here, mode));
                     if not self.eat("Comma") then
                         break;
                     end
@@ -1208,7 +1230,7 @@ class Parser
                             throw self.fail("expected 'as'");
                         end
                         var none as Array of Expr = [];
-                        params.add(new ParamDecl(parameter, self.typeName(), none, false));
+                        params.add(new ParamDecl(parameter, self.typeName(), none, false, ""));
                         if not self.eat("Comma") then
                             break;
                         end
@@ -1300,7 +1322,7 @@ class Parser
                     throw self.fail("parameters with defaults must come last");
                 end
                 defaults = defaults or fallback.length > 0;
-                params.add(new ParamDecl(name, kind, fallback, false));
+                params.add(new ParamDecl(name, kind, fallback, false, ""));
                 if not self.eat("Comma") then
                     break;
                 end
@@ -1326,7 +1348,7 @@ class Parser
                 end
                 args.add(new Arg("", one.fallback[0]));
                 var none as Array of Expr = [];
-                bare.add(new ParamDecl(one.name, one.kind, none, false));
+                bare.add(new ParamDecl(one.name, one.kind, none, false, ""));
             end
             var made = self.classRest(name, line);
             if bare.length > 0 then
@@ -2176,10 +2198,10 @@ class Parser
                     throw self.fail("positional argument after a named one");
                 end
                 if name == "" then
-                    args.add(new Arg(name, self.item()));
+                    args.add(new Arg(name, self.refOrItem()));
                 else
                     named = true;
-                    args.add(new Arg(name, self.expression()));
+                    args.add(new Arg(name, self.refOrItem()));
                 end
                 if not self.eat("Comma") then
                     break;
@@ -2187,6 +2209,17 @@ class Parser
             end
             self.expect(close, "')' or ';'");
             return args;
+        end
+
+        // "ref total" passes the variable itself, to a parameter "by reference".
+        // It is kept as a call of "ref#"; "ref" alone is still a name
+        function refOrItem() as Expr throws ParseError, LexError
+            if self.isName("ref") and self.namedNext() then
+                self.advance();
+                var name = node(ExprKind.Name(self.name()));
+                return node(ExprKind.Call(node(ExprKind.Name("ref#")), [new Arg("", name)]));
+            end
+            return self.item();
         end
 
         // ---------------------------------------------------- texts with "${...}"
@@ -2729,7 +2762,7 @@ function accessor(which as String, name as String, kind as TypeRef, line as Int)
     made.line = line;
     if which == "set" then
         var none as Array of Expr = [];
-        made.params = [new ParamDecl("value", kind, none, false)];
+        made.params = [new ParamDecl("value", kind, none, false, "")];
         made.returns = [namedType("Void")];
     else
         made.returns = [kind];

@@ -199,8 +199,45 @@ function isConstant(e as Expr) as Bool
     end
 end
 
+// A method or a constructor with "params": the arguments past the others are
+// made into the one Array, given by the parameter's name. "args" is the list of
+// the call itself, so the call is changed once, and what comes after the checker
+// sees it changed. (Calls of functions by name are done in Desugar.nw.)
+function packRest(f as FunctionDecl, args as Array of Arg)
+    if f.params.length == 0 then
+        return;
+    end
+    var before = f.params.length - 1;
+    var last = f.params[before];
+    if not last.rest then
+        return;
+    end
+    for a in args do
+        if a.name == last.name then
+            return;             // Given by name, or done already
+        end
+    end
+    var extra as Array of Expr = [];
+    var kept as Array of Arg = [];
+    for i in 0..<args.length do
+        if args[i].name == "" and i >= before then
+            extra.add(args[i].value);
+        else
+            kept.add(args[i]);
+        end
+    end
+    while args.length > 0 do
+        args.removeAt(args.length - 1);
+    end
+    for a in kept do
+        args.add(a);
+    end
+    args.add(new Arg(last.name, joined(extra)));
+end
+
 // Call arguments in parameter order: an empty slot was not given
 function orderArgs(f as FunctionDecl, args as Array of Arg) as Array of Array of Expr throws CheckError
+    packRest(f, args);
     var ordered as Array of Array of Expr = [];
     for p in f.params do
         var slot as Array of Expr = [];

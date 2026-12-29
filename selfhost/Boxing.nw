@@ -80,6 +80,20 @@ class Found inherits Walker
 
         override function atExpr(e as Expr) as Expr
             match e.kind
+                // "ref x" shares "x" as a lambda that changes it does
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(name) then
+                            if name == "ref#" then
+                                match args[0].value.kind
+                                    case Name(variable) then
+                                        self.assigned.add(variable);
+                                        self.shared.add(variable);
+                                    else
+                                end
+                            end
+                        else
+                    end
                 case MatchOf(subject, arms, otherwise) then
                     for arm in arms do
                         self.patterns_(arm.patterns);
@@ -140,6 +154,33 @@ class Share inherits Walker
             self.params.add(name);
         end
 
+        // "ref x" is the box itself. One that could not be boxed is left as it
+        // was written, and the checker says so
+        override function expr(e as Expr) as Expr
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(name) then
+                            if name == "ref#" then
+                                match args[0].value.kind
+                                    case Name(variable) then
+                                        if self.variables.contains(variable) then
+                                            return node(ExprKind.Name(variable));
+                                        end
+                                        if self.params.contains(variable) then
+                                            return node(ExprKind.Name("${variable}#"));
+                                        end
+                                        return e;
+                                    else
+                                end
+                            end
+                        else
+                    end
+                else
+            end
+            return super.expr(e);
+        end
+
         override function atExpr(e as Expr) as Expr
             match e.kind
                 case Name(name) then
@@ -178,16 +219,30 @@ end
 // A name declared in several ways is left alone: boxing it could change
 // another variable
 function boxFunction(f as FunctionDecl)
+    // A parameter "by reference" is the caller's box: "x as Int" becomes
+    // "x as Array of Int", and each "x" is "x[0]"
+    var share = new Share();
+    var references = false;
+    for i in 0..<f.params.length do
+        var p = f.params[i];
+        if p.mode == "ref" or p.mode == "immut ref" then
+            var none as Array of TypeRef = [];
+            var held = new TypeRef("Array", false, [p.kind], none);
+            var params = f.params;          // The list itself: changed in place
+            params[i] = new ParamDecl(p.name, held, p.fallback, p.rest, p.mode);
+            share.addVariable(p.name);
+            references = true;
+        end
+    end
     var found = new Found();
     found.block(f.body);
-    if found.shared.length == 0 then
+    if found.shared.length == 0 and not references then
         return;
     end
     var own = new Set of String();
     for p in f.params do
         own.add(p.name);
     end
-    var share = new Share();
     for name in found.shared.items() do
         if found.variables.contains(name) and not found.others.contains(name)
                 and not own.contains(name) then
@@ -199,6 +254,13 @@ function boxFunction(f as FunctionDecl)
         end
     end
     f.body = share.block(f.body);
+    if references then
+        var contracts = f.contracts;
+        for i in 0..<contracts.length do
+            var one = contracts[i];
+            contracts[i] = new Contract(one.requiresIt, share.expr(one.condition), one.line);
+        end
+    end
     var none as Array of TypeRef = [];
     for p in f.params do
         if share.params.contains(p.name) then

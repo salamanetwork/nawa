@@ -1,0 +1,70 @@
+// "params" in methods, constructors, statics and interfaces, and after defaults
+import Nawa.IO;
+class Log
+    public
+        var prefix as String;
+        function Log(prefix as String, params first as Array of String) as Self
+            self.prefix = prefix;
+            echo!("made ${prefix} ${first}");
+        end
+        function add(level as Int, params parts as Array of String) as String
+            return "${self.prefix}:${level} ${parts}";
+        end
+        static function total(params n as Array of Int) as Int
+            var sum = 0;
+            for x in n do
+                sum += x;
+            end
+            return sum;
+        end
+        function tagged(tag as String = "t", params n as Array of Int) as String
+            return "${tag} ${n}";
+        end
+    end
+end
+interface Sink
+    function put(params n as Array of Int) as Int;
+end
+class Counter implements Sink
+    public
+        function put(params n as Array of Int) as Int
+            return n.length;
+        end
+    end
+end
+class Box of T
+    public
+        var items as Array of T = [];
+        function push(params more as Array of T)
+            for m in more do
+                self.items.add(m);
+            end
+        end
+    end
+end
+function via(s as Sink) as Int
+    return s.put(1, 2, 3);
+end
+function show(tag as String = "d", params n as Array of Int) as String
+    return "${tag}${n}";
+end
+function main()
+    var log = new Log("x", "a", "b");
+    var quiet = new Log("y");
+    echo!(log.add(1));
+    echo!(log.add(2, "p", "q"));
+    var some = ["r", "s"];
+    echo!(log.add(3, ..some, "t"));
+    echo!(log.add(4, parts = some));
+    echo!(Log.total());
+    echo!(Log.total(1, 2, 3));
+    echo!(log.tagged());
+    echo!(log.tagged("u", 4, 5));
+    echo!(via(new Counter()));
+    var b = new Box of Int();
+    b.push(1, 2);
+    b.push();
+    b.push(3);
+    echo!(b.items);
+    echo!(show() + " " + show("e") + " " + show("f", 1, 2));
+end

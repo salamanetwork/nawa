@@ -259,3 +259,168 @@ function main()
     immut x = 1;
     x += 1;
 end
+---
+// write 'ref' and a variable
+function f(x as Int by reference)
+end
+function main()
+    var a = 1;
+    f(a);
+end
+---
+// write 'ref' and a variable
+function f(x as Int by reference)
+end
+function main()
+    f(5);
+end
+---
+// this parameter is not 'by reference'
+function f(x as Int)
+end
+function main()
+    var a = 1;
+    f(ref a);
+end
+---
+// pass a variable that may be changed
+function f(x as Int by reference)
+end
+function main()
+    let a = 1;
+    f(ref a);
+end
+---
+// only a local variable can be passed by reference
+const A = 1;
+function f(x as Int by reference)
+end
+function main()
+    f(ref A);
+end
+---
+// is passed by 'ref' twice in one call
+function f(x as Int by reference, y as Int by reference)
+end
+function main()
+    var a = 1;
+    f(ref a, ref a);
+end
+---
+// it can only be called
+function f(x as Int by reference)
+end
+function main()
+    var g = f;
+end
+---
+// is 'by reference': a function value or 'defer' cannot use it
+function f(x as Int by reference)
+    var g = function() as Int => x;
+end
+function main()
+    var a = 1;
+    f(ref a);
+end
+---
+// is an 'immut' parameter: it cannot be changed
+function f(immut x as Int)
+    x = 2;
+end
+function main()
+    f(1);
+end
+---
+// is an 'immut' parameter: it cannot be changed
+function f(immut x as Int by reference)
+    x = 2;
+end
+function main()
+    var a = 1;
+    f(ref a);
+end
+---
+// is an 'immut' parameter
+function g(y as Int by reference)
+end
+function f(immut x as Int by reference)
+    g(ref x);
+end
+function main()
+    var a = 1;
+    f(ref a);
+end
+---
+// 'by reference' is for functions outside a class
+class C
+    public
+        function f(x as Int by reference)
+        end
+    end
+end
+function main()
+end
+---
+// found Array of Int?
+function f(x as Int by reference)
+end
+function main()
+    var a as Int? = 1;
+    f(ref a);
+end
+---
+// expected Array of Any
+function f(x as Any by reference)
+end
+function main()
+    var a = 1;
+    f(ref a);
+end
+---
+// cannot be passed by 'ref' to a task
+function f(x as Int by reference)
+end
+function main()
+    var a = 1;
+    var t = spawn f(ref a);
+end
+---
+// may have no value here
+function f(x as Int by reference)
+end
+function main()
+    let a;
+    f(ref a);
+end
+---
+// this parameter is not 'by reference'
+import Nawa.IO;
+class C
+    public
+        function m(x as Int)
+        end
+    end
+end
+function main()
+    var a = 1;
+    new C().m(ref a);
+end
+---
+// 'ref
+function f(x as Int by reference)
+end
+function main()
+    for i in 0..<3 do
+        f(ref i);
+    end
+end
+---
+// 'params' is the last parameter
+class C
+    public
+        function f(params a as Array of Int, b as Int)
+        end
+    end
+end
+function main()
+end

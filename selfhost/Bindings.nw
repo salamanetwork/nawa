@@ -123,6 +123,8 @@ class Bindings inherits Walker
         var silent as Int = 0;          // A first round of a loop reports nothing
         var touched as Array of Int = [];   // Every variable given a value, in order
         var enums as Array of Array of String = [];    // The cases of each "enum"
+        var takesRef as Map of (String, FunctionDecl) = [:];  // With a "by reference"
+        var outer as Bool = false;      // Is the next function one outside classes
     end
 
     public
@@ -131,6 +133,14 @@ class Bindings inherits Walker
         function Bindings() as Self
             super();
             self.enums.add(["true", "false"]);
+        end
+
+        function hasRefs(f as FunctionDecl)
+            self.takesRef[f.name] = f;
+        end
+
+        function outsideClasses()
+            self.outer = true;
         end
 
         function knows(members as Array of String)
@@ -166,9 +176,12 @@ class Bindings inherits Walker
         end
 
         // ------------------------------------------------ names
+        // "mode": "let", "immut", "auto" and "mut" are followed. The others only
+        // say what may be done with the name: "var" (with a value), "const",
+        // "fixed" (an "immut" parameter), "ref", "immut ref" and ""
         function declare(name as String, mode as String, valued as Bool)
-            if mode == "" then
-                self.names.add(new Name_(name, "", -1, self.depth));
+            if mode != "let" and mode != "immut" and mode != "auto" and mode != "mut" then
+                self.names.add(new Name_(name, mode, -1, self.depth));
                 return;
             end
             var number = self.now.add(valued);
@@ -203,6 +216,9 @@ class Bindings inherits Walker
                 return;
             end
             var found = self.names[at];
+            if (found.mode == "ref" or found.mode == "immut ref") and found.depth < self.depth then
+                self.wrong("'${name}' is 'by reference': a function value or 'defer' cannot use it");
+            end
             if found.number >= 0 and self.now.live and not self.now.sure[found.number] then
                 self.wrong("'${name}' may have no value here: give it one on every path before this");
             end
@@ -214,6 +230,9 @@ class Bindings inherits Walker
                 return;
             end
             var found = self.names[at];
+            if found.mode == "fixed" or found.mode == "immut ref" then
+                self.wrong("'${name}' is an 'immut' parameter: it cannot be changed");
+            end
             if found.number < 0 then
                 return;
             end
@@ -232,7 +251,30 @@ class Bindings inherits Walker
         end
 
         // ------------------------------------------------ functions
+        // What "mut" and "by reference" ask of a parameter
+        function checkParams(f as FunctionDecl, outer as Bool)
+            for i in 0..<f.params.length do
+                var p = f.params[i];
+                var none as Array of TypeRef = [];
+                // "mut x" with no type is "Any", as a "mut" variable is
+                if p.mode == "mut" and p.kind.name == "" then
+                    var params = f.params;      // The list itself: changed in place
+                    params[i] = new ParamDecl(p.name, new TypeRef("Any", false, none, none),
+                                                p.fallback, p.rest, p.mode);
+                end
+                if p.mode == "ref" or p.mode == "immut ref" then
+                    if not outer or f.generics.length > 0 then
+                        self.wrong("'by reference' is for functions outside a class, without 'of'");
+                    end
+                end
+            end
+        end
+
         override function functionDecl(f as FunctionDecl)
+            var outer = self.outer;
+            self.outer = false;
+            self.atLine(f.line);
+            self.checkParams(f, outer);
             var names = self.names;
             var now = self.now;
             var loops = self.loops;
@@ -242,7 +284,13 @@ class Bindings inherits Walker
             self.loops = [];
             self.depth = 0;
             for p in f.params do
-                self.declare(p.name, "", true);
+                var mode = p.mode;
+                if mode == "immut" then
+                    mode = "fixed";
+                else if mode == "mut" or mode == "" then
+                    mode = "var";
+                end
+                self.declare(p.name, mode, true);
             end
             super.functionDecl(f);
             self.names = names;
@@ -268,11 +316,15 @@ class Bindings inherits Walker
                     return self.binding(mode, name, type_, value);
                 case VarDecl(name, type_, value) then
                     var made = self.all(value);
-                    self.declare(name, "", true);
+                    var how = "";
+                    if made.length > 0 then
+                        how = "var";
+                    end
+                    self.declare(name, how, true);
                     return StmtKind.VarDecl(name, type_, made);
                 case ConstDecl(name, type_, value) then
                     var made = self.expr(value);
-                    self.declare(name, "", true);
+                    self.declare(name, "const", true);
                     return StmtKind.ConstDecl(name, type_, made);
                 case Unpack(names, value) then
                     var made = self.expr(value);
@@ -526,12 +578,110 @@ class Bindings inherits Walker
             return patterns;
         end
 
+        // ------------------------------------------------ "ref"
+        // "ref x": "readOnly" for a parameter "immut ... by reference"
+        function passed(name as String, readOnly as Bool)
+            var at = self.position(name);
+            if at < 0 then
+                self.wrong("'ref ${name}': only a local variable can be passed by reference");
+                return;
+            end
+            var found = self.names[at];
+            self.read(name);
+            var mode = found.mode;
+            if mode == "" or (mode != "var" and mode != "ref" and mode != "immut ref"
+                    and mode != "mut" and not readOnly) then
+                self.wrong("'ref ${name}': pass a variable that may be changed, declared with a value");
+            end
+            if mode == "immut ref" and not readOnly then
+                self.wrong("'ref ${name}': '${name}' is an 'immut' parameter");
+            end
+            if found.depth < self.depth then
+                self.wrong("'ref ${name}': not from inside a function value or 'defer'");
+            end
+        end
+
+        // The arguments of a call: those "by reference" are written "ref x",
+        // and no others
+        function callArgs(name as String, args as Array of Arg) as Array of Arg
+            var target as FunctionDecl? = null;
+            if self.position(name) < 0 then
+                target = self.takesRef[name];
+            end
+            var given as Set of String = new Set of String();
+            var made as Array of Arg = [];
+            for i in 0..<args.length do
+                var mode = "";
+                var parameter = "";
+                if target != null then
+                    var params = target.params;
+                    for j in 0..<params.length do
+                        var chosen = j == i;
+                        if args[i].name != "" then
+                            chosen = params[j].name == args[i].name;
+                        end
+                        if chosen then
+                            mode = params[j].mode;
+                            parameter = params[j].name;
+                        end
+                    end
+                end
+                var wanted = mode == "ref" or mode == "immut ref";
+                var variable = refName(args[i].value);
+                if variable == "" then
+                    if wanted then
+                        self.wrong("'${parameter}' of '${name}' is 'by reference': write 'ref' and a variable");
+                    end
+                    made.add(new Arg(args[i].name, self.expr(args[i].value)));
+                    continue;
+                end
+                if not wanted then
+                    self.wrong("'ref ${variable}': this parameter is not 'by reference'");
+                end
+                // Two names for one variable, and one of them may write
+                if given.contains(variable) then
+                    self.wrong("'${variable}' is passed by 'ref' twice in one call");
+                end
+                given.add(variable);
+                self.passed(variable, mode == "immut ref");
+                made.add(args[i]);
+            end
+            return made;
+        end
+
         // ------------------------------------------------ expressions
         override function expr(e as Expr) as Expr
             match e.kind
                 case Name(name) then
                     self.read(name);
+                    if self.takesRef.has(name) and self.position(name) < 0 then
+                        self.wrong("'${name}' has a parameter 'by reference': it can only be called");
+                    end
                     return e;
+                case Call(callee, args) then
+                    var name = match callee.kind
+                        case Name(name) => name;
+                        else => "";
+                    end;
+                    if name == "ref#" then
+                        self.wrong("'ref' is written only for a parameter 'by reference'");
+                        return e;
+                    end
+                    var target = callee;
+                    if name == "" or not self.takesRef.has(name) then
+                        target = self.expr(callee);
+                    end
+                    return new Expr(e.id, ExprKind.Call(target, self.callArgs(name, args)));
+                case Spawn(call) then
+                    match call.kind
+                        case Call(callee, args) then
+                            for a in args do
+                                if refName(a.value) != "" then
+                                    self.wrong("a variable cannot be passed by 'ref' to a task");
+                                end
+                            end
+                        else
+                    end
                 case Lambda(params, returns, arrow, body, own, line) then
                     var before = self.now.copy();
                     var loops = self.loops;
@@ -566,6 +716,26 @@ class Bindings inherits Walker
             return super.expr(e);
         end
     end
+end
+
+// The variable of "ref x", or ""
+function refName(value as Expr) as String
+    match value.kind
+        case Call(callee, args) then
+            match callee.kind
+                case Name(name) then
+                    if name == "ref#" and args.length == 1 then
+                        match args[0].value.kind
+                            case Name(variable) then
+                                return variable;
+                            else
+                        end
+                    end
+                else
+            end
+        else
+    end
+    return "";
 end
 
 // The name of the case a pattern stands for: "Red" for "Red", "Color.Red" and
@@ -608,6 +778,14 @@ function bindVariables(program as ProgramTree) as String
         walk.functionDecl(f);
     end
     for f in program.functions do
+        for p in f.params do
+            if p.mode == "ref" or p.mode == "immut ref" then
+                walk.hasRefs(f);
+            end
+        end
+    end
+    for f in program.functions do
+        walk.outsideClasses();
         walk.functionDecl(f);
     end
     for c in program.classes do

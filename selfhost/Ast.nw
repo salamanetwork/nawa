@@ -496,9 +496,16 @@ end
 // members after it.
 
 // "name as Type = fallback" of a function; "rest" is "params name as Array of T"
-record ParamDecl(name as String, kind as TypeRef, fallback as Array of Expr, rest as Bool)
+// "mode" is what was written before and after it: "", "mut", "immut", and
+// "ref" (by reference), alone or after "immut "
+record ParamDecl(name as String, kind as TypeRef, fallback as Array of Expr, rest as Bool,
+                 mode as String)
     function describe() as String
-        return "(${self.name} ${self.kind.describe()} ${maybeValue(self.fallback)} rest=${self.rest})";
+        var said = "";
+        if self.mode != "" then
+            said = " " + self.mode;
+        end
+        return "(${self.name} ${self.kind.describe()} ${maybeValue(self.fallback)} rest=${self.rest}${said})";
     end
 end
 
