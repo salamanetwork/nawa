@@ -131,6 +131,24 @@ fn native_types() {
         assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}");
         assert_eq!(text(&ran.stderr), "", "{name}");
     }
+    // Pointers and slices are words, not objects: "values.nw" passes them through
+    // every place that wants an object, then runs a hundred thousand rounds of
+    // "at", "offset" and slicing
+    let program = built.scratch.join(format!("values{}", std::env::consts::EXE_SUFFIX));
+    let out = built.nawa(&["build", "tests/native/values.nw", "-o", program.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let wanted = std::fs::read_to_string(root.join("tests/native/values.expected")).unwrap().replace('\r', "");
+    // Collecting before every allocation: a box that nothing holds would be found
+    let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
+    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+    // Had the loop made one object a round there would be over a hundred thousand
+    let ran = Command::new(&program).env("NAWA_GC_STATS", "2").output().unwrap();
+    let report = text(&ran.stderr);
+    let made: usize = report.lines()
+        .find_map(|line| line.strip_prefix("gc: ")?.strip_suffix(" objects made")?.parse().ok())
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(made < 1000, "{report}");
+
     // "nawac" links as "nawa build" does
     let nawac = built.scratch.join(format!("nawac{}", std::env::consts::EXE_SUFFIX));
     let made = built.nawa(&["--legacy-front", "build", "selfhost/nawac.nw", "-o", nawac.to_str().unwrap()]);

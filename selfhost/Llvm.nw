@@ -378,8 +378,36 @@ class LlvmTexts
     end
 end
 
+// The pointer and slice types of the program being written: 1 for a pointer,
+// 2 for a slice. Their values are words, not objects (docs/ar/NATIVE-REPRESENTATION.md)
+class LlvmUnboxed
+    public
+        static var kinds as Map? of (String, Int) = null;    // Set for each program
+
+        static function are(found as Map of (String, Int))
+            LlvmUnboxed.kinds = found;
+        end
+    end
+end
+
+// 1 or 2 for a pointer or slice type, and 0 for every other
+function llvmUnboxed(kind as String) as Int
+    if kind.startsWith("opt ") then
+        // "null" is words of zeros, so "?" changes nothing
+        return llvmUnboxed(kind[4..<kind.length]);
+    end
+    var found = LlvmUnboxed.kinds;
+    if found == null then
+        return 0;
+    end
+    return found[kind] ?? 0;
+end
+
 // Whether a value of this type is in the collector's hands
 function llvmIsReference(kind as String) as Bool
+    if llvmUnboxed(kind) > 0 then
+        return false;
+    end
     if kind.startsWith("opt ") then
         return llvmIsReference(kind[4..<kind.length]);
     end
@@ -404,6 +432,13 @@ end
 
 // The LLVM type of a NIR type; every reference is just "ptr"
 function llvmType(kind as String) as String
+    var words = llvmUnboxed(kind);
+    if words == 1 then
+        return "i64";           // The width of an address: x86-64 only, so far
+    end
+    if words == 2 then
+        return "{ i64, i64 }";  // The address and the length
+    end
     if kind.startsWith("opt ") then
         // A reference is null itself; a number gets a flag beside it
         var inner = llvmType(kind[4..<kind.length]);
@@ -424,10 +459,11 @@ end
 
 // "Int?" and the like: a flag beside a number
 function llvmIsFlagged(kind as String) as Bool
-    return kind.startsWith("opt ") and llvmType(kind) != "ptr";
+    return kind.startsWith("opt ") and llvmUnboxed(kind) == 0 and llvmType(kind) != "ptr";
 end
 
-// How many slots of an object a field takes
+// What a field of an object holds. A pointer or a slice is held there as an
+// object, as it is in a collection, so it is one slot
 function llvmSlots(kind as String) as Int
     if llvmIsFlagged(kind) then
         return 2;
@@ -993,6 +1029,7 @@ class LlvmFunction
         var out as StringBuilder = new StringBuilder();
         var values as Map of (Int, String) = [:];    // The registers that are constants
         var temporaries as Int = 0;
+        var boxes as Int = 0;    // Pointers and slices made objects so far
         var at as Int = 0;                           // The line of the instruction
         var constants as Set of Int = new Set of Int();
         var ints as Set of Int = new Set of Int();   // "u64" registers that hold an Int
@@ -1133,6 +1170,9 @@ class LlvmFunction
             else if kind == "bool" then
                 var byte = self.temporary("zext i1 ${x} to i8");
                 self.line("${r} = call ptr @nawa_rt_text_bool(i8 zeroext ${byte})");
+            else if llvmUnboxed(kind) > 0 then
+                var object = self.box(value);
+                self.line("${r} = call ptr @nawa_rt_show(ptr ${object})");
             else if llvmIsFlagged(kind) then
                 var shown = self.shown(value);
                 var box = self.temporary("call ptr @nawa_rt_box(i32 ${shown[0]}, i64 ${shown[1]})");
@@ -1263,7 +1303,19 @@ class LlvmFunction
                 else => "sge";
             end;
             var equality = name == "eq" or name == "ne";
-            if a == "f64" and b == "f64" then
+            if equality and llvmUnboxed(a) == 1 and llvmUnboxed(b) == 1 then
+                self.line("${r} = icmp ${signed} i64 ${x}, ${y}");
+            else if equality and llvmUnboxed(a) == 2 and llvmUnboxed(b) == 2 then
+                // Both words: the null slice (0, 0) is not an empty one
+                var p = self.temporary("extractvalue { i64, i64 } ${x}, 0");
+                var q = self.temporary("extractvalue { i64, i64 } ${y}, 0");
+                var s = self.temporary("extractvalue { i64, i64 } ${x}, 1");
+                var t = self.temporary("extractvalue { i64, i64 } ${y}, 1");
+                var first = self.temporary("icmp eq i64 ${p}, ${q}");
+                var second = self.temporary("icmp eq i64 ${s}, ${t}");
+                var same = self.temporary("and i1 ${first}, ${second}");
+                self.line("${r} = icmp ${signed} i1 ${same}, true");
+            else if a == "f64" and b == "f64" then
                 // "!=" is true for what is not a number; the others are not
                 var how = match name
                     case "ne" => "une";
@@ -1313,7 +1365,10 @@ class LlvmFunction
             var from = self.kindOf(value);
             var to = self.kindOf(target);
             var int_ = self.ints.contains(value);
-            if from == "i64" and to == "dec" then
+            if llvmUnboxed(from) > 0 and llvmUnboxed(to) > 0 then
+                var whole = llvmType(to);
+                self.line("${r} = select i1 true, ${whole} ${x}, ${whole} zeroinitializer");
+            else if from == "i64" and to == "dec" then
                 self.line("${r} = call ptr @nawa_rt_decimal_from_int(i64 ${x})");
             else if from == "dec" and to == "dec" then
                 self.line("${r} = select i1 true, ptr ${x}, ptr null");
@@ -1444,9 +1499,78 @@ class LlvmFunction
             end
         end
 
+        // A pointer or a slice where an object is wanted: a new record holding its
+        // words, or null. It is put in one of three places of the frame, so that
+        // the collector keeps it until the runtime has taken it
+        function box(value as Int) as String
+            var kind = self.kindOf(value);
+            var bare = kind;
+            if kind.startsWith("opt ") then
+                bare = kind[4..<kind.length];
+            end
+            var number = self.world.classOf(bare);
+            self.world.makes(number);
+            var x = self.value(value);
+            var address = x;
+            var length = "";
+            if llvmUnboxed(kind) == 2 then
+                address = self.temporary("extractvalue { i64, i64 } ${x}, 0");
+                length = self.temporary("extractvalue { i64, i64 } ${x}, 1");
+            end
+            var place = "%bx${self.boxes % 3}";
+            self.boxes += 1;
+            var n = self.fresh();
+            self.line("store ptr null, ptr ${place}");
+            var missing = self.temporary("icmp eq i64 ${address}, 0");
+            self.line("br i1 ${missing}, label %boxed${n}, label %box${n}");
+            self.label("box${n}");
+            var made = self.temporary("call ptr @nawa_rt_new(i32 ${number})");
+            var first = self.slot(made, 0);
+            self.line("store i64 ${address}, ptr ${first}");
+            if length != "" then
+                var second = self.slot(made, 1);
+                self.line("store i64 ${length}, ptr ${second}");
+            end
+            self.line("store ptr ${made}, ptr ${place}");
+            self.line("br label %boxed${n}");
+            self.label("boxed${n}");
+            return self.temporary("load ptr, ptr ${place}");
+        end
+
+        // The words of a boxed pointer or slice, as register "r". Null is zeros.
+        // This reads an object and allocates nothing
+        function unbox(r as String, object as String, kind as String)
+            self.world.texts.declare("@nawa_zeros = internal constant [3 x i64] zeroinitializer");
+            var missing = self.temporary("icmp eq ptr ${object}, null");
+            var from = self.temporary("select i1 ${missing}, ptr @nawa_zeros, ptr ${object}");
+            var first = self.slot(from, 0);
+            if llvmUnboxed(kind) == 1 then
+                self.line("${r} = load i64, ptr ${first}");
+                return;
+            end
+            var address = self.temporary("load i64, ptr ${first}");
+            var second = self.slot(from, 1);
+            var length = self.temporary("load i64, ptr ${second}");
+            var half = self.temporary("insertvalue { i64, i64 } zeroinitializer, i64 ${address}, 0");
+            self.line("${r} = insertvalue { i64, i64 } ${half}, i64 ${length}, 1");
+        end
+
+        // A collection that items are about to be put in is kept from now: an
+        // item that is made an object for it must not collect the collection
+        function hold(target as Int)
+            if target >= 0 and self.rooted(target) then
+                self.line("store ptr ${self.value(target)}, ptr %s${target}");
+            end
+        end
+
         // What the runtime shows a value as: its kind and its bits
         function shown(r as Int) as Array of String
             var kind = self.kindOf(r);
+            if llvmUnboxed(kind) > 0 then
+                var object = self.box(r);
+                var held = self.temporary("ptrtoint ptr ${object} to i64");
+                return ["5", held];
+            end
             var bare = self.value(r);
             var whole = llvmType(kind);
             var inner = whole;
@@ -1503,6 +1627,11 @@ class LlvmFunction
             var kind = self.kindOf(target);
             var whole = llvmType(kind);
             var bits = self.temporary("load i64, ptr %out");
+            if llvmUnboxed(kind) > 0 then
+                var object = self.temporary("inttoptr i64 ${bits} to ptr");
+                self.unbox(r, object, kind);
+                return;
+            end
             if not llvmIsFlagged(kind) then
                 // A missing reference has no bits: it is null already
                 self.fromBits(r, bits, whole);
@@ -1596,6 +1725,16 @@ class LlvmFunction
             var x = self.value(value);
             var kind = self.kindOf(value);
             var inner = llvmType(kind);
+            if llvmUnboxed(self.kindOf(target)) > 0 then
+                self.line("${r} = select i1 true, ${whole} ${x}, ${whole} zeroinitializer");
+                return;
+            end
+            if llvmUnboxed(kind) > 0 then
+                // Into "Any" or an interface: an object is made of the words
+                var object = self.box(value);
+                self.line("${r} = select i1 true, ptr ${object}, ptr null");
+                return;
+            end
             if whole == "ptr" then
                 if inner == "ptr" then
                     self.line("${r} = select i1 true, ptr ${x}, ptr null");
@@ -1614,6 +1753,15 @@ class LlvmFunction
             var r = "%r${target}";
             var whole = llvmType(self.kindOf(value));
             var x = self.value(value);
+            var to = self.kindOf(target);
+            if llvmUnboxed(to) > 0 then
+                if llvmUnboxed(self.kindOf(value)) > 0 then
+                    self.line("${r} = select i1 true, ${whole} ${x}, ${whole} zeroinitializer");
+                else
+                    self.unbox(r, x, to);   // Out of "Any"
+                end
+                return;
+            end
             if whole != "ptr" then
                 self.line("${r} = extractvalue ${whole} ${x}, 1");
                 return;
@@ -1781,6 +1929,15 @@ class LlvmFunction
         function nativeMemory(r as String, name as String, v as Array of String) throws NotYet
             if name.startsWith("x_") then
                 self.externalCall(r, name["x_".length..<name.length], v);
+                return;
+            end
+            if name.startsWith("makePointer") then
+                self.line("${r} = add i64 ${v[0]}, 0");
+                return;
+            end
+            if name.startsWith("makeSlice") then
+                var half = self.temporary("insertvalue { i64, i64 } zeroinitializer, i64 ${v[0]}, 0");
+                self.line("${r} = insertvalue { i64, i64 } ${half}, i64 ${v[1]}, 1");
                 return;
             end
             if name.startsWith("load") or name.startsWith("store") then
@@ -1963,6 +2120,10 @@ class LlvmFunction
             var kind = self.kindOf(value);
             if kind == "str" then
                 self.line("call void @nawa_rt_print_text(ptr ${x}, i64 ${self.at})");
+            else if llvmUnboxed(kind) > 0 then
+                var object = self.box(value);
+                var shown = self.temporary("call ptr @nawa_rt_show(ptr ${object})");
+                self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
             else if llvmIsReference(kind) then
                 var shown = self.temporary("call ptr @nawa_rt_show(ptr ${x})");
                 self.line("call void @nawa_rt_print_text(ptr ${shown}, i64 ${self.at})");
@@ -2021,6 +2182,18 @@ class LlvmFunction
             var kind = self.kindOf(value);
             var whole = llvmType(kind);
             var x = self.value(value);
+            if llvmUnboxed(kind) > 0 then
+                if kind == "opt " + wanted then
+                    var address = x;
+                    if llvmUnboxed(kind) == 2 then
+                        address = self.temporary("extractvalue { i64, i64 } ${x}, 0");
+                    end
+                    self.line("${r} = icmp ne i64 ${address}, 0");
+                else
+                    self.line("${r} = select i1 true, i1 ${kind == wanted}, i1 false");
+                end
+                return;
+            end
             if whole != "ptr" then
                 // A number says what it is; "Int?" says it unless it is null
                 if kind == "opt " + wanted then
@@ -2066,7 +2239,7 @@ class LlvmFunction
         end
 
         function checkInvariant()
-            if not self.world.anyInvariants then
+            if not self.world.anyInvariants or llvmUnboxed(self.code.localKinds[0]) > 0 then
                 return;
             end
             var n = self.fresh();
@@ -2115,6 +2288,16 @@ class LlvmFunction
 
         function getField(target as Int, object as Int, field as Int) throws NotYet
             var r = "%r${target}";
+            var words = llvmUnboxed(self.kindOf(object));
+            if words == 1 then
+                // "address", the only field
+                self.line("${r} = add i64 ${self.value(object)}, 0");
+                return;
+            end
+            if words == 2 then
+                self.line("${r} = extractvalue { i64, i64 } ${self.value(object)}, ${field}");
+                return;
+            end
             var place = self.placeOf(object, field);
             var kind = self.world.shapes[self.world.classOf(self.kindOf(object))].kinds[field];
             var whole = llvmType(kind);
@@ -2125,7 +2308,11 @@ class LlvmFunction
                 var missing = self.temporary("icmp eq i64 ${has}, 0");
                 self.failIf(missing, "field has no value yet");
             end
-            if llvmIsFlagged(kind) then
+            if llvmUnboxed(kind) > 0 then
+                var there = self.slot(x, place[0]);
+                var held = self.temporary("load ptr, ptr ${there}");
+                self.unbox(r, held, kind);
+            else if llvmIsFlagged(kind) then
                 var inner = llvmType(kind[4..<kind.length]);
                 var first = self.slot(x, place[0]);
                 var flag = self.temporary("load i1, ptr ${first}");
@@ -2150,7 +2337,11 @@ class LlvmFunction
                 var there = self.slot(x, place[1]);
                 self.line("store i64 1, ptr ${there}");
             end
-            if llvmIsFlagged(kind) then
+            if llvmUnboxed(kind) > 0 then
+                var held = self.box(value);
+                var to = self.slot(x, place[0]);
+                self.line("store ptr ${held}, ptr ${to}");
+            else if llvmIsFlagged(kind) then
                 var inner = llvmType(kind[4..<kind.length]);
                 var flag = self.temporary("extractvalue ${whole} ${v}, 0");
                 var bare = self.temporary("extractvalue ${whole} ${v}, 1");
@@ -2170,6 +2361,7 @@ class LlvmFunction
             self.world.usesClosure(key_);
             var r = "%r${target}";
             self.line("${r} = call ptr @nawa_rt_tuple()");
+            self.hold(target);
             var code = self.temporary("ptrtoint ptr @nawa_c${number} to i64");
             for word in [code, "${number}"] do
                 self.line("call void @nawa_rt_tuple_add(ptr ${r}, i32 0, i64 ${word}, i32 1)");
@@ -2216,12 +2408,14 @@ class LlvmFunction
                 if direct < 0 then
                     throw new NotYet("llvm: a call of ${name}");
                 end
-                if self.world.isMethod(direct) then
+                if self.world.isMethod(direct) and llvmUnboxed(self.kindOf(args[0])) == 0 then
                     object = self.value(args[0]);
                 end
             else if how == "virtual" then
                 var class_ = self.world.classes[name] ?? -1;
-                object = self.value(args[0]);
+                if llvmUnboxed(self.kindOf(args[0])) == 0 then
+                    object = self.value(args[0]);    // Words are no one's "self"
+                end
                 // With no inheritance, the method is known here
                 if not self.world.inFamily(class_) then
                     direct = self.world.numbers[self.world.shapes[class_].methods[place]] ?? -1;
@@ -2401,17 +2595,20 @@ class LlvmFunction
                         of_ = kind[6..<kind.length];
                     end
                     self.line("${r} = call ptr @nawa_rt_array(i32 ${llvmHeapKind(of_)})");
+                    self.hold(target);
                     for item in items do
                         self.push(r, item);
                     end
                 case NewList(items) then
                     self.line("${r} = call ptr @nawa_rt_list()");
+                    self.hold(target);
                     for item in items do
                         self.push(r, item);
                     end
                 case NewMap(pairs) then
                     var kind = self.kindOf(target);
                     self.line("${r} = call ptr @nawa_rt_map(i32 ${llvmHeapKind(llvmMapKey(kind))}, i32 ${llvmHeapKind(llvmMapValue(kind))})");
+                    self.hold(target);
                     var i = 0;
                     while i + 1 < pairs.length do
                         self.setMap(r, pairs[i], pairs[i + 1]);
@@ -2419,6 +2616,7 @@ class LlvmFunction
                     end
                 case NewTuple(items) then
                     self.line("${r} = call ptr @nawa_rt_tuple()");
+                    self.hold(target);
                     for item in items do
                         self.addItem(r, item);
                     end
@@ -2595,6 +2793,15 @@ class LlvmFunction
             if self.room > 0 then
                 self.line("%parts = alloca [${self.room} x ptr]");
             end
+            // Where a pointer or a slice that was made an object is kept
+            for kind in self.code.kinds do
+                if llvmUnboxed(kind) > 0 then
+                    names.add("%bx0");
+                    names.add("%bx1");
+                    names.add("%bx2");
+                    break;
+                end
+            end
             self.frame = names.length;
             if self.frame == 0 then
                 return;
@@ -2759,6 +2966,13 @@ end
 // reached from the script is written
 function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as Array of String,
                     sources as Array of String) as String throws NotYet
+    var unboxed as Map of (String, Int) = [:];
+    for shape in shapes do
+        if shape.unboxed > 0 then
+            unboxed["obj ${shape.name}"] = shape.unboxed;
+        end
+    end
+    LlvmUnboxed.are(unboxed);
     var world = new LlvmWorld(codes, shapes);
     var texts = world.texts;
     var entry = codes.length - 1;

@@ -8,6 +8,7 @@
 import Nawa.Text;
 import Ast;
 import Nir;
+import Pointers;
 import Walk;
 
 class NotYet inherits Error
@@ -3744,6 +3745,14 @@ function shapeOf(layout as LoweredClass, layouts as Map of (String, LoweredClass
     made.name = layout.name;
     made.parent = layout.parent;
     made.isRecord = layout.isRecord;
+    // Only the records Pointers.nw writes: a program may have its own "RawPointer"
+    if layout.line >= NATIVE_FILE * NATIVE_STRIDE then
+        if layout.name == "RawPointer" or layout.name.startsWith("Pointer of ") then
+            made.unboxed = 1;
+        else if layout.name.startsWith("Slice of ") then
+            made.unboxed = 2;
+        end
+    end
     var names as Array of String = [];
     var kinds as Array of String = [];
     for field in layout.fields do

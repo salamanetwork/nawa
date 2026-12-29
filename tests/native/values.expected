@@ -1,0 +1,20 @@
+array 280 true
+70 10 7 70
+none, at 20, true
+null
+slice of 0
+slice of 3
+map 30 2 true true
+tuple 40 50
+field 50 true true
+field at 60 3 true
+field none true
+record true 10 true
+generic 20 3
+any is a pointer
+any 4 true true true
+closure 60
+true false true true false
+true false true
+0 0 -1
+busy 10500000

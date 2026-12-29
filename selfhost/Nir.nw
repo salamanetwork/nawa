@@ -73,6 +73,9 @@ class Shape
         property name as String = "";
         property parent as String = "";
         property isRecord as Bool = false;           // Compared by value
+        // A pointer (1) or a slice (2), written by Pointers.nw: a native backend
+        // keeps it as one or two words, not as an object. 0 for every other class
+        property unboxed as Int = 0;
         property fields as Array of String = [];      // The parent's first
         property kinds as Array of String = [];       // Their NIR types
         property methods as Array of String = [];     // By slot: "Owner.name"

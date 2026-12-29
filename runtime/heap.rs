@@ -180,6 +180,7 @@ struct Heap {
     objects: Vec<*mut Header>,
     used: usize,      // Bytes
     threshold: usize, // Collect when "used" passes it
+    allocations: u64, // Every object ever made in this heap
     stress: bool,     // Collect at every allocation, and keep what is freed
     collections: u64,
     peak: usize, // The most bytes in use when a collection started
@@ -193,6 +194,7 @@ thread_local! {
         objects: Vec::new(),
         used: 0,
         threshold: SMALLEST,
+        allocations: 0,
         stress: std::env::var_os("NAWA_GC_STRESS").is_some(),
         collections: 0,
         peak: 0,
@@ -300,6 +302,7 @@ impl Heap {
     // Called before an allocation, never after: the new object is not yet in any root
     // Before the new object exists, so it cannot be taken
     fn make_room(&mut self) {
+        self.allocations += 1;
         if self.stress || self.used >= self.threshold || crate::meter::over() {
             self.collect();
             if crate::meter::over() {
@@ -857,6 +860,10 @@ fn close_holes(items: &mut ItemsObject) {
 }
 
 /// For NAWA_GC_STATS: collections done, and objects not yet freed
+pub fn allocations() -> u64 {
+    THE_HEAP.with(|heap| heap.borrow().allocations)
+}
+
 pub fn statistics() -> (u64, usize, usize) {
     THE_HEAP.with(|heap| {
         let heap = heap.borrow();

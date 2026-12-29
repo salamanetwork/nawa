@@ -268,6 +268,8 @@ class NativeWriter
     public
         property names as Map of (String, String) = [:];   // Stand-in -> real
         property calls as Array of String = [];            // The C functions, as natives
+        property makers as Map of (String, String) = [:];   // Type -> what makes its value
+        property made as Array of String = [];             // Their declarations, as natives
         property text as StringBuilder = new StringBuilder();
 
         function NativeWriter(uses as NativeUses, layouts as NativeTypes) as Self
@@ -297,6 +299,25 @@ class NativeWriter
 
         function native(name as String) as String
             return "${self.stand("native memory")}.${name}";
+        end
+
+        // The native that makes a value of a pointer or slice type from its
+        // words. It is one or two registers: nothing is allocated
+        function maker(name as String) as String
+            var found = self.makers[name];
+            if found != null then
+                return self.native(found);
+            end
+            var written = self.stand(name);
+            var me = "makePointer${self.made.length}";
+            var takes = "address as Int";
+            if name.startsWith("Slice of ") then
+                me = "makeSlice${self.made.length}";
+                takes = "address as Int, length as Int";
+            end
+            self.makers[name] = me;
+            self.made.add("${me}(${takes}) as ${written}");
+            return self.native(me);
         end
 
         // Can memory of zeros be read as this type?
@@ -333,14 +354,14 @@ class NativeWriter
             var body = "";
             var stores = "";
             if isAddressName(t.name) then
-                var made = self.stand(t.name);
+                var made = self.maker(t.name);
                 var missing = "${self.native("nullFound")}();";
                 if t.nullable then
                     missing = "return null;";
                 end
                 body = "    var found = ${self.native("load64")}(address);\n"
                     + "    if found == 0 then\n        ${missing}\n    end\n"
-                    + "    return new ${made}(found);\n";
+                    + "    return ${made}(found);\n";
                 if t.nullable then
                     stores = "    var held = 0;\n    if value != null then\n        held = value.address;\n    end\n"
                         + "    ${self.native("store64")}(address, held);\n";
@@ -532,7 +553,7 @@ class NativeWriter
                     missing = "return null;";
                 end
                 body += "    var found = ${call};\n    if found == 0 then\n        ${missing}\n    end\n"
-                    + "    return new ${self.stand(back.name)}(found);\n";
+                    + "    return ${self.maker(back.name)}(found);\n";
             else
                 body += "    return ${call};\n";
             end
@@ -558,7 +579,7 @@ class NativeWriter
                         + "    function offset(bytes as Int) as ${me}\n"
                         + "        var moved = self.address + bytes;\n"
                         + "        if moved == 0 then\n            ${self.native("nullFound")}();\n        end\n"
-                        + "        return new ${me}(moved);\n    end\n"
+                        + "        return ${self.maker(name)}(moved);\n    end\n"
                         + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
                         + "end\n");
                     continue;
@@ -574,8 +595,8 @@ class NativeWriter
                         + "    function offset(elements as Int) as ${me}\n"
                         + "        var moved = self.address + elements * ${layout.size};\n"
                         + "        if moved == 0 then\n            ${self.native("nullFound")}();\n        end\n"
-                        + "        return new ${me}(moved);\n    end\n"
-                        + "    function raw() as ${raw}\n        return new ${raw}(self.address);\n    end\n"
+                        + "        return ${self.maker(name)}(moved);\n    end\n"
+                        + "    function raw() as ${raw}\n        return ${self.maker("RawPointer")}(self.address);\n    end\n"
                         + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
                         + "end\n");
                     if self.uses.casts.contains(name) then
@@ -583,7 +604,7 @@ class NativeWriter
                         self.names[cast] = "cast of ${name}";
                         self.text.add("unsafe function ${cast}(from as ${raw}) as ${me}\n"
                             + "    ${self.native("aligned")}(from.address, ${layout.align});\n"
-                            + "    return new ${me}(from.address);\nend\n");
+                            + "    return ${self.maker(name)}(from.address);\nend\n");
                     end
                     continue;
                 end
@@ -599,10 +620,10 @@ class NativeWriter
                     + "    function slice(from as Int, to as Int) as ${me}\n"
                     + "        if from < 0 or to < from or to > self.length then\n"
                     + "            ${self.native("badSlice")}(from, to, self.length);\n        end\n"
-                    + "        return new ${me}(self.address + from * ${layout.size}, to - from);\n    end\n"
+                    + "        return ${self.maker(name)}(self.address + from * ${layout.size}, to - from);\n    end\n"
                     + "    function at(at as Int) as ${pointer}\n${inside}"
-                    + "        return new ${pointer}(${place});\n    end\n"
-                    + "    function pointer() as ${pointer}\n        return new ${pointer}(self.address);\n    end\n"
+                    + "        return ${self.maker("Pointer of ${writtenNative(t)}")}(${place});\n    end\n"
+                    + "    function pointer() as ${pointer}\n        return ${self.maker("Pointer of ${writtenNative(t)}")}(self.address);\n    end\n"
                     + "    unsafe function release()\n        ${self.native("free")}(self.address);\n    end\n"
                     + "    unsafe function fill(value as ${written})\n"
                     + "        for at in 0..<self.length do\n            nwStore${number}(${place}, value);\n        end\n    end\n"
@@ -620,13 +641,13 @@ class NativeWriter
                     var made = "nwNew${number}";
                     self.names[made] = "allocate of ${name}";
                     self.text.add("unsafe function ${made}(count as Int) as ${me}\n"
-                        + "    return new ${me}(${make}, count);\nend\n");
+                        + "    return ${self.maker(name)}(${make}, count);\nend\n");
                 end
                 if self.uses.filled.contains(name) then
                     var made = "nwFilled${number}";
                     self.names[made] = "filled of ${name}";
                     self.text.add("unsafe function ${made}(count as Int, value as ${written}) as ${me}\n"
-                        + "    var made = new ${me}(${make}, count);\n    made.fill(value);\n    return made;\nend\n");
+                        + "    var made = ${self.maker(name)}(${make}, count);\n    made.fill(value);\n    return made;\nend\n");
                 end
             end
             self.natives();
@@ -652,6 +673,9 @@ class NativeWriter
             all.add("aligned(address as Int, align as Int) as Void");
             all.add("nullFound() as Void");
             for one in self.calls do
+                all.add(one);
+            end
+            for one in self.made do
                 all.add(one);
             end
             self.text.add("class ${self.stand("native memory")}\n    public\n");

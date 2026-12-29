@@ -14,7 +14,7 @@
 - المصفوفات: `Array with depth N of T` متداخلة، و `Array of T[rows, columns]` مستطيلة (row-major). نوعان مختلفان.
 - الاستقلال عن Rust و LLVM و Clang هدف رسمي تدريجي. ‏LLVM يبقى backend اختياريًا.
 
-**يحتاج قرار المالك:** breaking change، تغيير syntax متفق عليه، استبدال نموذج الذاكرة، تبعية خارجية إلزامية، تغيير ضمانات الأمان، حذف مكون بلا بديل، قرار معماري كبير غير مغطى.
+**يحتاج قرار المالك:** تغيير الترخيص، و breaking change، تغيير syntax متفق عليه، استبدال نموذج الذاكرة، تبعية خارجية إلزامية، تغيير ضمانات الأمان، حذف مكون بلا بديل، قرار معماري كبير غير مغطى.
 
 **كل مجموعة عمل:** تنفيذ، اختبارات (ومنها bootstrap عند الحاجة)، CI على Windows و Linux، قياس عند التأثير على الأداء، توثيق، commit مستقل، تقرير قصير.
 
@@ -22,36 +22,23 @@
 
 | البند | الحالة |
 | --- | --- |
-| `Pointer` و `RawPointer` و `Slice` و `?`، و `unsafe`، والذاكرة اليدوية | موجود |
-| `native record` وتخطيط C و `--check-memory` و `external function` | موجود |
-| null Slice مقابل Slice فارغة | موجود ومختبر |
-| منع الرجوع الصامت لمترجم Rust | تم |
-| `--link` في `nawa build` و `nawac` | تم |
-| `offset` لا يصنع مؤشرًا عنوانه 0 | تم |
-| تعارض توثيق `?` داخل `native record` | تم |
-| **تمثيل unboxed بلا GC** (مؤشر 8 bytes، ‏Slice ‏16) | **لم يبدأ التنفيذ** (التصميم أدناه) |
-| رسائل رفض أوضح في VM و REPL | جزئي |
+| `Pointer` و `RawPointer` و `Slice` و `?`، و `unsafe`، والذاكرة اليدوية | تم |
+| `native record` وتخطيط C و `--check-memory` و `external function` | تم |
+| null Slice مقابل Slice فارغة | تم |
+| منع الرجوع الصامت لمترجم Rust، و `--link` في `nawa build` و `nawac` | تم |
+| تمثيل unboxed بلا GC (مؤشر 8 bytes، ‏Slice ‏16) و GC rooting | تم: [التفاصيل](NATIVE-REPRESENTATION.md) |
+| مراجعة pointer arithmetic وحدود الأمان والفاحص | تم: [نموذج الذاكرة](MEMORY-MODEL.md) |
+| رسائل رفض VM و REPL | تم: تقول `use 'nawa build'` |
+| **Target Data Layout** (غير x86-64) | لم يُنفَّذ: عرض العنوان `i64`. ينتقل مع طبقة target في 6.1 ما لم يُطلب قبلها |
+| حقول class/record تحمل المؤشر مُعلَّبًا | مرحلي: الكتابة تحجز |
 
-### تصميم التمثيل unboxed
+## المرحلة 2: نظام المصفوفات — التالية
 
-اليوم كل مؤشر أو Slice هو `record` يكتبه `selfhost/Pointers.nw`، فإنشاؤه يحجز object. الهدف:
-
-- في NIR نوع قيمة: المؤشر `i64`، والـ Slice ‏`{i64, i64}`. ‏`?` بنفس التمثيل، و null = أصفار.
-- ليست مراجع للـ GC: لا roots ولا تتبع.
-- methods تصير نداءً مباشرًا يأخذ القيمة، بلا vtable ولا constructor.
-- **عند الحدود العامة** (عنصر في `Array` أو `Map`، و `Tuple`، و `Any`) تُعلَّب في الـ `record` الحالي. فتبقى المساواة والطباعة كما هي. الحجز هنا مسموح: ليس عملية مؤشر بسيطة.
-- حقل `record` أو class يأخذ خانة أو خانتين، مثل `Int?` اليوم.
-- مواضع الشغل: `llvmType` و `llvmSlots` و `llvmIsReference` و `pass`/`take`/`shown`/`wrap` في `selfhost/Llvm.nw`، وبناء القيمة واستدعاء methods في `selfhost/Lower.nw`، ووصف الحقول في الـ runtime.
-- الخطر الأساسي: object مُعلَّب مؤقت لا يراه الـ GC أثناء نداء يحجز. يلزم له root، واختبارات ضغط.
-- القبول: اختبارات native الحالية كما هي، وعداد الحجز لا يزيد في حلقة `at`/`offset`/slicing، و `tests/native` تشمل كل حدود التعليب مع GC.
-
-## المرحلة 2: المصفوفات متعددة الأبعاد — لم تبدأ
-
-`Array with depth`، ثم المستطيلة (rank ثابت للنوع، والأحجام وقت التشغيل)، فحوص overflow، و VM و native، ثم تخزين compact للأعداد.
+المواصفة: [ARRAYS](ARRAYS.md). ‏2.1 (`Array with depth`) ثم 2.2 (المستطيلة) ثم 2.3 (تخزين compact) ثم 2.4 (API و views).
 
 ## المرحلة 3: Ownership و Borrowing — لم تبدأ
 
-RFC أولًا، ثم نطاق محدود: buffers مملوكة، ومقابض موارد، و Slices مقترضة.
+مسودة الـ RFC: ‏[OWNERSHIP](OWNERSHIP.md). ‏3.1 المواصفة، ‏3.2 buffers مملوكة و move، ‏3.3 borrowing وفاحصه، ‏3.4 المصفوفات والتكامل، ‏3.5 non-lexical lifetimes عند الحاجة.
 
 ## المرحلة 4: ‏FFI و Freestanding
 
@@ -69,6 +56,12 @@ Backend Interface، ثم backend ‏x86-64، ثم object writers (ELF و PE/COFF
 
 Package manager، و LSP و formatter و linter و debugger، ثم الويب والحسابات العلمية و AI و MCP و Embedded و IoT.
 
-## وثائق ناقصة
+## المكتبات المستهدفة
 
-Language Specification، و Type System، و Memory Model، و ABI، و Backend Interface، و Runtime Architecture، و Contribution و Testing guides، و ADRs، وسياسة التوافق. الموجود: GUIDE و NIR و SEMANTICS و SYSTEMS و FOUNDATIONS.
+بجانب الموجود: Collections و Numerics (vectors و matrices و tensors وإحصاء، ثم sparse) و Encoding و Xml و Csv و Compression و Net (TCP و UDP و DNS) و Http و Security (بتطبيقات مدققة) و Data و System و Test و Concurrent و Logging و Diagnostics و Embedded. لا تُعاد تسمية الموجود ولا تُكرر.
+
+## الوثائق
+
+موجود: GUIDE و NIR و SEMANTICS و SYSTEMS و FOUNDATIONS، و[التمثيل الـ native](NATIVE-REPRESENTATION.md) و[نموذج الذاكرة](MEMORY-MODEL.md) و[المصفوفات](ARRAYS.md) و[الملكية](OWNERSHIP.md) و[الـ backend](BACKEND.md).
+
+ناقص: Language Specification، و Type System، و ABI/FFI، و Runtime و GC Architecture، و Standard Library Reference، و Bootstrapping و Contribution و Testing و Developer guides، و ADRs، وسياسة التوافق. الترخيص لا يتغير إلا بقرار المالك.

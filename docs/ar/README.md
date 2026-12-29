@@ -15,6 +15,11 @@
 | [تصميم الـ REPL](REPL-DESIGN.md) | REPL على واجهة Nawa: التصميم والسلوك والقياس |
 | [RFC: ‏NAWA Systems](RFC-SYSTEMS.md) | القرار المعتمد لميزات الأنظمة |
 | [خارطة الطريق المعتمدة](ROADMAP.md) | القرارات والمراحل وحالتها |
+| [التمثيل الـ native](NATIVE-REPRESENTATION.md) | المؤشر و Slice قيمًا، وأين يُحجز object، والقياس |
+| [نموذج الذاكرة](MEMORY-MODEL.md) | الأمان، و `unsafe`، وحدود الفاحص |
+| [المصفوفات](ARRAYS.md) | مواصفة المرحلة 2 |
+| [Ownership و Borrowing](OWNERSHIP.md) | مسودة RFC |
+| [الـ Backend](BACKEND.md) | المعمارية وما ينقصها |
 | [NAWA Systems](SYSTEMS.md) | المؤشرات و Slice و `unsafe` وفحص الذاكرة واستدعاء C |
 | [AI Handoff](AI-HANDOFF.md) | ملف استشارة لـ AI تاني: الوضع والقصور والقرارات |
 

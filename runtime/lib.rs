@@ -265,6 +265,10 @@ pub extern "C" fn nawa_rt_finish() {
     if std::env::var_os("NAWA_GC_STATS").is_some() {
         let (collections, objects, peak) = heap::statistics();
         eprintln!("gc: {collections} collections, {objects} objects left, peak {peak} KB");
+        // NAWA_GC_STATS=2 says also how many objects were made in all
+        if std::env::var_os("NAWA_GC_STATS").is_some_and(|v| v == "2") {
+            eprintln!("gc: {} objects made", heap::allocations());
+        }
     }
 }
 
