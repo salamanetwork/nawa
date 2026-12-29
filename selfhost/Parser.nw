@@ -241,6 +241,10 @@ class Parser
             var name = self.name();
             var kind = self.optionalType();
             var value as Array of Expr = [];
+            // "var m as Array of Int[10, 20];": a rectangular array
+            if kind.length == 1 and self.isSymbol("LBracket") then
+                return self.shaped(name, kind[0]);
+            end
             if self.eat("Assign") then
                 // "var p as Point = new(1, 2);": the class is written once
                 if kind.length == 1 and self.isWord("new")
@@ -259,6 +263,46 @@ class Parser
             end
             self.semicolon();
             return StmtKind.VarDecl(name, kind, value);
+        end
+
+        // The sizes after the type of a variable, and perhaps "= value", the
+        // value every item starts with (without one: zero)
+        function shaped(name as String, written as TypeRef) as StmtKind throws ParseError, LexError
+            var rank = 0;
+            if isGridName(written.name) then
+                rank = rankOf(written.name);
+            else if written.name != "Array" or written.inner.length != 1 then
+                throw self.fail("only 'Array of T' takes sizes: write Array of T[rows, columns]");
+            end
+            if written.nullable then
+                throw self.fail("an array with sizes is never null: remove the '?'");
+            end
+            self.advance(); // [
+            var args as Array of Arg = [];
+            while true do
+                args.add(new Arg("", self.expression()));
+                if not self.eat("Comma") then
+                    break;
+                end
+            end
+            self.expect("RBracket", "']'");
+            if rank != 0 and args.length != rank then
+                throw self.fail("${written.name} takes ${rank} size(s), not ${args.length}");
+            end
+            if args.length > HIGHEST_RANK then
+                throw self.fail("an array has at most ${HIGHEST_RANK} dimensions");
+            end
+            var fill = node(ExprKind.Name("zero#"));
+            if self.eat("Assign") then
+                fill = node(ExprKind.ListOf([self.expression()]));
+            end
+            var owner = "Array with rank ${args.length}";
+            args.add(new Arg("", fill));
+            self.semicolon();
+            var element = written.inner[0];
+            var none as Array of TypeRef = [];
+            var whole = new TypeRef(owner, false, [element], none);
+            return StmtKind.VarDecl(name, [whole], [node(ExprKind.NewObject(owner, args, [element]))]);
         end
 
         // "as Type", if it is there
@@ -1803,7 +1847,21 @@ class Parser
 
         // After "[": an index  a[i],  or a slice  a[from..to]
         function brackets(whole as Expr) as Expr throws ParseError, LexError
+            var fromEnd = self.isSymbol("Caret");
             var index = self.place(whole);
+            // "m[i, j]" of a rectangular array
+            if self.isSymbol("Comma") then
+                if fromEnd then
+                    throw self.fail("'^' cannot be used with more than one index");
+                end
+                var args = [new Arg("", index)];
+                while self.eat("Comma") do
+                    args.add(new Arg("", self.expression()));
+                end
+                self.expect("RBracket", "']'");
+                var many = node(ExprKind.Call(node(ExprKind.Name("at#")), args));
+                return node(ExprKind.Index(whole, many));
+            end
             var inclusive = self.isSymbol("DotDot");
             if self.eat("DotDot") or self.eat("DotDotLess") then
                 var last = self.place(whole);
@@ -2371,8 +2429,11 @@ class Parser
         // which was written. A "?" after "Array" is the outer array's
         function arrayOfDepth(nullable as Bool) as TypeRef throws ParseError, LexError
             self.advance(); // with
+            if self.isName("rank") then
+                return self.arrayOfRank(nullable);
+            end
             if not self.isName("depth") then
-                throw self.fail("expected 'depth': write Array with depth N of T");
+                throw self.fail("expected 'depth' or 'rank': write Array with depth N of T");
             end
             self.advance();
             var depth = 0;
@@ -2394,6 +2455,28 @@ class Parser
                 element = new TypeRef("Array", false, [element], none);
             end
             return new TypeRef("Array", nullable, [element], none);
+        end
+
+        // "Array with rank 2 of Double": a rectangular array (selfhost/Grids.nw).
+        // The rank is part of the type; the sizes are not
+        function arrayOfRank(nullable as Bool) as TypeRef throws ParseError, LexError
+            self.advance(); // rank
+            var rank = 0;
+            match self.peek()
+                case IntNumber(value) then
+                    rank = value;
+                else
+            end
+            if rank < 1 or rank > HIGHEST_RANK then
+                throw self.fail("the rank of an array is a number from 1 to ${HIGHEST_RANK}");
+            end
+            self.advance();
+            if not self.word("of") then
+                throw self.fail("expected 'of'");
+            end
+            var element = self.typeName();
+            var none as Array of TypeRef = [];
+            return new TypeRef("Array with rank ${rank}", nullable, [element], none);
         end
 
         // function(Int, String) as Bool

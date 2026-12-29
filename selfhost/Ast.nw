@@ -206,6 +206,47 @@ function written(items as Array of Expr) as String
     return made.toString();
 end
 
+// ---------------------------------------------- rectangular arrays
+const HIGHEST_RANK = 64;        // Like the depth of an array of arrays
+
+function isGridName(name as String) as Bool
+    return name.startsWith("Array with rank ");
+end
+
+// "Array with rank 3" (or "... of Int") gives 3
+function rankOf(name as String) as Int
+    var rank = 0;
+    for i in 16..<name.length do
+        var digit = "0123456789".indexOf(String(name[i]));
+        if digit == null then
+            break;
+        end
+        rank = rank * 10 + digit;
+    end
+    return rank;
+end
+
+// The indexes of "m[i, j]": the parser keeps them as a call of "at#", which
+// no program can write. One index is just itself
+function severalIndexes(index as Expr) as Array of Expr
+    match index.kind
+        case Call(callee, args) then
+            match callee.kind
+                case Name(name) then
+                    if name == "at#" then
+                        var all as Array of Expr = [];
+                        for one in args do
+                            all.add(one.value);
+                        end
+                        return all;
+                    end
+                else
+            end
+        else
+    end
+    return [index];
+end
+
 function writtenArgs(args as Array of Arg) as String
     var made = "";
     for arg in args do

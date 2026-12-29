@@ -56,14 +56,17 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    let wanted = std::fs::read_to_string(root.join("tests/newfront/depth.expected")).unwrap().replace('\r', "");
-    let (code, out, err) = run(root, &["tests/newfront/depth.nw"], "");
-    assert_eq!((code, out), (Some(0), wanted.clone()), "{err}");
-    let program = scratch.join(format!("depth{}", std::env::consts::EXE_SUFFIX));
-    let (code, _, err) = run(root, &["build", "tests/newfront/depth.nw", "-o", program.to_str().unwrap()], "");
-    assert_eq!(code, Some(0), "{err}");
-    let built_out = Command::new(&program).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted);
+    for name in ["depth", "grid"] {
+        let source = format!("tests/newfront/{name}.nw");
+        let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
+        let (code, out, err) = run(root, &[&source], "");
+        assert_eq!((code, out), (Some(0), wanted.clone()), "{err}");
+        let program = scratch.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let (code, _, err) = run(root, &["build", &source, "-o", program.to_str().unwrap()], "");
+        assert_eq!(code, Some(0), "{err}");
+        let built_out = Command::new(&program).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted);
+    }
     for case in include_str!("newfront/mistakes.txt").replace("\r\n", "\n").split("---\n") {
         let said = case.lines().next().unwrap().trim_start_matches("// ");
         std::fs::write(scratch.join("wrong.nw"), case).unwrap();

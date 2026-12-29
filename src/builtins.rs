@@ -73,6 +73,7 @@ pub enum Builtin {
     TaskPark,
     TaskWake,
     TaskPause,
+    RequireInside, // Array of Int: an index of a rectangular array
 }
 
 impl Builtin {
@@ -106,6 +107,7 @@ impl Builtin {
             ("Array" | "List", "contains") => Has,
             ("Array" | "List", "removeAt") => RemoveAt,
             ("Array", "sort") => Sort,
+            ("Array", "requireInside") => RequireInside,
             ("Map", "has") => MapHas,
             ("Map", "remove") => MapRemove,
             ("Map", "keys") => MapKeys,
@@ -339,6 +341,26 @@ impl Builtin {
                 let items = heap.fields(pop_array(stack)?)?;
                 let at = position(index, items.len())?;
                 items.remove(at)
+            }
+            RequireInside => {
+                let axis = pop_int(stack)?;
+                let index = pop_int(stack)?;
+                let shape = heap.fields(pop_array(stack)?)?.clone();
+                // A negative axis asks only that the size of a dimension is one
+                if axis < 0 {
+                    if index < 0 {
+                        return Err(format!("a dimension cannot be {index}"));
+                    }
+                } else {
+                    let size = match shape.get(axis as usize) {
+                        Some(Value::Int(size)) => *size,
+                        _ => return Err("internal error: not a shape".into()),
+                    };
+                    if index < 0 || index >= size {
+                        return Err(format!("index {index} is outside dimension {axis} of size {size}"));
+                    }
+                }
+                Value::Nothing
             }
             Sort => {
                 heap.fields(pop_array(stack)?)?.sort_by(order);

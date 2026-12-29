@@ -12,6 +12,8 @@ pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
 
 // The file the compiler writes for pointers and slices (selfhost/Pointers.nw)
 const WRITTEN_FOR_POINTERS: usize = crate::loader::LIBRARY + 100;
+// And the one for rectangular arrays (selfhost/Grids.nw)
+const WRITTEN_FOR_GRIDS: usize = crate::loader::LIBRARY + 101;
 
 // An error inside that code is shown at the line of the program that called it,
 // and its functions are left out of the list of calls
@@ -20,13 +22,14 @@ fn at_the_caller(error: &str, calls: &str) -> (String, String) {
     let Some((line, _, message)) = locate(error) else {
         return same();
     };
-    if line / STRIDE != WRITTEN_FOR_POINTERS {
+    let written = |file: usize| file == WRITTEN_FOR_POINTERS || file == WRITTEN_FOR_GRIDS;
+    if !written(line / STRIDE) {
         return same();
     }
     let kept: Vec<&str> = calls.split("\n\u{1}")
         .filter(|call| call.rsplit_once('\u{1}')
             .and_then(|(_, at)| at.parse::<usize>().ok())
-            .map_or(false, |at| at / STRIDE != WRITTEN_FOR_POINTERS))
+            .map_or(false, |at| !written(at / STRIDE)))
         .collect();
     let Some(at) = kept.first().and_then(|call| call.rsplit_once('\u{1}')).map(|c| c.1) else {
         return same();

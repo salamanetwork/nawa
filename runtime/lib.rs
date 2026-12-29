@@ -790,6 +790,21 @@ pub extern "C" fn nawa_rt_contains(array: *const heap::Header, bits: u64, presen
 }
 
 #[no_mangle]
+pub extern "C" fn nawa_rt_require_inside(shape: *mut heap::Header, index: i64, axis: i64, line: i64) {
+    // A negative axis asks only that the size of a dimension is one
+    if axis < 0 {
+        if index < 0 {
+            fail(line, &format!("a dimension cannot be {index}"));
+        }
+        return;
+    }
+    let size = heap::get(shape, axis as usize).bits as i64;
+    if index < 0 || index >= size {
+        fail(line, &format!("index {index} is outside dimension {axis} of size {size}"));
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_sort(array: *mut heap::Header) {
     heap::sort(array)
 }

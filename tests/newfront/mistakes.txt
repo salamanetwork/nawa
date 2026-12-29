@@ -17,3 +17,70 @@ end
 function main()
     var a as Array with depth 2 of Int = [1];
 end
+---
+// takes 2 index(es), not 1
+function main()
+    var p as Array of Int[2, 2];
+    p[1] = 0;
+end
+---
+// takes 2 index(es), not 3
+function main()
+    var p as Array of Int[2, 2];
+    p[1, 1, 1] = 0;
+end
+---
+// only an 'Array with rank N' takes more than one index
+function main()
+    var p = [1, 2];
+    p[1, 0] = 3;
+end
+---
+// cannot compare Array with rank 1 of Int
+function main()
+    var p as Array of Int[2];
+    var same = p == p;
+end
+---
+// there is no zero value of Array
+function main()
+    var p as Array of Array of Int[2];
+end
+---
+// only 'Array of T' takes sizes
+function main()
+    var p as Int[2];
+end
+---
+// the rank of an array is a number from 1 to 64
+function main()
+    var p as Array with rank 65 of Int;
+end
+---
+// takes 2 size(s), not 1
+function main()
+    var p as Array with rank 2 of Int[2];
+end
+---
+// expected Array with rank 3 of Int, found Array with rank 2 of Int
+function main()
+    var p as Array of Int[2, 2];
+    var q as Array with rank 3 of Int = p;
+end
+---
+// '^' cannot be used with more than one index
+function main()
+    var p as Array of Int[2, 2];
+    p[^1, 0] = 1;
+end
+---
+// index 2 is outside dimension 1 of size 2
+function main()
+    var p as Array of Int[2, 2];
+    p[0, 2] = 1;
+end
+---
+// a dimension cannot be -1
+function main()
+    var p as Array of Int[2, 0 - 1];
+end

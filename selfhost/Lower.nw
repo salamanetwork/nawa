@@ -1207,6 +1207,7 @@ class Lowering
             var slot = -1;
             var whole = -1;
             var key = -1;
+            var keys as Array of Int = [];  // ... all of them, of "m[i, j]"
             var kind = "";
             var object = -1;
             var place = -1;
@@ -1255,10 +1256,20 @@ class Lowering
                         kind = valueKind(mapped);
                         wanted = keyKind(mapped);
                     end
-                    if kind == "" then
-                        throw new NotYet("assigning into a ${mapped}");
+                    if mapped.startsWith("obj Array with rank ") then
+                        sliced = true;
+                        var on = self.classOf(mapped);
+                        kind = self.typed(on.slots[on.slotAt("get")].code.returns[0]);
+                        for one in severalIndexes(at_) do
+                            keys.add(self.expressionAs(one, "i64"));
+                        end
+                    else
+                        if kind == "" then
+                            throw new NotYet("assigning into a ${mapped}");
+                        end
+                        key = self.expressionAs(at_, wanted);
+                        keys.add(key);
                     end
-                    key = self.expressionAs(at_, wanted);
                 case Member(owner, name) then
                     if copyOf < 0 then
                     var key_ = self.staticKey(owner, name);
@@ -1298,7 +1309,7 @@ class Lowering
                     before = self.read(object, field);
                 else
                     if sliced then
-                        before = self.sliceCall(whole, "get", [key]);
+                        before = self.sliceCall(whole, "get", keys);
                     else
                         before = self.value(kind, Op.Index(whole, key));
                     end
@@ -1328,7 +1339,9 @@ class Lowering
                 end
             else
                 if sliced then
-                    self.sliceCall(whole, "set", [key, answer]);
+                    var values = keys.copy();
+                    values.add(answer);
+                    self.sliceCall(whole, "set", values);
                 else
                     self.effect(Op.SetIndex(whole, key, answer));
                 end
@@ -1689,6 +1702,13 @@ class Lowering
                     var whole = self.sure(self.expression(of_));
                     if self.kindOf(whole).startsWith("obj Slice of ") then
                         return self.sliceCall(whole, "get", [self.expressionAs(at_, "i64")]);
+                    end
+                    if self.kindOf(whole).startsWith("obj Array with rank ") then
+                        var places as Array of Int = [];
+                        for one in severalIndexes(at_) do
+                            places.add(self.expressionAs(one, "i64"));
+                        end
+                        return self.sliceCall(whole, "get", places);
                     end
                     var item = itemKind(self.kindOf(whole));
                     if self.kindOf(whole) == "str" then

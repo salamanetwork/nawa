@@ -216,6 +216,10 @@ end
 // Only elements with an order can be sorted
 extend Array of Int
     mutating native function sort() as Void;
+    // For rectangular arrays: this is their shape. Stops the program unless
+    // "index" is inside dimension "axis"; with a negative axis, unless "index"
+    // can be the size of a dimension
+    native function requireInside(index as Int, axis as Int) as Void;
 end
 extend Array of Float
     mutating native function sort() as Void;

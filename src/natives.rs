@@ -66,6 +66,10 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
             [list, at] if **at == I64 => element(list).ok_or("wrong arguments"),
             _ => wrong(),
         },
+        RequireInside => match args {
+            [list, a, b] if element(list) == Some(I64) && **a == I64 && **b == I64 => Ok(Void),
+            _ => wrong(),
+        },
         Sort => match args {
             [list] if element(list).is_some() => Ok(Void),
             _ => wrong(),

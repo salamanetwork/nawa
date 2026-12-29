@@ -1,0 +1,111 @@
+// Rectangular arrays: "Array of T[rows, columns]", "Array with rank N of T"
+import Nawa.IO;
+import Nawa.Types.*;
+
+function corner(m as Array with rank 2 of Float) as Float
+    return m[0, 0];
+end
+
+function shapes()
+    var vector as Array of Int[5];
+    vector[2] = 7;
+    vector[^1] += 3;
+    echo!("${vector[2]} ${vector[4]} ${vector.length} ${vector.rank}");
+
+    var matrix as Array of Int[10, 20];
+    matrix[2, 5] = 100;
+    matrix[2, 5] += 1;
+    echo!("${matrix[2, 5]} ${matrix.shape()} ${matrix.strides()} ${matrix.length}");
+
+    var cube as Array of Double[10, 20, 30];
+    cube[9, 19, 29] = 2.5;
+    echo!("${cube[9, 19, 29]} ${cube.length}");
+
+    var rows = 3;
+    var columns = 4;
+    var d as Array of Double[rows, columns];
+    d[2, 3] = 1.5;
+    echo!("${corner(d)} ${d[2, 3]} ${d.shape()}");
+
+    var names as Array of String[2, 2] = "x";
+    names[1, 1] = "y";
+    echo!("${names.toArray()}");
+
+    var none as Array of Bool[0, 3];
+    echo!("${none.isEmpty} ${none.shape()}");
+
+    var other = d.copy();
+    var same = d;
+    other[0, 0] = 9.0;
+    same[0, 1] = 8.0;
+    echo!("${d[0, 0]} ${d[0, 1]} ${other[0, 1]}");
+
+    var deep as Array of Int[1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1, 1,1,1,2,3, 1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1];
+    deep[0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,1,2, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0] = 4;
+    echo!("${deep.rank} ${deep.length}");
+end
+
+class Point
+    public var x as Int = 0; end
+    public function Point(x as Int) as Self
+        self.x = x;
+    end end
+end
+
+class Board
+    private
+        var cells as Array with rank 2 of Int;
+    end
+    public
+        function Board(cells as Array with rank 2 of Int) as Self
+            self.cells = cells;
+        end
+        function bump(r as Int, c as Int)
+            self.cells[r, c] += 1;
+            self.cells[r, c] *= 10;
+        end
+        function at(r as Int, c as Int) as Int
+            return self.cells[r, c];
+        end
+    end
+end
+
+class Holder of T
+    private
+        var data as Array with rank 2 of T;
+    end
+    public
+        function Holder(data as Array with rank 2 of T) as Self
+            self.data = data;
+        end
+        function first() as T
+            return self.data[0, 0];
+        end
+    end
+end
+
+function total of T(m as Array with rank 2 of T) as Int
+    return m.length;
+end
+
+function main()
+    shapes();
+    var cells as Array of Int[3, 3];
+    var b = new Board(cells);
+    b.bump(1, 1);
+    echo!("${b.at(1, 1)} ${cells[1, 1]}");
+    var h = new Holder of Int(cells);
+    echo!("${h.first()} ${total of Int(cells)}");
+    var small as Array of Int32[2, 2];
+    var bytes as Array of Byte[4];
+    var singles as Array of Float32[2];
+    var money as Array of Decimal[2];
+    var letters as Array of Char[2];
+    var maybe as Array of Point?[2, 2];
+    echo!("${small[1, 1]} ${bytes[3]} ${singles[0]} ${money[1]} ${letters.length} ${maybe[0, 0] == null}");
+    var points as Array of Point[2, 2] = new Point(5);
+    echo!("${points[1, 1].x}");
+    var jagged as Array of Array with rank 2 of Int = [cells];
+    jagged[0][2, 2] = 4;
+    echo!("${cells[2, 2]}");
+end

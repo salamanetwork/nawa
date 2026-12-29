@@ -1,0 +1,298 @@
+// Grids.nw: rectangular arrays, "Array with rank N of T" (docs/ar/ARRAYS.md).
+//
+// They are not built into the checker or the back ends. For each rank a program
+// uses, a generic class is written here in Nawa: one flat array of items, the
+// size of each dimension, and "get" / "set" that check every index. The generics
+// pass then makes a copy for each element type, named as the program wrote it.
+//
+// The template is written with the stand-in name "nwGrid", as a program cannot
+// write "Array with rank 2" as a name; a walk then puts the real name in.
+import Nawa.Text;
+import Nawa.Set;
+import Ast;
+import Walk;
+import Lexer;
+import Parser;
+
+// Where the code written here is said to be: in the standard library
+const GRID_FILE = 4101;
+const GRID_STRIDE = 1000000;
+
+// Finds the ranks a program uses, and fills the "no value was written" mark of
+// a declaration such as "var m as Array of Int[10, 20];" with zero
+class GridUses inherits Walker
+    private
+        var line as Int = 0;
+    end
+
+    public
+        property ranks as Set of String = new Set of String();   // Names
+        property order as Array of Int = [];
+        property mistake as String = "";
+
+        function GridUses() as Self
+            super();
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            self.atLine(s.line);
+            return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        function wrong(message as String)
+            if self.mistake == "" then
+                self.mistake = "${self.line}:1: ${message}";
+            end
+        end
+
+        function use(name as String)
+            if not isGridName(name) or name.indexOf(" of ") != null then
+                return;
+            end
+            if not self.ranks.contains(name) then
+                self.ranks.add(name);
+                self.order.add(rankOf(name));
+            end
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            self.use(t.name);
+            return t;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case NewObject(owner, args, types) then
+                    self.use(owner);
+                    if isGridName(owner) and args.length > 0 and isZeroMark(args[args.length - 1].value) then
+                        var made = args.copy();
+                        var fill = node(ExprKind.ListOf([self.zeroOf(types[0])]));
+                        made[made.length - 1] = new Arg("", fill);
+                        return node(ExprKind.NewObject(owner, made, types));
+                    end
+                else
+            end
+            return e;
+        end
+
+        // The value every item starts with when none is written
+        function zeroOf(element as TypeRef) as Expr
+            if element.nullable then
+                return node(ExprKind.NullValue);
+            end
+            var name = element.name;
+            if element.inner.length == 0 and element.items.length == 0 then
+                if name == "Int" or name == "#Byte" or name == "#Bit" or name == "#Short"
+                        or name == "#Word" or name == "#Int8" or name == "#Int32"
+                        or name == "#UnsignedInteger32" or name == "#UnsignedInteger64" then
+                    return node(ExprKind.IntValue(0));
+                end
+                if name == "Float" or name == "#Float32" then
+                    return node(ExprKind.FloatValue(0.0));
+                end
+                if name == "Decimal" then
+                    return node(ExprKind.DecimalValue("0"));
+                end
+                if name == "Bool" then
+                    return node(ExprKind.BoolValue(false));
+                end
+                if name == "String" then
+                    return node(ExprKind.TextValue(""));
+                end
+                if name == "Char" then
+                    return node(ExprKind.CharValue('\0'));
+                end
+            end
+            self.wrong("there is no zero value of ${name}: give the value every item starts with, after the sizes: '= value'");
+            return node(ExprKind.NullValue);
+        end
+    end
+end
+
+// The mark the parser leaves where a value was not written
+function isZeroMark(e as Expr) as Bool
+    return match e.kind
+        case Name(name) => name == "zero#";
+        else => false;
+    end;
+end
+
+// "d0, d1, d2": one piece for each dimension
+function eachAxis(rank as Int, before as String, after as String) as String
+    var parts as Array of String = [];
+    for i in 0..<rank do
+        parts.add("${before}${i}${after}");
+    end
+    return parts.join(", ");
+end
+
+// The template of one rank, with the stand-in name "nwGrid"
+function writtenGrid(rank as Int) as String
+    var sizes = eachAxis(rank, "d", " as Int");
+    var own = eachAxis(rank, "self.sizes[", "]");
+    var indexes = eachAxis(rank, "i", " as Int");
+    var places = eachAxis(rank, "i", "");
+    var count = "d0";
+    var at = "        var at = i0;\n";
+    var checks = "        self.sizes.requireInside(i0, 0);\n";
+    for i in 1..<rank do
+        count += " * d${i}";
+        checks += "        self.sizes.requireInside(i${i}, ${i});\n";
+        at += "        at = at * self.sizes[${i}] + i${i};\n";
+    end
+
+    return "class nwGrid of nwT\n"
+        + "private\n"
+        + "    var items as Array of nwT;\n"
+        + "    var sizes as Array of Int;\n"
+        + "    function position(${indexes}) as Int\n"
+        + checks + at
+        + "        return at;\n"
+        + "    end\n"
+        + "end\n"
+        + "public\n"
+        // "values" is every item in order, or one value for all of them
+        + "    function nwGrid(${sizes}, values as Array of nwT) as Self\n"
+        + "        var shape = [${eachAxis(rank, "d", "")}];\n"
+        + "        for size in shape do shape.requireInside(size, -1); end\n"
+        + "        var count = ${count};\n"
+        + "        var made as Array of nwT = [];\n"
+        + "        if values.length == 1 then\n"
+        + "            for i in 0..<count do made.add(values[0]); end\n"
+        + "        else\n"
+        + "            assert values.length == count;\n"
+        + "            for one in values do made.add(one); end\n"
+        + "        end\n"
+        + "        self.sizes = shape;\n"
+        + "        self.items = made;\n"
+        + "    end\n"
+        + "    property rank as Int get return ${rank}; end end\n"
+        + "    property length as Int get return self.items.length; end end\n"
+        + "    property isEmpty as Bool get return self.items.length == 0; end end\n"
+        + "    function get(${indexes}) as nwT\n"
+        + "        return self.items[self.position(${places})];\n"
+        + "    end\n"
+        + "    function set(${indexes}, value as nwT)\n"
+        + "        self.items[self.position(${places})] = value;\n"
+        + "    end\n"
+        + "    function shape() as Array of Int\n"
+        + "        return self.sizes.copy();\n"
+        + "    end\n"
+        + "    function strides() as Array of Int\n"
+        + "        var made = self.sizes.copy();\n"
+        + "        var step = 1;\n"
+        + "        var axis = made.length - 1;\n"
+        + "        while axis >= 0 do\n"
+        + "            made[axis] = step;\n"
+        + "            step *= self.sizes[axis];\n"
+        + "            axis -= 1;\n"
+        + "        end\n"
+        + "        return made;\n"
+        + "    end\n"
+        + "    function fill(value as nwT)\n"
+        + "        for i in 0..<self.items.length do self.items[i] = value; end\n"
+        + "    end\n"
+        // Separate from this one; items that are objects are still shared
+        + "    function copy() as nwGrid of nwT\n"
+        + "        return new nwGrid of nwT(${own}, self.items);\n"
+        + "    end\n"
+        + "    function toArray() as Array of nwT\n"
+        + "        return self.items.copy();\n"
+        + "    end\n"
+        + "end\n"
+        + "end\n";
+end
+
+// Puts the real name of the class where the stand-in is written
+class GridNames inherits Walker
+    private
+        var name as String = "";
+    end
+
+    public
+        function GridNames(name as String) as Self
+            super();
+            self.name = name;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            if t.name == "nwGrid" then
+                return new TypeRef(self.name, t.nullable, t.inner, t.items);
+            end
+            return t;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case NewObject(owner, args, types) then
+                    if owner == "nwGrid" then
+                        return node(ExprKind.NewObject(self.name, args, types));
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Gives "" or the mistake as "<line>:1: <message>"
+function gridTypes(program as ProgramTree) as String
+    var uses = new GridUses();
+    for c in program.classes do
+        uses.classDecl(c);
+    end
+    for f in program.functions do
+        uses.functionDecl(f);
+    end
+    for f in program.tests do
+        uses.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            uses.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for one in program.consts do
+        consts.add(uses.fieldDecl(one));
+    end
+    program.consts = consts;
+    program.statements = uses.block(program.statements);
+    for extension in program.extensions do
+        for m in extension.methods do
+            uses.functionDecl(m.code);
+        end
+    end
+    if uses.mistake != "" then
+        return uses.mistake;
+    end
+    var line = GRID_FILE * GRID_STRIDE + 1;
+    for rank in uses.order do
+        var name = "Array with rank ${rank}";
+        try
+            var tokens = new Lexer(writtenGrid(rank), line).tokenize();
+            var made = new Parser(tokens).file();
+            var names = new GridNames(name);
+            for c in made.classes do
+                names.classDecl(c);
+                c.name = name;
+                for m in c.methods do
+                    if m.code.name == "nwGrid" then
+                        m.code.name = name;     // Its constructor
+                    end
+                end
+                program.addClasses(c);
+            end
+        catch e as ParseError
+            return "internal error in the code for rectangular arrays: ${e.message}";
+        catch e as LexError
+            return "internal error in the code for rectangular arrays: ${e.message}";
+        end
+        line += 500;
+    end
+    return "";
+end

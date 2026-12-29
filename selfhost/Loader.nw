@@ -21,6 +21,7 @@ import Expand;
 import Types;
 import Generics;
 import Pointers;
+import Grids;
 import Desugar;
 
 // What stops the loading, already written the way it is shown
@@ -314,6 +315,9 @@ class Loader
                 throw new LoadError("${e.line}:1: ${e.message}");
             end
             var problem = renameTypes(program, asked.contains("Nawa.Types"));
+            if problem == "" then
+                problem = gridTypes(program);
+            end
             if problem == "" then
                 problem = expandGenerics(program);
             end

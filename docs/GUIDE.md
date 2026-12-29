@@ -1626,6 +1626,25 @@ end
 `Array with depth 3 of Int` هي نفسها `Array of Array of Array of Int`، مكتوبة أقصر. العمق رقم من 1 إلى 64،
 والمصفوفات الداخلية ما بتتعملش لوحدها. (في الواجهة المكتوبة بـ Nawa بس.)
 
+### مصفوفات مستطيلة
+
+```nawa
+var matrix as Array of Int[10, 20];        // 200 صفر
+matrix[2, 5] = 100;
+var names as Array of String[2, 2] = "x";  // القيمة اللي يبدأ بيها كل عنصر
+
+function trace(m as Array with rank 2 of Int) as Int
+    var sum = 0;
+    for i in 0..<m.shape()[0] do
+        sum += m[i, i];
+    end
+    return sum;
+end
+```
+
+الأحجام ثابتة بعد الإنشاء، وكل index بيتفحص. `var b = matrix;` مش نسخة: `matrix.copy()` هي النسخة.
+التفاصيل في [ar/ARRAYS.md](ar/ARRAYS.md). (في الواجهة المكتوبة بـ Nawa بس.)
+
 ### اختصارات للكتابة
 
 - `a[^1]` آخر عنصر، و `a[0..^1]` الكل ما عدا الأخير.

@@ -103,6 +103,7 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_remove_at(ptr, i64, i64, ptr)",
         "declare zeroext i8 @nawa_rt_contains(ptr, i64, i32)",
         "declare void @nawa_rt_sort(ptr)",
+        "declare void @nawa_rt_require_inside(ptr, i64, i64, i64)",
         "declare ptr @nawa_rt_copy(ptr)",
         "declare ptr @nawa_rt_part(ptr, i64, i64, i32, i64)",
         "declare ptr @nawa_rt_join(ptr, ptr, i64)",
@@ -1698,6 +1699,8 @@ class LlvmFunction
                     if target >= 0 then
                         self.take(target);
                     end
+                case "Array.requireInside" then
+                    self.line("call void @nawa_rt_require_inside(ptr ${first}, i64 ${self.value(args[1])}, i64 ${self.value(args[2])}, i64 ${self.at})");
                 case "Array.sort" then
                     self.line("call void @nawa_rt_sort(ptr ${first})");
                 case "Array.joinText" then

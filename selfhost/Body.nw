@@ -66,7 +66,7 @@ function hasNative(owner as String, name as String) as Bool
     var all = [
         "String.contains", "String.split", "String.trim", "String.toUpper", "String.toLower",
         "String.indexOf", "String.startsWith", "String.endsWith", "String.replace",
-        "String.repeat", "String.padLeft", "String.padRight", "Array.joinText",
+        "String.repeat", "String.padLeft", "String.padRight", "Array.joinText", "Array.requireInside",
         "Char.isDigit", "Char.isLetter", "Char.isAlphanumeric", "Char.isWhitespace", "Char.code",
         "Float.toFixed", "Decimal.round", "Decimal.toFixed", "Decimal.abs",
         "Array.add", "List.add", "Array.contains", "List.contains", "Array.removeAt",
@@ -819,6 +819,39 @@ class Checker inherits Rules
                 else
                     return false;
             end
+        end
+
+        // Is this an "Array with rank N of T"?
+        function isGrid(t as Ty) as Bool
+            match t
+                case TObject(owner) then
+                    var info = self.globals.classes[owner];
+                    return isGridName(owner) and info != null
+                        and info.def.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+                else
+                    return false;
+            end
+        end
+
+        // "m[i, j]": one Int for each dimension
+        function gridElement(t as Ty, index as Expr) as Ty throws CheckError
+            var given = severalIndexes(index);
+            var rank = rankOf(t.name());
+            if given.length != rank then
+                throw new CheckError("${t.show()} takes ${rank} index(es), not ${given.length}");
+            end
+            for one in given do
+                self.same(Ty.TInt, self.typeOf(one), "index");
+            end
+            var info = self.globals.classes[t.name()];
+            if info != null then
+                for one in info.def.methods do
+                    if one.code.name == "get" then
+                        return self.resolve(one.code.returns[0]);
+                    end
+                end
+            end
+            throw new CheckError("${t.show()} cannot be indexed");
         end
 
         // "block[i]": what the "get" of its class gives
@@ -2363,6 +2396,12 @@ class Checker inherits Rules
             if self.isNativeSlice(whole) then
                 return self.sliceElement(whole, index);
             end
+            if self.isGrid(whole) then
+                return self.gridElement(whole, index);
+            end
+            if severalIndexes(index).length > 1 then
+                throw new CheckError("only an 'Array with rank N' takes more than one index, not ${whole.show()}");
+            end
             if whole.tag() == "Map" then
                 self.checkValue(whole.parts()[0], index, "key");
                 var value = whole.parts()[1];
@@ -2507,6 +2546,11 @@ class Checker inherits Rules
                 var a = left.unwrapped();
                 var b = right.unwrapped();
                 var apart = ["Void", "Array", "List", "Tuple", "Map", "Function"];
+                if self.isGrid(a) or self.isGrid(b) then
+                    if a.tag() != "Null" and b.tag() != "Null" then
+                        throw new CheckError("cannot compare ${left.show()} with ${right.show()}");
+                    end
+                end
                 var ok = wider(a, b) != null
                     or (a.tag() == "Null" and b.tag() != "Void")
                     or (b.tag() == "Null" and a.tag() != "Void")
