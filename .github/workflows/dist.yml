@@ -20,6 +20,7 @@ jobs:
         run: |
           cp tests/modules/values.nw dist-check.nw
           dist/nawa dist-check.nw > wanted.txt 2>&1 || true
+          docker pull -q debian:bookworm-slim
           docker run --rm --network none -v "$PWD/dist:/opt/nawa:ro" -v "$PWD:/work:ro" -w /work \
             debian:bookworm-slim sh -c '! command -v clang && ! command -v cargo && \
             /opt/nawa/nawa --new-front dist-check.nw' > found.txt 2>&1 || true
