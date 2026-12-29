@@ -32,6 +32,21 @@ fn place(variable: &str, name: &str) -> Result<PathBuf, String> {
     Ok(own.parent().unwrap_or(Path::new(".")).join(name))
 }
 
+// On Unix a new folder can be closed to other users while it is made. Windows
+// has no such mode: a folder in the user's own temp folder is already private
+#[cfg(unix)]
+fn folder_maker() -> fs::DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut maker = fs::DirBuilder::new();
+    maker.mode(0o700);
+    maker
+}
+
+#[cfg(not(unix))]
+fn folder_maker() -> fs::DirBuilder {
+    fs::DirBuilder::new()
+}
+
 // A new folder that only this user can look into. It must not be there yet, so
 // that nothing another user put at this name is used
 pub fn private_folder() -> Result<PathBuf, String> {
@@ -39,10 +54,7 @@ pub fn private_folder() -> Result<PathBuf, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let folder = env::temp_dir().join(format!("nawa-front-{}-{nanos}", process::id()));
-    let mut maker = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
-    maker.create(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    folder_maker().create(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     Ok(folder)
 }
 

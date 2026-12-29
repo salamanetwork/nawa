@@ -33,6 +33,12 @@ jobs:
           # An older LLVM already on the runner must not be used instead
           if ("$version" -notmatch 'version 23\.') { exit 1 }
           "NAWA_CLANG=$($clang.FullName)" >> $env:GITHUB_ENV
+      # The Rust code must build without one warning, on both systems: some code
+      # is only there on one of them
+      - name: No warnings
+        run: cargo check --release --all-targets
+        env:
+          RUSTFLAGS: "-D warnings"
       - run: cargo test
         env:
           NAWA_REQUIRE_CLANG: "1"
