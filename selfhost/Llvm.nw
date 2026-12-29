@@ -2669,6 +2669,9 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
     for index in 0..<codes.length do
         if written.contains(index) then
             var shown = llvmShown(codes[index].name);
+            if codes[index].shown != "" then
+                shown = codes[index].shown;
+            end
             var name = texts.bytes(shown);
             out.add("  call void @nawa_rt_function(i32 ${index}, ptr ${name}, i64 ${byteLength(shown)})\n");
         end

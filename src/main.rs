@@ -146,7 +146,7 @@ fn run_tests(code: &bytecode::Bytecode, path: &str, files: &[SourceFile]) -> boo
 // "nawa run-module program.nwm [arguments]": loads a NIR module, checks it and
 // runs it on the VM. "run-module --test" runs its "test" blocks as "nawa test"
 // does. With NAWA_TIMINGS set it says how long loading took
-fn run_module(path: &str, args: &[String], testing: bool) {
+fn run_module(path: &str, args: &[String], testing: bool, roots: &[std::path::PathBuf]) {
     let start = std::time::Instant::now();
     let refuse = |e: String| -> ! {
         eprintln!("{path}: {e}");
@@ -167,11 +167,11 @@ fn run_module(path: &str, args: &[String], testing: bool) {
     }
     let main = checked.files().first().map_or(path, String::as_str);
     if testing {
-        let passed = run_tests(&code, main, &module::sources(&checked));
+        let passed = run_tests(&code, main, &module::sources(&checked, roots));
         process::exit(if passed { 0 } else { 1 });
     }
     if let Err(message) = vm::run(&code, args, &mut io::stdin().lock(), &mut io::stdout()) {
-        let files = module::sources(&checked);
+        let files = module::sources(&checked, roots);
         eprint!("{}", diagnostics::render(main, &files, &message));
         process::exit(1);
     }
@@ -379,11 +379,23 @@ fn tool() {
         return setup(&args[1..]);
     }
     // Experimental: runs a NIR module written by the compiler in Nawa
-    if args.first().map_or(false, |a| a == "run-module") && args.len() >= 2 {
-        return match args[1] == "--test" && args.len() == 3 {
-            true => run_module(&args[2], &[], true),
-            false => run_module(&args[1], &args[2..], false),
-        };
+    // "run-module [--test] [--sources <folder>]... module.nwm [arguments]"
+    if args.first().map_or(false, |a| a == "run-module") {
+        let (mut testing, mut roots, mut at) = (false, Vec::new(), 1);
+        loop {
+            match args.get(at).map(String::as_str) {
+                Some("--test") => testing = true,
+                Some("--sources") if at + 1 < args.len() => {
+                    at += 1;
+                    roots.push(std::path::PathBuf::from(&args[at]));
+                }
+                _ => break,
+            }
+            at += 1;
+        }
+        if let Some(path) = args.get(at) {
+            return run_module(path, &args[at + 1..], testing, &roots);
+        }
     }
     if args.first().map_or(false, |a| a == "tokens") && args.len() == 2 {
         return tokens(&args[1]);

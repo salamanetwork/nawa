@@ -38,3 +38,5 @@ jobs:
           NAWA_REQUIRE_CLANG: "1"
           # Every test program of the VM is also built and compared
           NAWA_CHECK_BUILD: "1"
+      # Bootstrapping through the NIR module; skipped by the debug run above
+      - run: cargo test --release --test bootstrap

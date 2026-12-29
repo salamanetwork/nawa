@@ -98,6 +98,7 @@ end
 class Code
     public
         property name as String = "";
+        property shown as String = "";               // What reports say, if not "name"
         property params as Int = 0;                  // The first registers
         property line as Int = 0;                    // Of the statement being lowered
         property returns as String = "void";

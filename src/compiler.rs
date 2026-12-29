@@ -133,7 +133,9 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
     // Top-level statements run first, then main (if there is one)
     let entry = functions.len();
     debug_assert_eq!(entry, script_index(program)?);
-    functions.push(slot("script".into(), 0, false));
+    // "@script" is no name a program can write: a function of the program called
+    // "script" is another one, and shows in stack traces
+    functions.push(slot("@script".into(), 0, false));
     let mut callables: Vec<(usize, String)> = program.functions.iter().enumerate()
         .map(|(index, f)| (index, f.name.clone()))
         .collect();
@@ -145,7 +147,7 @@ pub fn compile(program: &Program) -> Result<Bytecode, String> {
         roots.push((body, Root::Test(tests.len())));
         roots.push((functions.len(), Root::Start(body)));
         tests.push((test.name.clone(), functions.len()));
-        functions.push(slot("script".into(), 0, false));
+        functions.push(slot("@script".into(), 0, false));
     }
     // Lambdas and generic copies are found while lowering, so they get the numbers after the rest
     let base = functions.len();

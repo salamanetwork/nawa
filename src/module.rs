@@ -21,8 +21,9 @@ use crate::nir::*;
 use crate::loader::LIBRARY;
 use crate::sources::{SourceFile, STRIDE};
 use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
 
-const VERSION: &str = "2";
+const VERSION: &str = "3";
 const MAX_CLASSES: usize = 2_000;     // Of classes and of interfaces
 const MAX_MEMBERS: usize = 1_000;     // Fields or methods of one class
 
@@ -83,6 +84,7 @@ struct Draft {
     function: Function,
     method: bool,
     calls: Vec<(usize, usize, String)>, // Block, instruction and the name called
+    shown: Option<String>,              // What reports say, if not the name
 }
 
 pub fn read(text: &str) -> Result<Unchecked, String> {
@@ -114,7 +116,11 @@ pub fn read(text: &str) -> Result<Unchecked, String> {
         }
         match fields[0] {
             "file" if files.len() < MAX_FILES => {
-                files.push(field(&fields, 1).map_err(at)?.to_string())
+                let name = field(&fields, 1).map_err(at)?;
+                if name.chars().any(char::is_control) {
+                    return Err(at("a control character in a file name".into()));
+                }
+                files.push(name.to_string())
             }
             "function" if drafts.len() < MAX_FUNCTIONS => {
                 drafts.push(function(&fields, &names).map_err(at)?)
@@ -231,7 +237,7 @@ fn link(
             return Err(format!("'{}' is written twice", draft.function.name));
         }
     }
-    let entry = *places.get("script").ok_or("the module has no 'script' to start")?;
+    let entry = *places.get("@script").ok_or("the module has no '@script' to start")?;
     let find = |name: &String| {
         places.get(name).copied().ok_or_else(|| format!("'{name}' is not in the module"))
     };
@@ -260,6 +266,9 @@ fn link(
     for (place, draft) in drafts.into_iter().enumerate() {
         methods.push(draft.method);
         let mut function = draft.function;
+        if let Some(shown) = draft.shown {
+            function.name = shown;
+        }
         // Errors and stack traces call the function of an invariant by the class
         if let Some(class) = invariants.iter().position(|i| *i == Some(place)) {
             function.name = linked[class].name.clone();
@@ -308,7 +317,7 @@ pub fn check(unchecked: Unchecked) -> Result<Checked, String> {
     }
     let entry = &unchecked.module.functions[unchecked.entry];
     if !entry.params.is_empty() || entry.returns != Type::Void {
-        return Err(invalid("'script' takes nothing and gives nothing".into()));
+        return Err(invalid("'@script' takes nothing and gives nothing".into()));
     }
     classes_agree(&unchecked).map_err(invalid)?;
     for (name, start) in &unchecked.tests {
@@ -499,20 +508,56 @@ pub fn bytecode(checked: &Checked) -> Result<Bytecode, String> {
     })
 }
 
-/// The files that error reports quote. The module only names them, so only
-/// Nawa source files are read: another file's text must not be printed
-pub fn sources(checked: &Checked) -> Vec<SourceFile> {
+/// The files that error reports quote. A module only names them, and it may
+/// come from anywhere, so by default NONE is read. "roots" are the folders the
+/// user allowed: only a ".nw" file that is really inside one of them is read
+pub fn sources(checked: &Checked, roots: &[PathBuf]) -> Vec<SourceFile> {
+    // Each folder as it is written, and as it really is after following links
+    let roots: Vec<(PathBuf, PathBuf)> = roots.iter()
+        .filter_map(|root| Some((plain(root)?, std::fs::canonicalize(root).ok()?)))
+        .collect();
     checked.files().iter()
         .map(|path| {
-            let small = std::fs::metadata(path)
-                .is_ok_and(|m| m.is_file() && m.len() <= MAX_SOURCE);
-            let source = match small && path.ends_with(".nw") {
-                true => std::fs::read_to_string(path).unwrap_or_default(),
-                false => String::new(),
-            };
+            let source = quoted(path, &roots).unwrap_or_default();
             SourceFile { path: path.clone(), source }
         })
         .collect()
+}
+
+// The full form of a path, worked out from its text alone: "." is dropped and
+// ".." takes the part before it away. Nothing on the disk is looked at
+fn plain(path: &Path) -> Option<PathBuf> {
+    let mut plain = PathBuf::new();
+    for part in std::path::absolute(path).ok()?.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            part => plain.push(part),
+        }
+    }
+    Some(plain)
+}
+
+// The text of one file, if it may be read
+fn quoted(path: &str, roots: &[(PathBuf, PathBuf)]) -> Option<String> {
+    let written = plain(Path::new(path))?;
+    // First by the text: a path that is outside is not even looked for, as
+    // only asking about it may reach out, to a network share for example
+    if !path.ends_with(".nw") || !roots.iter().any(|(root, _)| written.starts_with(root)) {
+        return None;
+    }
+    // Then as it really is: a link inside a folder may point out of it
+    let real = std::fs::canonicalize(&written).ok()?;
+    if !roots.iter().any(|(_, root)| real.starts_with(root)) {
+        return None;
+    }
+    let found = std::fs::metadata(&real).ok()?;
+    if real.extension()? != "nw" || !found.is_file() || found.len() > MAX_SOURCE {
+        return None;
+    }
+    std::fs::read_to_string(real).ok()
 }
 
 fn field<'a>(fields: &[&'a str], place: usize) -> Result<&'a str, String> {
@@ -545,7 +590,7 @@ fn function(fields: &[&str], names: &Names) -> Result<Draft, String> {
     function.blocks.clear();
     // Invariants treat a call between methods of one object as being inside it
     let method = fields.get(4) == Some(&"method");
-    Ok(Draft { function, method, calls: Vec::new() })
+    Ok(Draft { function, method, calls: Vec::new(), shown: None })
 }
 
 // The block that catches, if one of this function does
@@ -560,6 +605,13 @@ fn catcher(fields: &[&str], at: usize) -> Result<Option<BlockId>, String> {
 fn inside(draft: &mut Draft, fields: &[&str], names: &Names) -> Result<(), String> {
     let f = &mut draft.function;
     match fields[0] {
+        "shown" => {
+            let name = field(fields, 1)?;
+            if name.chars().any(char::is_control) {
+                return Err("a control character in a function name".into());
+            }
+            draft.shown = Some(name.to_string());
+        }
         "regs" => {
             for text in &fields[1..] {
                 if f.regs.len() >= MAX_REGISTERS {
@@ -960,7 +1012,7 @@ fn one_kind(
 mod tests {
     use super::*;
 
-    const SMALL: &str = "nawa-module\t2\nfunction\tscript\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
+    const SMALL: &str = "nawa-module\t3\nfunction\t@script\t0\tvoid\nblock\nend\t1\tret\t-\nend-module\t1\n";
 
     #[test]
     fn a_small_module_is_read() {
@@ -973,8 +1025,8 @@ mod tests {
         for (text, said) in [
             ("hello", "not a Nawa module"),
             ("nawa-module\t9\n", "version 9 is not supported"),
-            ("nawa-module\t2\n", "cut short"),
-            ("nawa-module\t2\nend-module\t0\n", "no 'script'"),
+            ("nawa-module\t3\n", "cut short"),
+            ("nawa-module\t3\nend-module\t0\n", "no '@script'"),
         ] {
             let error = read(text).err().unwrap();
             assert!(error.contains(said), "{text:?}: {error}");
@@ -1065,9 +1117,39 @@ mod tests {
     }
 
     #[test]
-    fn only_nawa_files_are_quoted() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-        let checked = check(read(&SMALL.replace("function", &format!("file\t{path}\nfunction"))).unwrap());
-        assert!(sources(&checked.unwrap())[0].source.is_empty());
+    fn only_allowed_nawa_files_are_quoted() {
+        let base = std::env::temp_dir().join(format!("nawa-sources-{}", std::process::id()));
+        let inside = base.join("project");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("main.nw"), "inside").unwrap();
+        std::fs::write(inside.join("notes.txt"), "not Nawa").unwrap();
+        std::fs::write(base.join("secret.nw"), "outside").unwrap();
+        let quoted = |name: &str, roots: &[PathBuf]| {
+            let path = format!("{}/{name}", inside.display());
+            let line = format!("file\t{path}\nfunction");
+            let checked = check(read(&SMALL.replace("function", &line)).unwrap()).unwrap();
+            sources(&checked, roots).remove(0).source
+        };
+        let allowed = [inside.clone()];
+        assert_eq!(quoted("main.nw", &allowed), "inside");
+        // Nothing is read unless a folder was allowed
+        assert_eq!(quoted("main.nw", &[]), "");
+        assert_eq!(quoted("notes.txt", &allowed), "");
+        assert_eq!(quoted("../secret.nw", &allowed), "");
+        assert_eq!(quoted("missing.nw", &allowed), "");
+        // A link that leads out of the folder is not followed
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("secret.nw"), inside.join("link.nw")).unwrap();
+            assert_eq!(quoted("link.nw", &allowed), "");
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    // A name of a file is printed in reports: it may not steer the terminal
+    #[test]
+    fn a_file_name_holds_no_control_characters() {
+        let text = SMALL.replace("function", "file\ta\u{1b}[2J.nw\nfunction");
+        assert!(read(&text).err().unwrap().contains("control character"));
     }
 }

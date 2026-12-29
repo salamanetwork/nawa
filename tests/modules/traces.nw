@@ -1,0 +1,26 @@
+// Stack traces name a static method as "nawa" does: without its class.
+// (This program ends with an error on purpose)
+import Nawa.IO;
+
+class Ids
+    public
+        static function take(n as Int) as Int
+            var sum = 0;
+            for i in 0..<3 do
+                sum += i;
+            end
+            return sum / n;
+        end
+    end
+end
+
+function main() as Void
+    for i in [1] do
+        try
+            echo! Ids.take(i);
+        catch e as Error
+            echo! e.message;
+        end
+    end
+    echo! Ids.take(0);
+end

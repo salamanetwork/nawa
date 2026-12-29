@@ -93,6 +93,7 @@ class LoweredClass
     public
         property name as String = "";
         property parent as String = "";
+        property line as Int = 0;                     // Where it is declared
         property fields as Array of FieldDecl = [];  // The parent's first
         property slots as Array of LoweredSlot = [];
         property interfaces as Array of String = [];
@@ -590,6 +591,7 @@ class Lowering
                         self.loops.add(new Round(round.again, round.out, self.waiting.length));
                         self.block(body);
                         self.loops.removeAt(self.loops.length - 1);
+                        self.f.line = s.line;
                         self.rangeTail(range, round);
                         self.forget(outer);
                     else
@@ -711,6 +713,8 @@ class Lowering
             self.leave(Ending.Jump(done), caught);
             var error = self.value("obj Error", Op.Caught);
             for one in catches do
+                // The test of the type is at the "catch", as in src/nir/lower.rs
+                self.f.line = one.line;
                 var wanted = self.typed(one.kind);
                 var holds = self.value("bool", Op.IsA(error, wanted));
                 var inside = self.f.block();
@@ -1341,6 +1345,7 @@ class Lowering
 
         // "for x in items": the items are copied, then counted through
         function through(name as String, items as Expr, body as Array of Stmt) as Void throws NotYet
+            var line = self.f.line;
             var outer = self.scope.length;
             var all = self.sure(self.expression(items));
             var kind = self.kindOf(all);
@@ -1380,6 +1385,8 @@ class Lowering
             self.block(body);
             self.loops.removeAt(self.loops.length - 1);
             self.leave(Ending.Jump(step), step);
+            // The step belongs to the line of the "for", as in src/nir/lower.rs
+            self.f.line = line;
             var again = self.load(index);
             var one = self.number(1);
             var next = self.value("i64", Op.Binary("add", again, one));
@@ -1391,6 +1398,7 @@ class Lowering
         // "for i in a..<b": the test at the top, the step at the bottom
         function countThrough(name as String, first as Int, to as Expr, inclusive as Bool,
                               body as Array of Stmt) as Void throws NotYet
+            var line = self.f.line;
             var outer = self.scope.length;
             var start = self.fits(first, "i64");
             var limit = self.fits(self.expression(to), "i64");
@@ -1416,6 +1424,8 @@ class Lowering
             self.block(body);
             self.loops.removeAt(self.loops.length - 1);
             self.leave(Ending.Jump(step), step);
+            // The step belongs to the line of the "for", as in src/nir/lower.rs
+            self.f.line = line;
             var again = self.load(counter);
             var one = self.number(1);
             var next = self.value("i64", Op.Binary("add", again, one));
@@ -2623,6 +2633,12 @@ class Lowering
                 body = layout.builder[0].body;
                 contracts = layout.builder[0].contracts;
             end
+            // As in src/nir/lower.rs: what goes wrong before the first statement
+            // is at the constructor, or at the class when none is written
+            self.f.line = layout.line;
+            if layout.builder.length > 0 then
+                self.f.line = layout.builder[0].line;
+            end
             self.arrive(params, "obj " + name);
             self.opening(contracts, false, true);
             var skip = 0;
@@ -2799,6 +2815,7 @@ class Lowering
 
         // The function "Class.invariant": every condition, in turn
         function checks(layout as LoweredClass) as Void throws NotYet
+            self.f.line = layout.line;
             self.arrive([], "obj " + layout.name);
             for kept in layout.invariants do
                 self.selfAs = "obj " + kept.owner;
@@ -3302,6 +3319,7 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
     end
     var layout = new LoweredClass();
     layout.name = one.name;
+    layout.line = one.line;
     layout.isStruct = one.isStruct;
     layout.isRecord = one.isRecord;
     layout.cases = one.cases;
@@ -3507,6 +3525,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
                 continue;
             end
             var code = new Code("${one.name}.${m.code.name}");
+            code.shown = m.code.name;
             code.returns = kindName(m.code.returns[0], known);
             shared(code).whole(m.code);
             codes.add(code);
@@ -3562,6 +3581,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
                 end
                 try
                     var code = new Code("${one.name}.${m.code.name}");
+                    code.shown = m.code.name;
                     code.returns = kindName(m.code.returns[0], known);
                     shared(code).whole(m.code);
                     codes.add(code);
@@ -3600,6 +3620,14 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         var next = pending[done];
         var code = new Code(next.name);
         code.returns = boundKind(next.code.returns[0], next.bound, known);
+        // Reports name a copy as src/compiler.rs does: without the types it
+        // was made for, and a static method without its class
+        var angle = code.name.indexOf("<");
+        if next.owner == "" and next.own == "" then
+            code.shown = next.code.name;
+        else if angle != null then
+            code.shown = code.name[0..<angle];
+        end
         var copier = shared(code);
         copier.bound = next.bound;
         if next.owner != "" then

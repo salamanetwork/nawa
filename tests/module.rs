@@ -53,8 +53,11 @@ fn a_module_runs_as_the_program_does() {
     // The demonstration: the same output, and the mistake at the same line
     let demo = "examples/module_poc/poc.nw";
     written(demo, module).expect("the demonstration program is taken");
-    let ran = said(&nawa(&["run-module", module]));
+    let ran = said(&nawa(&["run-module", "--sources", ".", module]));
     assert_eq!(ran, said(&nawa(&[demo])));
+    // Without a folder that was allowed, the place is told and no line is shown
+    let bare = said(&nawa(&["run-module", module])).2;
+    assert!(bare.contains("poc.nw:27") && !bare.contains("27 |"), "{bare}");
     assert!(ran.1.contains("95: excellent"), "{}", ran.1);
     assert!(ran.2.contains("poc.nw:27:5: error: division by zero"), "{}", ran.2);
     assert!(ran.2.contains("at main (examples/module_poc/poc.nw:39)"), "{}", ran.2);
@@ -63,7 +66,7 @@ fn a_module_runs_as_the_program_does() {
     for file in nawa_files("tests/modules") {
         let file = file.to_str().unwrap().replace('\\', "/");
         written(&file, module).unwrap_or_else(|| panic!("{file} has a mistake"));
-        assert_eq!(said(&nawa(&["run-module", module])), said(&nawa(&[&file])), "{file}");
+        assert_eq!(said(&nawa(&["run-module", "--sources", ".", module])), said(&nawa(&[&file])), "{file}");
     }
 
     // Every small program of the project that a module can carry
@@ -78,7 +81,7 @@ fn a_module_runs_as_the_program_does() {
                 continue;
             }
             if written(&file, module).is_some() {
-                assert_eq!(said(&nawa(&["run-module", module])), said(&nawa(&[&file])), "{file}");
+                assert_eq!(said(&nawa(&["run-module", "--sources", ".", module])), said(&nawa(&[&file])), "{file}");
                 same += 1;
             }
         }
@@ -96,7 +99,7 @@ fn a_module_runs_as_the_program_does() {
             }
             let made = nawa(&["selfhost/module.nw", "lib/Nawa", &file, module, "test"]);
             assert!(made.status.success(), "{file}: {}", said(&made).2);
-            assert_eq!(said(&nawa(&["run-module", "--test", module])), said(&nawa(&["test", &file])),
+            assert_eq!(said(&nawa(&["run-module", "--test", "--sources", ".", module])), said(&nawa(&["test", &file])),
                        "{file}");
             tested += 1;
         }

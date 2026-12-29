@@ -1,0 +1,13 @@
+// A function called "script" is not where the program starts: it is called as
+// any other, and it shows in the stack trace
+import Nawa.IO;
+
+function script() as Void
+    var a = [1];
+    echo! "in script";
+    echo! a[5];
+end
+
+function main() as Void
+    script();
+end

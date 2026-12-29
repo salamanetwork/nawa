@@ -1664,6 +1664,10 @@ function main(args as Array of String) as Void
     echo! args.length;
     echo! nums[99];
 end"##,
+    // What reports name: a function called "script", a static method, a generic copy
+    include_str!("modules/names.nw"),
+    include_str!("modules/traces.nw"),
+    include_str!("modules/copies.nw"),
 ];
 
 // The compiler written in Nawa writes LLVM IR; what clang makes of it must do

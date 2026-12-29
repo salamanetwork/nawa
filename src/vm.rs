@@ -159,7 +159,7 @@ fn execute_traced(
         for &(index, ip) in calls.iter().rev() {
             let function = &program.functions[index];
             let at = ip.checked_sub(1).and_then(|i| function.chunk.lines.get(i));
-            if let (Some(at), false) = (at, function.name == "script" || function.name.is_empty()) {
+            if let (Some(at), false) = (at, function.name == "@script" || function.name.is_empty()) {
                 report.push_str(&format!("\n\u{1}{}\u{1}{at}", function.name));
             }
         }

@@ -1,0 +1,12 @@
+// A copy of a generic function is named without its types in a stack trace.
+// (This program ends with an error on purpose)
+import Nawa.IO;
+
+function first of T(a as Array of T) as T
+    return a[5];
+end
+
+function main() as Void
+    echo! "start";
+    echo! first([1]);
+end

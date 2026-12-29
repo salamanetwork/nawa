@@ -150,6 +150,22 @@ end
 // "tests" holds the names of the "test" blocks that "codes" has
 function moduleText(codes as Array of Code, shapes as Array of Shape, paths as Array of String,
                     tests as Array of String) as String throws NotYet
+    // The functions that start the program and the tests get names no program
+    // can write, so a function called "script" stays apart from them
+    codes[codes.length - 1].name = "@script";
+    for code in codes do
+        if code.name.startsWith("script|") then
+            code.name = "@" + code.name;
+        end
+    end
+    // Calls are written by name: two functions under one name would be mixed up
+    var names = new Set of String();
+    for code in codes do
+        if names.contains(code.name) then
+            throw new NotYet("two functions called '${code.name}' in a module");
+        end
+        names.add(code.name);
+    end
     var reached = new Reached(codes, shapes);
     // The script is the last code. The lists grow while they are read
     reached.call(codes[codes.length - 1].name);
@@ -157,7 +173,7 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         if tests[i].contains("\t") or tests[i].contains("\n") then
             throw new NotYet("a test name with a tab or a new line in a module");
         end
-        reached.call("script|${i}");
+        reached.call("@script|${i}");
     end
     var bodies as Array of String = [];
     var next = 0;
@@ -176,7 +192,7 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         end
     end
     var text = new StringBuilder();
-    text.add("nawa-module\t2\n");
+    text.add("nawa-module\t3\n");
     for path in paths do
         text.add("file\t${path}\n");
     end
@@ -217,7 +233,7 @@ function moduleText(codes as Array of Code, shapes as Array of Shape, paths as A
         text.add(body);
     end
     for i in 0..<tests.length do
-        text.add("test\tscript|${i}\t${tests[i]}\n");
+        text.add("test\t@script|${i}\t${tests[i]}\n");
     end
     text.add("end-module\t${reached.codes.length}\n");
     return text.toString();
@@ -238,6 +254,9 @@ function moduleFunction(text as StringBuilder, code as Code, reached as Reached)
         method = "method";
     end
     text.add("function\t${code.name}\t${code.params}\t${code.returns}\t${method}\n");
+    if code.shown != "" then
+        text.add("shown\t${code.shown}\n");
+    end
     var kinds = new StringBuilder();
     kinds.add("regs");
     for kind in code.kinds do
