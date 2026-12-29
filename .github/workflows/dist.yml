@@ -34,7 +34,8 @@ jobs:
           name: nawa-linux-x64
           path: nawa-linux-x64.tar.gz
   windows:
-    runs-on: windows-latest
+    # The same Windows as the container below, which needs that
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - name: Install LLVM 23.1.7
@@ -69,6 +70,30 @@ jobs:
             # The Visual C++ package must not be needed
             if ("$loaded" -match "VCRUNTIME|MSVCP") { exit 1 }
           }
+          exit 0
+      - name: Run on a clean Windows (a container that never had Rust or LLVM)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory check | Out-Null
+          Copy-Item tests\modules\values.nw check\dist-check.nw
+          cmd /c "dist\nawa.exe check\dist-check.nw 2>&1" | Set-Content wanted.txt
+          @'
+          @echo off
+          rem None of these may be there, or the machine is not clean
+          where clang cargo rustc && exit /b 2
+          if exist C:\Windows\System32\vcruntime140.dll echo note: this image has the Visual C++ runtime
+          cd /d C:\check
+          C:\nawa\nawa.exe --new-front dist-check.nw > C:\out\found.txt 2>&1
+          '@ | Set-Content check\run.cmd -Encoding ascii
+          New-Item -ItemType Directory out | Out-Null
+          $image = "mcr.microsoft.com/windows/servercore:ltsc2025"
+          docker pull -q $image
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          docker run --rm --network none -v "${PWD}\dist:C:\nawa:ro" -v "${PWD}\check:C:\check:ro" -v "${PWD}\out:C:\out" $image cmd /c C:\check\run.cmd
+          "container exit code: $LASTEXITCODE"
+          Get-Content out\found.txt
+          if ((Get-Item wanted.txt).Length -eq 0) { exit 1 }
+          if (Compare-Object (Get-Content wanted.txt) (Get-Content out\found.txt) -SyncWindow 0) { exit 1 }
           exit 0
       - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
         shell: pwsh
