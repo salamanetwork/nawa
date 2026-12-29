@@ -1,6 +1,6 @@
 # نظام المصفوفات (مواصفة المرحلة 2)
 
-**الحالة:** ‏2.1 (`Array with depth`) و 2.2 (المصفوفات المستطيلة) منفذتان، في الواجهة المكتوبة بـ NAWA فقط (VM و `nawa build`). الباقي في قائمة التنفيذ تحت.
+**الحالة:** ‏2.1 (`Array with depth`) و 2.2 (المستطيلة) و 2.3 (تخزين مضغوط للأنواع الأساسية) منفذة، في الواجهة المكتوبة بـ NAWA فقط (VM و `nawa build`). الباقي في قائمة التنفيذ تحت.
 
 ## الموجود قبل المرحلة
 
@@ -26,6 +26,7 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 ```
 
 - **النوع:** الـ rank (من 1 إلى 64) ونوع العنصر جزء من النوع، والأحجام ليست منه. `Array of Int[100]` هي `Array with rank 1 of Int`، وليست `Array of Int`: حجمها ثابت ولا يوجد لها `add`.
+- **الصنع:** بكتابة الأحجام فقط. الـ constructor الداخلي لا يُنادى من البرنامج.
 - **التخزين:** متجاور row-major: آخر index هو الأسرع تغيرًا.
 - **الأعضاء:** `rank`، `length`، `isEmpty`، `shape()`، `strides()`، `fill(value)`، `copy()`، `toArray()`، `get(...)`، `set(..., value)`.
 - **نوع بلا أحجام** لا يحجز ذاكرة، والمتغير يحتاج قيمة قبل استعماله (الـ checker يرفض غير ذلك).
@@ -54,7 +55,42 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 
 ## كيف نُفذت
 
-`selfhost/Grids.nw` يكتب بـ NAWA class عامة لكل rank مستعمل، ونظام الـ generics ينسخها لكل نوع عنصر. لذلك لا يعرف الـ backend عنها شيئًا غير native واحد لفحص الحدود. الثمن: كل وصول استدعاء method، وكل عنصر 16 byte. تحسين ذلك في 2.3.
+`selfhost/Grids.nw` يكتب بـ NAWA class عامة لكل rank مستعمل، ونظام الـ generics ينسخها لكل نوع عنصر. لذلك لا يعرف الـ backend عنها شيئًا غير native واحد لرسالة خطأ الحدود. الأحجام محفوظة أيضًا في fields، ففحص الـ index مقارنتان داخل الكود، ولا يُنادى الـ runtime إلا عند الخطأ.
+
+## التخزين المضغوط
+
+`runtime/storage.rs` يحدد تخطيط عناصر **كل** مصفوفة (الديناميكية والمستطيلة):
+
+| النوع | bytes للعنصر (كان 16) |
+| --- | --- |
+| `Int`، `UnsignedInteger64`، `Float`، والأنواع الأضيق حاليًا | 8 |
+| `Char` | 4 |
+| `Bool` | 1 |
+| `T?`، والنصوص والـ objects، و `List` و `Map` و tuple | 16 |
+
+- الجامع لا يقرأ المضغوط أبدًا، فلا يمكن أن يفسر عددًا على أنه مرجع.
+- النمو والـ reference semantics والنسخ والحدود كما هي. الـ VM لا يضغط، ونتيجته نفسها (`tests/newfront/packed.nw`).
+- **`Byte` و `Int8` و `Int32` و `Float32` ما زالت 8 bytes:** ‏NIR لا يحمل عرض العنصر. الخطوة التالية: إضافة element layout إلى NIR.
+- المضغوط **لا** يعني أن عنوانه يصلح للـ C: ‏`add` قد تنقله.
+
+## القياس (29 ديسمبر 2026)
+
+`python3 bench/arrays/run.py <nawa>` على Linux x86-64، جهاز التطوير (الأوقات متذبذبة، خذها تقريبية):
+
+| البرنامج | قبل | بعد |
+| --- | --- | --- |
+| ديناميكية 4 مليون `Int` | 0.21 s، ‏96 MB | 0.12–0.15 s، ‏33 MB |
+| مصفوفة مصفوفات 2000×2000 | 0.33 s، ‏66 MB | 0.24–0.27 s، ‏35 MB |
+| مستطيلة 2000×2000 | 0.53 s، ‏96 MB | 0.39 s، ‏33 MB |
+| ‏16 مليون `Byte` | 0.73 s، ‏279 MB | 0.62–0.70 s، ‏157 MB |
+
+المستطيلة ما زالت أبطأ من مصفوفة المصفوفات. القراءة والكتابة ما زالتا نداء runtime لكل عنصر: ‏Typed NIR operations للـ load/store هي التحسين التالي.
+
+## Element factory (معتمدة كقدرة، وتحتاج RFC للصيغة)
+
+`var points as Array of Point[2, 2] = function(row, column) => new Point(row + column);`
+
+مقترح: ترتيب row-major، والفشل يوقف التهيئة ولا تنتج مصفوفة. **مشكلة يجب حلها في الـ RFC:** إذا كان نوع العنصر نفسه دالة، تصير `= f` غامضة بين القيمة والـ factory. مقترح: كلمة صريحة، مثل `= each function(...)`.
 
 ## قائمة التنفيذ
 
@@ -65,7 +101,12 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 | Fixed-size، Multidimensional، Runtime dimensions | Compiler Core | تم |
 | Rank، Shape، Strides، Multi-index، Bounds checking، Initialization | Compiler Core | تم |
 | Copy | Compiler Core | تم للمستطيلة |
-| Compact storage للأعداد و `native record` | Compiler Core | 2.3 |
+| Compact storage: ‏Int و Float و Char و Bool | Compiler Core | تم (الـ native) |
+| Compact storage: ‏Byte و Int8 و Int32 و Float32 | Compiler Core | يحتاج element layout في NIR |
+| Compact storage: ‏native record | Compiler Core | لم يبدأ |
+| Typed load/store/index في NIR | Compiler Core | لم يبدأ |
+| Element factory | Compiler Core | RFC |
+| Printing و Array literals للمستطيلة | Library / Core | لم يبدأ |
 | Native arrays و Owned arrays | Compiler Core | بعد الملكية |
 | Borrowed views و Slicing و Row/Column views و Strided views | Compiler Core | بعد الملكية |
 | Iteration، Metadata، API شامل | Standard Library | 2.4 |

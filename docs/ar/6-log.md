@@ -4,6 +4,14 @@
 
 ## 29 ديسمبر 2026
 
+### تخزين مضغوط للمصفوفات
+- مصفوفة `Int` بقت 8 bytes للعنصر بدل 16، و `Bool` ‏1. الأرقام في `ARRAYS.md`.
+- فحص حدود المستطيلة بقى مقارنتين جوه الكود بدل نداء للـ runtime.
+- اتقفل نداء الـ constructor الداخلي و `requireInside` من البرامج.
+
+### وثائق الدفعات الجاية
+- المتغيرات والمعاملات وتوسيع الدوال و Attributes و Semicolons، و Ownership RFC اتحدّث.
+
 ### المصفوفات المستطيلة و `with rank`
 - `var m as Array of Int[10, 20];` و `m[2, 5] = 100;`، والنوع `Array with rank 2 of Int` من 1 إلى 64.
 - مكتوبة بـ Nawa (`selfhost/Grids.nw`): class عامة لكل rank، والزيادة في الـ runtime دالة واحدة لفحص الحدود.

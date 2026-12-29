@@ -32,7 +32,16 @@
 | Target Data Layout | الأساس تم (`selfhost/Target.nw`): x86-64 فقط. عرض العنوان في تعليمات `Llvm.nw` ينتقل في 6.1 |
 | حقول class/record تحمل المؤشر مُعلَّبًا | مرحلي: الكتابة تحجز |
 
-## المرحلة 2: نظام المصفوفات — جارية (2.1 و 2.2 تمتا)
+## الدفعات الحالية (قرار 29 ديسمبر 2026)
+
+| الدفعة | المحتوى | الحالة |
+| --- | --- | --- |
+| 1: المصفوفات | إغلاق الـ internal APIs، مراجعة GC roots، قياس، تخزين مضغوط، تحسين الوصول، metadata و API، وثائق | الخمسة الأولى تمت جزئيًا أو كليًا: انظر [ARRAYS](ARRAYS.md). ‏metadata و API الإضافية لم تبدأ |
+| 2: المتغيرات | [VARIABLE-SYSTEM](VARIABLE-SYSTEM.md) | وثيقة فقط |
+| 3: الملكية والمعاملات | [OWNERSHIP](OWNERSHIP.md)، [PARAMETER-SYSTEM](PARAMETER-SYSTEM.md) | وثائق فقط |
+| 4: سهولة اللغة | [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md)، [ATTRIBUTES](ATTRIBUTES.md)، [FUNCTION-EXTENSIONS](FUNCTION-EXTENSIONS.md) | وثائق فقط |
+
+## المرحلة 2: نظام المصفوفات — جارية (2.1 إلى 2.3)
 
 المواصفة: [ARRAYS](ARRAYS.md). ‏2.1 (`Array with depth`) ثم 2.2 (المستطيلة) ثم 2.3 (تخزين compact) ثم 2.4 (API و views).
 

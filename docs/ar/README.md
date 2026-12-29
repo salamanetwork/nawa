@@ -18,6 +18,11 @@
 | [التمثيل الـ native](NATIVE-REPRESENTATION.md) | المؤشر و Slice قيمًا، وأين يُحجز object، والقياس |
 | [نموذج الذاكرة](MEMORY-MODEL.md) | الأمان، و `unsafe`، وحدود الفاحص |
 | [المصفوفات](ARRAYS.md) | مواصفة المرحلة 2 |
+| [المتغيرات](VARIABLE-SYSTEM.md) | `let` و `auto` و `mut` و `Unknown` |
+| [المعاملات](PARAMETER-SYSTEM.md) | الموجود والمطلوب |
+| [توسيع الدوال](FUNCTION-EXTENSIONS.md) | RFC |
+| [Attributes](ATTRIBUTES.md) | مقترح |
+| [Optional Semicolons](OPTIONAL-SEMICOLONS.md) | مواصفة الـ parser |
 | [Ownership و Borrowing](OWNERSHIP.md) | مسودة RFC |
 | [الـ Backend](BACKEND.md) | المعمارية وما ينقصها |
 | [NAWA Systems](SYSTEMS.md) | المؤشرات و Slice و `unsafe` وفحص الذاكرة واستدعاء C |
