@@ -1,0 +1,10 @@
+Small 12 4 4 8
+Pair 4 2 2
+Mixed 32 8 4 16 24
+Wide 40 8 8 16 20 24 32 36
+Nested 48 8 8 40
+scalars 1 2 4 8
+Pair(x: -128, y: 32767)
+-127
+127
+true

@@ -550,6 +550,7 @@ class ClassDecl
         property generics as Array of String = [];
         property isRecord as Bool = false;           // Fields set once; compared by value
         property isStruct as Bool = false;           // A record whose fields may be set
+        property isNative as Bool = false;           // A record of native memory
         property guarded as Array of String = [];    // The "protected" members
         property isOpen as Bool = false;             // It may have children
         property isAbstract as Bool = false;         // Only its children are made
@@ -602,7 +603,11 @@ class ClassDecl
                 end
                 invariants += self.invariants[i].describe();
             end
-            return "(${self.line} class ${self.name} of=${writtenWords(self.generics)} "
+            var native_ = "";
+            if self.isNative then
+                native_ = " native";
+            end
+            return "(${self.line} class ${self.name}${native_} of=${writtenWords(self.generics)} "
                 + "record=${self.isRecord} struct=${self.isStruct} "
                 + "protected=${writtenWords(self.guarded)} open=${self.isOpen} "
                 + "abstract=${self.isAbstract} parent=${parent} cases=${writtenWords(self.cases)} "
@@ -670,6 +675,7 @@ end
 // Everything that one file declares
 class ProgramTree
     public
+        property nativeLine as Int = 0;       // Where native types are first used
         property imports as Array of String = [];
         property consts as Array of FieldDecl = [];
         property macros as Array of MacroDecl = [];

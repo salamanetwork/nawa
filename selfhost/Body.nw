@@ -89,6 +89,9 @@ function fitLiteral(limit as String, value as Int) as Void throws CheckError
         high = 1;
     else if limit == "Byte" then
         high = 255;
+    else if limit == "Int8" then
+        low = -128;
+        high = 127;
     else if limit == "Short" then
         low = -32768;
         high = 32767;

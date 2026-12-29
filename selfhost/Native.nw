@@ -1,0 +1,212 @@
+// Native.nw: the types of native memory (docs/ar/SYSTEMS.md).
+//
+// A "native record" is a record whose fields have a fixed size, laid out as C
+// lays out a struct. This checks them, and writes in the numbers that
+// "Memory.sizeOf of T()", "Memory.alignOf of T()" and
+// "Memory.offsetOf of T("field")" stand for. It runs before the type checker.
+import Nawa.Set;
+import Ast;
+import Walk;
+import Classes;
+
+// The bytes a value takes, and the number its address must be a multiple of
+record Layout(size as Int, align as Int)
+end
+
+// The size of a type that is not a record; 0 for any other name
+function scalarSize(name as String) as Int
+    return match name
+        case "Bool", "#Byte", "#Int8", "#AnsiCharacter" => 1;
+        case "#Short", "#Word", "#WideCharacter" => 2;
+        case "#Int32", "#UnsignedInteger32", "#Float32", "Char" => 4;
+        case "Int", "#UnsignedInteger64", "Float" => 8;
+        else => 0;
+    end;
+end
+
+// Written like a generic function, but a number known when building
+function isNativeQuestion(name as String) as Bool
+    return name == "Memory.sizeOf" or name == "Memory.alignOf" or name == "Memory.offsetOf";
+end
+
+// "#Byte" is written "Byte"
+function plainName(name as String) as String
+    if name.startsWith("#") then
+        return name[1..<name.length];
+    end
+    return name;
+end
+
+class NativeTypes
+    private
+        var records as Map of (String, ClassDecl) = [:];
+        var layouts as Map of (String, Layout) = [:];
+        var offsets as Map of (String, Int) = [:];      // "Record.field"
+        var laying as Set of String = new Set of String();    // Being laid out
+    end
+
+    public
+        function NativeTypes(program as ProgramTree) as Self
+            for c in program.classes do
+                if c.isNative then
+                    self.records[c.name] = c;
+                end
+            end
+        end
+
+        function has(name as String) as Bool
+            return self.records[name] != null;
+        end
+
+        // Throws when the record cannot be in native memory
+        function layout(name as String) as Layout throws CheckError
+            var known = self.layouts[name];
+            if known != null then
+                return known;
+            end
+            var c = self.records[name];
+            if c == null then
+                throw new CheckError("'${name}' is not a native record");
+            end
+            var at = "line ${c.line}: native record '${name}'";
+            if c.interfaces.length > 0 then
+                throw new CheckError("${at} cannot implement an interface");
+            end
+            if c.fields.length == 0 then
+                throw new CheckError("${at} has no field");
+            end
+            if self.laying.contains(name) then
+                throw new CheckError("${at} holds itself, so it has no size");
+            end
+            self.laying.add(name);
+            var size = 0;
+            var align = 1;
+            for f in c.fields do
+                var item = self.kind(f.kind, "${at}, field '${f.name}'");
+                size = (size + item.align - 1) / item.align * item.align;
+                self.offsets["${name}.${f.name}"] = size;
+                size += item.size;
+                if item.align > align then
+                    align = item.align;
+                end
+            end
+            self.laying.remove(name);
+            var made = new Layout((size + align - 1) / align * align, align);
+            self.layouts[name] = made;
+            return made;
+        end
+
+        function kind(t as TypeRef, at as String) as Layout throws CheckError
+            if t.nullable then
+                throw new CheckError("${at}: a native value is never null");
+            end
+            if t.inner.length == 0 and t.items.length == 0 then
+                var size = scalarSize(t.name);
+                if size > 0 then
+                    return new Layout(size, size);
+                end
+                if self.has(t.name) then
+                    return self.layout(t.name);
+                end
+            end
+            throw new CheckError("${at}: ${plainName(t.name)} is not a native type");
+        end
+
+        function offset(record_ as String, field as String) as Int throws CheckError
+            self.layout(record_);
+            var found = self.offsets["${record_}.${field}"];
+            if found == null then
+                throw new CheckError("native record '${record_}' has no field '${field}'");
+            end
+            return found;
+        end
+    end
+end
+
+// Writes the numbers in. A walk cannot throw, so the first mistake is kept
+class Sizes inherits Walker
+    private
+        var sizes as NativeTypes;
+        var line as Int = 0;
+    end
+
+    public
+        property mistake as String = "";
+        property used as Int = 0;           // The line of the first one asked
+
+        function Sizes(types as NativeTypes) as Self
+            super();
+            self.sizes = types;
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            self.atLine(s.line);
+            return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Generic(name, types) then
+                            if isNativeQuestion(name) then
+                                return self.number(e, name, types, args);
+                            end
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+
+        function number(e as Expr, name as String, types as Array of TypeRef,
+                        args as Array of Arg) as Expr
+            if self.used == 0 then
+                self.used = self.line;
+            end
+            try
+                if types.length != 1 then
+                    throw new CheckError("${name} takes one type after 'of'");
+                end
+                var t = types[0];
+                if name == "Memory.offsetOf" then
+                    var field as String? = null;
+                    if args.length == 1 then
+                        match args[0].value.kind
+                            case TextValue(text) then
+                                field = text;
+                            else
+                        end
+                    end
+                    if field == null then
+                        throw new CheckError("${name} takes the name of a field, as text");
+                    end
+                    return node(ExprKind.IntValue(self.sizes.offset(t.name, field)));
+                end
+                if args.length != 0 then
+                    throw new CheckError("${name} takes nothing between '(' and ')'");
+                end
+                var found = self.sizes.kind(t, name);
+                if name == "Memory.sizeOf" then
+                    return node(ExprKind.IntValue(found.size));
+                end
+                return node(ExprKind.IntValue(found.align));
+            catch error as CheckError
+                if self.mistake == "" then
+                    // A record's own mistake already says where it is
+                    var said = error.message;
+                    if said.startsWith("line ") then
+                        self.mistake = said;
+                    else
+                        self.mistake = "line ${self.line}: ${said}";
+                    end
+                end
+                return e;
+            end
+        end
+    end
+end

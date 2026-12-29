@@ -11,6 +11,7 @@ import Nawa.Env;
 import Nawa.File;
 import Nawa.Time;
 import Loader;
+import Ast;
 import Lexer;
 import Parser;
 import Prepare;
@@ -23,6 +24,14 @@ import Compile;
 function stop(message as String) as Void
     Console.error(message);
     Env.exit(1);
+end
+
+// Native memory is for built programs only: the VM has none
+function builtOnly(program as ProgramTree) as String
+    if program.nativeLine == 0 then
+        return "";
+    end
+    return "line ${program.nativeLine}: native types are for built programs: use 'nawa build'";
 end
 
 // The forms an input of a REPL may stand for, the preferred one first, as
@@ -79,6 +88,9 @@ function session(library as String, folder as String, count as Int) as Void
         try
             var program = loader.loadSession(folder, count);
             var mistake = prepare(program, true);
+            if mistake == "" then
+                mistake = builtOnly(program);
+            end
             if mistake == "" then
                 var shapes as Array of Shape = [];
                 var codes = lowerCodes(program, true, shapes, false, true);
@@ -144,6 +156,9 @@ function main(args as Array of String) as Void
         end
         var loaded = Time.now();
         var mistake = prepare(program);
+        if mistake == "" then
+            mistake = builtOnly(program);
+        end
         if mistake != "" then
             stop(report(file, loader.paths, mistake));
         end

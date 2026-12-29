@@ -6,6 +6,7 @@
 // know about generics.
 import Nawa.Text;
 import Ast;
+import Native;
 import Walk;
 
 const COPIES = 200;     // "Box of Box of T" inside "Box of T" never ends
@@ -48,6 +49,7 @@ function copyOfClass(c as ClassDecl) as ClassDecl
     made.generics = c.generics;
     made.isRecord = c.isRecord;
     made.isStruct = c.isStruct;
+    made.isNative = c.isNative;
     made.guarded = c.guarded;
     made.isOpen = c.isOpen;
     made.isAbstract = c.isAbstract;
@@ -329,6 +331,10 @@ class Instances inherits Walker
             match e.kind
                 case Generic(name, types) then
                     var none as Array of TypeRef = [];
+                    // "Memory.sizeOf of T" and the like are not functions (Native.nw)
+                    if isNativeQuestion(name) then
+                        return e;
+                    end
                     if usesOpen(shownTypes(types), self.open_) then
                         self.note("a generic function cannot use '${name} of ...'");
                         return node(ExprKind.Generic(name, none));

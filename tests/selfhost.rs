@@ -38,6 +38,11 @@ fn output(program: &Path, args: &[&Path]) -> String {
 fn programs(at: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(at).unwrap() {
         let path = entry.unwrap().path();
+        // Systems features are in the front end in Nawa only, so there is
+        // nothing to compare with (tests/native.rs tests them)
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("systems")) {
+            continue;
+        }
         if path.is_dir() {
             programs(&path, found);
         } else if path.extension().map_or(false, |e| e == "nw") {
@@ -166,6 +171,11 @@ fn the_parser_written_in_nawa_builds_the_same_trees() {
 fn nawa_files(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
+        // Systems features are in the front end in Nawa only, so there is
+        // nothing to compare with (tests/native.rs tests them)
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("systems")) {
+            continue;
+        }
         if path.is_dir() {
             nawa_files(&path, found);
         } else if path.extension().map_or(false, |e| e == "nw") {

@@ -665,6 +665,14 @@ class Parser
                 self.enumeration(program);
             else if self.isWord("interface") then
                 program.addInterfaces(self.interfaceDeclaration());
+            else if self.isName("native") and next == TokenKind.Keyword("record") then
+                self.advance(); // native
+                var made = self.recordDeclaration();
+                made.isNative = true;
+                if made.generics.length > 0 then
+                    throw self.fail("a native record cannot have 'of'");
+                end
+                program.addClasses(made);
             else if self.isWord("record") or self.isWord("struct") then
                 var isStruct = self.isWord("struct");
                 var made = self.recordDeclaration();

@@ -14,6 +14,8 @@ import Types;
 import Ty;
 import Rules;
 import Checker;
+import Classes;
+import Native;
 
 const COPY_LIMIT = 500;     // Copies of all the functions together
 
@@ -251,9 +253,36 @@ end
 // mistake; "program" is left as the one to translate
 // "stable": a copy's number comes from the types it is for, not from how many
 // were made before it. A REPL session needs that (see Lower.nw)
+// Native records are checked, and their sizes written in (Native.nw)
+function native(program as ProgramTree) as String
+    var types = new NativeTypes(program);
+    try
+        for c in program.classes do
+            if c.isNative then
+                types.layout(c.name);
+                if program.nativeLine == 0 then
+                    program.nativeLine = c.line;
+                end
+            end
+        end
+    catch e as CheckError
+        return e.message;
+    end
+    var walk = new Sizes(types);
+    rewriteProgram(program, walk, new Set of String());
+    if program.nativeLine == 0 then
+        program.nativeLine = walk.used;
+    end
+    return walk.mistake;
+end
+
 function prepare(program as ProgramTree, stable as Bool = false) as String
     // No expression is in two places from here on
     rewriteProgram(program, new Unique(), new Set of String());
+    var wrong = native(program);
+    if wrong != "" then
+        return wrong;
+    end
     var made as Map of (String, String) = [:];      // Types asked, and the copy
     var loops = 0;
     var done = new Set of String(); // Checked, and not to be checked again

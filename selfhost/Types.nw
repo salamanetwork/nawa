@@ -16,7 +16,7 @@ end
 // Behind "import Nawa.Types.*;"
 function moreNames() as Map of (String, String)
     return ["Bit": "#Bit", "Short": "#Short", "Word": "#Word", "Real": "Float", "Long": "Int",
-            "Int32": "#Int32", "Int64": "Int", "Float32": "#Float32", "Float64": "Float",
+            "Int8": "#Int8", "Int32": "#Int32", "Int64": "Int", "Float32": "#Float32", "Float64": "Float",
             "SignedInteger": "Int", "UnsignedInteger": "#UnsignedInteger64",
             "SignedInteger32": "#Int32", "UnsignedInteger32": "#UnsignedInteger32",
             "SignedInteger64": "Int", "UnsignedInteger64": "#UnsignedInteger64",

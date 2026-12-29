@@ -1,0 +1,104 @@
+// Native types and native memory: built programs only, by the front end in Nawa.
+// Every "tests/native/x.nw" is built and run, and must write "x.expected". A C
+// program says what the layout of the same records is. "mistakes.txt" holds
+// programs that must be refused, each with a part of what is said on top.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn clang() -> String {
+    std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into())
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\r', "")
+}
+
+struct Built {
+    scratch: PathBuf,
+    front: PathBuf,
+}
+
+impl Built {
+    fn nawa(&self, words: &[&str]) -> Output {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        Command::new(env!("CARGO_BIN_EXE_nawa"))
+            .args(words)
+            .current_dir(root)
+            .env("NAWA_FRONT", &self.front)
+            .env("NAWA_LIBRARY", root.join("lib/Nawa"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn program(&self, source: &str) -> (Output, PathBuf) {
+        let program = self.scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+        let _ = std::fs::remove_file(&program);
+        let out = self.nawa(&["build", source, "-o", program.to_str().unwrap()]);
+        (out, program)
+    }
+}
+
+#[test]
+fn native_types() {
+    if Command::new(clang()).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is needed");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let scratch = std::env::temp_dir().join(format!("nawa-native-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let front = scratch.join(format!("nawa-front{}", std::env::consts::EXE_SUFFIX));
+    let made = Command::new(env!("CARGO_BIN_EXE_nawa"))
+        .args(["--legacy-front", "build", "selfhost/module.nw", "-o"])
+        .arg(&front)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let built = Built { scratch, front };
+
+    // The layout of C, for the same records
+    let in_c = built.scratch.join(format!("layout-c{}", std::env::consts::EXE_SUFFIX));
+    let made = Command::new(clang()).arg("tests/native/layout.c").arg("-o").arg(&in_c)
+        .current_dir(root).output().unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let said_c = text(&Command::new(&in_c).output().unwrap().stdout);
+    let expected = std::fs::read_to_string(root.join("tests/native/layout.expected")).unwrap();
+    assert!(!said_c.is_empty() && expected.replace('\r', "").starts_with(&said_c), "C says:\n{said_c}");
+
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(root.join("tests/native")).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "nw"))
+        .collect();
+    programs.sort();
+    for source in programs {
+        let name = source.to_str().unwrap();
+        let (out, program) = built.program(name);
+        assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+        let ran = Command::new(&program).current_dir(&built.scratch).output().unwrap();
+        let wanted = std::fs::read_to_string(source.with_extension("expected")).unwrap();
+        assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}: {}", text(&ran.stderr));
+        // The VM has no native memory, and says so
+        let on_vm = built.nawa(&[name]);
+        assert!(!on_vm.status.success() && text(&on_vm.stderr).contains("use 'nawa build'"), "{name}");
+    }
+
+    let mistakes = include_str!("native/mistakes.txt").replace("\r\n", "\n");
+    let wrong = built.scratch.join("wrong.nw");
+    for case in mistakes.split("---\n") {
+        let said = case.lines().next().unwrap().trim_start_matches("// ");
+        std::fs::write(&wrong, case).unwrap();
+        let (out, program) = built.program(wrong.to_str().unwrap());
+        // Some are only found when the program runs
+        let errors = if out.status.success() {
+            let ran = Command::new(&program).output().unwrap();
+            assert!(!ran.status.success(), "{case}");
+            text(&ran.stderr)
+        } else {
+            text(&out.stderr)
+        };
+        assert!(errors.contains(said), "{case}\n{errors}");
+    }
+    let _ = std::fs::remove_dir_all(&built.scratch);
+}

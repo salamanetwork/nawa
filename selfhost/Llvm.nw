@@ -428,6 +428,7 @@ function llvmRange(limit as String) as Array of Int
     return match limit
         case "Bit" => [0, 1];
         case "Byte" => [0, 255];
+        case "Int8" => [0 - 128, 127];
         case "Short" => [0 - 32768, 32767];
         case "Word" => [0, 65535];
         case "Int32" => [0 - 2147483648, 2147483647];

@@ -186,7 +186,7 @@ function covered(globals as Globals, error as String, list as Array of String) a
 end
 
 function isLimitName(name as String) as Bool
-    return ["Bit", "Byte", "Short", "Word", "Int32", "UnsignedInteger32", "UnsignedInteger64",
+    return ["Bit", "Byte", "Int8", "Short", "Word", "Int32", "UnsignedInteger32", "UnsignedInteger64",
             "Float32", "AnsiCharacter", "WideCharacter", "ShortString", "AnsiString"].contains(name);
 end
 

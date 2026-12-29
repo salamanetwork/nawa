@@ -3010,7 +3010,7 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
                 return "char";
             case "#ShortString", "#AnsiString" then
                 return "str";
-            case "#Bit", "#Byte", "#Short", "#Word", "#Int32", "#UnsignedInteger32" then
+            case "#Bit", "#Byte", "#Int8", "#Short", "#Word", "#Int32", "#UnsignedInteger32" then
                 return "i64";
             else
         end

@@ -17,12 +17,13 @@ const CORE: [(&str, &str); 5] = [
 ];
 
 // Behind "import Nawa.Types.*;"
-const MORE: [(&str, &str); 20] = [
+const MORE: [(&str, &str); 21] = [
     ("Bit", "#Bit"),
     ("Short", "#Short"),
     ("Word", "#Word"),
     ("Real", "Float"),
     ("Long", "Int"),
+    ("Int8", "#Int8"),
     ("Int32", "#Int32"),
     ("Int64", "Int"),
     ("Float32", "#Float32"),

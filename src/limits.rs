@@ -7,6 +7,7 @@ use crate::text_ops;
 pub enum Limit {
     Bit,
     Byte,
+    Int8,
     Short,
     Word,
     Int32,
@@ -22,9 +23,10 @@ pub enum Limit {
 use Limit::*;
 
 // One table for both directions: name to type, and type to name
-const ALL: [(&str, Limit); 12] = [
+const ALL: [(&str, Limit); 13] = [
     ("Bit", Bit),
     ("Byte", Byte),
+    ("Int8", Int8),
     ("Short", Short),
     ("Word", Word),
     ("Int32", Int32),
@@ -56,6 +58,7 @@ impl Limit {
         Some(match self {
             Bit => (0, 1),
             Byte => (0, 255),
+            Int8 => (i8::MIN.into(), i8::MAX.into()),
             Short => (i16::MIN.into(), i16::MAX.into()),
             Word => (0, u16::MAX.into()),
             Int32 => (i32::MIN.into(), i32::MAX.into()),

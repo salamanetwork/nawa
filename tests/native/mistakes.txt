@@ -1,0 +1,106 @@
+// String is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as String);
+function main() as Void
+    
+end
+---
+// never null
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int?);
+function main() as Void
+    
+end
+---
+// Array is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Array of Int);
+function main() as Void
+    
+end
+---
+// holds itself
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as R);
+function main() as Void
+    
+end
+---
+// holds itself
+import Nawa.IO;
+import Nawa.Types.*;
+native record A(b as B);
+native record B(a as A);
+function main() as Void
+    
+end
+---
+// expected a name
+import Nawa.IO;
+import Nawa.Types.*;
+native record R();
+function main() as Void
+    
+end
+---
+// cannot have 'of'
+import Nawa.IO;
+import Nawa.Types.*;
+native record R of T(a as Int);
+function main() as Void
+    
+end
+---
+// String is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+function main() as Void
+    echo! Memory.sizeOf of String();
+end
+---
+// has no field 'b'
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int);
+function main() as Void
+    echo! Memory.offsetOf of R("b");
+end
+---
+// takes the name of a field
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int);
+function main() as Void
+    var n = "a";
+    echo! Memory.offsetOf of R(n);
+end
+---
+// takes nothing
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int);
+function main() as Void
+    echo! Memory.sizeOf of R(1);
+end
+---
+// 128 does not fit in Int8
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int8);
+function main() as Void
+    var r = new R(128);
+    echo! r;
+end
+---
+// only the owner can change this
+import Nawa.IO;
+import Nawa.Types.*;
+native record R(a as Int);
+function main() as Void
+    var r = new R(1);
+    r.a = 2;
+end

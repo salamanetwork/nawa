@@ -4,6 +4,7 @@ import Nawa.Types.*;
 
 function sizedTypesSection() as Void
     var by as Byte = 200;
+    var tiny as Int8 = -128;
     var bit as Bit = 1;
     var short as Short = -32768;
     var word as Word = 8080;
@@ -25,6 +26,7 @@ function sizedTypesSection() as Void
     var wideText as WideString = "نص";
     echo! "${by + by} ${bit} ${short} ${word} ${i32} ${si32} ${u32}";
     echo! "${long} ${i64} ${si} ${si64} ${u}";
+    echo! tiny;
     echo! "${f32} ${f64} ${real}";
     echo! "${ansi} ${wide} ${shortText} ${ansiText} ${wideText}";
     var big = UnsignedInteger64("18446744073709551615") ?? UnsignedInteger64(0);
