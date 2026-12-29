@@ -4,6 +4,7 @@
 
 ## 30 ديسمبر 2026
 
+- الـ `;` بقت اختيارية في آخر السطر، من غير تغيير معنى أي كود قديم. التفاصيل في [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md).
 - نظام تحذيرات (`--warnings`، ‏NW001 و NW002) و `@unused` و `@deprecated` و `@suppress`. التفاصيل في [ATTRIBUTES](ATTRIBUTES.md).
 - معاملات `mut` و `immut` و `by reference` مع `ref` عند النداء، و `params` في دوال الـ class والـ constructors والـ interfaces. التفاصيل في [PARAMETER-SYSTEM](PARAMETER-SYSTEM.md).
 - `let` و `immut` و `auto` و `mut` و `Unknown` اتنفذوا، مع definite assignment على كل المسارات. التفاصيل في [VARIABLE-SYSTEM](VARIABLE-SYSTEM.md). ‏`var` و `const` زي ما هم.

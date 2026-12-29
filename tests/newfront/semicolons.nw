@@ -1,0 +1,65 @@
+// ";" may be left out at the end of a line (docs/ar/OPTIONAL-SEMICOLONS.md)
+import Nawa.IO
+
+const LIMIT = 3
+
+class Box
+    public
+        property size as Int = 1
+        property name as String = "box"
+        var count as Int = 0
+
+        function Box() as Self
+            self.count = LIMIT
+        end
+
+        function early(stop as Bool)
+            if stop then
+                return
+            end
+            self.count += 1
+        end
+    end
+end
+
+function total(a as Int,
+               b as Int) as Int
+    return a +
+        b
+end
+
+function word(n as Int) as String
+    return match n
+        case 1 => "one"
+        case 2 => "two"
+        else => "many"
+    end
+end
+
+function main()
+    var x = 10
+    var y = x
+        + 5                     // goes on with the line above
+    var list = [1, 2,
+                3]
+    var last = list
+        [2]                     // so does "["
+    var made = total(
+        x, y)
+    let later = Unknown
+    later = word(made)
+    var box = new Box()
+    box.early(true)
+    box.early(false)
+    box.size = 4
+    echo! "${x} ${y} ${last} ${made}"
+    echo!("${later} ${box.count} ${box.size} ${box.name}")
+    for i in list do
+        if i == 2 then
+            continue
+        end
+        echo!(i); echo!(i)
+    end
+    var f = function() as Int => x
+    echo!(f())
+end

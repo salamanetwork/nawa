@@ -192,7 +192,11 @@ class Parser
                     if word == "return" then
                         self.advance();
                         var value as Array of Expr = [];
-                        if not self.isSymbol("Semicolon") then
+                        // "return" alone on its line, before what ends a block. An
+                        // expression on the next line is still what is returned
+                        var bare = self.onNewLine() and (self.at(TokenKind.Eof) or self.isWord("end")
+                            or self.isWord("else") or self.isWord("case") or self.isWord("catch"));
+                        if not self.isSymbol("Semicolon") and not bare then
                             value.add(self.expression());
                         end
                         self.semicolon();
@@ -277,7 +281,8 @@ class Parser
             end
             var value as Array of Expr = [];
             if self.eat("Assign") then
-                var later = self.isName("Unknown") and self.peek(1) == TokenKind.Symbol("Semicolon");
+                var later = self.isName("Unknown") and (self.peek(1) == TokenKind.Symbol("Semicolon")
+                    or self.tokens[self.pos + 1].line > self.tokens[self.pos].line);
                 if later then
                     self.advance();
                 else if kind.length == 1 and self.isWord("new")
@@ -1604,14 +1609,20 @@ class Parser
             var own = node(ExprKind.Member(node(ExprKind.SelfRef), hidden));
             var kept = new FieldDecl(hidden, kind, fallback, false, false);
             // "init": only the constructor gives it its value
-            var init = self.isName("init") and self.peek(1) == TokenKind.Symbol("Semicolon");
+            var init = self.isName("init") and (self.peek(1) == TokenKind.Symbol("Semicolon")
+                or self.tokens[self.pos + 1].line > self.tokens[self.pos].line);
             var narrowed = "";      // "private" or "protected" set
-            if self.isWord("private") then
+            // "private set": "private" at the start of the next line, before
+            // another word, begins the next member of the class
+            var setFollows = self.peek(1) == TokenKind.Ident("set") or not self.onNewLine();
+            if self.isWord("private") and setFollows then
                 narrowed = "private";
-            else if self.isName("protected") then
+            else if self.isName("protected") and setFollows then
                 narrowed = "protected";
             end
-            if init or narrowed != "" or self.isSymbol("Semicolon") then
+            // No ";" either, at the end of the line, when no accessor follows
+            var bare = self.onNewLine() and not self.isName("get") and not self.isName("set");
+            if init or narrowed != "" or self.isSymbol("Semicolon") or bare then
                 if init then
                     self.advance();
                 end
@@ -2290,6 +2301,9 @@ class Parser
                     break;
                 end
             end
+            if close == "Semicolon" and not self.isSymbol(close) and self.onNewLine() then
+                return args;            // "name! a, b" at the end of its line
+            end
             self.expect(close, "')' or ';'");
             return args;
         end
@@ -2754,8 +2768,26 @@ class Parser
             end
         end
 
-        // A statement ends with ";", and so does each case of a match value
+        // Is the next token on a later line than the one before it, or is there none
+        function onNewLine() as Bool
+            if self.at(TokenKind.Eof) then
+                return true;
+            end
+            return self.pos > 0 and self.tokens[self.pos].line > self.tokens[self.pos - 1].line;
+        end
+
+        // A statement ends with ";", and so does each case of a match value. It
+        // may be left out at the end of a line. Every expression takes all it
+        // can before this is asked, so a line that starts with "(", "[", "." or
+        // an operator goes on with the one before, as it always did: only what
+        // was a mistake before is accepted here (docs/ar/OPTIONAL-SEMICOLONS.md)
         function semicolon() throws ParseError
+            if self.eat("Semicolon") then
+                return;
+            end
+            if self.onNewLine() then
+                return;
+            end
             self.expect("Semicolon", "';'");
         end
 
