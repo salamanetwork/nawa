@@ -10,7 +10,7 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 - The project is licensed `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`); a distribution
   carries both files.
 
-### Ownership, phase 5 (in progress)
+### Ownership, phase 5
 - Under `--check-memory` a buffer moved while borrowed is reported, and the VM reports leaked
   buffers as built programs do. `tests/faults.rs` checks these reports from end to end.
 - A buffer may be moved inside `if`, `match`, loops and `try`; a use where it may be gone is refused.

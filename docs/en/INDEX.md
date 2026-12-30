@@ -23,7 +23,8 @@ English is the canonical version; every page has a complete Arabic companion.
 
 - [Memory model](MEMORY-MODEL.md)
 - [Ownership and borrowing](OWNERSHIP.md)
-- [Reborrowing and contracts (proposal)](OWNERSHIP-NEXT.md)
+- [Reborrowing (proposal)](REBORROWING-RFC.md)
+- [Contracts on functions with buffers (proposal)](CONTRACTS-RFC.md)
 - [NAWA Systems](SYSTEMS.md): pointers, slices, `unsafe`, FFI
 - [Native representation](NATIVE-REPRESENTATION.md)
 

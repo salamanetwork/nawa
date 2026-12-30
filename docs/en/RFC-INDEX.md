@@ -18,7 +18,9 @@ Testing, Limitations, Open questions, Commits.
 | Document | Status | Implementation commits |
 | --- | --- | --- |
 | [Ownership and borrowing](OWNERSHIP.md) | Partially implemented (phases 3 to 5; phase 5 awaits review) | 90decfd, 1ac52f2, 95d2583, 296cefa, da5f1a2 |
-| [Reborrowing, contracts on borrowing functions](OWNERSHIP-NEXT.md) | Proposed, not approved | none |
+| [Reborrowing](REBORROWING-RFC.md) | Proposed, not approved | none |
+| [Contracts on functions with buffers](CONTRACTS-RFC.md) | Proposed, not approved | none |
+| [First proposal on both](OWNERSHIP-NEXT.md) | Superseded | none |
 | [Arrays](ARRAYS.md) | Partially implemented | 4e469d6 |
 | [Variables](VARIABLE-SYSTEM.md) | Implemented | git history |
 | [Parameters](PARAMETER-SYSTEM.md) | Implemented (`take`/`borrow` under Ownership) | git history |

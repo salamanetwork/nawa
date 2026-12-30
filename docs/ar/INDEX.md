@@ -23,7 +23,8 @@
 
 - [نموذج الذاكرة](MEMORY-MODEL.md)
 - [الملكية والاستعارة](OWNERSHIP.md)
-- [‏Reborrowing والعقود (اقتراح)](OWNERSHIP-NEXT.md)
+- [‏Reborrowing (اقتراح)](REBORROWING-RFC.md)
+- [العقود على دوال الـ buffers (اقتراح)](CONTRACTS-RFC.md)
 - [NAWA Systems](SYSTEMS.md): المؤشرات و Slice و `unsafe` و FFI
 - [التمثيل الـ native](NATIVE-REPRESENTATION.md)
 

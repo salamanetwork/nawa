@@ -2,7 +2,8 @@
 
 [English](../en/OWNERSHIP-NEXT.md) | [العربية](OWNERSHIP-NEXT.md)
 
-**الحالة: اقتراح تصميم. لا شيء هنا منفذ أو معتمد.** القواعد الحالية في [OWNERSHIP](OWNERSHIP.md).
+**الحالة: مستبدَل** بـ [RFC: إعادة الاستعارة](REBORROWING-RFC.md) و [RFC: العقود](CONTRACTS-RFC.md). محفوظ كسجل
+للاقتراح الأول. لا شيء هنا منفذ. القواعد الحالية في [الملكية](OWNERSHIP.md).
 
 ## Reborrowing
 

@@ -2,8 +2,9 @@
 
 [English](OWNERSHIP-NEXT.md) | [العربية](../ar/OWNERSHIP-NEXT.md)
 
-**Status: design proposal. Nothing here is implemented or approved.** The current rules are in
-[Ownership](OWNERSHIP.md).
+**Status: Superseded** by [RFC: reborrowing](REBORROWING-RFC.md) and
+[RFC: contracts](CONTRACTS-RFC.md). Kept as the record of the first proposal. Nothing here is
+implemented. The current rules are in [Ownership](OWNERSHIP.md).
 
 ## Reborrowing
 

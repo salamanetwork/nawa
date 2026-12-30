@@ -219,6 +219,60 @@ directly through the owner 0.36 s (range 0.28 to 0.36, so within noise). 10 mill
 a parameter: 0.04 s for a buffer of one element and of a million, no GC collections. clang inlines
 this call, so the number shows the cost does not depend on size, not the price of a call.
 
+## Holder-based destruction
+
+Each creation or move makes a small **holder** object that carries the handle of one buffer. The
+buffer lives outside the GC; the holder is an ordinary GC object. They have separate lifetimes: a
+moved-from holder stays until the collector takes it, and the collector never releases a buffer.
+There are no drop flags. The invariants, and what keeps each:
+
+| Invariant | Kept by |
+| --- | --- |
+| A live buffer has exactly one owner | the compile-time pass |
+| A transfer invalidates the former holder | `take` empties it |
+| Releasing an empty holder is safe | handle 0 releases nothing |
+| Nothing is released twice | the above; the handle table reports it in checked mode |
+| A failed transfer or reassignment cannot lose the buffer | the new buffer is made before the old one is released |
+| No release or move while borrowed | refused at compile time; reported in checked mode |
+| A live owner or view is not invalidated by the GC | the buffer is not GC memory; holders in use are roots |
+| Cleanup is deterministic on every exit that runs deferred code | release is deferred code |
+
+## Macros
+
+A macro is expanded **before** ownership is checked (then generics and types), so the rules apply to
+the copied code. Every variable a macro declares is renamed, including the view of a `borrow` block,
+so an argument cannot be captured by it. An argument written twice is evaluated twice:
+`two!(owned Buffer of Int32(2))` makes two buffers, and moving through a repeated argument is refused.
+A macro cannot create a function value, `return`, leave a loop of the caller, or use a `match` case
+that binds names. Internal names used by the compiler cannot be written in a program.
+
+## What the path analysis accepts and refuses
+
+| Program | Result |
+| --- | --- |
+| move an outer owner and give it a new buffer in the same turn of a loop | accepted |
+| a moved owner gets a new buffer in every turn and is moved again | accepted |
+| move, then `break` or `return` | accepted |
+| move in an inner block of a new owner with the same name | accepted: another owner |
+| `b = source()` that throws, then use `b` in `catch` | accepted: `b` keeps its buffer |
+| move, then `continue`, without a new buffer | refused |
+| move in an inner loop followed by `break`, inside an outer loop | refused: the outer loop loses it |
+| use after a move on one path of `if` or `match`, also nested | refused |
+| use in `catch` of an owner the `try` moved, even after the line that fails | refused |
+| use after a move in unreachable code | refused |
+
+A conservative case: an owner that was moved **before** a loop and gets a new buffer only inside it is
+still treated as moved after the loop, unless it is given a buffer again there.
+
+## Cleanup after failures
+
+| Failure | `catch` | What is released |
+| --- | --- | --- |
+| Thrown error | yes | every owner of the frames left, with your `defer`s |
+| Contract failure, index or arithmetic error, memory limit, deadlock | no | no deferred code. A program ends; in `nawa test` and the REPL the VM releases the buffers of the failed run |
+| Memory-safety report of checked mode | no | the same |
+| Internal runtime failure | no | the same |
+
 ## Run-time diagnostics
 
 `nawa build --check-memory` (or `NAWA_CHECK_MEMORY=1`, also for running on the VM) checks while the
@@ -229,12 +283,20 @@ lets these happen.
 | --- | --- |
 | Invalid or old handle, use after release (also through a view) | slot and generation; the line of the release when still known |
 | Double release | same table |
-| Release while borrowed, conflicting borrows | a borrow count in the block, kept by code added in this mode only |
-| Buffers never released | counted when the program ends well (built programs) |
+| Release while borrowed, move while borrowed, conflicting borrows | a borrow count in the block, kept by code added in this mode only |
+| A borrow that ends without having begun | the same count |
+| Buffers never released | counted when the program ends well |
 
 The VM always checks handles; it counts borrows only in this mode. A normal build has none of this
-code. It is separate from the checks of manual (`unsafe`) memory. Not reported: a move while
-borrowed, which only the compile-time pass refuses.
+code. It is separate from the checks of manual (`unsafe`) memory.
+
+`tests/faults.rs` compiles programs that break the rules with a front end whose static rules are
+removed (only inside the test) and checks the report, line and exit code on the VM and native.
+
+**Not detected:** which name made an access (a view is the same object as its owner, so using an
+owner while it is lent for writing is found by the compiler only), and a borrow that never ends on a
+buffer that is also never released. Unbalanced counts are covered by unit tests only, as no source
+program produces them. These checks are not a proof of memory safety.
 
 ## Cost of phase 5
 
