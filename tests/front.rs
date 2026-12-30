@@ -65,7 +65,10 @@ fn the_new_front_behaves_as_nawa_does() {
         let (code, _, err) = run(root, &["build", &source, "-o", program.to_str().unwrap()], "");
         assert_eq!(code, Some(0), "{err}");
         let built_out = Command::new(&program).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted);
+        let said = String::from_utf8_lossy(&built_out.stderr).into_owned();
+        assert_eq!(built_out.status.code(), Some(0), "{name}: {said}");
+        assert_eq!(said, "", "{name}");
+        assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted, "{name}");
     }
     // Warnings are shown only when asked for, and do not stop the program
     let warned = "tests/newfront/warnings.nw";

@@ -27,7 +27,59 @@ function nested(take d as OwnedBuffer of Int32) as Int
     return d.length;
 end
 
+// An inner name hides an owner: the outer one keeps its own type of item
+enum Shape
+    define Circle(r as Int);
+end
+
+function eat(take x as OwnedBuffer of Int32, y as Int = -1, z as String = "z")
+    echo!("eaten", x.length, y, z);
+end
+
+function shadows() as OwnedBuffer of Int32
+    var b = owned Buffer of Int32(1);
+    var r = owned Buffer of Int32(2);
+    if true then
+        var b = owned Buffer of Float(1);
+        b[0] = 2.5;
+        echo!("scope", b[0]);
+    end
+    for i in 0..<1 do
+        var b = owned Buffer of Byte(1);
+        echo!("loop", b.elementSize);
+    end
+    for b in [7] do
+        echo!("each", b);
+    end
+    for b in 8..<9 do
+        echo!("range", b);
+    end
+    match Shape.Circle(3)
+        case Circle(r) then
+            echo!("case", r);
+    end
+    var size = match Shape.Circle(4)
+        case Circle(b) => b;
+    end;
+    echo!("match value", size, r.length);
+    try
+        throw new Error("caught");
+    catch b as Error
+        echo!("catch", b.message);
+    end
+    var (p, q) = (1, 2);
+    var double = function(b as Int) as Int
+        return b * 2;
+    end;
+    echo!("lambda", double(p + q));
+    return move b;
+end
+
 function main()
+    var s = shadows();
+    echo!("outer", s.elementSize, Memory.owned());
+    eat(move s);
+    echo!(Memory.owned());
     try
         deferThrows();
     catch e as Error

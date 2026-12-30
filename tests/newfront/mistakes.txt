@@ -759,3 +759,194 @@ end
 function main()
     var b = owned Buffer of Int32(4);
 end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function hidden() as Any
+    return createBuffer();
+end
+function main()
+    var x = hidden();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function hidden() as Any?
+    return createBuffer();
+end
+function main()
+    var x = hidden();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function hidden()
+    return createBuffer();
+end
+function main()
+    var x = hidden();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function pass(take b as OwnedBuffer of Int32) as OwnedBuffer of Int32
+    return move b;
+end
+function hidden() as Any
+    var b = createBuffer();
+    return pass(move b);
+end
+function main()
+    var x = hidden();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+class C
+    public
+        function get() as Any
+            return createBuffer();
+        end
+    end
+end
+function main()
+    var x = new C().get();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function main()
+    var f = function() as Any
+        return createBuffer();
+    end;
+    var x = f();
+end
+---
+// a buffer is returned only by a function that returns 'OwnedBuffer of Int32'
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function outer() as OwnedBuffer of Int32
+    var f = function() as Any
+        return createBuffer();
+    end;
+    var x = f();
+    return createBuffer();
+end
+function main()
+    var k = outer();
+end
+---
+// 'owned Buffer' starts a variable
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function outer() as OwnedBuffer of Int32
+    var f = function() as Any
+        return owned Buffer of Int32(1);
+    end;
+    var x = f();
+    return createBuffer();
+end
+function main()
+    var k = outer();
+end
+---
+// keep the buffer this call gives
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function id(x as T) as T of T
+    return x;
+end
+function main()
+    var x = id(createBuffer());
+end
+---
+// keep the buffer this call gives
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function main()
+    var x = [createBuffer()];
+end
+---
+// this value is an owned buffer
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function main()
+    var x as Any = createBuffer();
+end
+---
+// can only be called
+import Nawa.IO;
+import Nawa.Types.*;
+function createBuffer() as OwnedBuffer of Int32
+    return owned Buffer of Int32(4);
+end
+function main()
+    var f = createBuffer;
+end
+---
+// beside 'move', write 'y': a default that is not a plain value
+import Nawa.IO;
+import Nawa.Types.*;
+function half() as Int
+    return 1;
+end
+function eat(take x as OwnedBuffer of Int, y as Int = half())
+end
+function main()
+    var b = owned Buffer of Int(1);
+    eat(move b);
+end
+---
+// 'return move' needs a function that returns 'OwnedBuffer of Float'
+import Nawa.IO;
+import Nawa.Types.*;
+function f() as OwnedBuffer of Int32
+    var b = owned Buffer of Int32(1);
+    if true then
+        var b = owned Buffer of Float(1);
+        return move b;
+    end
+    return move b;
+end
+function main()
+    var b = f();
+end

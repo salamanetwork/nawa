@@ -75,11 +75,16 @@ class Held
         property owner as Bool = false;
         property moved as Bool = false;
         property deferred as Bool = false;      // A "defer" of the program uses it
+        property element as String = "";        // The item of an owner's buffer
 
         function Held(name as String, depth as Int, owner as Bool) as Self
             self.name = name;
             self.depth = depth;
             self.owner = owner;
+        end
+
+        function holds(element as String)
+            self.element = element;
         end
 
         function markMoved()
@@ -97,15 +102,17 @@ class Signature
     public
         property names as Array of String = [];     // Of its parameters
         property takes as Array of Bool = [];
+        property loose as Array of Bool = [];       // Its default is not a plain value
         property gives as String = "";              // The item of what it returns
 
         function moves() as Bool
             return self.takes.contains(true);
         end
 
-        function addParam(name as String, taken as Bool)
+        function addParam(name as String, taken as Bool, loose as Bool)
             self.names.add(name);
             self.takes.add(taken);
+            self.loose.add(loose);
         end
 
         function giving(element as String)
@@ -127,6 +134,7 @@ class Ownership inherits Walker
 
     public
         property own as Set of String = new Set of String();   // The program's classes
+        property cases as Set of String = new Set of String();  // Of enums with data
         property signatures as Map of (String, Signature) = [:];
         property elements as Array of String = [];    // Each one needs its class
         property mistake as String = "";
@@ -198,6 +206,22 @@ class Ownership inherits Walker
                 i -= 1;
             end
             return null;
+        end
+
+        // A name that is not an owner. It hides an owner or a function of the
+        // same name until its scope ends
+        function hide(name as String)
+            self.held.add(new Held(name, self.depth, false));
+        end
+
+        // Is this name a variable here? (A variable hides a function)
+        function local(name as String) as Bool
+            for one in self.held do
+                if one.name == name then
+                    return true;
+                end
+            end
+            return false;
         end
 
         function ownerOf(e as Expr) as Held?
@@ -282,6 +306,9 @@ class Ownership inherits Walker
         function signatureOf(callee as Expr) as Signature?
             match callee.kind
                 case Name(name) then
+                    if self.local(name) then
+                        return null;
+                    end
                     return self.signatures[name];
                 else
                     return null;
@@ -301,8 +328,33 @@ class Ownership inherits Walker
             end;
         end
 
-        // A call standing alone: the only place where an argument may be moved
+        // May this default be worked out after a buffer was taken? Only a value
+        // that cannot fail
+        function literal(e as Expr) as Bool
+            return match e.kind
+                case IntValue(value) => true;
+                case FloatValue(value) => true;
+                case TextValue(value) => true;
+                case BoolValue(value) => true;
+                case CharValue(value) => true;
+                case NullValue => true;
+                case Unary(op, value) => op == "Neg" and self.literal(value);
+                else => false;
+            end;
+        end
+
+        // A call standing alone whose result nobody owns. One that gives a
+        // buffer is refused here: every place that keeps one uses "direct"
         function call(e as Expr) as Expr
+            var signature = self.signatureGiven(e);
+            if signature != null and signature.gives != "" then
+                self.wrong("keep the buffer this call gives: var x = ...;");
+            end
+            return self.direct(e);
+        end
+
+        // A call standing alone: the only place where an argument may be moved
+        function direct(e as Expr) as Expr
             match e.kind
                 case Call(callee, args) then
                     var signature = self.signatureOf(callee);
@@ -320,12 +372,14 @@ class Ownership inherits Walker
                         return node(ExprKind.Call(callee, made));
                     end
                     var made as Array of Arg = [];
+                    var written = new Set of Int();     // The parameters given
                     for i in 0..<args.length do
                         var a = args[i];
                         var at = i;
                         if a.name != "" then
                             at = signature.names.indexOf(a.name) ?? -1;
                         end
+                        written.add(at);
                         var taken = at >= 0 and at < signature.takes.length and signature.takes[at];
                         var name = self.moved(a.value);
                         if taken then
@@ -345,6 +399,11 @@ class Ownership inherits Walker
                             made.add(new Arg(a.name, self.expr(a.value)));
                         end
                     end
+                    for i in 0..<signature.loose.length do
+                        if signature.loose[i] and not written.contains(i) then
+                            self.wrong("beside 'move', write '${signature.names[i]}': a default that is not a plain value could fail after the buffer is taken");
+                        end
+                    end
                     return node(ExprKind.Call(callee, made));
                 else
                     return self.expr(e);
@@ -357,7 +416,7 @@ class Ownership inherits Walker
                 case Name(name) then
                     if self.find(name) != null then
                         self.wrong("an owned buffer is used as '${name}[i]', '${name}.length' or 'move ${name}': it is not a value to copy or pass");
-                    else if self.signatures.has(name) then
+                    else if self.signatures.has(name) and not self.local(name) then
                         self.wrong("'${name}' takes or gives a buffer: it can only be called");
                     end
                     return e;
@@ -405,10 +464,31 @@ class Ownership inherits Walker
                         return e;
                     end
                 case Lambda(params, returns, arrow, body, own, line) then
+                    var gives = self.gives;
+                    var declared = self.declared;
+                    var mark = self.held.length;
+                    self.gives = "";        // Its "return" is not the function's
+                    for p in params do
+                        self.hide(p.name);
+                    end
                     self.inClosure += 1;
                     var made = super.expr(e);
                     self.inClosure -= 1;
+                    self.forget(mark);
+                    self.gives = gives;
+                    self.declared = declared;
                     return made;
+                case MatchOf(subject, arms, otherwise) then
+                    var on = self.expr(subject);
+                    var made as Array of Arm = [];
+                    for one in arms do
+                        var mark = self.held.length;
+                        var patterns = self.bound(one.patterns);
+                        var guard = self.all(one.guard);
+                        made.add(new Arm(patterns, guard, self.expr(one.value)));
+                        self.forget(mark);
+                    end
+                    return new Expr(e.id, ExprKind.MatchOf(on, made, self.all(otherwise)));
                 else
             end
             return super.expr(e);
@@ -436,14 +516,14 @@ class Ownership inherits Walker
                         var one = self.find(name);
                         var element = "";
                         if one != null then
-                            element = self.itemOf[name] ?? "Int";
+                            element = one.element;
                         end
                         into.add(self.moveOut(name, false));
                         return element;
                     end
                     var signature = self.signatureOf(callee);
                     if signature != null and signature.gives != "" then
-                        into.add(self.call(value));
+                        into.add(self.direct(value));
                         return signature.gives;
                     end
                 else
@@ -451,8 +531,6 @@ class Ownership inherits Walker
             into.add(self.call(value));
             return "";
         end
-
-        property itemOf as Map of (String, String) = [:];
 
         // A declaration. "made" gets the new value and, for an owner, "kinds"
         // gets its type
@@ -482,8 +560,9 @@ class Ownership inherits Walker
                 end
                 typed.add(self.classType(element));
             end
-            self.held.add(new Held(name, self.depth, true));
-            self.itemOf[name] = element;
+            var owner = new Held(name, self.depth, true);
+            owner.holds(element);
+            self.held.add(owner);
             self.declared = name;
         end
 
@@ -512,9 +591,108 @@ class Ownership inherits Walker
             return made;
         end
 
+        // The patterns of one "case". "case Circle(r)" declares "r"
+        function bound(patterns as Array of Pattern) as Array of Pattern
+            var made as Array of Pattern = [];
+            for pattern in patterns do
+                var names as Array of String = [];
+                match pattern
+                    case Value(value) then
+                        names = self.caseNames(value);
+                    else
+                end
+                if names.length > 0 then
+                    for name in names do
+                        self.hide(name);
+                    end
+                    made.add(pattern);
+                else
+                    for one in self.patterns([pattern]) do
+                        made.add(one);
+                    end
+                end
+            end
+            return made;
+        end
+
+        // The names "Circle(a, b)" declares, when "Circle" is a case of an enum
+        function caseNames(value as Expr) as Array of String
+            var names as Array of String = [];
+            match value.kind
+                case Call(callee, args) then
+                    var word = "";
+                    match callee.kind
+                        case Name(name) then
+                            word = name;
+                        case Member(object, name) then
+                            word = name;
+                        else
+                    end
+                    if not self.cases.contains(word) then
+                        return names;
+                    end
+                    for a in args do
+                        match a.value.kind
+                            case Name(name) then
+                                names.add(name);
+                            else
+                                return [];
+                        end
+                    end
+                else
+            end
+            return names;
+        end
+
+        override function catches(items as Array of Catch) as Array of Catch
+            var made as Array of Catch = [];
+            for one in items do
+                self.atLine(one.line);
+                var kind = self.typeRef(one.kind);
+                var mark = self.held.length;
+                self.hide(one.name);
+                made.add(new Catch(one.name, kind, self.block(one.body), one.line));
+                self.forget(mark);
+            end
+            return made;
+        end
+
         override function statement(s as Stmt) as Stmt
             self.atLine(s.line);
             match s.kind
+                case ForRange(name, from, to, step, inclusive, body) then
+                    var low = self.expr(from);
+                    var high = self.expr(to);
+                    var by = self.all(step);
+                    var mark = self.held.length;
+                    self.hide(name);
+                    var walked = self.block(body);
+                    self.forget(mark);
+                    return new Stmt(s.line, StmtKind.ForRange(name, low, high, by, inclusive, walked));
+                case ForEachIn(name, items, body) then
+                    var over = self.expr(items);
+                    var mark = self.held.length;
+                    self.hide(name);
+                    var walked = self.block(body);
+                    self.forget(mark);
+                    return new Stmt(s.line, StmtKind.ForEachIn(name, over, walked));
+                case MatchBlocks(subject, cases, otherwise) then
+                    var on = self.expr(subject);
+                    var made as Array of CaseBlock = [];
+                    for one in cases do
+                        var mark = self.held.length;
+                        var patterns = self.bound(one.patterns);
+                        var guard = self.all(one.guard);
+                        made.add(new CaseBlock(patterns, guard, self.block(one.body)));
+                        self.forget(mark);
+                    end
+                    return new Stmt(s.line, StmtKind.MatchBlocks(on, made, self.blocks(otherwise)));
+                case Unpack(names, value) then
+                    var walked = self.expr(value);
+                    for name in names do
+                        self.hide(name);
+                    end
+                    return new Stmt(s.line, StmtKind.Unpack(names, walked));
                 case VarDecl(name, kinds, value) then
                     if value.length == 1 then
                         var made as Array of Expr = [];
@@ -580,8 +758,8 @@ class Ownership inherits Walker
             var name = self.moved(value);
             if name != null then
                 var one = self.find(name);
-                if one != null and self.gives != (self.itemOf[name] ?? "") then
-                    self.wrong("'return move' needs a function that returns 'OwnedBuffer of ${itemName(self.itemOf[name] ?? "Int")}'");
+                if one != null and self.gives != one.element then
+                    self.wrong("'return move' needs a function that returns 'OwnedBuffer of ${itemName(one.element)}'");
                 end
                 return self.moveOut(name, true);
             end
@@ -592,6 +770,10 @@ class Ownership inherits Walker
                     self.wrong("return 'move x', 'owned Buffer of ${itemName(self.gives)}(n)' or a call that gives one");
                 end
                 return made[0];
+            end
+            var signature = self.signatureGiven(value);
+            if signature != null and signature.gives != "" then
+                self.wrong("a buffer is returned only by a function that returns 'OwnedBuffer of ${itemName(signature.gives)}'");
             end
             return self.call(value);
         end
@@ -643,7 +825,8 @@ class Ownership inherits Walker
                 if taken then
                     buffers = true;
                 end
-                signature.addParam(p.name, taken);
+                var loose = p.fallback.length > 0 and not self.literal(p.fallback[0]);
+                signature.addParam(p.name, taken, loose);
             end
             if f.returns.length == 1 and f.returns[0].name == "OwnedBuffer" then
                 signature.giving(self.elementOf(f.returns[0]));
@@ -673,8 +856,9 @@ class Ownership inherits Walker
                 var kind = p.kind;
                 if p.mode == "take" and p.kind.name == "OwnedBuffer" then
                     var element = self.elementOf(p.kind);
-                    self.held.add(new Held(p.name, self.depth + 1, true));
-                    self.itemOf[p.name] = element;
+                    var owner = new Held(p.name, self.depth + 1, true);
+                    owner.holds(element);
+                    self.held.add(owner);
                     first.add(self.release(p.name, f.line));
                     params[i] = new ParamDecl(p.name, self.classType(element), p.fallback, p.rest, "");
                 else
@@ -709,6 +893,7 @@ class Ownership inherits Walker
                 if p.mode == "take" then
                     self.wrong("'take' is for functions outside a class");
                 end
+                self.hide(p.name);
             end
             super.functionDecl(f);
             self.held = held;
@@ -831,6 +1016,10 @@ function ownership(program as ProgramTree) as String
     var pass = new Ownership();
     for c in program.classes do
         pass.own.add(c.name);
+        for one in c.cases do
+            var parts = one.split(".");
+            pass.cases.add(parts[parts.length - 1]);
+        end
     end
     for f in program.functions do
         pass.sign(f);
