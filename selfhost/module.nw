@@ -54,7 +54,12 @@ function parseProblem(text as String) as ParseError?
     catch e as ParseError
         return e;
     catch e as LexError
-        return new ParseError(e.message, e.line, e.column);
+        var made = new ParseError(e.message, e.line, e.column);
+        // A block comment or a """ string that is not closed yet goes on: the REPL
+        // asks for the next line
+        made.atEnd = e.message == "unterminated block comment"
+            or e.message == "unterminated multi-line string";
+        return made;
     end
     return null;
 end

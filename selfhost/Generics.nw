@@ -219,6 +219,11 @@ class Instances inherits Walker
             var full = nameOf(name, shownTypes(types));
             var template = self.functions[name];
             if template == null then
+                if name == "Buffer" then
+                    self.note("'Buffer' is not a generic function (an owned buffer is written "
+                        + "'owned Buffer of T(n)', with 'owned' and 'Buffer' on one line)");
+                    return full;
+                end
                 self.note("'${name}' is not a generic function");
                 return full;
             end

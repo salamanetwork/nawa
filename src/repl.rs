@@ -108,11 +108,11 @@ pub fn run_with(
 }
 
 fn parse(text: &str) -> Result<(), ParseError> {
-    let tokens = Lexer::new(text).tokenize().map_err(|e| ParseError {
-        message: e.message.to_string(),
-        line: e.line,
-        column: e.column,
-        at_end: false,
+    let tokens = Lexer::new(text).tokenize().map_err(|e| {
+        // A block comment or a """ string that is not closed yet goes on
+        let at_end = e.message == "unterminated block comment"
+            || e.message == "unterminated multi-line string";
+        ParseError { message: e.message.to_string(), line: e.line, column: e.column, at_end }
     })?;
     Parser::new(tokens).parse_file().map(|_| ())
 }

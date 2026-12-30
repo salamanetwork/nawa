@@ -2518,6 +2518,11 @@ class Checker inherits Rules
             if name == "Math" or name == "File" then
                 throw new CheckError("${name} needs: import Nawa.${name};");
             end
+            if self.globals.classes.has(name) then
+                // "throws" with the name on the next line: the name is read as the body
+                throw new CheckError("'${name}' is a type, not a value (after 'throws', the first error "
+                    + "is written on the same line)");
+            end
             throw new CheckError(problem);
         end
 

@@ -1,0 +1,305 @@
+// Long lines broken the way docs/en/NAWA-STYLE-GUIDE.md writes them. Each
+// construct says the same as in multiline_oneline.nw (tests/multiline.rs)
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Math;
+
+const LIMIT = 100;
+
+record Pair(
+    left as Int,
+    right as Int
+);
+
+interface Shaped
+    function area() as Int;
+end
+
+class ChecksumState implements Shaped
+    invariant
+        // A comment between the lines of a condition is allowed
+        self.registerValue >= 0
+        and self.registerValue <= LIMIT    // and at the end of a line
+        /* and a block comment on its own line */
+        and self.sumA >= 0
+        and self.sumA < 65521
+    public
+        property registerValue as Int = 0;
+        property sumA as Int = 0;
+        property doubled as Int
+            get
+                return self.sumA * 2;
+            end
+        end
+        property level as Int = 0
+            get
+                return field;
+            end
+            set
+                requires
+                    value >= 0
+                    and value < LIMIT
+                field = value;
+            end
+        end
+        function area() as Int
+            return self.sumA + self.registerValue;
+        end
+        function add(
+            amount as Int,
+            factor as Int = 1
+        ) as Int
+            requires
+                amount >= 0
+                and factor > 0
+            ensures
+                result >= old(
+                    self.sumA
+                )
+                and self.sumA
+                    == old(self.sumA)
+                    + amount * factor
+            self.sumA += amount * factor;
+            return self.sumA;
+        end
+    end
+end
+
+class Box of T
+    public
+        var item as T;
+        function Box(item as T) as Self
+            self.item = item;
+        end
+        function get() as T
+            return self.item;
+        end
+    end
+end
+
+function firstOf
+    of T(
+        items as Array
+            of T,
+        fallback as T
+    )
+    as T
+    if items.length == 0 then
+        return fallback;
+    end
+    return items[0];
+end
+
+function total(
+    label as String,
+    params values as Array of Int
+) as String
+    var sum = 0;
+    for v in values do
+        sum += v;
+    end
+    return label
+        + "="
+        + String(
+            sum
+        );
+end
+
+function apply(
+    value as Int,
+    change as function(
+        Int
+    ) as Int
+) as Int
+    return change(value);
+end
+
+function sum(x as Int, y as Int) as Int
+    return x + y;
+end
+
+extend function sum(
+    x as Int,
+    y as Int,
+    scale as Int = 1,
+    offset as Int = 0
+) as Int
+    return base(x, y)
+        * scale
+        + offset;
+end
+
+extend String
+    function shout() as String
+        return self.toUpper() + "!";
+    end
+end
+
+function twice(n as Int) as Int
+    return n * 2;
+end
+
+function plus(n as Int, m as Int) as Int
+    return n + m;
+end
+
+function note(n as Int) as Int
+    echo!("eval ${n}");
+    return n;
+end
+
+function risky(n as Int) as Int throws Error
+    if
+        n
+        < 0
+    then
+        throw new Error("negative");
+    end
+    return n;
+end
+
+function main()
+    var mass = 3;
+    var acceleration = 4;
+    var total_force_with_a_very_long_descriptive_identifier_that_goes_well_past_the_usual_width_of_a_screen_and_the_target =
+        mass * acceleration
+        + note(1)
+        - note(2) * note(3)
+        + 2
+            ** 3;
+    echo!(total_force_with_a_very_long_descriptive_identifier_that_goes_well_past_the_usual_width_of_a_screen_and_the_target);
+    var logic =
+        mass > 0
+        and acceleration > 0
+        or not (
+            mass == acceleration
+        )
+        and note(4) >= 4;
+    echo!(
+        logic,
+        mass & 6
+            | 1
+            ^ 2,
+        1 << 4
+            >> 2,
+        -mass,
+        ~0
+    );
+    var nothing as String? = null;
+    echo!(
+        nothing
+            ?? "empty",
+        nothing
+            ?.length
+            ?? 0
+    );
+    var state = new ChecksumState();
+    state.level = 7;
+    echo!(
+        state.add(5),
+        state.add(
+            2,
+            factor = 3
+        ),
+        state.doubled,
+        state.level,
+        state
+            .area()
+    );
+    var box =
+        new Box
+            of Array
+            of Int(
+                [
+                    1,
+                    2,
+                    3
+                ]
+            );
+    echo!(box.get().length, firstOf of Int([9, 8], 0), total("t", 1, 2, 3));
+    echo!(
+        apply(
+            5,
+            function(x as Int) =>
+                x * x
+                + 1
+        ),
+        sum(1, 2),
+        sum(
+            1,
+            2,
+            scale = 10,
+            offset = 5
+        )
+    );
+    var cube as Array of Int[
+        2,
+        2,
+        2
+    ];
+    cube[
+        1,
+        1,
+        1
+    ] =
+        5;
+    echo!(cube[1, 1, 1] + cube[0, 0, 0], cube.length);
+    var words =
+        "  Hello World  "
+            .trim()
+            .toLower()
+            .replace(" ", "_")
+            .shout();
+    echo!(words);
+    var piped =
+        5
+        |> twice
+        |> plus(1)
+        |> twice;
+    echo!(piped);
+    var kind = match piped
+        case 0,
+            1 => "tiny"
+        case 2..30
+            when mass > 0 =>
+            "small"
+        else => "big"
+    end;
+    echo!(kind, [1, 2, 3], ["a": 1, "b": 2], new Pair(1, 2));
+    var text =
+        "sum ${mass + acceleration * note(5)} end";
+    echo!(text);
+    try
+        echo!(risky(-1));
+    catch e as Error
+        echo!("caught ${e.message}");
+    end
+    var b =
+        owned Buffer of Int32(
+            4
+        );
+    for i in 0..<4 do
+        b[i] = i * 3;
+    end
+    borrow mut b as window
+        window[0] = 42;
+    end
+    echo!(peek(borrow b));
+    var last = consume(move b);
+    echo!(last);
+    defer echo!("deferred");
+    assert
+        mass + acceleration == 7
+        and state.sumA > 0;
+end
+
+function peek(
+    borrow data as View of Int32
+) as Int
+    return data[0]
+        + data.length;
+end
+
+function consume(take data as OwnedBuffer of Int32) as Int
+    return data[3];
+end

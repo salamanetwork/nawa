@@ -514,6 +514,11 @@ open class Rules
                     throw new CheckError("'${name}' takes its types from each call: call it, or "
                         + "write its types to use it as a value");
                 end
+                if name == "move" or name == "borrow" or name == "owned" then
+                    // Alone on its line it is read as a name, not as the word of ownership
+                    throw new CheckError("'${name}' is not declared (as a word of ownership it is written "
+                        + "on the same line as what follows it)");
+                end
                 throw new CheckError("'${name}' is not declared");
             end
             if at < self.captured then
