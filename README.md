@@ -149,5 +149,7 @@ Balance: 50
 
 ## License
 
-This repository does not contain a license file yet, so no license is granted by it. Ask the owner
-before reusing or redistributing the code.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option (`MIT OR Apache-2.0`). Copyright (c) 2026 Ahmed Salama.
+The repository uses no external crates. A program made by `nawa build` contains the NAWA runtime,
+which is covered by the same licenses.

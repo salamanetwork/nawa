@@ -48,6 +48,8 @@ def main():
     subprocess.run([str(nawa), "--legacy-front", "build", "selfhost/module.nw", "-o", str(out / f"nawa-front{EXE}")],
                    cwd=ROOT, check=True)
     shutil.copytree(ROOT / "lib" / "Nawa", out / "lib" / "Nawa", dirs_exist_ok=True)
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"]:
+        shutil.copy2(ROOT / name, out / name)
     (out / "README.txt").write_text(README, encoding="utf-8")
     print(f"ready: {out}")
 

@@ -4,7 +4,7 @@
 
 ## قبل أن تبدأ
 
-اقرأ [البداية](docs/ar/GETTING-STARTED.md) و[المعمارية](docs/ar/ARCHITECTURE.md). لا يوجد ملف ترخيص في الـ repository بعد، فاسأل المالك عن الشروط قبل المساهمة بكود.
+اقرأ [البداية](docs/ar/GETTING-STARTED.md) و[المعمارية](docs/ar/ARCHITECTURE.md). المشروع مرخّص `MIT OR Apache-2.0` ‏([MIT](LICENSE-MIT) و [Apache-2.0](LICENSE-APACHE)). ساهم فقط بكود تملك حق تقديمه تحت هاتين الرخصتين.
 
 ## التنظيم
 

@@ -4,8 +4,7 @@
 
 ## Before you start
 
-Read [Getting started](docs/en/GETTING-STARTED.md) and [Architecture](docs/en/ARCHITECTURE.md). The
-repository has no license file yet; ask the owner about terms before contributing code.
+Read [Getting started](docs/en/GETTING-STARTED.md) and [Architecture](docs/en/ARCHITECTURE.md). The project is licensed `MIT OR Apache-2.0` ([MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE)). Contribute only code you have the right to give under these licenses.
 
 ## Layout
 
