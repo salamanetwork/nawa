@@ -9,12 +9,18 @@ native record Wide(a as Float32, b as Float, c as Word, d as UnsignedInteger32,
 native record Nested(one as Pair, two as Mixed, three as Pair);
 
 function main() as Void
-    echo! "Small ${Memory.sizeOf of Small()} ${Memory.alignOf of Small()} ${Memory.offsetOf of Small("b")} ${Memory.offsetOf of Small("c")}";
+    echo! "Small ${Memory.sizeOf of Small()} ${Memory.alignOf of Small()}"
+        + " ${Memory.offsetOf of Small("b")} ${Memory.offsetOf of Small("c")}";
     echo! "Pair ${Memory.sizeOf of Pair()} ${Memory.alignOf of Pair()} ${Memory.offsetOf of Pair("y")}";
-    echo! "Mixed ${Memory.sizeOf of Mixed()} ${Memory.alignOf of Mixed()} ${Memory.offsetOf of Mixed("small")} ${Memory.offsetOf of Mixed("big")} ${Memory.offsetOf of Mixed("tail")}";
-    echo! "Wide ${Memory.sizeOf of Wide()} ${Memory.alignOf of Wide()} ${Memory.offsetOf of Wide("b")} ${Memory.offsetOf of Wide("c")} ${Memory.offsetOf of Wide("d")} ${Memory.offsetOf of Wide("e")} ${Memory.offsetOf of Wide("f")} ${Memory.offsetOf of Wide("g")}";
-    echo! "Nested ${Memory.sizeOf of Nested()} ${Memory.alignOf of Nested()} ${Memory.offsetOf of Nested("two")} ${Memory.offsetOf of Nested("three")}";
-    echo! "scalars ${Memory.sizeOf of Int8()} ${Memory.sizeOf of Short()} ${Memory.sizeOf of Char()} ${Memory.sizeOf of Float()}";
+    echo! "Mixed ${Memory.sizeOf of Mixed()} ${Memory.alignOf of Mixed()} ${Memory.offsetOf of Mixed("small")}"
+        + " ${Memory.offsetOf of Mixed("big")} ${Memory.offsetOf of Mixed("tail")}";
+    echo! "Wide ${Memory.sizeOf of Wide()} ${Memory.alignOf of Wide()} ${Memory.offsetOf of Wide("b")}"
+        + " ${Memory.offsetOf of Wide("c")} ${Memory.offsetOf of Wide("d")} ${Memory.offsetOf of Wide("e")}"
+        + " ${Memory.offsetOf of Wide("f")} ${Memory.offsetOf of Wide("g")}";
+    echo! "Nested ${Memory.sizeOf of Nested()} ${Memory.alignOf of Nested()}"
+        + " ${Memory.offsetOf of Nested("two")} ${Memory.offsetOf of Nested("three")}";
+    echo! "scalars ${Memory.sizeOf of Int8()} ${Memory.sizeOf of Short()}"
+        + " ${Memory.sizeOf of Char()} ${Memory.sizeOf of Float()}";
     var p = new Pair(-128, 32767);
     echo! p;
     var low as Int8 = -128;
