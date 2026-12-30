@@ -1,0 +1,38 @@
+// Array metadata and the basic array API: sizes in bytes, "reshape",
+// rectangular literals
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var m as Array of Int[2, 3] = [[1, 2, 3], [4, 5, 6]];
+    echo!("${m.rank} ${m.length} ${m.shape()} ${m.strides()}");
+    // A rectangular array is printed as arrays inside arrays
+    echo!(m);
+    echo!("m =", m, m.transpose());
+    echo!("in a string: ${m}");
+    echo!(m.elementSize, m.dataByteSize);
+    echo!(m.nested());
+
+    var r = m.reshape(3, 2);
+    r[0, 0] = 100;
+    echo!(r.nested(), m[0, 0], r.shape());
+    var cube = m.reshape(1, 2, 3);
+    echo!(cube.rank, cube.nested(), cube.reshape(6, 1).nested());
+
+    var bytes as Array of Byte[4, 5];
+    var small as Array of Int8[2, 2, 2] = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
+    var halves as Array of Float32[8, 8];
+    var flags as Array of Bool[3, 3];
+    var letters as Array of Char[2, 2] = 'a';
+    echo!(bytes.elementSize, bytes.dataByteSize);
+    echo!(small.elementSize, small.dataByteSize, small[1, 0, 1]);
+    echo!(halves.elementSize, halves.dataByteSize);
+    echo!(flags.elementSize, flags.dataByteSize);
+    echo!(letters.elementSize, letters.dataByteSize);
+
+    var words as Array of String[2, 2] = [["a", "b"], ["c", "d"]];
+    echo!(words.reshape(4, 1).nested());
+    var empty as Array of Int[0, 3] = [];
+    echo!(empty.length, empty.reshape(3, 0).shape());
+
+end

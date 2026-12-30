@@ -509,3 +509,49 @@ function main()
     var m as Array of Int[2, 3, 4];
     var t = m.transpose();
 end
+---
+// dimension 1 has size 2, the literal gives 1
+function main()
+    var m as Array of Int[2, 2] = [[1, 2], [3]];
+end
+---
+// the literal needs a list for dimension 1
+function main()
+    var m as Array of Int[2, 2] = [1, 2];
+end
+---
+// a literal of a rectangular array needs its sizes written as numbers
+function main()
+    var n = 2;
+    var m as Array of Int[n, 2] = [[1, 2], [3, 4]];
+end
+---
+// no field 'elementSize' in 'Array with rank 2 of String'
+function main()
+    var m as Array of String[2, 2] = "x";
+    var s = m.elementSize;
+end
+---
+// 'reshape' takes two sizes or more; 'toArray' gives one dimension
+function main()
+    var m as Array of Int[2, 2];
+    var r = m.reshape(4);
+end
+---
+// reshape: the new sizes hold 8 items, the array holds 4
+function main()
+    var m as Array of Int[2, 2];
+    var r = m.reshape(4, 2);
+end
+---
+// a dimension cannot be -1
+function main()
+    var m as Array of Int[2, 2];
+    var r = m.reshape(-1, -4);
+end
+---
+// integer overflow
+function main()
+    var m as Array of Int[2, 2];
+    var r = m.reshape(3037000500, 3037000500);
+end

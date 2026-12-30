@@ -350,6 +350,9 @@ class Loader
                 problem = expandGenerics(program);
             end
             if problem == "" then
+                gridSizes(program);
+            end
+            if problem == "" then
                 problem = nativePointers(program);
             end
             if problem == "" then

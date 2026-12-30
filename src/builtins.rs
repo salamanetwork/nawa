@@ -347,6 +347,11 @@ impl Builtin {
                 let index = pop_int(stack)?;
                 let shape = heap.fields(pop_array(stack)?)?.clone();
                 // A negative axis asks only that the size of a dimension is one
+                if axis == -2 {
+                    // "reshape": "index" items were asked for, the shape holds others
+                    let held: i64 = shape.iter().map(|v| if let Value::Int(n) = v { *n } else { 0 }).product();
+                    return Err(format!("reshape: the new sizes hold {index} items, the array holds {held}"));
+                }
                 if axis < 0 {
                     if index < 0 {
                         return Err(format!("a dimension cannot be {index}"));

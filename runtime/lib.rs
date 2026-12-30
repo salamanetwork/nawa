@@ -797,6 +797,11 @@ pub extern "C" fn nawa_rt_contains(array: *const heap::Header, bits: u64, presen
 
 #[no_mangle]
 pub extern "C" fn nawa_rt_require_inside(shape: *mut heap::Header, index: i64, axis: i64, line: i64) {
+    // "reshape": "index" items were asked for, the shape holds others
+    if axis == -2 {
+        let held: i64 = (0..heap::length(shape)).map(|i| heap::get(shape, i).bits as i64).product();
+        fail(line, &format!("reshape: the new sizes hold {index} items, the array holds {held}"));
+    }
     // A negative axis asks only that the size of a dimension is one
     if axis < 0 {
         if index < 0 {

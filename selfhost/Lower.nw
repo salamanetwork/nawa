@@ -2227,6 +2227,11 @@ class Lowering
                         end
                         return self.value(returns, Op.Native(key_, made));
                     end
+                    // "reshape": the checker chose the method, by the number of sizes
+                    var chosen = self.noted("method ", callee);
+                    if chosen != "" then
+                        return self.send(owner, chosen, args);
+                    end
                     return self.send(owner, name, args);
                 else
                     // Any other expression that gives a function: "adder(1)(2)"

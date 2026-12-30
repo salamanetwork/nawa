@@ -1670,6 +1670,25 @@ class Checker inherits Rules
             end
         end
 
+        // A rectangular array is printed as its "nested()" arrays. The call is
+        // written around the expression, which keeps its number, so what was
+        // noted about it stays true. Parts of a tuple are looked at too
+        function shown(e as Expr) as Expr throws CheckError
+            match e.kind
+                case TupleOf(items) then
+                    for i in 0..<items.length do
+                        items[i] = self.shown(items[i]);
+                    end
+                    return e;
+                else
+            end
+            if not self.isGrid(self.typeOf(e)) then
+                return e;
+            end
+            var none as Array of Arg = [];
+            return node(ExprKind.Call(node(ExprKind.Member(e, "nested")), none));
+        end
+
         // Records are written out by their fields; other objects have no text form
         function printable(ty as Ty) as Bool
             match ty
@@ -1714,7 +1733,13 @@ class Checker inherits Rules
                 var what = "argument '${param.name}' of '${f.name}'";
                 var expected = self.resolve(param.kind);
                 if expected.tag() == "Printable" then
-                    var found = self.typeOf(value);
+                    var written = self.shown(value);
+                    for j in 0..<args.length do
+                        if args[j].value.id == value.id then
+                            args[j] = new Arg(args[j].name, written);
+                        end
+                    end
+                    var found = self.typeOf(written);
                     // What "Any" holds is only known when the program runs
                     if found.tag() == "Optional" then
                         if found.inner().tag() != "Any" then
@@ -2276,6 +2301,9 @@ class Checker inherits Rules
                 case NullValue then
                     return Ty.TNull;
                 case Interpolation(parts) then
+                    for i in 0..<parts.length do
+                        parts[i] = self.shown(parts[i]);
+                    end
                     for part in parts do
                         var found = self.typeOf(part);
                         if found.tag() == "Optional" then
@@ -2946,7 +2974,21 @@ class Checker inherits Rules
                             end
                         else
                             var info = self.memberClass(callee, object);
-                            var at = info.slot(name);
+                            // "m.reshape(3, 4)": one method for each number of sizes
+                            var wanted = name;
+                            if name == "reshape" and self.isGrid(self.typeOf(object)) then
+                                if args.length < 2 then
+                                    throw new CheckError("'reshape' takes two sizes or more; 'toArray' gives one dimension");
+                                end
+                                wanted = "reshape#${args.length}";
+                                self.globals.narrow("method " + narrowKey(callee), wanted);
+                                for a in args do
+                                    if a.name != "" then
+                                        throw new CheckError("'reshape' takes the new sizes, without names");
+                                    end
+                                end
+                            end
+                            var at = info.slot(wanted);
                             if at < 0 then
                                 throw new CheckError("no method '${name}' in '${info.def.name}'");
                             end

@@ -13,6 +13,7 @@ import Ast;
 import Walk;
 import Lexer;
 import Parser;
+import Target;
 
 // Where the code written here is said to be: in the standard library
 const GRID_FILE = 4101;
@@ -28,6 +29,8 @@ class GridUses inherits Walker
     public
         property ranks as Set of String = new Set of String();   // Names
         property order as Array of Int = [];
+        // How many sizes the calls of "reshape" give: a rank each
+        property reshapes as Array of Int = [];
         property mistake as String = "";
 
         function GridUses() as Self
@@ -66,6 +69,15 @@ class GridUses inherits Walker
 
         override function atExpr(e as Expr) as Expr
             match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Member(object, name) then
+                            if name == "reshape" and args.length >= 2 and args.length <= 64
+                                    and not self.reshapes.contains(args.length) then
+                                self.reshapes.add(args.length);
+                            end
+                        else
+                    end
                 case NewObject(owner, args, types) then
                     self.use(owner);
                     if not isGridName(owner) then
@@ -92,6 +104,8 @@ class GridUses inherits Walker
                     else
                         if isZeroMark(fill) then
                             fill = node(ExprKind.ListOf([self.zeroOf(types[0])]));
+                        else
+                            fill = self.literal(fill, args, types[0]);
                         end
                         made[made.length - 1] = new Arg("", fill);
                         made.add(new Arg("", nothing));
@@ -100,6 +114,53 @@ class GridUses inherits Walker
                 else
             end
             return e;
+        end
+
+        // "var m as Array of Int[2, 3] = [[1, 2, 3], [4, 5, 6]];". "fill" is
+        // what was written, inside a list of one. A list written where the
+        // items are not lists themselves is every item, not one value for all
+        function literal(fill as Expr, args as Array of Arg, element as TypeRef) as Expr
+            var name = element.name;
+            if name == "Array" or name == "List" or name == "Set" or name == "Map"
+                    or name == "Any" or element.items.length > 0 then
+                return fill;
+            end
+            var written = listed(fill);
+            if written.length != 1 or not isList(written[0]) then
+                return fill;
+            end
+            var sizes as Array of Int = [];
+            for i in 0..<args.length - 1 do
+                match args[i].value.kind
+                    case IntValue(size) then
+                        sizes.add(size);
+                    else
+                        self.wrong("a literal of a rectangular array needs its sizes written as numbers");
+                        return fill;
+                end
+            end
+            var items as Array of Expr = [];
+            self.flatten(written[0], sizes, 0, items);
+            return node(ExprKind.ListOf(items));
+        end
+
+        function flatten(value as Expr, sizes as Array of Int, axis as Int, into as Array of Expr)
+            if axis == sizes.length then
+                into.add(value);
+                return;
+            end
+            if not isList(value) then
+                self.wrong("the literal needs a list for dimension ${axis}");
+                return;
+            end
+            var items = listed(value);
+            if items.length != sizes[axis] then
+                self.wrong("dimension ${axis} has size ${sizes[axis]}, the literal gives ${items.length}");
+                return;
+            end
+            for one in items do
+                self.flatten(one, sizes, axis + 1, into);
+            end
         end
 
         // The value every item starts with when none is written
@@ -114,7 +175,7 @@ class GridUses inherits Walker
                         or name == "#UnsignedInteger32" or name == "#UnsignedInteger64" then
                     return node(ExprKind.IntValue(0));
                 end
-                if name == "Float" or name == "#Float32" then
+                if name == "Float" or name == "Float32" or name == "#Float32" then
                     return node(ExprKind.FloatValue(0.0));
                 end
                 if name == "Decimal" then
@@ -144,6 +205,23 @@ function isZeroMark(e as Expr) as Bool
     end;
 end
 
+function isList(e as Expr) as Bool
+    return match e.kind
+        case ListOf(items) => true;
+        else => false;
+    end;
+end
+
+function listed(e as Expr) as Array of Expr
+    match e.kind
+        case ListOf(items) then
+            return items;
+        else
+    end
+    var none as Array of Expr = [];
+    return none;
+end
+
 // "d0, d1, d2": one piece for each dimension
 function eachAxis(rank as Int, before as String, after as String) as String
     var parts as Array of String = [];
@@ -154,7 +232,7 @@ function eachAxis(rank as Int, before as String, after as String) as String
 end
 
 // The template of one rank, with the stand-in name "nwGrid"
-function writtenGrid(rank as Int) as String
+function writtenGrid(rank as Int, reshapes as Array of Int) as String
     var sizes = eachAxis(rank, "d", " as Int");
     var own = eachAxis(rank, "self.sizes[", "]");
     var indexes = eachAxis(rank, "i", " as Int");
@@ -232,6 +310,27 @@ function writtenGrid(rank as Int) as String
             + "    end\n";
     end
 
+    // "reshape" to each number of sizes the program writes: a copy of the
+    // items, in their order, under the new sizes
+    var reshaping = "";
+    for k in reshapes do
+        var others = eachAxis(k, "d", "");
+        var checking = "";
+        var product = "d0";
+        for i in 0..<k do
+            checking += "        self.sizes.requireInside(d${i}, -1);\n";
+        end
+        for i in 1..<k do
+            product += " * d${i}";
+        end
+        reshaping += "    function reshapeTo${k}(${eachAxis(k, "d", " as Int")}) as nwGrid${k} of nwT\n"
+            + checking
+            + "        var count = ${product};\n"
+            + "        if count != self.items.length then self.sizes.requireInside(count, -2); end\n"
+            + "        return new nwGrid${k} of nwT(${others}, self.items, []);\n"
+            + "    end\n";
+    end
+
     return "class nwGrid of nwT\n"
         + "private\n"
         + "    var items as Array of nwT;\n"
@@ -300,6 +399,10 @@ function writtenGrid(rank as Int) as String
         + "        return self.items.copy();\n"
         + "    end\n"
         + matrix
+        + reshaping
+        // Grids.nw puts the size of the element in, or takes these two away
+        + "    property elementSize as Int get return nwElementSize; end end\n"
+        + "    property dataByteSize as Int get return self.items.length * nwElementSize; end end\n"
         + "end\n"
         + "end\n";
 end
@@ -320,6 +423,11 @@ class GridNames inherits Walker
             if t.name == "nwGrid" then
                 return new TypeRef(self.name, t.nullable, t.inner, t.items);
             end
+            // "nwGrid3" is the class of rank 3
+            if t.name.startsWith("nwGrid") then
+                return new TypeRef("Array with rank ${t.name[6..<t.name.length]}",
+                                   t.nullable, t.inner, t.items);
+            end
             return t;
         end
 
@@ -328,6 +436,10 @@ class GridNames inherits Walker
                 case NewObject(owner, args, types) then
                     if owner == "nwGrid" then
                         return node(ExprKind.NewObject(self.name, args, types));
+                    end
+                    if owner.startsWith("nwGrid") then
+                        var other = "Array with rank ${owner[6..<owner.length]}";
+                        return node(ExprKind.NewObject(other, args, types));
                     end
                 else
             end
@@ -368,10 +480,19 @@ function gridTypes(program as ProgramTree) as String
         return uses.mistake;
     end
     var line = GRID_FILE * GRID_STRIDE + 1;
-    for rank in uses.order do
+    if uses.order.length == 0 then
+        return "";          // "reshape" was some other method
+    end
+    var ranks = uses.order;
+    for k in uses.reshapes do
+        if not ranks.contains(k) then
+            ranks.add(k);
+        end
+    end
+    for rank in ranks do
         var name = "Array with rank ${rank}";
         try
-            var tokens = new Lexer(writtenGrid(rank), line).tokenize();
+            var tokens = new Lexer(writtenGrid(rank, uses.reshapes), line).tokenize();
             var made = new Parser(tokens).file();
             var names = new GridNames(name);
             for c in made.classes do
@@ -380,6 +501,9 @@ function gridTypes(program as ProgramTree) as String
                 for m in c.methods do
                     if m.code.name == "nwGrid" then
                         m.code.name = name;     // Its constructor
+                    else if m.code.name.startsWith("reshapeTo") then
+                        // A name no program can write (Body.nw chooses it)
+                        m.code.rename("reshape#" + m.code.name[9..<m.code.name.length]);
                     end
                 end
                 program.addClasses(c);
@@ -392,4 +516,57 @@ function gridTypes(program as ProgramTree) as String
         line += 500;
     end
     return "";
+end
+
+// Puts the number where the template says "nwElementSize"
+class SizeOfElement inherits Walker
+    private
+        var size as Int = 0;
+    end
+
+    public
+        function SizeOfElement(size as Int) as Self
+            super();
+            self.size = size;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    if name == "nwElementSize" then
+                        return node(ExprKind.IntValue(self.size));
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// After the generics: each copy of a rectangular array knows its element. A
+// number, a "Bool" or a "Char" has a size of its own, the same on the VM and
+// built; anything else has none, and no "elementSize"
+function gridSizes(program as ProgramTree)
+    for c in program.classes do
+        var at = c.name.indexOf(" of ");
+        if not isGridName(c.name) or at == null then
+            continue;
+        end
+        var element = c.name[at + 4..<c.name.length];
+        var size = targetScalar(element).size;
+        var walk = new SizeOfElement(size);
+        var methods = c.methods;
+        var i = methods.length - 1;
+        while i >= 0 do
+            var named = methods[i].code.name;
+            if named.endsWith("#elementSize") or named.endsWith("#dataByteSize") then
+                if size == 0 then
+                    methods.removeAt(i);
+                else
+                    walk.functionDecl(methods[i].code);
+                end
+            end
+            i -= 1;
+        end
+    end
 end

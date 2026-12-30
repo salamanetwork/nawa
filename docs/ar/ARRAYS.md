@@ -41,7 +41,7 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 | Copy | `copy()` مصفوفة جديدة بنفس الشكل. العناصر التي هي objects تظل مشتركة (shallow) |
 | Clone (deep) و Move | غير موجودين. لا يوجد أي نسخ عميق ضمني. الـ move ينتظر [OWNERSHIP.md](OWNERSHIP.md) |
 | Equality | `==` مرفوضة كما في `Array` |
-| Literals | لا يوجد literal للمستطيلة بعد |
+| Literals | ‏`var m as Array of Int[2, 2] = [[1, 2], [3, 4]];` عند التعريف فقط، بأحجام مكتوبة أرقامًا، وكل بُعد يُطابَق وقت الترجمة |
 | Initialization | صفر النوع: `0` و `0.0` و `false` و `""` و `'\0'` و `null` للأنواع `T?`. غير ذلك يحتاج `= value` بعد الأحجام |
 | `= value` لنوع object | **نفس** الـ object في كل العناصر |
 | Generics | تعمل داخل class و function عامة، وبكتابة الأنواع صراحة: `total of Int(m)` |
@@ -51,7 +51,7 @@ var cube40 as Array with rank 40 of Int;                     // نوع فقط: �
 | الحدود | كل index يُفحص على بُعده، والرسالة تذكر رقم البُعد (من 0) وحجمه |
 | التغيير من خارج المالك | مصفوفة في field لـ object آخر لا تُكتب بـ `other.m[i, j] = v`، كما في `Array` |
 
-**غير مدعوم بعد:** كتابة الأحجام على field في class (يُكتب النوع `with rank` ويُعطى القيمة في الـ constructor)، و `for x in` على المستطيلة، وطباعتها مباشرة (استعمل `toArray()`)، و `^` مع أكثر من index.
+**غير مدعوم بعد:** كتابة الأحجام على field في class (يُكتب النوع `with rank` ويُعطى القيمة في الـ constructor)، و `for x in` على المستطيلة، و `^` مع أكثر من index.
 
 ## كيف نُفذت
 
@@ -125,8 +125,33 @@ var points as Array of Point[2, 2] = each function(row, column) => new Point(row
 ## القراءة بالترتيب والطباعة
 
 - ‏`for x in m`: كل العناصر row-major، على **نسخة** من العناصر كما في المصفوفة العادية.
-- ‏`m.nested()`: مصفوفات داخل مصفوفات بنفس القيم، ومنها الطباعة: `echo!(m.nested());`. ‏`echo!(m)` المباشرة لم تُنفذ.
-- ‏`Element Size` و `Data Byte Size` لم يُنفذا: يحتاجان حجم نوع عام وقت الترجمة، متطابقًا بين الـ VM والـ native.
+- ‏`m.nested()`: مصفوفات داخل مصفوفات بنفس القيم.
+- ‏`echo!(m)` و `"${m}"` يطبعان نفس شكل `nested()`، ومعه في `echo!("m =", m)`. مصفوفة **من** مصفوفات مستطيلة، و `Grid?`، لا تُطبع مباشرة.
+
+## Metadata و reshape
+
+```text
+var m as Array of Int32[2, 3] = [[1, 2, 3], [4, 5, 6]];
+m.elementSize;      // 4
+m.dataByteSize;     // 24
+var r = m.reshape(3, 2);   // [[1, 2], [3, 4], [5, 6]]
+```
+
+ثلاثة أشياء مختلفة، والـ API يعطي الأول فقط:
+
+| المقياس | المعنى | متاح |
+| --- | --- | --- |
+| الحجم المنطقي | ‏`elementSize` و `dataByteSize = length * elementSize` | نعم، ونفس القيمة على الـ VM والـ native |
+| التخزين الفعلي | ما تأخذه العناصر في الذاكرة (الـ VM لا يضغط، والـ native يضغط الأنواع العددية) | لا |
+| overhead الـ GC والـ runtime | headers والـ object الغلاف | لا |
+
+‏`elementSize`: ‏`Bool` و `Byte` و `Int8` و `AnsiCharacter` = 1، و `Short` و `Word` و `WideCharacter` = 2، و `Int32` و `UnsignedInteger32` و `Float32` و `Char` = 4، و `Int` و `Float` و `UnsignedInteger64` = 8. باقي الأنواع (`String` و objects و `T?` وغيرها) ليس لها الخاصيتان: خطأ ترجمة. المصفوفات الديناميكية ليس لها الخاصيتان بعد.
+
+‏`reshape(d0, d1, ...)`:
+
+- حجمان أو أكثر؛ للبُعد الواحد `toArray()`. الـ rank الناتج هو عدد الأحجام المكتوبة، فهو معروف في النوع.
+- نسخة **مستقلة** بنفس ترتيب row-major (العناصر التي هي objects مشتركة). الـ zero-copy ينتظر الـ views.
+- حجم سالب، أو overflow في حاصل الضرب، أو عدد عناصر مختلف: خطأ قاتل بالسطر.
 
 ## قائمة التنفيذ
 
@@ -141,12 +166,13 @@ var points as Array of Point[2, 2] = each function(row, column) => new Point(row
 | Compact storage: ‏native record | Compiler Core | لم يبدأ |
 | Typed load/store/index في NIR | Compiler Core | تصميم فقط |
 | Element factory ‏`each` | Compiler Core | تم |
-| Printing | Library | ‏`nested()` تم. ‏`echo!` المباشرة لم تبدأ |
-| Array literals للمستطيلة | Core | لم يبدأ |
+| Printing | Library + Core | ‏`nested()` و `echo!(m)` تم |
+| Array literals للمستطيلة | Core | تم عند التعريف |
 | Native arrays و Owned arrays | Compiler Core | بعد الملكية |
 | Borrowed views و Slicing و Row/Column views و Strided views | Compiler Core | بعد الملكية |
 | Iteration (`for x in`) | Core | تم |
-| Metadata الإضافية و API شامل | Standard Library | 2.4 |
+| `elementSize` و `dataByteSize` | Core | تم للمستطيلة |
+| API شامل | Standard Library | 2.4 |
 | Search، Sorting، Functional ops، Aggregation | Standard Library | الموجود في `Core` للديناميكية، والباقي 2.4 |
 | Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` (هي flatten)، و `transpose()` للـ rank 2. الباقي لم يبدأ |
 | Broadcasting، Vector/Matrix/Tensor ops، Statistics | `Nawa.Numerics` | لاحقًا |
