@@ -16,6 +16,33 @@ fn nawa_files(folder: &Path) -> Vec<String> {
     files
 }
 
+// The two front ends say the same mistake at the same line. How closely they
+// point is their own: the one written in Nawa gives the column and underlines
+// the expression, so columns, quoted lines and notes are left out here
+fn what_is_said(said: &str) -> String {
+    let mut out = String::new();
+    let mut lines = said.lines().peekable();
+    while let Some(line) = lines.next() {
+        let after = line.trim_start().trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+        if after.starts_with('|') {
+            continue;
+        }
+        if line.contains(": note: ") {
+            continue;
+        }
+        // "path:line:column: error: ..." without the column
+        let without = line.split_once(": error: ").and_then(|(place, what)| {
+            let (before, column) = place.rsplit_once(':')?;
+            column.parse::<usize>().ok()?;
+            before.rsplit_once(':')?.1.parse::<usize>().ok()?;
+            Some(format!("{before}: error: {what}"))
+        });
+        out.push_str(without.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
+}
+
 #[test]
 fn the_new_front_behaves_as_nawa_does() {
     let nawa = env!("CARGO_BIN_EXE_nawa");
@@ -52,7 +79,8 @@ fn the_new_front_behaves_as_nawa_does() {
         let mut legacy = vec!["--legacy-front"];
         legacy.extend(words);
         // With NAWA_FRONT set, plain "nawa" is the front end in Nawa
-        assert_eq!(run(at, words, typed), run(at, &legacy, typed), "{words:?}");
+        let (new, old) = (run(at, words, typed), run(at, &legacy, typed));
+        assert_eq!((new.0, new.1, what_is_said(&new.2)), (old.0, old.1, what_is_said(&old.2)), "{words:?}");
     };
 
     // What only this front end has: run on the VM and built, and refused
@@ -167,7 +195,9 @@ fn the_new_front_behaves_as_nawa_does() {
         let typed = std::fs::read_to_string(root.join(format!("tests/repl/{file}.txt"))).unwrap();
         let typed = typed.replace('\r', "");
         let wanted = run(&sessions, &["--legacy-front", "repl"], &typed);
-        assert_eq!(run(&sessions, &["repl"], &typed), wanted, "{file}");
+        // The REPL writes its reports with the rest of what it says
+        let new = run(&sessions, &["repl"], &typed);
+        assert_eq!((new.0, what_is_said(&new.1), new.2), (wanted.0, what_is_said(&wanted.1), wanted.2), "{file}");
     }
 
     // Running is never repeated, however much is compiled again

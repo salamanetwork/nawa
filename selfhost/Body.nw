@@ -700,9 +700,9 @@ class Checker inherits Rules
                 chosen = Ty.TChar;
             end
             self.same(chosen, first, "range");
-            self.same(chosen, self.typeOf(high), "range");
+            self.expects(chosen, high, "range");
             for by in step do
-                self.same(Ty.TInt, self.typeOf(by), "step");
+                self.expects(Ty.TInt, by, "step");
             end
             return chosen;
         end
@@ -734,7 +734,7 @@ class Checker inherits Rules
             if not fixed then
                 throw new CheckError("a 'case' needs a fixed value");
             end
-            self.same(subject, self.typeOf(value), "case");
+            self.expects(subject, value, "case");
         end
 
         function parent() as Info throws CheckError
@@ -846,7 +846,7 @@ class Checker inherits Rules
                 throw new CheckError("${t.show()} takes ${rank} index(es), not ${given.length}");
             end
             for one in given do
-                self.same(Ty.TInt, self.typeOf(one), "index");
+                self.expects(Ty.TInt, one, "index");
             end
             var info = self.globals.classes[t.name()];
             if info != null then
@@ -864,7 +864,7 @@ class Checker inherits Rules
             if self.unsafeDepth == 0 then
                 throw new CheckError("reading or writing a ${t.show()} is unsafe: write it inside 'unsafe ... end'");
             end
-            self.same(Ty.TInt, self.typeOf(index), "index");
+            self.expects(Ty.TInt, index, "index");
             var info = self.globals.classes[t.name()];
             if info != null then
                 for one in info.def.methods do
@@ -921,7 +921,7 @@ class Checker inherits Rules
             for c in f.contracts do
                 if c.requiresIt then
                     self.line = c.line;
-                    self.same(Ty.TBool, self.typeOf(c.condition), "requires");
+                    self.expects(Ty.TBool, c.condition, "requires");
                 end
             end
             // A subclass may override methods, and its fields are not ready yet
@@ -971,7 +971,7 @@ class Checker inherits Rules
             for c in f.contracts do
                 if not c.requiresIt then
                     self.line = c.line;
-                    self.same(Ty.TBool, self.typeOf(c.condition), "ensures");
+                    self.expects(Ty.TBool, c.condition, "ensures");
                 end
             end
         end
@@ -1026,7 +1026,7 @@ class Checker inherits Rules
                     self.declare(one.name, one.ty);
                 end
                 for guard in cases[i].guard do
-                    self.same(Ty.TBool, self.typeOf(guard), "when");
+                    self.expects(Ty.TBool, guard, "when");
                 end
                 self.block(cases[i].body);
                 self.dropTo(mark);
@@ -1054,15 +1054,17 @@ class Checker inherits Rules
             self.allowed = none;
             var mark = self.checks.length;
             var problem = "";
+            var at = 0;
             try
                 self.statement(later);
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             self.widen(mark);
             self.allowed = allowed;
             if problem != "" then
-                throw new CheckError("in 'defer': ${problem}");
+                throw about("in 'defer': ${problem}", at);
             end
         end
 
@@ -1129,7 +1131,7 @@ class Checker inherits Rules
                 case IfChain(branches, otherwise) then
                     var mark = self.checks.length;
                     for one in branches do
-                        self.same(Ty.TBool, self.typeOf(one.condition), "condition");
+                        self.expects(Ty.TBool, one.condition, "condition");
                         var inside = self.checks.length;
                         self.narrow(one.condition, true);
                         self.block(one.body);
@@ -1152,7 +1154,7 @@ class Checker inherits Rules
                 // the value may already have changed
                 case WhileLoop(condition, body) then
                     self.forgetAssigned(body);
-                    self.same(Ty.TBool, self.typeOf(condition), "condition");
+                    self.expects(Ty.TBool, condition, "condition");
                     var mark = self.checks.length;
                     self.narrow(condition, true);
                     self.block(body);
@@ -1185,7 +1187,7 @@ class Checker inherits Rules
                     self.forgetAssigned(body);
                     self.blockWith(name, made, body);
                 case AssertThat(value) then
-                    self.same(Ty.TBool, self.typeOf(value), "assert");
+                    self.expects(Ty.TBool, value, "assert");
                 case ThrowError(value) then
                     var found = self.typeOf(value);
                     self.isError(found);
@@ -1267,16 +1269,18 @@ class Checker inherits Rules
                 end
             end
             var problem = "";
+            var at = 0;
             try
                 self.block(body);
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             while self.allowed.length > outer do
                 self.allowed.removeAt(self.allowed.length - 1);
             end
             if problem != "" then
-                throw new CheckError(problem);
+                throw about(problem, at);
             end
             // The body may have stopped half-way
             self.forgetAssigned(body);
@@ -1511,6 +1515,29 @@ class Checker inherits Rules
         // ------------------------------------------------ checking a value
         // Like "fits", but a literal takes its element type from what is expected
         function checkValue(expected as Ty, e as Expr, what as String) as Void throws CheckError
+            try
+                self.fitValue(expected, e, what);
+            catch problem as CheckError
+                if problem.at != 0 then
+                    throw problem;
+                end
+                throw self.claimed(problem, e);
+            end
+        end
+
+        // "e" must be exactly of the type "expected"; a mistake is its own
+        function expects(expected as Ty, e as Expr, what as String) as Void throws CheckError
+            try
+                self.same(expected, self.typeOf(e), what);
+            catch problem as CheckError
+                if problem.at != 0 then
+                    throw problem;
+                end
+                throw self.claimed(problem, e);
+            end
+        end
+
+        function fitValue(expected as Ty, e as Expr, what as String) as Void throws CheckError
             match e.kind
                 case TryCall(inner) then
                     self.fits(expected, self.tryValue(expected, inner), what);
@@ -1937,7 +1964,7 @@ class Checker inherits Rules
             try
                 c.body(found, false);
             catch e as CheckError
-                throw new CheckError(e.message + (self.globals.notes[found.name] ?? ""));
+                throw about(e.message + (self.globals.notes[found.name] ?? ""), e.at);
             end
             var made = self.globals.inferred[found.name];
             if made == null then
@@ -2279,8 +2306,28 @@ class Checker inherits Rules
         // ------------------------------------------------ expressions
         // The type of any expression, the centre of the checker. A sized
         // variable, field or element keeps its own type here
-        // A mistake belongs to the innermost expression being checked when it
-        // was found
+        // A mistake belongs to the innermost expression with a place that was
+        // being checked when it was found
+        function claimed(problem as CheckError, e as Expr) as CheckError
+            var said = problem.message;
+            var noted = problem.noted;
+            if not noted then
+                var note = Notes.of_(e.id);
+                if note != null then
+                    said += " (${note})";
+                    noted = true;
+                end
+            end
+            var made = new CheckError(said);
+            made.code = problem.code;
+            made.subject = problem.subject;
+            made.noted = noted;
+            if Notes.start(e.id) != 0 then
+                made.at = e.id;
+            end
+            return made;
+        end
+
         function declaredTypeOf(e as Expr) as Ty throws CheckError
             try
                 return self.foundType(e);
@@ -2288,16 +2335,7 @@ class Checker inherits Rules
                 if problem.at != 0 then
                     throw problem;
                 end
-                var said = problem.message;
-                var split = Notes.of_(e.id);
-                if split != null then
-                    said += " (${split})";
-                end
-                var placed = new CheckError(said);
-                placed.code = problem.code;
-                placed.subject = problem.subject;
-                placed.at = e.id;
-                throw placed;
+                throw self.claimed(problem, e);
             end
         end
 
@@ -2401,8 +2439,8 @@ class Checker inherits Rules
                     return Ty.TArray(self.rangeType(low, high, step));
                 case Slice(whole, low, high, inclusive) then
                     var ty = self.typeOf(whole);
-                    self.same(Ty.TInt, self.typeOf(low), "slice");
-                    self.same(Ty.TInt, self.typeOf(high), "slice");
+                    self.expects(Ty.TInt, low, "slice");
+                    self.expects(Ty.TInt, high, "slice");
                     if self.isNativeSlice(ty) then
                         return ty;
                     end
@@ -2525,12 +2563,14 @@ class Checker inherits Rules
                 end
             end
             var problem = "";
+            var at = 0;
             try
                 var found = self.lookup(name);
                 self.noteNarrowed(e, name, found);
                 return found;
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             var field = self.globals.consts[name];
             if field != null then
@@ -2542,7 +2582,7 @@ class Checker inherits Rules
             if self.globals.classes.has(name) then
                 throw new CheckError("'${name}' is a type, not a value");
             end
-            throw new CheckError(problem);
+            throw about(problem, at);
         end
 
         function indexType(array as Expr, index as Expr) as Ty throws CheckError
@@ -2565,7 +2605,7 @@ class Checker inherits Rules
                 end
                 return Ty.TOptional(value);
             end
-            self.same(Ty.TInt, self.typeOf(index), "index");
+            self.expects(Ty.TInt, index, "index");
             if whole.tag() == "Array" then
                 return whole.inner();
             end
@@ -2607,16 +2647,18 @@ class Checker inherits Rules
             var start = Ty.TVoid;
             var made as Ty = start;
             var problem = "";
+            var at = 0;
             try
                 made = self.typeOf(inner);
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             for i in 0..<known.length do
                 self.variables[i].narrowed = known[i].narrowed;
             end
             if problem != "" then
-                throw new CheckError(problem);
+                throw about(problem, at);
             end
             return made;
         end
@@ -2630,14 +2672,16 @@ class Checker inherits Rules
             var start = Ty.TVoid;
             var made as Ty = start;
             var problem = "";
+            var at = 0;
             try
                 made = self.typeOf(body);
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             self.receivers.removeAt(self.receivers.length - 1);
             if problem != "" then
-                throw new CheckError(problem);
+                throw about(problem, at);
             end
             if oneOf(made, ["Void", "Optional"]) then
                 return made;
@@ -2685,14 +2729,16 @@ class Checker inherits Rules
             var start = Ty.TVoid;
             var right as Ty = start;
             var problem = "";
+            var at = 0;
             try
                 right = self.typeOf(rightExpr);
             catch e as CheckError
                 problem = e.message;
+                at = e.at;
             end
             self.widen(mark);
             if problem != "" then
-                throw new CheckError(problem);
+                throw about(problem, at);
             end
             if op == "Eq" or op == "NotEq" then
                 // Null can be compared with anything that may hold it, and

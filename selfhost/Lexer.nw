@@ -3,6 +3,11 @@
 // messages (tests/selfhost.rs compares them).
 import Token;
 
+// A stretch of the text, for tools that must keep every character: "kind" is
+// "token", "space", "newline", "comment" or "mark" (the byte order mark); "from"
+// and "to" are places among the characters of the text, "to" not included
+record Piece(kind as String, from as Int, to as Int);
+
 // What is wrong with the text, and where
 class LexError inherits Error
     public
@@ -26,9 +31,20 @@ class Lexer
         var line as Int = 1;
         var column as Int = 1;
         var tokens as Array of Token = [];
+        var keeping as Bool = false;    // Are "pieces" wanted?
     end
 
     public
+        // Every character of the text, in order, when "keep()" was asked for
+        property pieces as Array of Piece = [];
+
+        function keep()
+            self.keeping = true;
+            if self.pos > 0 then
+                self.pieces.add(new Piece("mark", 0, self.pos));
+            end
+        end
+
         // "firstLine" is the number of the first line: the loader gives every
         // file its own range of numbers (see Loader.nw)
         function Lexer(source as String, firstLine as Int = 1) as Self
@@ -48,8 +64,12 @@ class Lexer
                 self.skipTrivia();
                 var line = self.line;
                 var column = self.column;
+                var from = self.pos;
                 var kind = self.next();
-                self.tokens.add(new Token(kind, line, column));
+                self.tokens.add(new Token(kind, line, column, placeOf(self.line, self.column)));
+                if self.keeping and self.pos > from then
+                    self.pieces.add(new Piece("token", from, self.pos));
+                end
                 if kind == TokenKind.Eof then
                     break;
                 end
@@ -105,11 +125,22 @@ class Lexer
                 if c == null then
                     return;
                 end
+                var from = self.pos;
                 if c.isWhitespace() or c == '\u{feff}' then     // or the BOM of Windows editors
                     self.advance();
+                    if self.keeping then
+                        var kind = "space";
+                        if c == '\n' then
+                            kind = "newline";
+                        end
+                        self.pieces.add(new Piece(kind, from, self.pos));
+                    end
                 else if c == '/' and self.peek(1) == '/' then
                     while self.peek() != null and self.peek() != '\n' do
                         self.advance();
+                    end
+                    if self.keeping then
+                        self.pieces.add(new Piece("comment", from, self.pos));
                     end
                 else if c == '/' and self.peek(1) == '*' then
                     // Made now, while we stand at "/*", so the message shows where it opened.
@@ -121,6 +152,9 @@ class Lexer
                         end
                     end
                     self.skip(2);
+                    if self.keeping then
+                        self.pieces.add(new Piece("comment", from, self.pos));
+                    end
                 else
                     return;
                 end

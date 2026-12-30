@@ -1,0 +1,43 @@
+// A driver for the tests, not a command of "nawa": where every token and every
+// other stretch of a file is.
+//
+//   nawa --legacy-front selfhost/positions.nw <file>
+//
+// "token <line> <column> <utf16 column> <from byte> <to byte> <kind>"
+// "piece <kind> <from byte> <to byte>"
+import Nawa.IO;
+import Nawa.Env;
+import Nawa.File;
+import Nawa.Text;
+import Token;
+import Lexer;
+import Source;
+
+function main(args as Array of String) as Void
+    var text = File.read(args[0]);
+    if text == null then
+        Console.error("cannot read ${args[0]}");
+        Env.exit(1);
+        return;
+    end
+    var map = new SourceMap(text);
+    // Tokens as the compiler sees them (Loader.nw drops "\r"), every other
+    // stretch from the text as it is
+    var lexer = new Lexer(text);
+    lexer.keep();
+    try
+        lexer.tokenize();
+        for token in new Lexer(text.replace("\r", "")).tokenize() do
+            var from = map.byteOffset(token.line, token.column);
+            var to = map.byteOffset(token.to / COLUMNS, token.to % COLUMNS);
+            var units = map.utf16Column(token.line, token.column);
+            echo!("token ${token.line} ${token.column} ${units} ${from} ${to} ${token.kind.describe()}");
+        end
+    catch e as LexError
+        Console.error("${e.line}:${e.column}: ${e.message}");
+        Env.exit(1);
+    end
+    for piece in lexer.pieces do
+        echo!("piece ${piece.kind} ${map.byteOf(piece.from)} ${map.byteOf(piece.to)}");
+    end
+end

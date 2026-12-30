@@ -256,7 +256,7 @@ fn broken_input_is_reported_where_it_is() {
     let both = [
         ("function main()\n    var a = 1\n        + 2\n        *\n        ;\nend\n", "w.nw:5:9: error: expected an expression"),
         ("function main()\n    var a = max(\n        1,\n        2\n    ;\nend\n", "w.nw:5:5: error: expected ')'"),
-        ("function main()\n    var a = [\n        1,\n        2\n", "5:1: expected ']'"),
+        ("function main()\n    var a = [\n        1,\n        2\n", "expected ']'"),
         ("function main()\n    var a = 1\n        +\n        + 2;\nend\n", "w.nw:4:9: error: expected an expression"),
         ("function main()\n    var s = \"a\n    b\";\nend\n", "w.nw:2:13: error: unterminated string"),
         ("function main()\n    if true then\n    else\n        if true then\n        end\n", "expected 'end'"),
@@ -264,8 +264,6 @@ fn broken_input_is_reported_where_it_is() {
     for front in fronts() {
         for (source, wanted) in both {
             let err = refused(front, &scratch, source);
-            // The legacy front end reports the end of a file without its line
-            let wanted = if front.is_none() && wanted.starts_with("5:1: ") { &wanted[5..] } else { wanted };
             assert!(err.contains(wanted), "{source}\n{err}");
         }
         // A nested "if" that is meant is not a mistake

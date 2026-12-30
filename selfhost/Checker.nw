@@ -140,7 +140,7 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
         try
             made = c.resolve(extension.target);
         catch e as CheckError
-            throw new CheckError("line ${extension.line}: ${e.message}");
+            throw placed(extension.line, e);
         end
         if not oneOf(made, ["Str", "Char", "Float", "Decimal", "List", "Array", "Map"]) then
             throw new CheckError("line ${extension.line}: cannot extend ${made.show()}");
@@ -196,7 +196,7 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
                 end
                 gives = c.resolve(f.returns[0]);
             catch e as CheckError
-                throw new CheckError("line ${f.line}: ${e.message}");
+                throw placed(f.line, e);
             end
             c.generics = names;
             globals.addAdded(new Added(made, params, gives, method));
@@ -230,7 +230,7 @@ function checkBody(c as Checker, f as FunctionDecl, constructor as Bool) as Void
     try
         c.body(f, constructor);
     catch e as CheckError
-        throw new CheckError("line ${c.line}: ${e.message}");
+        throw placed(c.line, e);
     end
 end
 
@@ -242,7 +242,7 @@ function checkField(c as Checker, field as FieldDecl, constant as Bool) as Void 
             c.fieldDefault(field);
         end
     catch e as CheckError
-        throw new CheckError("line ${c.line}: ${e.message}");
+        throw placed(c.line, e);
     end
 end
 
@@ -338,9 +338,9 @@ function checkClass(globals as Globals, owner as ClassDecl) as Void throws Check
         var c = new Checker(globals, info);
         c.line = rule.line;
         try
-            c.same(Ty.TBool, c.typeOf(rule.condition), "invariant");
+            c.expects(Ty.TBool, rule.condition, "invariant");
         catch e as CheckError
-            throw new CheckError("line ${c.line}: ${e.message}");
+            throw placed(c.line, e);
         end
     end
     for field in owner.statics do
@@ -489,7 +489,7 @@ function checkProgram(globals as Globals, program as ProgramTree,
         try
             script.statement(s);
         catch e as CheckError
-            throw new CheckError("line ${script.line}: ${e.message}");
+            throw placed(script.line, e);
         end
     end
     // The only signatures "main" may have

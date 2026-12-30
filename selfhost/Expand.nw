@@ -24,6 +24,15 @@ class MacroError inherits Error
     end
 end
 
+// The name of a macro of the program itself, "" for one of the library: the
+// inside of "echo!" is nothing a report needs to speak of
+function ownName(name as String, line as Int) as String
+    if line / STRIDE >= LIBRARY then
+        return "";
+    end
+    return name;
+end
+
 // What to change inside one copy of a macro body. The first mistake is kept in
 // "problem" and the walk goes on; the caller throws it afterwards
 class Hygiene inherits Walker
@@ -32,6 +41,7 @@ class Hygiene inherits Walker
         var renames as Map of (String, String) = [:];   // Local -> its new name
         var known as Set of String = new Set of String();   // Names a body may use freely
         var line as Int = 0;        // Every copied statement gets the call's line
+        var macro_ as String = "";  // Whose body this is
         var loops as Int = 0;       // The loops opened INSIDE the macro
         var dry as Bool = false;    // Trying a macro out: its arguments stand for nothing
     end
@@ -39,9 +49,10 @@ class Hygiene inherits Walker
     public
         property problem as String = "";
 
-        function Hygiene(given as Map of (String, Expr), renames as Map of (String, String),
+        function Hygiene(macro_ as String, given as Map of (String, Expr), renames as Map of (String, String),
                          known as Set of String, line as Int, dry as Bool) as Self
             super();
+            self.macro_ = macro_;
             self.given = given;
             self.renames = renames;
             self.known = known;
@@ -147,7 +158,27 @@ class Hygiene inherits Walker
         // "whatever the caller happens to have", so it is refused.
         // This decides before the parts are walked: the argument put in belongs
         // to the caller and must stay as it is
+        // What the body wrote has no place of its own here: a mistake in it is
+        // reported at the statement of the call, saying whose body it is. An
+        // argument keeps the place where the caller wrote it
         override function expr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    var argument = self.given[name];
+                    if argument != null then
+                        return argument;
+                    end
+                else
+            end
+            var made = self.inBody(e);
+            var copy = new Expr(Ids.take(), made.kind);
+            if self.macro_ != "" then
+                Notes.add(copy.id, "in the copy of macro '${self.macro_}'");
+            end
+            return copy;
+        end
+
+        function inBody(e as Expr) as Expr
             match e.kind
                 case Name(name) then
                     var argument = self.given[name];
@@ -347,7 +378,7 @@ class Expander
             for i in 0..<args.length do
                 given[definition.params[i]] = args[i].value;
             end
-            var hygiene = new Hygiene(given, renames, self.types, line, self.dry);
+            var hygiene = new Hygiene(ownName(name, definition.line), given, renames, self.types, line, self.dry);
             var body = hygiene.block(definition.body);
             if hygiene.problem != "" then
                 throw new MacroError(hygiene.problem, line);

@@ -22,6 +22,7 @@ import Nawa.Env;
 import Nawa.Set;
 import Ast;
 import Walk;
+import Classes;
 import Lexer;
 import Parser;
 
@@ -163,6 +164,11 @@ class Held
         property writer as Bool = false;        // It is borrowed for writing
         property closure as Int = 0;            // Function values around its declaration
         property fixed as Bool = false;         // Declared "const", "let" or "immut"
+        property movedAt as Int = 0;            // Where it was last moved, as Token.nw
+
+        function movedFrom(at as Int)
+            self.movedAt = at;
+        end
 
         function Held(name as String, depth as Int, owner as Bool) as Self
             self.name = name;
@@ -268,6 +274,7 @@ class Ownership inherits Walker
         var gives as String = "";      // What the function being walked returns
         var declared as String = "";   // The owner the last statement declared
         var dead as Bool = false;      // No path reaches this point
+        var at as Int = 0;             // The expression being looked at, or 0
         var loops as Array of Loop = [];
     end
 
@@ -282,9 +289,14 @@ class Ownership inherits Walker
             super();
         end
 
-        function wrong(message as String)
+        // "before" is a place that explains the mistake, or 0
+        function wrong(message as String, before as Int = 0, what as String = "")
             if self.mistake == "" then
-                self.mistake = "line ${self.line}: ${message}";
+                var said = placed(self.line, about(message, self.at)).message;
+                if before != 0 then
+                    said += "\u{2}${before / COLUMNS}:${before % COLUMNS}: ${what}";
+                end
+                self.mistake = said;
             end
         end
 
@@ -389,9 +401,10 @@ class Ownership inherits Walker
                 self.wrong("a function value cannot use the owned buffer '${one.name}'");
             end
             if one.state == MOVED then
-                self.wrong("'${one.name}' was moved and cannot be used");
+                self.wrong("'${one.name}' was moved and cannot be used", one.movedAt, "'${one.name}' is moved here");
             else if one.state == MAYBE_MOVED then
-                self.wrong("'${one.name}' may have been moved on the way here and cannot be used");
+                self.wrong("'${one.name}' may have been moved on the way here and cannot be used", one.movedAt,
+                           "'${one.name}' is moved here");
             end
             if self.inDefer > 0 then
                 one.markDeferred();
@@ -607,11 +620,16 @@ class Ownership inherits Walker
 
         // "move name", giving "name.take()". "leaving" is a plain "return",
         // after which no code of this function runs
-        function moveOut(name as String, leaving as Bool) as Expr
+        function moveOut(name as String, leaving as Bool, from as Expr) as Expr
             var one = self.find(name);
             var none as Array of Arg = [];
+            var outer = self.at;
+            if Notes.start(from.id) != 0 then
+                self.at = from.id;
+            end
             if one == null then
                 self.wrong("'move' takes an owned buffer; '${name}' is not one");
+                self.at = outer;
                 return node(ExprKind.Name(name));
             end
             self.use(one);
@@ -628,8 +646,12 @@ class Ownership inherits Walker
             end
             if not leaving then
                 one.markMoved();
+                one.movedFrom(Notes.start(from.id));
             end
-            return self.method(name, "take", none);
+            self.at = outer;
+            var taken = self.method(name, "take", none);
+            Notes.copy(from.id, taken.id);
+            return taken;
         end
 
         // ------------------------------------------------ calls
@@ -769,7 +791,7 @@ class Ownership inherits Walker
                         self.wrong("this parameter takes ownership: write 'move name'");
                         made.add(a);
                     else
-                        made.add(new Arg(a.name, self.moveOut(name, false)));
+                        made.add(new Arg(a.name, self.moveOut(name, false, a.value)));
                     end
                     continue;
                 end
@@ -802,6 +824,20 @@ class Ownership inherits Walker
 
         // ------------------------------------------------ expressions
         override function expr(e as Expr) as Expr
+            var outer = self.at;
+            if Notes.start(e.id) != 0 then
+                self.at = e.id;
+            end
+            var made = self.owning(e);
+            self.at = outer;
+            // What stands for it now stands in the same place
+            if made.id != e.id and Notes.start(made.id) == 0 then
+                Notes.copy(e.id, made.id);
+            end
+            return made;
+        end
+
+        function owning(e as Expr) as Expr
             match e.kind
                 case Name(name) then
                     var one = self.find(name);
@@ -931,7 +967,7 @@ class Ownership inherits Walker
                         if one != null then
                             element = one.element;
                         end
-                        into.add(self.moveOut(name, false));
+                        into.add(self.moveOut(name, false, value));
                         return element;
                     end
                     var signature = self.signatureOf(callee);
@@ -1276,7 +1312,7 @@ class Ownership inherits Walker
                 if one != null and self.gives != one.element then
                     self.wrong("'return move' needs a function that returns 'OwnedBuffer of ${itemName(one.element)}'");
                 end
-                return self.moveOut(name, true);
+                return self.moveOut(name, true, value);
             end
             if self.gives != "" then
                 var made as Array of Expr = [];

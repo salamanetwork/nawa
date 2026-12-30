@@ -97,7 +97,11 @@ class Loader
                 var tokens = new Lexer(source.replace("\r", ""), file * STRIDE + 1).tokenize();
                 return new Parser(tokens).file();
             catch e as ParseError
-                throw new LoadError("${e.line}:${e.column}: ${e.message}");
+                var said = "${e.line}:${e.column}: ${e.message}";
+                if e.note != "" then
+                    said += "\u{2}${e.note}";
+                end
+                throw new LoadError(said);
             catch e as LexError
                 throw new LoadError("${e.line}:${e.column}: ${e.message}");
             end

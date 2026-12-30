@@ -420,9 +420,11 @@ end
 function parseAt(text as String, line as Int) as ProgramTree throws ParseError, LexError
     var tokens as Array of Token = [];
     for t in new Lexer(text).tokenize() do
-        tokens.add(new Token(t.kind, line, t.column));
+        tokens.add(new Token(t.kind, line, t.column, placeOf(line, t.column)));
     end
-    return new Parser(tokens).file();
+    var parser = new Parser(tokens);
+    parser.insideText();        // Written code has no places to point at
+    return parser.file();
 end
 
 // Writes the JSON methods the program asks for. Gives "" or the mistake as

@@ -18,11 +18,34 @@ class CheckError inherits Error
         property at as Int = 0;
         // For "unhandled": what throws what, without the advice
         property subject as String = "";
+        // The note kept about the expression is in the message already
+        property noted as Bool = false;
 
         function CheckError(message as String) as Self
             super(message);
         end
     end
+end
+
+// The mistake "message", about the expression "at" (0: no one expression)
+function about(message as String, at as Int) as CheckError
+    var made = new CheckError(message);
+    made.at = at;
+    // A mistake with an expression has been claimed, with its note
+    made.noted = at != 0;
+    return made;
+end
+
+// The mistake with its place in front, as Report.nw reads it: the expression it
+// is about where that is known and in the file of "line", else the line
+function placed(line as Int, problem as CheckError) as CheckError
+    var from = Notes.start(problem.at);
+    if problem.at != 0 and from != 0 and from / COLUMNS / STRIDE == line / STRIDE then
+        var to = Notes.end_(problem.at);
+        return new CheckError("${from / COLUMNS}:${from % COLUMNS}-${to / COLUMNS}:${to % COLUMNS}: "
+            + problem.message);
+    end
+    return new CheckError("line ${line}: ${problem.message}");
 end
 
 // One field of an object, and the class that declares it

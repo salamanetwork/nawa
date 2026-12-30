@@ -8,6 +8,7 @@ import Nawa.Text;
 import Ast;
 import Native;
 import Walk;
+import Classes;
 
 const COPIES = 200;     // "Box of Box of T" inside "Box of T" never ends
 
@@ -154,6 +155,7 @@ class Instances inherits Walker
         property line as Int = 1;
         property problem as String = "";        // The first mistake
         property problemLine as Int = 0;
+        property problemAt as Int = 0;        // The expression, when one
 
         function Instances() as Self
             super();
@@ -189,8 +191,9 @@ class Instances inherits Walker
             self.line = line;
         end
 
-        function note(message as String)
+        function note(message as String, at as Int = 0)
             if self.problem == "" then
+                self.problemAt = at;
                 self.problem = message;
                 self.problemLine = self.line;
             end
@@ -224,7 +227,7 @@ class Instances inherits Walker
                 if split != null then
                     message += " (${split})";
                 end
-                self.note(message);
+                self.note(message, at);
                 return full;
             end
             if template.generics.length != types.length then
@@ -551,6 +554,9 @@ function expandGenerics(program as ProgramTree) as String
         end
     end
     if found.problem != "" then
+        if Notes.start(found.problemAt) != 0 then
+            return placed(found.problemLine, about(found.problem, found.problemAt)).message;
+        end
         return "${found.problemLine}:1: ${found.problem}";
     end
     return "";

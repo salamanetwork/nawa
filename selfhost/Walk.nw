@@ -252,7 +252,12 @@ open class Walker
 
         // What is inside first, then the node itself
         open function expr(e as Expr) as Expr
-            return self.atExpr(self.parts(e));
+            var made = self.atExpr(self.parts(e));
+            // A pass that puts another node here keeps the place of the old one
+            if made.id != e.id and Notes.start(made.id) == 0 then
+                Notes.copy(e.id, made.id);
+            end
+            return made;
         end
 
         // The same node, with everything inside it walked
@@ -336,6 +341,12 @@ end
 
 // The same node with a new number. A lambda's parameters get new ones too
 function renumbered(e as Expr) as Expr
+    var made = withNewNumber(e);
+    Notes.copy(e.id, made.id);
+    return made;
+end
+
+function withNewNumber(e as Expr) as Expr
     match e.kind
         case Lambda(params, returns, arrow, body, own, line) then
             var made as Array of LambdaParam = [];

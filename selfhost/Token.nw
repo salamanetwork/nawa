@@ -36,8 +36,16 @@ enum TokenKind
     end
 end
 
-// "line" and "column" count from 1; "column" counts characters
-record Token(kind as TokenKind, line as Int, column as Int);
+// A place in one number: the line (which names the file too) and the column.
+// Lines and columns count from 1; a column counts code points, a tab is one
+const COLUMNS = 1000000;
+
+function placeOf(line as Int, column as Int) as Int
+    return line * COLUMNS + column;
+end
+
+// "line" and "column" say where it starts; "to" is the place just after it
+record Token(kind as TokenKind, line as Int, column as Int, to as Int);
 
 // A StringBuilder collects the pieces; adding to a String again and again would
 // copy it every time.

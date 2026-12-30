@@ -1655,7 +1655,22 @@ class Lowering
 
         // ------------------------------------------------ expressions
         // A register, or -1 for a call that gives nothing
+        // The instructions of an expression carry its own line (the line of its
+        // operator, "(" or name), so a report names the right line of a
+        // statement written over several
         function any(e as Expr) as Int throws NotYet
+            var about = Notes.focus(e.id) / COLUMNS;
+            var before = self.f.line;
+            if about == 0 or about / STRIDE != before / STRIDE then
+                return self.lowered(e);
+            end
+            self.f.line = about;
+            var made = self.lowered(e);
+            self.f.line = before;
+            return made;
+        end
+
+        function lowered(e as Expr) as Int throws NotYet
             // A case of an "enum" with data, as the checker found it
             if self.narrows.length > 0 then
                 var named = self.noted("case ", e);

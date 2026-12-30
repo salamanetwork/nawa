@@ -118,6 +118,24 @@ class SideTable
         function note(id as Int, said as String)
             self.split[id] = said;
         end
+
+        // Where each expression starts, ends (just after it) and is "about":
+        // the operator, the "(" of a call, the name after a dot. Places as
+        // Token.nw makes them, by the expression's number; 0: not known
+        property from as Array of Int = [];
+        property to as Array of Int = [];
+        property focus as Array of Int = [];
+
+        function put(id as Int, from as Int, to as Int, focus as Int)
+            while self.from.length <= id do
+                self.from.add(0);
+                self.to.add(0);
+                self.focus.add(0);
+            end
+            self.from[id] = from;
+            self.to[id] = to;
+            self.focus[id] = focus;
+        end
     end
 end
 
@@ -141,6 +159,44 @@ class Notes
 
         static function of_(id as Int) as String?
             return Notes.side().split[id];
+        end
+
+        static function placeAt(id as Int, from as Int, to as Int, focus as Int)
+            Notes.side().put(id, from, to, focus);
+        end
+
+        static function start(id as Int) as Int
+            var table = Notes.side();
+            if id <= 0 or id >= table.from.length then
+                return 0;
+            end
+            return table.from[id];
+        end
+
+        static function end_(id as Int) as Int
+            if Notes.start(id) == 0 then
+                return 0;
+            end
+            return Notes.side().to[id];
+        end
+
+        static function focus(id as Int) as Int
+            if Notes.start(id) == 0 then
+                return 0;
+            end
+            return Notes.side().focus[id];
+        end
+
+        // A copy of an expression is where the original is
+        static function copy(original as Int, made as Int)
+            var from = Notes.start(original);
+            if from != 0 then
+                Notes.placeAt(made, from, Notes.end_(original), Notes.focus(original));
+            end
+            var said = Notes.of_(original);
+            if said != null then
+                Notes.add(made, said);
+            end
         end
     end
 end

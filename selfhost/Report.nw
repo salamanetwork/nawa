@@ -3,7 +3,11 @@
 //
 //   line 7: message          the line is known, the column is not
 //   7:12: message            both are known
+//   7:12-9:4: message        a stretch: from, and just after its end
 //   message                  nowhere in particular
+//
+// After the message, each "\u{2}" starts a note with a place of its own, written
+// the same way: "7:8: '(' is opened here".
 //
 // The report adds the file's name, the line of code, and a mark under it:
 //
@@ -15,8 +19,11 @@ import Nawa.File;
 import Nawa.Text;
 import Loader;
 
-// Where a mistake is; "column" is 0 when only the line is known
-record Place(line as Int, column as Int, message as String);
+// Where a mistake is; "column" is 0 when only the line is known, "endColumn"
+// when only where it starts is
+record Place(line as Int, column as Int, endLine as Int, endColumn as Int, message as String);
+
+const SHOWN_LINES = 6;      // Of a longer stretch, the middle is left out
 
 // "path" is the file that was asked for, "paths" every file read, by number
 // "from" names the file to read the line in, when it is not the path shown
@@ -27,7 +34,17 @@ end
 
 function reportAsWritten(path as String, paths as Array of String, mistake as String,
                          from as Array of String) as String
-    var plain = "${path}: error: ${mistake}";
+    var parts = mistake.split("\u{2}");
+    var made = oneReport(path, paths, parts[0], from, "error");
+    for i in 1..<parts.length do
+        made += "\n" + oneReport(path, paths, parts[i], from, "note");
+    end
+    return made;
+end
+
+function oneReport(path as String, paths as Array of String, mistake as String,
+                   from as Array of String, kind as String) as String
+    var plain = "${path}: ${kind}: ${mistake}";
     var place = locate(mistake);
     if place == null then
         return plain;
@@ -38,7 +55,7 @@ function reportAsWritten(path as String, paths as Array of String, mistake as St
     if number >= LIBRARY then
         var modules = standardModules();
         if number - LIBRARY < modules.length then
-            return "Nawa.${modules[number - LIBRARY]}:${line}: error: ${place.message}";
+            return "Nawa.${modules[number - LIBRARY]}:${line}: ${kind}: ${place.message}";
         end
         return plain;
     end
@@ -51,44 +68,99 @@ function reportAsWritten(path as String, paths as Array of String, mistake as St
         read = from[number];
     end
     var lines = File.lines(read);
-    if lines == null or line < 1 or line > lines.length then
+    if lines == null or line < 1 or lines.length == 0 then
         return plain;
     end
+    var column = place.column;
+    // The end of a file is shown just after its last line
+    if line > lines.length then
+        line = lines.length;
+        column = shownLine(lines, line).length + 1;
+        place = new Place(line, column, line, 0, place.message);
+    end
+
+    var last = line;
+    var endColumn = 0;
+    if place.endColumn > 0 then
+        last = place.endLine % STRIDE;
+        endColumn = place.endColumn;
+        if last > lines.length or last < line or place.endLine / STRIDE != number then
+            last = line;
+            endColumn = 0;
+        end
+    end
+    var at = column;
+    if at == 0 then
+        var text = shownLine(lines, line);
+        at = indent(text) + 1;
+    end
+    var made = new StringBuilder();
+    made.add("${file}:${line}:${at}: ${kind}: ${place.message}\n");
+    var width = String(last).length;
+    var gutter = " ".repeat(width);
+    made.add("${gutter} |");
+    for current in line..last do
+        // The middle of a long stretch is left out
+        if last - line + 1 > SHOWN_LINES and current >= line + 3 and current <= last - 3 then
+            if current == line + 3 then
+                made.add("\n${gutter} | ...");
+            end
+            continue;
+        end
+        var text = shownLine(lines, current);
+        var start = indent(text) + 1;
+        var stop = start + text.trim().length;
+        var mark = "~";
+        if column > 0 then
+            mark = "^";
+            if current == line then
+                start = column;
+            end
+            if current == last and endColumn > 0 then
+                stop = endColumn;
+            else if endColumn == 0 then
+                stop = start + 1;
+            end
+        end
+        if stop <= start then
+            stop = start + 1;
+        end
+        // Tabs are kept, so the mark stays under the right character
+        var padding = new StringBuilder();
+        var i = 0;
+        while i < start - 1 and i < text.length do
+            if text[i] == '\t' then
+                padding.add("\t");
+            else
+                padding.add(" ");
+            end
+            i += 1;
+        end
+        var number_ = String(current);
+        made.add("\n" + " ".repeat(width - number_.length) + "${number_} | ${text}\n");
+        made.add("${gutter} | ${padding.toString()}${mark.repeat(stop - start)}");
+    end
+    return made.toString();
+end
+
+// The line without what is not part of it: a "\r", and the byte order mark
+function shownLine(lines as Array of String, line as Int) as String
     var text = lines[line - 1];
-    // The first line of a file may start with the mark some editors write
     if line == 1 and text.startsWith("\u{FEFF}") then
         text = text[1..<text.length];
     end
+    if text.endsWith("\r") then
+        text = text[0..<text.length - 1];
+    end
+    return text;
+end
 
-    // Without an exact column, underline the whole statement
-    var column = place.column;
-    var mark = "^";
-    if column == 0 then
-        var spaces = 0;
-        while spaces < text.length and text[spaces].isWhitespace() do
-            spaces += 1;
-        end
-        column = spaces + 1;
-        var wide = text.trim().length;
-        if wide < 1 then
-            wide = 1;
-        end
-        mark = "~".repeat(wide);
+function indent(text as String) as Int
+    var spaces = 0;
+    while spaces < text.length and text[spaces].isWhitespace() do
+        spaces += 1;
     end
-    // Tabs are kept, so the mark stays under the right character
-    var padding = new StringBuilder();
-    var at = 0;
-    while at < column - 1 and at < text.length do
-        if text[at] == '\t' then
-            padding.add("\t");
-        else
-            padding.add(" ");
-        end
-        at += 1;
-    end
-    var gutter = " ".repeat(String(line).length);
-    return "${file}:${line}:${column}: error: ${place.message}\n" + "${gutter} |\n"
-        + "${line} | ${text}\n" + "${gutter} | ${padding.toString()}${mark}";
+    return spaces;
 end
 
 // Takes the line and the column back out of the message; null when it has none
@@ -104,9 +176,13 @@ function locate(mistake as String) as Place?
         if line == null then
             return null;
         end
-        return new Place(line, 0, message);
+        return new Place(line, 0, line, 0, message);
     end
-    var parts = before.split(":");
+    var ends = before.split("-");
+    if ends.length > 2 then
+        return null;
+    end
+    var parts = ends[0].split(":");
     if parts.length != 2 then
         return null;
     end
@@ -115,7 +191,19 @@ function locate(mistake as String) as Place?
     if line == null or column == null then
         return null;
     end
-    return new Place(line, column, message);
+    if ends.length == 2 then
+        var last = ends[1].split(":");
+        if last.length != 2 then
+            return null;
+        end
+        var endLine = Int(last[0]);
+        var endColumn = Int(last[1]);
+        if endLine == null or endColumn == null then
+            return null;
+        end
+        return new Place(line, column, endLine, endColumn, message);
+    end
+    return new Place(line, column, line, 0, message);
 end
 
 // Names the compiler made up, in words. No program can write "#"
