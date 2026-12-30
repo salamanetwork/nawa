@@ -120,6 +120,37 @@ function kept()
     end
 end
 
+function nested()
+    var b = owned Buffer of Int32(2);
+    for i in 0..<2 do
+        for j in 0..<2 do
+            eat(move b);
+            b = owned Buffer of Int32(3);
+        end
+    end
+    echo!(b.length, Memory.owned());
+end
+
+function refilled()
+    var b = owned Buffer of Int32(2);
+    eat(move b);
+    for i in 0..<3 do
+        b = owned Buffer of Int32(i + 1);
+        eat(move b);
+    end
+    b = owned Buffer of Int32(9);
+    echo!(b.length, Memory.owned());
+end
+
+function shadowed()
+    var b = owned Buffer of Int32(2);
+    if true then
+        var b = owned Buffer of Int32(3);
+        eat(move b);
+    end
+    echo!(b.length, Memory.owned());
+end
+
 function main()
     for n in 0..<3 do
         pick(n);
@@ -129,5 +160,8 @@ function main()
     echo!(early(true), early(false), Memory.owned());
     tries();
     kept();
+    nested();
+    refilled();
+    shadowed();
     echo!(Memory.owned());
 end

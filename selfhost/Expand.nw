@@ -218,6 +218,11 @@ function macroLocals(body as Array of Stmt, found as Array of String)
                 for rest in otherwise do
                     macroLocals(rest, found);
                 end
+            // A "borrow b as view" block: the view is a name the macro declares,
+            // so it is renamed like any other. Without this an argument that
+            // uses a caller's variable of the same name would read the view
+            case BlockOf(inside) then
+                macroLocals(inside, found);
             case TryCatch(inside, catches) then
                 macroLocals(inside, found);
                 for c in catches do

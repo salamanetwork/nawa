@@ -1,0 +1,83 @@
+// Macros together with owned buffers. A macro is expanded before ownership is
+// checked, so the rules see the copied code as if it had been written by hand.
+import Nawa.IO;
+import Nawa.Types.*;
+
+enum Box
+    define Full(n as Int);
+    define Empty;
+end
+
+function eat(take x as OwnedBuffer of Int32)
+    echo!("eat", x.length);
+end
+
+function first(n as Int) as Int
+    return n;
+end
+
+macro peek!(x as Expr)
+    borrow mut x as view
+        view[0] = 9;
+        echo!(view[0], view.length);
+    end
+end
+
+// The view is a name the macro declares, so it must not catch the caller's "v"
+macro lend!(x as Expr, y as Expr)
+    borrow x as v
+        echo!(y, v.length);
+    end
+end
+
+// Each turn makes, moves and skips a buffer of the macro's own
+macro spin!(n as Expr)
+    for i in 0..<n do
+        var t = owned Buffer of Int32(i + 1);
+        if i == 0 then
+            continue;
+        end
+        eat(move t);
+    end
+end
+
+// The macro's "b" is not the caller's "b"
+macro make!(n as Expr)
+    var b = owned Buffer of Int32(n);
+    eat(move b);
+end
+
+// Writing an argument twice writes the expression twice: two buffers
+macro two!(x as Expr)
+    var p = x;
+    var q = x;
+    p[0] = 1;
+    echo!(p[0], q[0], Memory.owned());
+end
+
+macro later!(x as Expr)
+    defer echo!("deferred", x);
+    echo!("body");
+end
+
+macro set!(x as Expr, y as Expr)
+    x = y;
+end
+
+function main()
+    var b = owned Buffer of Int32(2);
+    peek! b;
+    peek! b;
+    var v = [100];
+    lend! b, first(v[0]);
+    later! v[0];
+    spin! 3;
+    make! b.length + 1;
+    two!(owned Buffer of Int32(2));
+    eat(move b);
+    for i in 0..<2 do
+        set! b, owned Buffer of Int32(4);
+        eat(move b);
+    end
+    echo!(Memory.owned());
+end

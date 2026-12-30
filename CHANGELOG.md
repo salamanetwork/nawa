@@ -6,6 +6,10 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### License
+- The project is licensed `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`); a distribution
+  carries both files.
+
 ### Ownership, phase 5 (in progress)
 - A buffer may be moved inside `if`, `match`, loops and `try`; a use where it may be gone is refused.
 - An owner may be given a new buffer: `b = owned Buffer of T(n)`, `b = move c`, `b = make()`.

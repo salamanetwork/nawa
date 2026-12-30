@@ -56,7 +56,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -71,7 +71,7 @@ fn the_new_front_behaves_as_nawa_does() {
         assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted, "{name}");
         // The ownership programs again with every handle and borrow checked:
         // they say the same, and report nothing
-        if ["owned", "ownedpaths", "borrow", "flow"].contains(&name) {
+        if ["owned", "ownedpaths", "borrow", "flow", "macroowned"].contains(&name) {
             let on_vm = Command::new(nawa).arg(&source).current_dir(root)
                 .env("NAWA_FRONT", &front).env("NAWA_LIBRARY", root.join("lib/Nawa"))
                 .env("NAWA_CHECK_MEMORY", "1").output().unwrap();
