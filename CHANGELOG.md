@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Fixed
+- `defer`, and so an `OwnedBuffer`, in a constructor no longer stops the compilation.
+- A function value may own buffers that it declares itself; only capturing one from outside is
+  refused.
+
 ### Documentation
 - English is the canonical documentation, with a complete Arabic companion; new index, getting
   started, reference, command line, architecture, testing, glossary and contributor documents.

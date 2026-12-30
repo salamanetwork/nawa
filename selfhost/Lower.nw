@@ -465,7 +465,14 @@ class Lowering
         // ------------------------------------------------ statements
         function block(body as Array of Stmt) as Void throws NotYet
             var outer = self.scope.length;
-            for i in 0..<body.length do
+            self.statementsFrom(body, 0);
+            self.forget(outer);
+        end
+
+        // The statements of a block from "first" on. Every list of statements
+        // goes through here, so that a "defer" in it has its block around it
+        function statementsFrom(body as Array of Stmt, first as Int) as Void throws NotYet
+            for i in first..<body.length do
                 match body[i].kind
                     case Deferred(later) then
                         // The rest of the block is inside it
@@ -475,7 +482,6 @@ class Lowering
                         self.statement(body[i]);
                 end
             end
-            self.forget(outer);
         end
 
         // The statements from "first" on, then "later", also when an error
@@ -2811,9 +2817,9 @@ class Lowering
                     self.effect(Op.SetField(object, place, value));
                 end
             end
-            for i in skip..<body.length do
-                self.statement(body[i]);
-            end
+            var outer = self.scope.length;
+            self.statementsFrom(body, skip);
+            self.forget(outer);
             self.closing(contracts, false, true);
         end
 

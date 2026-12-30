@@ -83,6 +83,7 @@ class Held
         property view as String = "";           // "View" or "MutableView"
         property readers as Int = 0;            // Shared borrows of an owner
         property writer as Bool = false;        // It is borrowed for writing
+        property closure as Int = 0;            // Function values around its declaration
 
         function Held(name as String, depth as Int, owner as Bool) as Self
             self.name = name;
@@ -117,6 +118,10 @@ class Held
 
         function markMoved()
             self.moved = true;
+        end
+
+        function declaredIn(closure as Int)
+            self.closure = closure;
         end
 
         function markDeferred()
@@ -284,7 +289,8 @@ class Ownership inherits Walker
 
         // Every use of an owner passes here
         function use(one as Held)
-            if self.inClosure > 0 then
+            // Its own buffers are fine: only one from outside would be captured
+            if self.inClosure > one.closure then
                 self.wrong("a function value cannot use the owned buffer '${one.name}'");
             end
             if one.moved then
@@ -764,6 +770,7 @@ class Ownership inherits Walker
             end
             var owner = new Held(name, self.depth, true);
             owner.holds(element);
+            owner.declaredIn(self.inClosure);
             self.held.add(owner);
             self.declared = name;
         end
@@ -879,6 +886,7 @@ class Ownership inherits Walker
                 element = one.element;
             end
             shown.shows(kind, element);
+            shown.declaredIn(self.inClosure);
             self.held.add(shown);
             var rest as Array of Stmt = [];
             for i in 1..<body.length do

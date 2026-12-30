@@ -1,3 +1,7 @@
+(constructor done, 0)
+(loaded, 4, 0)
+(lambda done, 3)
+(lambda owner, 3, 0)
 (scope, 2.5)
 (loop, 1)
 (each, 7)

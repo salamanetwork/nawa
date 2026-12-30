@@ -75,7 +75,29 @@ function shadows() as OwnedBuffer of Int32
     return move b;
 end
 
+// A constructor has a block of its own: "defer" and owners work in it
+class Loader
+    public
+        property total as Int = 0;
+
+        function Loader() as Self
+            defer echo!("constructor done", Memory.owned());
+            var b = owned Buffer of Int32(4);
+            self.total = b.length;
+        end
+    end
+end
+
 function main()
+    var loader = new Loader();
+    echo!("loaded", loader.total, Memory.owned());
+    // A function value may own buffers of its own, and clean them up
+    var inside = function() as Int
+        var mine = owned Buffer of Int32(3);
+        defer echo!("lambda done", mine.length);
+        return mine.length;
+    end;
+    echo!("lambda owner", inside(), Memory.owned());
     var s = shadows();
     echo!("outer", s.elementSize, Memory.owned());
     eat(move s);
