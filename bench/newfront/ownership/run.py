@@ -14,7 +14,7 @@ out = pathlib.Path(tempfile.mkdtemp())
 def once(words):
     start = time.perf_counter()
     child = subprocess.Popen(words, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env=dict(os.environ, NAWA_GC_STATS="1"))
+                             env=dict(os.environ, NAWA_GC_STATS="2"))
     _, status, usage = os.wait4(child.pid, 0)
     seconds = time.perf_counter() - start
     printed, said = child.stdout.read().decode(), child.stderr.read().decode()

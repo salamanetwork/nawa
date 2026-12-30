@@ -17,7 +17,7 @@ Testing, Limitations, Open questions, Commits.
 
 | Document | Status | Implementation commits |
 | --- | --- | --- |
-| [Ownership and borrowing](OWNERSHIP.md) | Partially implemented (phases 3 to 5; phase 5 awaits review) | 90decfd, 1ac52f2, 95d2583, 296cefa, da5f1a2 |
+| [Ownership and borrowing](OWNERSHIP.md) | Partially implemented (phases 3 to 5.6; 5.6 awaits review) | 90decfd, 1ac52f2, 95d2583, 296cefa, da5f1a2, c10aabf |
 | [Reborrowing](REBORROWING-RFC.md) | Proposed, not approved | none |
 | [Contracts on functions with buffers](CONTRACTS-RFC.md) | Proposed, not approved | none |
 | [First proposal on both](OWNERSHIP-NEXT.md) | Superseded | none |

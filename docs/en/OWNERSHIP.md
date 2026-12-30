@@ -300,23 +300,45 @@ program produces them. These checks are not a proof of memory safety.
 
 ## Cost of phase 5
 
-`python3 bench/newfront/ownership/run.py <nawa>`, Linux x86-64, 2 CPUs, clang 18, median of 3.
+`python3 bench/newfront/ownership/run.py <nawa> 3`, Linux x86-64, 2 CPUs, clang 18, median of 3
+(30 December 2026).
 
 | Program | VM | Native | Native, checked |
 | --- | --- | --- | --- |
-| 10 million buffers, released by their owner | 10.55 s | 1.08 s | 4.93 s |
-| the same, half of them moved on a branch | 14.48 s | 1.39 s | 7.52 s |
-| 10 million new buffers for one owner | 9.75 s | 1.13 s | 5.19 s |
-| 40 million checked accesses through borrows | 13.19 s | 0.29 s | 0.90 s |
+| `straight`: 10 million buffers, released by their owner | 10.26 s | 0.89 s | 5.15 s |
+| `branches`: the same, half of them moved on a branch | 16.35 s | 1.84 s | 9.76 s |
+| `reassign`: 10 million new buffers for one owner | 10.29 s | 1.12 s | 5.01 s |
+| `access`: 40 million checked accesses through borrows | 13.35 s | 0.38 s | 0.91 s |
 
-- Peak memory: 15 to 21 MB in all of them. GC collections in native runs: 38 to 57, from the small
-  holder objects (one per buffer made or moved); none in the access program.
-- There are no drop flags. The difference in the second row is the move itself: `take()` makes a new
-  holder.
-- Every access, `release` and `take` is a call that clang does not inline into the runtime.
-- Building each file took under 0.3 s, checked or not.
+| Program | Buffers allocated | Holders allocated (of them by a move) | GC collections, native | Peak memory |
+| --- | --- | --- | --- | --- |
+| `straight` | 10,000,000 | 10,000,002 (0) | 38 | 16 MB |
+| `branches` | 10,000,000 | 15,000,002 (5,000,000) | 57 | 16 MB |
+| `reassign` | 10,000,001 | 10,000,003 (0) | 38 | 16 MB |
+| `access` | 1 | 3 (0) | 0 | 16 MB |
+
+Buffer counts follow from the programs; holder counts are measured (`NAWA_GC_STATS=2`). The VM peaks
+at 21 MB.
+
+**Normal builds, before and after the diagnostics** (compiler at `fed279e` against this one, same
+machine and programs): 0.99 / 0.89 s, 1.84 / 1.84 s, 1.14 / 1.12 s, 0.36 / 0.38 s. The differences are
+within the spread of the runs, holder counts and collections are identical, and the normal LLVM IR has
+no diagnostic call (`tests/faults.rs`).
+
+**Cost of `--check-memory`** (the earlier compiler did not check owned buffers): 2.4 times for accesses,
+4.5 to 5.8 times for programs that only create and release buffers, where each operation takes a lock
+and looks up the table.
+
+- Cleanup: a create-and-release of a small buffer is about 0.09 microseconds in `straight`, holder and
+  collection included. A move adds about 0.2 microseconds in `branches`, with the call it is passed to.
+  The release alone was not isolated.
+- Compile time: 0.17 to 0.30 s per file, checked or not; no measurable difference.
+- Every access, `release` and `take` is a call that clang does not inline into the runtime. Its share
+  was not measured by itself; the baseline above (`Array` 0.19 s, `OwnedBuffer` 0.35 s) is the nearest
+  comparison.
+- There are no drop flags. Holders are accepted for now; avoiding them is a later optimization.
 
 ## Planned next
 
-Loads and stores emitted directly in LLVM. Reborrowing and non-lexical lifetimes are not approved
-for implementation.
+Loads and stores emitted directly in LLVM, and fewer holder allocations. Reborrowing and non-lexical
+lifetimes are not approved for implementation.
