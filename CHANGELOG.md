@@ -6,6 +6,10 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Distribution notices
+- Distribution packages carry `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's page, made from the
+  build (`tools/notices.py`).
+
 ### Memory integration (phase 6 of the ownership series)
 - `tests/memory` runs the memory models together on the VM and native, checked and under GC stress,
   and with the distributed programs. No change of behaviour.

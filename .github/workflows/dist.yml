@@ -44,6 +44,13 @@ jobs:
             "./memory-$name$exe" | diff --strip-trailing-cr tests/memory/$name.expected -
           done
       - run: tar -czf nawa-linux-x64.tar.gz -C dist .
+      - name: The licenses are inside the archive
+        run: |
+          tar -tzf nawa-linux-x64.tar.gz > inside.txt
+          for name in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt rust-COPYRIGHT-library.html; do
+            grep -qx "./$name" inside.txt
+          done
+          grep -q "Rust standard library" dist/THIRD-PARTY-NOTICES.txt
       - uses: actions/upload-artifact@v4
         with:
           name: nawa-linux-x64
@@ -129,6 +136,14 @@ jobs:
           done
       - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
         shell: pwsh
+      - name: The licenses are inside the archive
+        shell: bash
+        run: |
+          unzip -Z1 nawa-windows-x64.zip > inside.txt
+          for name in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt rust-COPYRIGHT-library.html; do
+            tr -d '\r' < inside.txt | grep -qx "$name"
+          done
+          grep -q "Rust standard library" dist/THIRD-PARTY-NOTICES.txt
       - uses: actions/upload-artifact@v4
         with:
           name: nawa-windows-x64

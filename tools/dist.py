@@ -28,6 +28,10 @@ README = """Nawa
 
 Keep "nawa", "nawa-front" and "lib" together in one folder. Rust and LLVM are
 not needed to run programs. "nawa build" still needs clang.
+
+Licenses: LICENSE-MIT and LICENSE-APACHE are NAWA's. THIRD-PARTY-NOTICES.txt
+covers what is linked into these programs and into the programs you build; you
+may ship that file with your own program.
 """
 
 
@@ -50,6 +54,14 @@ def main():
     shutil.copytree(ROOT / "lib" / "Nawa", out / "lib" / "Nawa", dirs_exist_ok=True)
     for name in ["LICENSE-MIT", "LICENSE-APACHE"]:
         shutil.copy2(ROOT / name, out / name)
+    # What is linked into the programs, and its licenses: made from this build
+    subprocess.run([sys.executable, str(ROOT / "tools" / "notices.py"), str(out / "THIRD-PARTY-NOTICES.txt")],
+                   cwd=ROOT, check=True, env=env)
+    # The toolchain's own page, the source of the Rust notices
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=ROOT, check=True, capture_output=True,
+                             text=True).stdout.strip()
+    shutil.copy2(Path(sysroot) / "share" / "doc" / "rust" / "COPYRIGHT-library.html",
+                 out / "rust-COPYRIGHT-library.html")
     (out / "README.txt").write_text(README, encoding="utf-8")
     print(f"ready: {out}")
 

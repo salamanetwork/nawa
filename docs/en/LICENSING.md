@@ -25,10 +25,34 @@ A **compiled** program also contains code that is not yours, and that code keeps
 
 NAWA uses no external Rust crates.
 
-So when you **distribute** a compiled program, the conditions of MIT or of Apache-2.0 apply to the
-embedded parts: in practice, ship the license text and the copyright notices with your program (for
-example in a `THIRD-PARTY-NOTICES` file). Your own code is not affected. No runtime exception exists
-today.
+So when you **distribute** a compiled program, the conditions of the licenses of the embedded parts
+apply. Your own code is not affected. No runtime exception exists today.
+
+## The notice file
+
+Each distribution package carries `THIRD-PARTY-NOTICES.txt`. You may ship that file with your program:
+it holds NAWA's license texts and the notices of the Rust components linked into the runtime. If you
+build NAWA from source, make it for your own build:
+
+```text
+cargo build --release
+python3 tools/notices.py THIRD-PARTY-NOTICES.txt
+```
+
+The list of components is read from the runtime library that was built, and the notices from the
+documentation of the Rust toolchain. The package also carries that toolchain's page,
+`rust-COPYRIGHT-library.html`.
+
+Limits of this file:
+
+- The toolchain has no notice for some linked versions (`addr2line`, `memchr`, `miniz_oxide` with Rust
+  1.100.1), and the library does not record the version of others. The file then gives the notice of
+  the nearest or newest listed version **and says so**.
+- It does not cover libraries you link yourself (`--link`) or the C libraries of your system.
+- On Linux, programs load the system's C library when they run. Nothing of it is in the packages.
+- On Windows, `nawa.exe` and `nawa-front.exe` contain Microsoft's C runtime, under Microsoft's terms
+  for redistributing it. A program built by `nawa build` does not contain it: it needs the Visual C++
+  runtime on the machine where it runs.
 
 ## Contributions
 
@@ -39,7 +63,4 @@ assignment. Earlier contributions are not relicensed by this policy.
 
 ## Open items
 
-- A runtime exception, so that distributing a compiled program needs no notice, is a proposal waiting
-  for the owner's decision.
-- The distribution packages carry NAWA's license files. A notice for the Rust standard library inside
-  the `nawa` binaries and compiled programs is not yet included.
+- A [runtime linking exception](RUNTIME-EXCEPTION-RFC.md) is described, and is **not** adopted.

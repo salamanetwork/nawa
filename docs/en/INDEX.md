@@ -43,3 +43,4 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Archive of historical documents](history/README.md)
 - [The book (PDF)](Nawa-book.pdf)
 - [Licensing](LICENSING.md)
+- [Runtime linking exception (proposal)](RUNTIME-EXCEPTION-RFC.md)
