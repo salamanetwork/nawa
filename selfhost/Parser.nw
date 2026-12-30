@@ -154,6 +154,11 @@ class Parser
                     return self.binding();
                 end
             end
+            // "borrow b as view ... end" and "borrow mut b as view ... end"
+            if self.isName("borrow") and self.namedNext()
+                    and self.tokens[self.pos + 1].line == self.tokens[self.pos].line then
+                return self.borrowBlock();
+            end
             match self.peek()
                 case Keyword(word) then
                     if word == "var" then
@@ -226,6 +231,32 @@ class Parser
                 else
             end
             return self.assignOrExpression();
+        end
+
+        // A borrow block is an ordinary block whose first statement declares
+        // the view; Owned.nw checks it and takes the mark away
+        function borrowBlock() as StmtKind throws ParseError, LexError
+            var at = self.line();
+            self.advance(); // borrow
+            var word = "borrow#";
+            if self.isName("mut") and self.namedNext() then
+                self.advance();
+                word = "borrow mut#";
+            end
+            var owner = self.name();
+            if not self.word("as") then
+                throw self.fail("write 'borrow buffer as view ... end'");
+            end
+            var view = self.name();
+            var lent = [new Arg("", node(ExprKind.Name(owner)))];
+            var value = node(ExprKind.Call(node(ExprKind.Name(word)), lent));
+            var none as Array of TypeRef = [];
+            var body = [new Stmt(at, StmtKind.VarDecl(view, none, [value]))];
+            for one in self.block() do
+                body.add(one);
+            end
+            self.end_();
+            return StmtKind.BlockOf(body);
         end
 
         function namedNext() as Bool
@@ -958,6 +989,13 @@ class Parser
                     if (self.isName("mut") or self.isName("immut") or self.isName("take"))
                             and self.namedNext() then
                         mode = self.name();
+                    else if self.isName("borrow") and self.namedNext() then
+                        self.advance();
+                        mode = "borrow";
+                        if self.isName("mut") and self.namedNext() then
+                            self.advance();
+                            mode = "borrow mut";
+                        end
                     end
                     var name = self.name();
                     // Without "as" the type is what each call gives
@@ -2138,8 +2176,21 @@ class Parser
                 return self.spawned();
             end
             self.advance();
-            // "move x" and "owned Buffer of T(n)": words only when what they
-            // need follows on the same line (Owned.nw)
+            // "move x", "borrow x", "borrow mut x" and "owned Buffer of T(n)":
+            // words only when what they need follows on the same line (Owned.nw)
+            if name == "borrow" and not self.onNewLine() then
+                match self.peek()
+                    case Ident(word) then
+                        var how = "borrow#";
+                        if word == "mut" and self.namedNext() then
+                            self.advance();
+                            how = "borrow mut#";
+                        end
+                        var lent = [new Arg("", node(ExprKind.Name(self.name())))];
+                        return node(ExprKind.Call(node(ExprKind.Name(how)), lent));
+                    else
+                end
+            end
             if (name == "move" or name == "owned") and not self.onNewLine() then
                 match self.peek()
                     case Ident(word) then

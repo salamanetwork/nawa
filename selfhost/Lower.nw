@@ -711,7 +711,7 @@ class Lowering
                     // The mark of an "unsafe" block does nothing
                     match value.kind
                         case Name(name) then
-                            if name == "unsafe#" then
+                            if name == "unsafe#" or name == "scope#" then
                                 return;
                             end
                         else

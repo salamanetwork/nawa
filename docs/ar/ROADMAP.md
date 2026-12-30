@@ -38,16 +38,16 @@
 | --- | --- | --- |
 | 1: المصفوفات | إغلاق الـ internal APIs، مراجعة GC roots، قياس، تخزين مضغوط، تحسين الوصول، metadata و API، وثائق | الخمسة الأولى تمت جزئيًا أو كليًا: انظر [ARRAYS](ARRAYS.md). ‏metadata و API الإضافية لم تبدأ |
 | 2: المتغيرات | [VARIABLE-SYSTEM](VARIABLE-SYSTEM.md) | **منفذة** |
-| 3: الملكية والمعاملات | [OWNERSHIP](OWNERSHIP.md)، [PARAMETER-SYSTEM](PARAMETER-SYSTEM.md) | **المعاملات منفذة**. الملكية تنتظر اعتماد الصيغ |
+| 3: الملكية والمعاملات | [OWNERSHIP](OWNERSHIP.md)، [PARAMETER-SYSTEM](PARAMETER-SYSTEM.md) | **منفذة**: المعاملات، والملكية، والاستعارة (تنتظر مراجعتها) |
 | 4: سهولة اللغة | [OPTIONAL-SEMICOLONS](OPTIONAL-SEMICOLONS.md)، [ATTRIBUTES](ATTRIBUTES.md)، [FUNCTION-EXTENSIONS](FUNCTION-EXTENSIONS.md) | التحذيرات والـ attributes و `;` الاختيارية **منفذة**، و function extensions ‏PoC |
 
 ## المرحلة 2: نظام المصفوفات — جارية (2.1 إلى 2.3)
 
 المواصفة: [ARRAYS](ARRAYS.md). ‏2.1 (`Array with depth`) ثم 2.2 (المستطيلة) ثم 2.3 (تخزين compact) ثم 2.4 (API و views).
 
-## المرحلة 3: Ownership و Borrowing — لم تبدأ
+## المرحلة 3: Ownership و Borrowing — جارية
 
-مسودة الـ RFC: ‏[OWNERSHIP](OWNERSHIP.md). ‏3.1 المواصفة، ‏3.2 buffers مملوكة و move، ‏3.3 borrowing وفاحصه، ‏3.4 المصفوفات والتكامل، ‏3.5 non-lexical lifetimes عند الحاجة.
+المواصفة: [OWNERSHIP](OWNERSHIP.md). منفذ: buffers مملوكة و `move`، ثم `View` و `MutableView` و borrow checker (تنتظر مراجعة مستقلة). باقٍ: drop flags و control flow، ثم اختبارات التكامل، ثم المصفوفات، و non-lexical lifetimes عند الحاجة.
 
 ## المرحلة 4: ‏FFI و Freestanding
 

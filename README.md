@@ -121,6 +121,9 @@ with all that is needed.
 - Files: `File.read(path)` and `File.write(path, text)`
 - Several files: `import shop.Order;` loads `shop/Order.nw`
 - Mark-and-sweep garbage collector
+- Owned memory outside the collector: `owned Buffer of Int32(n)`, `move` and `take`, freed on
+  every way out; `borrow` and `borrow mut` lend it as a `View` or `MutableView`, checked at
+  compile time (`docs/ar/OWNERSHIP.md`, in Arabic)
 
 ## Design rules
 

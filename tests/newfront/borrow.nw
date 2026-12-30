@@ -1,0 +1,131 @@
+// "borrow" and "borrow mut": a view is the same buffer, lent for a block or a call
+import Nawa.IO;
+import Nawa.Types.*;
+
+function sum(borrow data as View of Int32) as Int
+    var total = 0;
+    for i in 0..<data.length do
+        total += data[i];
+    end
+    return total;
+end
+
+function fill(borrow mut data as MutableView of Int32, start as Int)
+    for i in 0..<data.length do
+        data[i] = start + i;
+    end
+    data[0] += 100;
+end
+
+function both(borrow a as View of Int32, borrow b as View of Int32) as Int
+    return a[0] + b[0];
+end
+
+function copy(borrow from_ as View of Int32) as OwnedBuffer of Int32
+    var made = owned Buffer of Int32(from_.length);
+    for i in 0..<from_.length do
+        made[i] = from_[i];
+    end
+    return move made;
+end
+
+function first(borrow data as View of Int32) as Int
+    borrowedTwice();
+    return data[0];
+end
+
+// A borrow block that returns: the function needs nothing after it
+function borrowedTwice() as Int
+    var b = owned Buffer of Int32(1);
+    borrow b as v
+        return v[0];
+    end
+end
+
+function failing(borrow mut data as MutableView of Int32) throws Error
+    data[0] = -1;
+    throw new Error("in the call");
+end
+
+function eat(take x as OwnedBuffer of Int32)
+    echo!("eaten", x[0]);
+end
+
+class Meter
+    public
+        function measure() as Int
+            var b = owned Buffer of Int32(3);
+            fill(borrow mut b, 5);
+            return sum(borrow b);
+        end
+    end
+end
+
+function main()
+    echo!(new Meter().measure(), Memory.owned());
+    var buffer = owned Buffer of Int32(4);
+    fill(borrow mut buffer, 1);
+    echo!(sum(borrow buffer), both(borrow buffer, borrow buffer), Memory.owned());
+
+    borrow buffer as view
+        echo!(view[0], view.length, view.elementSize, view.dataByteSize, buffer[1]);
+        borrow buffer as other
+            echo!(other[1] + view[1] + sum(borrow buffer));
+        end
+    end
+
+    borrow mut buffer as view
+        view[0] = 100;
+        view[1] += 5;
+        echo!(view[0], view[1]);
+    end
+    buffer[2] = 7;                            // Free again after the block
+    echo!(buffer[0], buffer[2], first(borrow buffer));
+
+    var twin = copy(borrow buffer);
+    echo!("copy ${sum(borrow twin)}", Memory.owned());
+
+    // A borrow ends when an error leaves its block or call
+    try
+        borrow mut buffer as view
+            view[3] = 9;
+            throw new Error("in the block");
+        end
+    catch e as Error
+        buffer[3] += 1;
+        echo!(e.message, buffer[3]);
+    end
+    try
+        failing(borrow mut buffer);
+    catch e as Error
+        echo!(e.message, buffer[0]);
+    end
+
+    for i in 0..<3 do
+        borrow mut buffer as view
+            view[0] = i;
+            if i == 1 then
+                continue;
+            end
+            if i == 2 then
+                break;
+            end
+        end
+        buffer[1] = i;
+    end
+    echo!(buffer[0], buffer[1]);
+
+    var empty = owned Buffer of Float32(0);
+    borrow empty as view
+        echo!(view.length);
+    end
+
+    var flags = owned Buffer of Bool(2);
+    borrow mut flags as view
+        view[1] = true;
+    end
+    echo!(flags[0], flags[1]);
+
+    eat(move buffer);
+    echo!(Memory.owned());
+end

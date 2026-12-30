@@ -1,0 +1,16 @@
+// 10 million borrows of a buffer of 1000000 item(s): the cost must not grow with it
+import Nawa.IO;
+import Nawa.Types.*;
+
+function size(borrow data as View of Int32) as Int
+    return data.length;
+end
+
+function main()
+    var data = owned Buffer of Int32(1000000);
+    var total = 0;
+    for i in 0..<10000000 do
+        total += size(borrow data);
+    end
+    echo!(total);
+end

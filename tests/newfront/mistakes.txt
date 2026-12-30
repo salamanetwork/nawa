@@ -611,7 +611,7 @@ function main()
     var f = function() => b[0];
 end
 ---
-// an owned buffer is not assigned again
+// an owned buffer or a view is not assigned again
 import Nawa.Types.*;
 function main()
     var b = owned Buffer of Int32(4);
@@ -642,7 +642,7 @@ function main()
     eat(b);
 end
 ---
-// a call that moves a buffer stands alone
+// a task takes, borrows and gives no buffers
 import Nawa.Types.*;
 function eat(take x as OwnedBuffer of Int32)
 end
@@ -949,4 +949,995 @@ function f() as OwnedBuffer of Int32
 end
 function main()
     var b = f();
+end
+---
+// 'b' is already borrowed for writing
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        borrow b as w
+        end
+    end
+end
+---
+// 'b' is borrowed for reading: it cannot be borrowed for writing too
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        borrow mut b as w
+        end
+    end
+end
+---
+// 'b' is already borrowed for writing
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        borrow mut b as w
+        end
+    end
+end
+---
+// 'b' is already borrowed for writing
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    two(borrow mut b, borrow b);
+end
+---
+// 'b' is borrowed for reading: it cannot be borrowed for writing too
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        write(borrow mut b);
+    end
+end
+---
+// 'b' is already borrowed for writing
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        read(borrow b);
+    end
+end
+---
+// 'v' is a 'View': it only reads
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        v[0] = 1;
+    end
+end
+---
+// 'v' is a 'View': it only reads
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        v[0] += 1;
+    end
+end
+---
+// 'b' is borrowed: it cannot be changed until the borrow ends
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        b[0] = 1;
+    end
+end
+---
+// 'b' is borrowed for writing: use the view
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        echo! b[0];
+    end
+end
+---
+// 'b' is borrowed for writing: use the view
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        echo! b.length;
+    end
+end
+---
+// 'b' is borrowed: it cannot be changed
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        b[0] = 1;
+    end
+end
+---
+// 'd' is a 'View': it only reads
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as View of Int32)
+    d[0] = 1;
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// 'b' cannot be moved while it is borrowed
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var x = move b;
+    end
+end
+---
+// 'b' cannot be moved while it is borrowed
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        eat(move b);
+    end
+end
+---
+// 'b' cannot be moved while it is borrowed
+import Nawa.IO;
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32, borrow y as View of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    eat(move b, borrow b);
+end
+---
+// 'b' cannot be moved while it is borrowed
+import Nawa.IO;
+import Nawa.Types.*;
+function bad() as OwnedBuffer of Int32
+    var b = owned Buffer of Int32(1);
+    borrow b as v
+        return move b;
+    end
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// is a view: it does not own the buffer
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        eat(move v);
+    end
+end
+---
+// is a view: it does not own the buffer
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as View of Int32)
+    var x = move d;
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// 'b' was moved
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    eat(move b);
+    read(borrow b);
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var x = v;
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var x as Any = v;
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        echo! v;
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var a = [v];
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        return v;
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        read(v);
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var t = (v, 1);
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        for x in v do
+        end
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var s = "${v}";
+    end
+end
+---
+// a function value cannot use
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        var f = function() as Int
+            return v[0];
+        end;
+    end
+end
+---
+// a view is used as
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as View of Int32) as Any
+    return d;
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// is not assigned again
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        v = 1;
+    end
+end
+---
+// a view is never stored, returned or put in Any
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var x as View of Int32 = 1;
+end
+---
+// a view is never stored, returned or put in Any
+import Nawa.IO;
+import Nawa.Types.*;
+function bad() as View of Int32
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// a view is never stored, returned or put in Any
+import Nawa.IO;
+import Nawa.Types.*;
+class C
+    public
+        var held as View of Int32;
+    end
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// a view is never stored, returned or put in Any
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var x as Array of View of Int32 = [];
+end
+---
+// cannot be borrowed again (no reborrow yet)
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        borrow v as w
+        end
+    end
+end
+---
+// cannot be borrowed again (no reborrow yet)
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        read(borrow v);
+    end
+end
+---
+// cannot be borrowed again (no reborrow yet)
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function bad(borrow d as View of Int32)
+    read(borrow d);
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// a function value cannot use
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = function() as Int
+        borrow b as v
+            return v[0];
+        end
+    end;
+end
+---
+// a task takes, borrows and gives no buffers
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var t = spawn read(borrow b);
+end
+---
+// 'borrow' takes an owned buffer; 'a' is not one
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var a = [1];
+    borrow a as v
+    end
+end
+---
+// 'borrow' takes an owned buffer; 'a' is not one
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var a = [1];
+    read(borrow a);
+end
+---
+// 'borrow' takes an owned buffer; 'none' is not one
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    read(borrow none);
+end
+---
+// 'borrow x' is written only as the argument
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var x = borrow b;
+end
+---
+// 'borrow x' is written only as the argument
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    echo! borrow b;
+end
+---
+// 'borrow x' is written only as the argument
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var a = [1];
+    a.add(borrow b);
+end
+---
+// 'borrow x' is written only as the argument
+import Nawa.IO;
+import Nawa.Types.*;
+function plain(x as Int)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    plain(borrow b);
+end
+---
+// this parameter reads: pass 'borrow name'
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    read(b);
+end
+---
+// this parameter reads: pass 'borrow name'
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    read(borrow mut b);
+end
+---
+// this parameter writes: pass 'borrow mut name'
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    write(borrow b);
+end
+---
+// expected View of Int32, found a buffer of Float
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = owned Buffer of Float(1);
+    read(borrow f);
+end
+---
+// a view is passed as
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as Int)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// a view is passed as
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(d as View of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// a view is passed as
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as MutableView of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// has no default
+import Nawa.IO;
+import Nawa.Types.*;
+function bad(borrow d as View of Int32 = 1)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// 'borrow' parameters are for functions outside a class
+import Nawa.IO;
+import Nawa.Types.*;
+class C
+    public
+        function bad(borrow d as View of Int32)
+        end
+    end
+end
+function main()
+    var b = owned Buffer of Int32(4);
+
+end
+---
+// can only be called
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = read;
+end
+---
+// give the view a name of its own
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as b
+    end
+end
+---
+// has no method 'release'
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        v.release();
+    end
+end
+---
+// 'length', 'elementSize' and 'dataByteSize', not 'take'
+import Nawa.IO;
+import Nawa.Types.*;
+function read(borrow d as View of Int32)
+end
+function write(borrow mut d as MutableView of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow b as View of Int32)
+end
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow mut b as v
+        var x = v.take;
+    end
 end

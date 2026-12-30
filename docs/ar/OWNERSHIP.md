@@ -1,6 +1,6 @@
 # Ownership و Borrowing
 
-**الحالة (30 ديسمبر 2026):** المرحلة 3 منفذة: `OwnedBuffer` و `move` و `take` وإرجاع الملكية والتحرير التلقائي، على الـ VM والـ native. **الاستعارة لم تُنفذ** (المرحلة 4). الدلالات والصيغة معتمدة من مالك اللغة.
+**الحالة (30 ديسمبر 2026):** المرحلتان 3 و 4 منفذتان: `OwnedBuffer` و `move` و `take` والتحرير التلقائي، و `View` و `MutableView` و `borrow` و borrow checker، على الـ VM والـ native. المرحلة 4 تنتظر المراجعة المستقلة. الدلالات والصيغة معتمدة من مالك اللغة.
 
 ## أربعة نماذج للذاكرة
 
@@ -9,7 +9,7 @@
 | Garbage Collected (الافتراضي) | `Array`، `String`، object، `Map` |
 | Manual (`unsafe`، ‏native فقط) | `Pointer`، `RawPointer`، `Slice` |
 | Ownership | `OwnedBuffer` |
-| Borrowed (المرحلة 4) | `View`، `MutableView` |
+| Borrowed | `View`، `MutableView` |
 
 لا تحويل ضمنيًا بينها.
 
@@ -93,12 +93,12 @@ end
 | ‏100 ألف حجز وتحرير 256 عنصرًا: `Array` | 0.19 s |
 | نفسه: `OwnedBuffer` | 0.02 s |
 
-(الرقم اليدوي للحجز 0.01 s، والأرجح أن clang حذف الحجز، فلا يُقارن به.) الـ indexing أبطأ لأن كل وصول نداء لدالة في الـ runtime غير مدمج. التحسين: توليد load/store مباشرة في LLVM. استعارة View لم تُنفذ فلا قياس لها بعد.
+(الرقم اليدوي للحجز 0.01 s، والأرجح أن clang حذف الحجز، فلا يُقارن به.) الـ indexing أبطأ لأن كل وصول نداء لدالة في الـ runtime غير مدمج. التحسين: توليد load/store مباشرة في LLVM.
 
-## المرحلة 4: الاستعارة (معتمدة، لم تُنفذ)
+## الاستعارة (المرحلة 4)
 
 ```nawa
-borrow buffer as view            // View of Int32: قراءة، يجوز أكثر من واحدة
+borrow buffer as view            // View of Int32: قراءة، ويجوز أكثر من واحدة
     echo! view[0];
 end
 
@@ -107,16 +107,33 @@ borrow mut buffer as view        // MutableView of Int32: حصرية
 end
 
 function inspect(borrow data as View of Int32)
+    echo! data[0];
+end
 function process(borrow mut data as MutableView of Int32)
+    data[0] = 100;
+end
+
 inspect(borrow buffer);
 process(borrow mut buffer);
 ```
 
-- ‏`View` و `MutableView` نوعان مستقلان عن `Slice`. لا تحويل من `Slice` أو `Pointer` إليهما. لا Nullable Views ولا view بلا مالك.
-- لا تملك ولا تحرر، وكل وصول مفحوص الحدود، ولا تحتاج `unsafe`.
-- ‏`borrow mut` يحتاج مالكًا يسمح بالتعديل. تعديل المحتوى غير إعادة إسناد المتغير.
-- ‏`processTwo(borrow mut b, borrow b)` مرفوض. استعارة المعامل تنتهي بانتهاء النداء، حتى عبر exception.
-- ممنوع في V1: إرجاع borrow، وتخزينه في collection أو field، وclosure، ونقل المالك أثناء استعارته، و reborrow غير مدعوم، وتمريره عبر `Any` أو `by reference` أو Raw Pointer.
+- الـ view تعطي `v[i]` و `v.length` و `v.elementSize` و `v.dataByteSize`، و `v[i] = x` و `+=` للـ `MutableView` فقط.
+- الاستعارة تنتهي بنهاية البلوك أو النداء، بأي طريق خرج منه (`return`، `break`، `continue`، أو خطأ).
+- لا تملك ولا تحرر ولا تنسخ: الـ view هي الـ buffer نفسه باسم آخر، فإنشاؤها لا يحجز شيئًا ولا يعتمد على الحجم.
+- ‏`View` و `MutableView` لا يأتيان إلا من `OwnedBuffer`. لا تحويل من `Array` أو `Slice` أو `Pointer`. البرنامج الذي يعرّف نوعًا باسمه `View` يحتفظ به.
+
+| وأثناء الاستعارة | قراءة المالك | كتابة المالك | `borrow` أخرى | `borrow mut` | `move` |
+| --- | --- | --- | --- | --- | --- |
+| `borrow` | نعم | لا | نعم | لا | لا |
+| `borrow mut` | لا (ولا `length`) | لا | لا | لا | لا |
+
+**المتغير والمحتوى:** `let` و `immut` يمنعان إعادة إسناد المتغير فقط، ولا يحددان تعديل محتوى الـ buffer. الذي يحدده نوع الاستعارة. لذلك `borrow mut` من مالك `let` مسموح. (والمالك لا يُعاد إسناده أصلًا.)
+
+**المرفوض في V1:** view في متغير أو field أو collection أو `Any`، أو إرجاعها، أو نسخها أو طباعتها أو `for x in v`، أو التقاطها في closure، أو `spawn` لدالة تستعير، أو استعارة view (لا reborrow، فدالة معاملها view لا تمرره لغيرها ولا تنادي نفسها به)، أو معاملات `borrow` في methods و interfaces و lambdas، أو دالة تستعير ولها `requires`/`ensures`.
+
+**كيف يُفحص:** في `Owned.nw` نفسه. هوية المالك والمستعير هي تعريفه (لا اسمه)، ولكل مالك: نوع العنصر، وعدد استعارات القراءة، وهل هو مستعار للكتابة، وهل نُقل. الاستعارة lexical، فتنتقل هذه الحالة كما هي إلى control-flow graph في المرحلة 5.
+
+**الأداء** (`python3 bench/newfront/borrow/run.py <nawa>`، ‏Linux x86-64، ‏2 CPUs، الوسيط من 5): ‏20 دورة على مليون `Int32` عبر view ‏0.29 s، ومباشرة عبر المالك 0.36 s (المدى 0.28–0.36، فالفرق داخل الضوضاء). ‏10 ملايين استعارة بمعامل: 0.04 s لـ buffer من عنصر واحد ومن مليون، صفر دورات GC. ‏clang يدمج هذا النداء، فالرقم يثبت أن التكلفة لا تتبع الحجم، لا أنه ثمن نداء.
 
 ## المرحلة 5 وما بعدها
 

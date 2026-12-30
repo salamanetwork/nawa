@@ -128,7 +128,7 @@ function leaves(body as Array of Stmt, jumps as Bool) as Bool
             case ThrowError(value) then
                 yes = true;
             case BlockOf(inside) then
-                yes = isUnsafeBlock(inside) and leaves(inside, jumps);
+                yes = (isUnsafeBlock(inside) or isScopeBlock(inside)) and leaves(inside, jumps);
             case BreakLoop then
                 yes = jumps;
             case ContinueLoop then
@@ -276,6 +276,23 @@ function orderArgs(f as FunctionDecl, args as Array of Arg) as Array of Array of
 end
 
 // An "unsafe ... end" block: its first statement is the mark (Parser.nw)
+// A "borrow" block, as Owned.nw leaves it: its statements always run
+function isScopeBlock(body as Array of Stmt) as Bool
+    if body.length == 0 then
+        return false;
+    end
+    match body[0].kind
+        case Evaluate(value) then
+            match value.kind
+                case Name(name) then
+                    return name == "scope#";
+                else
+            end
+        else
+    end
+    return false;
+end
+
 function isUnsafeBlock(body as Array of Stmt) as Bool
     if body.length == 0 then
         return false;

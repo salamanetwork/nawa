@@ -1,0 +1,17 @@
+// The same work through a borrowed view
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var data = owned Buffer of Int32(1000000);
+    var total = 0;
+    for round in 0..<20 do
+        borrow mut data as view
+            for i in 0..<view.length do view[i] = 3; end
+        end
+        borrow data as view
+            for i in 0..<view.length do total += view[i]; end
+        end
+    end
+    echo!(total);
+end

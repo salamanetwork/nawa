@@ -1207,6 +1207,12 @@ class Checker inherits Rules
                         self.unsafeDepth += 1;
                         self.block(inside);
                         self.unsafeDepth -= 1;
+                    else if isScopeBlock(body) then
+                        var inside as Array of Stmt = [];
+                        for i in 1..<body.length do
+                            inside.add(body[i]);
+                        end
+                        self.block(inside);
                     else
                         self.block(body);
                     end

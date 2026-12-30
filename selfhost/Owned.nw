@@ -1,5 +1,9 @@
 // Owned.nw: "owned Buffer of T", "move" and "take" (docs/ar/OWNERSHIP.md).
 //
+// "borrow b as v", "borrow mut b as v" and the "borrow" parameters lend a
+// buffer. A view is the same buffer under another name, so it costs nothing:
+// this pass allows it only what a view may do, and only where it was lent.
+//
 // The checker knows nothing of ownership. This pass, which runs before it,
 // proves that a buffer has one owner and writes what that means as ordinary
 // Nawa: a small class for each kind of item, "defer x.release();" after every
@@ -75,7 +79,10 @@ class Held
         property owner as Bool = false;
         property moved as Bool = false;
         property deferred as Bool = false;      // A "defer" of the program uses it
-        property element as String = "";        // The item of an owner's buffer
+        property element as String = "";        // The item of an owner's or view's buffer
+        property view as String = "";           // "View" or "MutableView"
+        property readers as Int = 0;            // Shared borrows of an owner
+        property writer as Bool = false;        // It is borrowed for writing
 
         function Held(name as String, depth as Int, owner as Bool) as Self
             self.name = name;
@@ -85,6 +92,27 @@ class Held
 
         function holds(element as String)
             self.element = element;
+        end
+
+        function shows(view as String, element as String)
+            self.view = view;
+            self.element = element;
+        end
+
+        function lend(mutable as Bool)
+            if mutable then
+                self.writer = true;
+            else
+                self.readers += 1;
+            end
+        end
+
+        function takeBack(mutable as Bool)
+            if mutable then
+                self.writer = false;
+            else
+                self.readers -= 1;
+            end
         end
 
         function markMoved()
@@ -104,6 +132,8 @@ class Signature
         property takes as Array of Bool = [];
         property loose as Array of Bool = [];       // Its default is not a plain value
         property gives as String = "";              // The item of what it returns
+        property lends as Array of String = [];     // "View", "MutableView" or ""
+        property shown as Array of String = [];     // The item each view shows
 
         function moves() as Bool
             return self.takes.contains(true);
@@ -113,6 +143,15 @@ class Signature
             self.names.add(name);
             self.takes.add(taken);
             self.loose.add(loose);
+        end
+
+        function addLoan(view as String, element as String)
+            self.lends.add(view);
+            self.shown.add(element);
+        end
+
+        function borrows() as Bool
+            return self.lends.contains("View") or self.lends.contains("MutableView");
         end
 
         function giving(element as String)
@@ -157,8 +196,18 @@ class Ownership inherits Walker
         override function atType(t as TypeRef) as TypeRef
             if t.name == "OwnedBuffer" then
                 self.wrong("'OwnedBuffer of T' is the type of a variable, of a 'take' parameter or of what a function returns");
+            else if self.viewName(t) != "" then
+                self.wrong("'${t.name} of T' is only the type of a 'borrow' parameter: a view is never stored, returned or put in Any");
             end
             return t;
+        end
+
+        // "View" or "MutableView", when the program has no type of that name
+        function viewName(t as TypeRef) as String
+            if (t.name == "View" or t.name == "MutableView") and not self.own.contains(t.name) then
+                return t.name;
+            end
+            return "";
         end
 
         // "OwnedBuffer of Int32" as written: gives the name of the item
@@ -198,7 +247,7 @@ class Ownership inherits Walker
             while i >= 0 do
                 if self.held[i].name == name then
                     var one = self.held[i];
-                    if one.owner then
+                    if one.owner or one.view != "" then
                         return one;
                     end
                     return null;
@@ -252,6 +301,77 @@ class Ownership inherits Walker
             end
         end
 
+        // ------------------------------------------------ borrowing
+        // The owner is "borrowed" from here until "takeBack". Gives nothing
+        // when it cannot be lent
+        function lend(name as String, mutable as Bool) as Held?
+            var one = self.find(name);
+            if one == null then
+                self.wrong("'borrow' takes an owned buffer; '${name}' is not one");
+                return null;
+            end
+            if one.view != "" then
+                self.wrong("'${name}' is a view: it cannot be borrowed again (no reborrow yet)");
+                return null;
+            end
+            self.use(one);
+            if one.writer then
+                self.wrong("'${name}' is already borrowed for writing");
+            else if mutable and one.readers > 0 then
+                self.wrong("'${name}' is borrowed for reading: it cannot be borrowed for writing too");
+            end
+            one.lend(mutable);
+            return one;
+        end
+
+        // May this name be read now? (A view always may)
+        function reading(one as Held)
+            if one.writer then
+                self.wrong("'${one.name}' is borrowed for writing: use the view until the borrow ends");
+            end
+        end
+
+        function writing(one as Held)
+            if one.view == "View" then
+                self.wrong("'${one.name}' is a 'View': it only reads (use 'borrow mut' to write)");
+            else if one.writer or one.readers > 0 then
+                self.wrong("'${one.name}' is borrowed: it cannot be changed until the borrow ends");
+            end
+        end
+
+        // The name in "borrow x" or "borrow mut x"
+        function lentName(e as Expr) as String?
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(word) then
+                            if word == "borrow#" or word == "borrow mut#" then
+                                match args[0].value.kind
+                                    case Name(name) then
+                                        return name;
+                                    else
+                                end
+                            end
+                        else
+                    end
+                else
+            end
+            return null;
+        end
+
+        function lentMutably(e as Expr) as Bool
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(word) then
+                            return word == "borrow mut#";
+                        else
+                    end
+                else
+            end
+            return false;
+        end
+
         // ------------------------------------------------ "move x"
         function moved(e as Expr) as String?
             match e.kind
@@ -287,6 +407,11 @@ class Ownership inherits Walker
                 return node(ExprKind.Name(name));
             end
             self.use(one);
+            if one.view != "" then
+                self.wrong("'${name}' is a view: it does not own the buffer and cannot be moved");
+            else if one.writer or one.readers > 0 then
+                self.wrong("'${name}' cannot be moved while it is borrowed");
+            end
             if self.inDefer > 0 then
                 self.wrong("'defer' cannot move '${name}'");
             end
@@ -364,57 +489,120 @@ class Ownership inherits Walker
                         end
                         return self.expr(e);
                     end
-                    if not signature.moves() then
+                    if not signature.moves() and not signature.borrows() then
                         var made as Array of Arg = [];
                         for a in args do
                             made.add(new Arg(a.name, self.expr(a.value)));
                         end
                         return node(ExprKind.Call(callee, made));
                     end
-                    var made as Array of Arg = [];
-                    var written = new Set of Int();     // The parameters given
-                    for i in 0..<args.length do
-                        var a = args[i];
-                        var at = i;
-                        if a.name != "" then
-                            at = signature.names.indexOf(a.name) ?? -1;
-                        end
-                        written.add(at);
-                        var taken = at >= 0 and at < signature.takes.length and signature.takes[at];
-                        var name = self.moved(a.value);
-                        if taken then
-                            if name == null then
-                                self.wrong("this parameter takes ownership: write 'move name'");
-                                made.add(a);
-                            else
-                                made.add(new Arg(a.name, self.moveOut(name, false)));
-                            end
-                        else
-                            if name != null then
-                                self.wrong("'move' goes only to a 'take' parameter");
-                            end
-                            if not self.plain(a.value) then
-                                self.wrong("beside 'move', an argument is a value or a variable: put this one in a variable first");
-                            end
-                            made.add(new Arg(a.name, self.expr(a.value)));
-                        end
-                    end
-                    for i in 0..<signature.loose.length do
-                        if signature.loose[i] and not written.contains(i) then
-                            self.wrong("beside 'move', write '${signature.names[i]}': a default that is not a plain value could fail after the buffer is taken");
-                        end
-                    end
-                    return node(ExprKind.Call(callee, made));
+                    return self.passed(signature, callee, args);
                 else
                     return self.expr(e);
             end
+        end
+
+        // Which parameter the argument written at "i" is for
+        function place(signature as Signature, a as Arg, i as Int) as Int
+            if a.name != "" then
+                return signature.names.indexOf(a.name) ?? -1;
+            end
+            return i;
+        end
+
+        // A call that moves or borrows. The borrows start first and end with
+        // the call, so nothing else in it can move or change what is lent
+        function passed(signature as Signature, callee as Expr, args as Array of Arg) as Expr
+            var moves = signature.moves();
+            var lent as Array of Held = [];
+            var written as Array of Bool = [];  // How each of them was lent
+            for i in 0..<args.length do
+                var at = self.place(signature, args[i], i);
+                var view = "";
+                if at >= 0 and at < signature.lends.length then
+                    view = signature.lends[at];
+                end
+                var name = self.lentName(args[i].value);
+                if view == "" then
+                    if name != null then
+                        self.wrong("'borrow' goes only to a 'borrow' parameter");
+                    end
+                    continue;
+                end
+                var mutable = view == "MutableView";
+                var bare = self.ownerOf(args[i].value);
+                if bare != null and bare.view != "" then
+                    self.wrong("a view is used as '${bare.name}[i]' or '${bare.name}.length'; it is never passed on (no reborrow yet)");
+                    continue;
+                end
+                if name == null or self.lentMutably(args[i].value) != mutable then
+                    if mutable then
+                        self.wrong("this parameter writes: pass 'borrow mut name'");
+                    else
+                        self.wrong("this parameter reads: pass 'borrow name'");
+                    end
+                    continue;
+                end
+                var one = self.lend(name, mutable);
+                if one != null then
+                    lent.add(one);
+                    written.add(mutable);
+                    if one.element != signature.shown[at] then
+                        self.wrong("expected ${view} of ${itemName(signature.shown[at])}, found a buffer of ${itemName(one.element)}");
+                    end
+                end
+            end
+            var made as Array of Arg = [];
+            var given = new Set of Int();       // The parameters written
+            for i in 0..<args.length do
+                var a = args[i];
+                var at = self.place(signature, a, i);
+                given.add(at);
+                var name = self.moved(a.value);
+                if at >= 0 and at < signature.takes.length and signature.takes[at] then
+                    if name == null then
+                        self.wrong("this parameter takes ownership: write 'move name'");
+                        made.add(a);
+                    else
+                        made.add(new Arg(a.name, self.moveOut(name, false)));
+                    end
+                    continue;
+                end
+                var borrowed = self.lentName(a.value);
+                if borrowed != null then
+                    // The function gets the same buffer: nothing is copied
+                    made.add(new Arg(a.name, node(ExprKind.Name(borrowed))));
+                    continue;
+                end
+                if name != null then
+                    self.wrong("'move' goes only to a 'take' parameter");
+                end
+                if moves and not self.plain(a.value) then
+                    self.wrong("beside 'move', an argument is a value or a variable: put this one in a variable first");
+                end
+                made.add(new Arg(a.name, self.expr(a.value)));
+            end
+            if moves then
+                for i in 0..<signature.loose.length do
+                    if signature.loose[i] and not given.contains(i) then
+                        self.wrong("beside 'move', write '${signature.names[i]}': a default that is not a plain value could fail after the buffer is taken");
+                    end
+                end
+            end
+            for i in 0..<lent.length do
+                lent[i].takeBack(written[i]);
+            end
+            return node(ExprKind.Call(callee, made));
         end
 
         // ------------------------------------------------ expressions
         override function expr(e as Expr) as Expr
             match e.kind
                 case Name(name) then
-                    if self.find(name) != null then
+                    var one = self.find(name);
+                    if one != null and one.view != "" then
+                        self.wrong("a view is used as '${name}[i]' or '${name}.length'; it is never copied or passed on (borrow the owner instead)");
+                    else if one != null then
                         self.wrong("an owned buffer is used as '${name}[i]', '${name}.length' or 'move ${name}': it is not a value to copy or pass");
                     else if self.signatures.has(name) and not self.local(name) then
                         self.wrong("'${name}' takes or gives a buffer: it can only be called");
@@ -424,6 +612,7 @@ class Ownership inherits Walker
                     var one = self.ownerOf(whole);
                     if one != null then
                         self.use(one);
+                        self.reading(one);
                         var index = self.expr(at);
                         return self.method(one.name, "get", [new Arg("", index)]);
                     end
@@ -431,6 +620,7 @@ class Ownership inherits Walker
                     var one = self.ownerOf(object);
                     if one != null then
                         self.use(one);
+                        self.reading(one);
                         if name != "length" and name != "elementSize" and name != "dataByteSize" then
                             self.wrong("an owned buffer has 'length', 'elementSize' and 'dataByteSize', not '${name}'");
                         end
@@ -441,8 +631,15 @@ class Ownership inherits Walker
                         self.wrong("'move' is written as the value of a new variable, after 'return', or as the argument of a 'take' parameter in a call standing alone");
                         return e;
                     end
+                    if self.lentName(e) != null then
+                        self.wrong("'borrow x' is written only as the argument of a 'borrow' parameter, or as 'borrow x as view ... end'");
+                        return e;
+                    end
                     var signature = self.signatureOf(callee);
                     if signature != null then
+                        if signature.borrows() and not signature.moves() and signature.gives == "" then
+                            return self.passed(signature, callee, args);
+                        end
                         if signature.moves() then
                             self.wrong("a call that moves a buffer stands alone: a statement, or the value of a new variable");
                         else
@@ -457,6 +654,11 @@ class Ownership inherits Walker
                                 return e;
                             end
                         else
+                    end
+                case Spawn(call) then
+                    if self.signatureGiven(call) != null then
+                        self.wrong("a task takes, borrows and gives no buffers");
+                        return e;
                     end
                 case NewObject(owner, args, types) then
                     if owner == "owned#" then
@@ -657,9 +859,59 @@ class Ownership inherits Walker
             return made;
         end
 
+        // "borrow b as v ... end": inside, "v" is the same buffer and "b" is
+        // lent. After the block neither is
+        function borrowBlock(s as Stmt, view as String, value as Expr, body as Array of Stmt) as Stmt
+            var owner = self.lentName(value) ?? "";
+            var mutable = self.lentMutably(value);
+            if view == owner then
+                self.wrong("give the view a name of its own: not '${view}'");
+            end
+            var one = self.lend(owner, mutable);
+            var mark = self.held.length;
+            var shown = new Held(view, self.depth + 1, false);
+            var kind = "View";
+            if mutable then
+                kind = "MutableView";
+            end
+            var element = "Int";
+            if one != null then
+                element = one.element;
+            end
+            shown.shows(kind, element);
+            self.held.add(shown);
+            var rest as Array of Stmt = [];
+            for i in 1..<body.length do
+                rest.add(body[i]);
+            end
+            var walked = self.block(rest);
+            self.forget(mark);
+            if one != null then
+                one.takeBack(mutable);
+            end
+            var none as Array of TypeRef = [];
+            var same = StmtKind.VarDecl(view, none, [node(ExprKind.Name(owner))]);
+            var made = [new Stmt(s.line, StmtKind.Evaluate(node(ExprKind.Name("scope#")))),
+                        new Stmt(s.line, same)];
+            for next in walked do
+                made.add(next);
+            end
+            return new Stmt(s.line, StmtKind.BlockOf(made));
+        end
+
         override function statement(s as Stmt) as Stmt
             self.atLine(s.line);
             match s.kind
+                case BlockOf(body) then
+                    if body.length > 0 then
+                        match body[0].kind
+                            case VarDecl(view, kinds, value) then
+                                if value.length == 1 and self.lentName(value[0]) != null then
+                                    return self.borrowBlock(s, view, value[0], body);
+                                end
+                            else
+                        end
+                    end
                 case ForRange(name, from, to, step, inclusive, body) then
                     var low = self.expr(from);
                     var high = self.expr(to);
@@ -780,7 +1032,7 @@ class Ownership inherits Walker
 
         function assigned(target as Expr, op as String, value as Expr, as_ as StmtKind) as StmtKind
             if self.ownerOf(target) != null then
-                self.wrong("an owned buffer is not assigned again: declare a new variable");
+                self.wrong("an owned buffer or a view is not assigned again: declare a new variable");
                 return as_;
             end
             match target.kind
@@ -788,6 +1040,7 @@ class Ownership inherits Walker
                     var one = self.ownerOf(whole);
                     if one != null then
                         self.use(one);
+                        self.writing(one);
                         var index = self.expr(at);
                         var put = self.expr(value);
                         if op != "Set" then
@@ -822,11 +1075,28 @@ class Ownership inherits Walker
                 if taken and (p.fallback.length > 0 or p.rest) then
                     self.wrong("a 'take' parameter has no default and is not 'params'");
                 end
-                if taken then
+                var view = self.viewName(p.kind);
+                var wanted = "";
+                if p.mode == "borrow" then
+                    wanted = "View";
+                else if p.mode == "borrow mut" then
+                    wanted = "MutableView";
+                end
+                var element = "";
+                if view != wanted then
+                    self.wrong("a view is passed as 'borrow name as View of T' or 'borrow mut name as MutableView of T'");
+                else if view != "" then
+                    element = self.viewElement(p.kind);
+                    if p.fallback.length > 0 or p.rest then
+                        self.wrong("a 'borrow' parameter has no default and is not 'params'");
+                    end
+                end
+                if taken or wanted != "" then
                     buffers = true;
                 end
                 var loose = p.fallback.length > 0 and not self.literal(p.fallback[0]);
                 signature.addParam(p.name, taken, loose);
+                signature.addLoan(wanted, element);
             end
             if f.returns.length == 1 and f.returns[0].name == "OwnedBuffer" then
                 signature.giving(self.elementOf(f.returns[0]));
@@ -841,6 +1111,15 @@ class Ownership inherits Walker
                 end
                 self.signatures[f.name] = signature;
             end
+        end
+
+        // The item of "View of T" or "MutableView of T"
+        function viewElement(t as TypeRef) as String
+            if t.inner.length != 1 or t.nullable then
+                self.wrong("write the type as '${t.name} of T'; it cannot be null");
+                return "Int";
+            end
+            return self.element(t.inner[0]);
         end
 
         // A top-level function: its "take" parameters are its first owners
@@ -861,6 +1140,13 @@ class Ownership inherits Walker
                     self.held.add(owner);
                     first.add(self.release(p.name, f.line));
                     params[i] = new ParamDecl(p.name, self.classType(element), p.fallback, p.rest, "");
+                else if signature != null and signature.lends[i] != "" then
+                    // The same class as the owner: a view is the buffer itself,
+                    // and this pass allows only what a view may do
+                    var shown = new Held(p.name, self.depth + 1, false);
+                    shown.shows(signature.lends[i], signature.shown[i]);
+                    self.held.add(shown);
+                    params[i] = new ParamDecl(p.name, self.classType(signature.shown[i]), p.fallback, p.rest, "");
                 else
                     var fallback = self.all(p.fallback);
                     params[i] = new ParamDecl(p.name, self.typeRef(kind), fallback, p.rest, p.mode);
@@ -892,6 +1178,9 @@ class Ownership inherits Walker
             for p in f.params do
                 if p.mode == "take" then
                     self.wrong("'take' is for functions outside a class");
+                end
+                if p.mode == "borrow" or p.mode == "borrow mut" then
+                    self.wrong("'borrow' parameters are for functions outside a class");
                 end
                 self.hide(p.name);
             end
@@ -1020,6 +1309,12 @@ function ownership(program as ProgramTree) as String
             var parts = one.split(".");
             pass.cases.add(parts[parts.length - 1]);
         end
+    end
+    for one in program.enums do
+        pass.own.add(one.name);
+    end
+    for one in program.interfaces do
+        pass.own.add(one.name);
     end
     for f in program.functions do
         pass.sign(f);

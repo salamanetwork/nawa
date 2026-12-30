@@ -1,0 +1,13 @@
+// The same work on an owned buffer
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var data = owned Buffer of Int32(1000000);
+    var total = 0;
+    for round in 0..<20 do
+        for i in 0..<data.length do data[i] = 3; end
+        for i in 0..<data.length do total += data[i]; end
+    end
+    echo!(total);
+end

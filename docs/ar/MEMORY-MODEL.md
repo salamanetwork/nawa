@@ -1,11 +1,12 @@
 # نموذج الذاكرة
 
-## ثلاثة نماذج
+## النماذج
 
 | النموذج | الحالة | الهدف |
 | --- | --- | --- |
 | Managed (الافتراضي، GC) | موجود | سهولة البرمجة |
-| Ownership | `OwnedBuffer` موجود: [OWNERSHIP](OWNERSHIP.md). الاستعارة لم تُنفذ | أمان وتحرير حتمي |
+| Ownership | `OwnedBuffer` موجود: [OWNERSHIP](OWNERSHIP.md) | أمان وتحرير حتمي |
+| Borrowed | `View` و `MutableView` من `OwnedBuffer` فقط، وتُفحص وقت الترجمة | وصول بلا نسخ ولا ملكية |
 | Manual/Unsafe | موجود: [SYSTEMS](SYSTEMS.md) | تحكم كامل |
 
 ## الفصل بين Managed و Native

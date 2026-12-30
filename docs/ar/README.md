@@ -23,7 +23,7 @@
 | [توسيع الدوال](FUNCTION-EXTENSIONS.md) | RFC |
 | [Attributes](ATTRIBUTES.md) | مقترح |
 | [Optional Semicolons](OPTIONAL-SEMICOLONS.md) | مواصفة الـ parser |
-| [Ownership و Borrowing](OWNERSHIP.md) | مسودة RFC |
+| [Ownership و Borrowing](OWNERSHIP.md) | الملكية والاستعارة وما يُرفض |
 | [الـ Backend](BACKEND.md) | المعمارية وما ينقصها |
 | [NAWA Systems](SYSTEMS.md) | المؤشرات و Slice و `unsafe` وفحص الذاكرة واستدعاء C |
 | [AI Handoff](AI-HANDOFF.md) | ملف استشارة لـ AI تاني: الوضع والقصور والقرارات |
