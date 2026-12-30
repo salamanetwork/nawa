@@ -40,3 +40,4 @@
 - [المساهمة](../../CONTRIBUTING.ar.md) · [سجل التغييرات](../../CHANGELOG.ar.md) ·
   [الأمان](../../SECURITY.ar.md)
 - [كتاب Nawa (تاريخي)](README.md)
+- [أرشيف المستندات التاريخية](../en/history/README.md)

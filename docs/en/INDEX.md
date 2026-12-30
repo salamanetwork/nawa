@@ -40,3 +40,4 @@ English is the canonical version; every page has a complete Arabic companion.
   [Glossary](GLOSSARY.md)
 - [Contributing](../../CONTRIBUTING.md) · [Changelog](../../CHANGELOG.md) ·
   [Security](../../SECURITY.md)
+- [Archive of historical documents](history/README.md)
