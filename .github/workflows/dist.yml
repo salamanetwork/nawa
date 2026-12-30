@@ -30,6 +30,19 @@ jobs:
           test -s wanted.txt && diff wanted.txt found.txt
       - name: What the programs load
         run: ldd dist/nawa dist/nawa-front
+      - name: The memory models, with the programs as distributed
+        shell: bash
+        run: |
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          for name in managed owned borrowed tasks manual; do
+            # Manual memory is for built programs only
+            if [ $name != manual ]; then
+              dist/nawa$exe tests/memory/$name.nw | diff --strip-trailing-cr tests/memory/$name.expected -
+            fi
+            dist/nawa$exe build tests/memory/$name.nw -o "memory-$name$exe"
+            "./memory-$name$exe" | diff --strip-trailing-cr tests/memory/$name.expected -
+          done
       - run: tar -czf nawa-linux-x64.tar.gz -C dist .
       - uses: actions/upload-artifact@v4
         with:
@@ -101,6 +114,19 @@ jobs:
           if ((Get-Item wanted.txt).Length -eq 0) { exit 1 }
           if (Compare-Object (Get-Content wanted.txt) (Get-Content out\found.txt) -SyncWindow 0) { exit 1 }
           exit 0
+      - name: The memory models, with the programs as distributed
+        shell: bash
+        run: |
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          for name in managed owned borrowed tasks manual; do
+            # Manual memory is for built programs only
+            if [ $name != manual ]; then
+              dist/nawa$exe tests/memory/$name.nw | diff --strip-trailing-cr tests/memory/$name.expected -
+            fi
+            dist/nawa$exe build tests/memory/$name.nw -o "memory-$name$exe"
+            "./memory-$name$exe" | diff --strip-trailing-cr tests/memory/$name.expected -
+          done
       - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
         shell: pwsh
       - uses: actions/upload-artifact@v4
