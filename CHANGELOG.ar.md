@@ -6,6 +6,12 @@
 
 ## غير منشور
 
+### قابلية قراءة المصدر والسطور المتعددة
+- [دليل الأسلوب](docs/ar/NAWA-STYLE-GUIDE.md): ‏125 حرفًا افتراضيًا، ولا يفرضه المترجم. و[formatter](docs/ar/FORMATTER-SPEC.md)
+  موصوف وغير منفذ.
+- الـ REPL ينتظر السطر التالي داخل تعليق block أو نص `"""` لم يُغلق.
+- رسائل أوضح عند تقسيم `move` أو `borrow` أو `owned Buffer` أو `throws` على سطرين، وعند `spawn` لاستدعاء قد يرمي خطأ.
+
 ### إشعارات التوزيع
 - حزم التوزيع تحمل `THIRD-PARTY-NOTICES.txt` وصفحة Rust toolchain، مولَّدين من البناء نفسه (`tools/notices.py`).
 

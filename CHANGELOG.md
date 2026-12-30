@@ -6,6 +6,13 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Source readability and multiline validation
+- [Style guide](docs/en/NAWA-STYLE-GUIDE.md): 125 characters by default, not enforced by the compiler.
+  A [formatter](docs/en/FORMATTER-SPEC.md) is specified, not built.
+- The REPL asks for the next line inside an unclosed block comment or `"""` string.
+- Clearer reports when `move`, `borrow`, `owned Buffer` or `throws` is split over lines, and for
+  `spawn` of a call that can throw.
+
 ### Distribution notices
 - Distribution packages carry `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's page, made from the
   build (`tools/notices.py`).

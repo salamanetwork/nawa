@@ -7,6 +7,8 @@ A tour of the language by example. Every example is a complete program: save it 
 is its exact output, and `python3 tools/check_docs.py` compares them. For the precise rules see the
 [language reference](REFERENCE.md).
 
+Long lines can be broken almost anywhere: see the [style guide](NAWA-STYLE-GUIDE.md).
+
 ## Contents
 
 1. [Getting started](#1-getting-started)

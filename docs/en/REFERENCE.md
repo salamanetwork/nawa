@@ -11,6 +11,7 @@ behaviour that both back ends must share is in [Semantics](SEMANTICS.md).
 - Files are UTF-8 and end in `.nw`.
 - Comments: `// to the end of the line` and `/* block */`.
 - A statement ends with `;` or with the end of its line ([optional semicolons](OPTIONAL-SEMICOLONS.md)).
+- Long constructs go over several lines as the [style guide](NAWA-STYLE-GUIDE.md) shows; no continuation symbol exists.
 - Blocks end with `end`.
 
 ### Identifiers

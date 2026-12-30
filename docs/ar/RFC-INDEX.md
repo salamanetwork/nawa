@@ -24,6 +24,7 @@
 | [المعاملات](PARAMETER-SYSTEM.md) | منفذ (‏`take`/`borrow` في الملكية) | git history |
 | [Attributes والتحذيرات](ATTRIBUTES.md) | منفذ جزئيًا | git history |
 | [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) | منفذ | git history |
+| [الـ formatter](FORMATTER-SPEC.md) | مقترح | لا يوجد |
 | [توسيع الدوال](FUNCTION-EXTENSIONS.md) | تجريبي | git history |
 | [NAWA Systems](SYSTEMS.md) | منفذ (‏native على x86-64) | git history |
 | [نموذج الذاكرة](MEMORY-MODEL.md) | منفذ (مرجع) | |

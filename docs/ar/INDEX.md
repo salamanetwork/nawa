@@ -42,5 +42,7 @@
 - [كتاب Nawa (تاريخي)](README.md)
 - [أرشيف المستندات التاريخية](../en/history/README.md)
 - [الكتاب (PDF)](Nawa-book.pdf)
+- [دليل أسلوب NAWA](NAWA-STYLE-GUIDE.md) (السطور الطويلة؛ 125 حرفًا افتراضيًا)
+- [مواصفة الـ formatter (مقترحة)](FORMATTER-SPEC.md)
 - [الترخيص](LICENSING.md)
 - [استثناء ربط للـ runtime (مقترح)](RUNTIME-EXCEPTION-RFC.md)

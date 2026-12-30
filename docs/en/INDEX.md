@@ -42,5 +42,7 @@ English is the canonical version; every page has a complete Arabic companion.
   [Security](../../SECURITY.md)
 - [Archive of historical documents](history/README.md)
 - [The book (PDF)](Nawa-book.pdf)
+- [NAWA style guide](NAWA-STYLE-GUIDE.md) (long lines; default 125 characters)
+- [Formatter specification (proposed)](FORMATTER-SPEC.md)
 - [Licensing](LICENSING.md)
 - [Runtime linking exception (proposal)](RUNTIME-EXCEPTION-RFC.md)

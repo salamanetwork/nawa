@@ -35,6 +35,12 @@ Here `;` means "no body":
 - an interface, `abstract` or `external` function without a body;
 - `record P(x as Int);` without a body.
 
+## Words that stay on one line
+
+`else if`, `throws` with its first name, `move x`, `borrow x`, `borrow mut x`, `borrow x as view` and
+`owned Buffer` must not be split. Splitting one is a compile error. Layout in general is in the
+[style guide](NAWA-STYLE-GUIDE.md).
+
 ## Verification
 
 After removing the line-end semicolons from 56 files of `examples/`, `tests/` and `bench/`, 54 gave

@@ -27,6 +27,7 @@ Testing, Limitations, Open questions, Commits.
 | [Parameters](PARAMETER-SYSTEM.md) | Implemented (`take`/`borrow` under Ownership) | git history |
 | [Attributes and warnings](ATTRIBUTES.md) | Partially implemented | git history |
 | [Optional semicolons](OPTIONAL-SEMICOLONS.md) | Implemented | git history |
+| [Formatter](FORMATTER-SPEC.md) | Proposed | none |
 | [Function extensions](FUNCTION-EXTENSIONS.md) | Experimental | git history |
 | [NAWA Systems](SYSTEMS.md) | Implemented (x86-64 native) | git history |
 | [Memory model](MEMORY-MODEL.md) | Implemented (reference) | |
