@@ -277,6 +277,11 @@ fn nothing_in_the_language_is_left_out() {
             if name == "requireInside" {
                 continue;
             }
+            // What "OwnedBuffer" is written with, and the count of live ones:
+            // the front end in Nawa only, tests/newfront/owned.nw uses them
+            if pattern.starts_with("(\"owned memory\"") || pattern == "(\"Memory\", \"owned\")" {
+                continue;
+            }
             if !code.contains(&format!(".{name}(")) {
                 missing.push(format!(".{name}()"));
             }
