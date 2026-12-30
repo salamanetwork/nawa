@@ -279,7 +279,7 @@ fn nothing_in_the_language_is_left_out() {
             }
             // What "OwnedBuffer" is written with, and the count of live ones:
             // the front end in Nawa only, tests/newfront/owned.nw uses them
-            if pattern.starts_with("(\"owned memory\"") || pattern == "(\"Memory\", \"owned\")" {
+            if pattern.starts_with("(\"owned memory\"") || pattern.starts_with("(\"Memory\", \"owned\"") {
                 continue;
             }
             if !code.contains(&format!(".{name}(")) {
