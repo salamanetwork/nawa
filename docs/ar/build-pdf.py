@@ -14,7 +14,7 @@ chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.whi
 drawings = 0
 
 # The documents of the book, in reading order
-CHAPTERS = ["GETTING-STARTED", "GUIDE", "SEMANTICS", "OWNERSHIP", "SYSTEMS", "ARCHITECTURE",
+CHAPTERS = ["GETTING-STARTED", "GUIDE", "NAWA-STYLE-GUIDE", "SEMANTICS", "OWNERSHIP", "SYSTEMS", "ARCHITECTURE",
             "STDLIB", "CLI"]
 
 EDITIONS = {
