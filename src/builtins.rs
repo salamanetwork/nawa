@@ -97,6 +97,8 @@ pub enum Builtin {
 struct OwnedTable {
     slots: Vec<(u32, Option<crate::owned::Block>)>,
     free: Vec<usize>,
+    made: u64,      // Buffers made so far
+    born: Vec<u64>, // For each place, which of them it holds
 }
 
 thread_local! {
@@ -110,6 +112,9 @@ impl OwnedTable {
             self.slots.len() - 1
         });
         self.slots[at].1 = Some(block);
+        self.born.resize(self.slots.len(), 0);
+        self.born[at] = self.made;
+        self.made += 1;
         (i64::from(self.slots[at].0) << 32) | (at as i64 + 1)
     }
 
@@ -121,10 +126,37 @@ impl OwnedTable {
         }
     }
 
+    // The buffer at a place is destroyed; its old handle stops working
+    fn remove(&mut self, at: usize) {
+        self.slots[at].1 = None;
+        self.slots[at].0 = self.slots[at].0.wrapping_add(1) & 0x7FFF_FFFF;
+        self.free.push(at);
+    }
+
+    // Destroys the buffers made since "mark" that are still here
+    fn release_since(&mut self, mark: u64) {
+        for at in 0..self.slots.len() {
+            if self.slots[at].1.is_some() && self.born[at] >= mark {
+                self.remove(at);
+            }
+        }
+    }
+
     fn block(&mut self, handle: i64) -> Result<&mut crate::owned::Block, String> {
         let at = self.place(handle)?;
         self.slots[at].1.as_mut().ok_or_else(|| crate::owned::GONE.into())
     }
+}
+
+// A run that fails stops at once, and its "defer" never run. That ends a
+// program, but a REPL and "nawa test" go on: what the failed run still holds
+// is destroyed here. Nothing made before it is touched
+pub fn owned_mark() -> u64 {
+    OWNED.with(|table| table.borrow().made)
+}
+
+pub fn owned_release_since(mark: u64) {
+    OWNED.with(|table| table.borrow_mut().release_since(mark));
 }
 
 fn owned_call(builtin: Builtin, stack: &mut Vec<Value>) -> Result<Value, String> {
@@ -143,9 +175,7 @@ fn owned_call(builtin: Builtin, stack: &mut Vec<Value>) -> Result<Value, String>
                 let handle = pop_int(stack)?;
                 if handle != 0 {
                     let at = table.place(handle)?;
-                    table.slots[at].1 = None;
-                    table.slots[at].0 = table.slots[at].0.wrapping_add(1) & 0x7FFF_FFFF;
-                    table.free.push(at);
+                    table.remove(at);
                 }
                 Value::Nothing
             }
@@ -668,6 +698,20 @@ mod owned_tests {
     use crate::owned::Block;
 
     // A module could be written to ask for any handle: none but a live one
+    #[test]
+    fn a_failed_run_gives_back_only_its_own_buffers() {
+        let mut table = OwnedTable::default();
+        let old = table.add(Block::new(1, 8).unwrap());
+        for _ in 0..100 {
+            let mark = table.made;
+            let new = table.add(Block::new(4, 8).unwrap());
+            table.release_since(mark);
+            assert!(table.block(new).is_err());
+        }
+        assert!(table.block(old).is_ok());
+        assert!(table.slots.len() == 2, "a freed place is used again");
+    }
+
     #[test]
     fn a_handle_that_is_not_a_live_buffer_is_refused() {
         let mut table = OwnedTable::default();

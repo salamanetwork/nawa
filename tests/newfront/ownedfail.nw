@@ -1,0 +1,44 @@
+// A failed test stops without running "defer": its buffers are given back, the
+// ones of other tests are not touched
+import Nawa.IO;
+
+function divide(d as Int) as Int
+    var b = owned Buffer of Int(1000);
+    return 1 / d;
+end
+
+function eat(take x as OwnedBuffer of Int, d as Int)
+    echo! 1 / d;
+end
+
+function moved()
+    var b = owned Buffer of Int(1000);
+    eat(move b, 0);
+end
+
+function inTask()
+    var mine = owned Buffer of Int(1000);
+    var t = spawn divide(0);
+    echo! t.wait();
+end
+
+test "fails"
+    var a = owned Buffer of Int(8);
+    echo! divide(0);
+end
+
+test "fails after a move"
+    moved();
+end
+
+test "fails in a task"
+    inTask();
+end
+
+test "fails again"
+    echo! divide(0);
+end
+
+test "nothing is left"
+    assert Memory.owned() == 0;
+end

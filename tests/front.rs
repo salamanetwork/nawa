@@ -70,6 +70,15 @@ fn the_new_front_behaves_as_nawa_does() {
         assert_eq!(said, "", "{name}");
         assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted, "{name}");
     }
+    // A failed test or REPL input gives back its buffers, also moved ones
+    let (code, out, _) = run(root, &["test", "tests/newfront/ownedfail.nw"], "");
+    assert!(code == Some(1) && out.contains("ok    nothing is left") && out.ends_with("1 passed, 4 failed\n"), "{out}");
+    let typed = "function divide(d as Int) as Int\n    var b = owned Buffer of Int(1000);\n    return 1 / d;\nend\n\
+        function eat(take x as OwnedBuffer of Int, d as Int)\n    var y = 1 / d;\nend\n\
+        function pass()\n    var b = owned Buffer of Int(5);\n    eat(move b, 0);\nend\n\
+        divide(0)\npass()\ndivide(0)\npass()\nMemory.owned()\n";
+    let (_, out, _) = run(&scratch, &[], typed);
+    assert!(out.ends_with("> 0\n> \n") && out.matches("division by zero").count() == 4, "{out}");
     // Warnings are shown only when asked for, and do not stop the program
     let warned = "tests/newfront/warnings.nw";
     let (code, out, err) = run(root, &[warned], "");

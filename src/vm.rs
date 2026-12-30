@@ -68,7 +68,12 @@ fn fresh(
 ) -> Result<(), String> {
     let mut frames = vec![Frame { function: entry, ip: 0, slots: Vec::new() }];
     let (mut heap, mut statics) = (Heap::new(), Vec::new());
-    execute_traced(program, &mut frames, &mut heap, &mut statics, args, input, out)
+    let mark = crate::builtins::owned_mark();
+    let result = execute_traced(program, &mut frames, &mut heap, &mut statics, args, input, out);
+    if result.is_err() {
+        crate::builtins::owned_release_since(mark);
+    }
+    result
 }
 
 // The REPL compiles everything typed so far each time, then skips what already
@@ -186,11 +191,15 @@ impl Session {
 
         let slots = std::mem::take(&mut self.slots);
         let mut frames = vec![Frame { function: program.entry, ip: 0, slots }];
+        let mark = crate::builtins::owned_mark();
         let result = execute_traced(
             &program, &mut frames, &mut self.heap, &mut self.statics, &[], input, out,
         );
         if let Some(script) = frames.into_iter().next() {
             self.slots = script.slots;
+        }
+        if result.is_err() {
+            crate::builtins::owned_release_since(mark);
         }
         result
     }
