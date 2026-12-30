@@ -1,6 +1,6 @@
 # Builds the language book, one edition per language:
 #   docs/en/Nawa-book.pdf and docs/ar/Nawa-book.pdf
-# from the current documents, so the book says what the documents say. The Arabic
+# from the current documents, so the book says what the documents say. Each
 # edition ends with the older story chapters, as history.
 # Needs: Python "markdown", Google Chrome, and "mmdc" (mermaid) for the drawings.
 # Run: python3 docs/ar/build-pdf.py
@@ -20,7 +20,7 @@ CHAPTERS = ["GETTING-STARTED", "GUIDE", "SEMANTICS", "OWNERSHIP", "SYSTEMS", "AR
 EDITIONS = {
     "en": {"dir": "ltr", "start": "left", "title": "The Nawa book",
            "about": "Getting started, the language, ownership, systems programming and the tools.",
-           "history": ""},
+           "history": "History: "},
     "ar": {"dir": "rtl", "start": "right", "title": "كتاب Nawa",
            "about": "البداية، واللغة، والملكية، وبرمجة الأنظمة، والأدوات.",
            "history": "تاريخ: "},
@@ -47,8 +47,8 @@ def build(language):
     edition = EDITIONS[language]
     folder = docs / language
     files = [folder / f"{name}.md" for name in CHAPTERS]
-    if language == "ar":
-        files += sorted(folder.glob("[0-9]-*.md"))
+    story = folder if language == "ar" else folder / "history"
+    files += sorted(story.glob("[0-9]-*.md"))
     where = {path.resolve(): f"part{number}" for number, path in enumerate(files)}
 
     def link(path):

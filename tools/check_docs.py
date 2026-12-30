@@ -31,7 +31,8 @@ AR = ROOT / "docs" / "ar"
 # Documents at the top of the repository that have an Arabic partner "X.ar.md"
 ROOT_PAIRS = ["README", "CONTRIBUTING", "CHANGELOG", "SECURITY"]
 
-# Older Arabic notes, kept as history. They are not translated and say so
+# Older Arabic notes, kept as history. Their English counterparts are in
+# docs/en/history: records, so only their presence and links are checked
 HISTORICAL = {
     "1-story.md", "2-compiler.md", "3-features.md", "4-usage-future.md", "5-qa.md",
     "6-log.md", "AI-HANDOFF.md", "BASELINE.md", "PROFILE.md", "RFC-SYSTEMS.md",
@@ -123,6 +124,9 @@ def check_pairs():
     for arabic in sorted(AR.glob("*.md")):
         if arabic.name not in HISTORICAL and not (EN / arabic.name).is_file():
             fail(arabic, "has no English version")
+    for name in sorted(HISTORICAL - {"README.md"}):
+        if (AR / name).is_file() and not (EN / "history" / name).is_file():
+            fail(AR / name, "has no English version in docs/en/history")
 
 
 def run_examples(nawa, native):
@@ -171,7 +175,9 @@ def run_examples(nawa, native):
 def main():
     words = [one for one in sys.argv[1:] if one != "--native"]
     documents = [one for pair in pairs() for one in pair if one.is_file()]
-    for path in documents + sorted(p for p in AR.glob("*.md") if p.name in HISTORICAL):
+    records = sorted(p for p in AR.glob("*.md") if p.name in HISTORICAL)
+    records += sorted((EN / "history").glob("*.md"))
+    for path in documents + records:
         check_links(path)
     check_pairs()
     ran = run_examples(str(Path(words[0]).resolve()), "--native" in sys.argv) if words else 0

@@ -9,6 +9,7 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 ### Memory integration (phase 6 of the ownership series)
 - `tests/memory` runs the memory models together on the VM and native, checked and under GC stress,
   and with the distributed programs. No change of behaviour.
+- The story chapters and the AI hand-off have English counterparts.
 - Documented: the compatibility matrix, what a compiled program's licenses are, DCO for contributions.
 
 ### License

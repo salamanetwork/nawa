@@ -17,5 +17,16 @@ have since changed. For what is true now, start at the [index](../INDEX.md).
 | [Baseline](BASELINE.md) | [docs/ar/BASELINE.md](../../ar/BASELINE.md) | Snapshot |
 | [Profiling the Nawa compiler](PROFILE.md) | [docs/ar/PROFILE.md](../../ar/PROFILE.md) | Snapshot |
 
-Not translated: the [story chapters 1 to 6](../../ar/README.md) and the
-[AI hand-off](../../ar/AI-HANDOFF.md). They are a narrative and a snapshot of work in progress.
+## The story
+
+| English | Arabic original |
+| --- | --- |
+| [1. Story and timeline](1-story.md) | [docs/ar/1-story.md](../../ar/1-story.md) |
+| [2. Inside the compiler](2-compiler.md) | [docs/ar/2-compiler.md](../../ar/2-compiler.md) |
+| [3. Feature catalogue](3-features.md) | [docs/ar/3-features.md](../../ar/3-features.md) |
+| [4. Use, productivity and the future](4-usage-future.md) | [docs/ar/4-usage-future.md](../../ar/4-usage-future.md) |
+| [5. Questions, answers and glossary](5-qa.md) | [docs/ar/5-qa.md](../../ar/5-qa.md) |
+| [6. Change log](6-log.md) | [docs/ar/6-log.md](../../ar/6-log.md) |
+| [AI hand-off](AI-HANDOFF.md) | [docs/ar/AI-HANDOFF.md](../../ar/AI-HANDOFF.md) |
+
+Links inside these records point to today's documents.
