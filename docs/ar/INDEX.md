@@ -23,6 +23,7 @@
 
 - [نموذج الذاكرة](MEMORY-MODEL.md)
 - [الملكية والاستعارة](OWNERSHIP.md)
+- [‏Reborrowing والعقود (اقتراح)](OWNERSHIP-NEXT.md)
 - [NAWA Systems](SYSTEMS.md): المؤشرات و Slice و `unsafe` و FFI
 - [التمثيل الـ native](NATIVE-REPRESENTATION.md)
 
