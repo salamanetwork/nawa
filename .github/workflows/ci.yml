@@ -52,5 +52,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release
-          target/release/nawa --legacy-front build selfhost/module.nw -o target/release/nawa-front
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          target/release/nawa --legacy-front build selfhost/module.nw -o "target/release/nawa-front$exe"
           NAWA_LIBRARY="$PWD/lib/Nawa" PYTHONUTF8=1 python tools/check_docs.py target/release/nawa
