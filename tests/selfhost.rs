@@ -1,5 +1,8 @@
 // selfhost/ holds the parts of Nawa written in Nawa. The lexer there has to
 // read every program, right or wrong, exactly as src/lexer.rs does
+mod common;
+
+use common::what_is_said;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1451,6 +1454,35 @@ fn layout_dropped(output: String) -> String {
     text
 }
 
+// A dump of a mistake as "error L:C-L2:C2: message" says where the expression
+// is; the Rust one says the line only. When they differ so, the lines are
+// compared
+fn ranges_dropped(found: String, wanted: String) -> (String, String) {
+    // "error 4:9-4:17: m" and "error 4:1: m" as "error line 4: m"
+    fn by_line(said: &str) -> Option<String> {
+        let (first, rest) = said.split_once(": ")?;
+        let line = first.strip_prefix("error ")?.split_once(':')?.0;
+        line.parse::<usize>().ok()?;
+        Some(format!("error line {line}: {rest}"))
+    }
+    // It also names the macro of the program a copied expression came from
+    let found = match found.split_once(" (in the copy of macro '") {
+        Some((before, after)) => {
+            let rest = after.split_once("')").map_or("", |(_, rest)| rest);
+            format!("{before}{rest}")
+        }
+        None => found,
+    };
+    let exact = found.strip_prefix("error ").and_then(|said| said.split_once(": "))
+        .is_some_and(|(place, _)| place.contains('-') && place.starts_with(|c: char| c.is_ascii_digit()));
+    if !exact {
+        return (found, wanted);
+    }
+    let found = by_line(&found).unwrap_or(found);
+    let wanted = by_line(&wanted).unwrap_or(wanted);
+    (found, wanted)
+}
+
 // Runs "selfhost/<script>" and "nawa <command>" on every program of the project
 // and on each of "programs": both must write the same
 // "more" are words given to the script after the file
@@ -1512,11 +1544,11 @@ fn same_as_rust(script: &str, command: &str, more: &[&str], programs: &[&str]) {
         words.extend(more.iter().map(Path::new));
         let mut interpreted: Vec<&Path> = vec![&link];
         interpreted.extend(&words);
-        let found = comparable(output(nawa, &interpreted));
-        assert_eq!(found, wanted, "{}", file.display());
+        let (found, same) = ranges_dropped(comparable(output(nawa, &interpreted)), wanted.clone());
+        assert_eq!(found, same, "{}", file.display());
         if clang {
-            let found = comparable(output(&built, &words));
-            assert_eq!(found, wanted, "built: {}", file.display());
+            let (found, same) = ranges_dropped(comparable(output(&built, &words)), wanted.clone());
+            assert_eq!(found, same, "built: {}", file.display());
         }
     }
     let _ = fs::remove_dir_all(scratch);
@@ -1910,8 +1942,8 @@ fn nawac_makes_a_program_in_one_step() {
         let by_nawa = Command::new(nawa).arg("wrong.nw").current_dir(&scratch).output().unwrap();
         let by_nawac = run(&["--fast", "wrong.nw"]);
         assert_eq!(
-            String::from_utf8_lossy(&by_nawac.stderr).replace("\r\n", "\n"),
-            String::from_utf8_lossy(&by_nawa.stderr).replace("\r\n", "\n"),
+            what_is_said(&String::from_utf8_lossy(&by_nawac.stderr).replace("\r\n", "\n")),
+            what_is_said(&String::from_utf8_lossy(&by_nawa.stderr).replace("\r\n", "\n")),
             "{text}"
         );
     }

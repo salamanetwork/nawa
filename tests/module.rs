@@ -2,6 +2,9 @@
 // (selfhost/module.nw) and the VM in Rust runs it (src/module.rs). For every
 // program of the project it must do exactly what "nawa program.nw" does, and
 // with "test" blocks what "nawa test program.nw" does.
+mod common;
+
+use common::what_is_said;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -41,7 +44,7 @@ fn written(file: &str, module: &str) -> Option<()> {
         return Some(());
     }
     let (_, _, why) = said(&made);
-    assert!(why == said(&nawa(&[file])).2, "{file}: {why}");
+    assert_eq!(what_is_said(&why), what_is_said(&said(&nawa(&[file])).2), "{file}");
     None
 }
 
