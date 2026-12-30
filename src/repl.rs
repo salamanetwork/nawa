@@ -10,14 +10,26 @@ use crate::{diagnostics, loader::LIBRARY};
 use std::io::{BufRead, Write};
 
 const HELP: &str = "Type a statement, an expression or a declaration (class, function ...).
-A block stays open until its 'end'; an empty line gives it up.
+A block stays open until its 'end'; an empty line gives it up. Inside an open
+\"\"\" string or /* comment an empty line is part of the text.
+:cancel (alone on a line) drops an unfinished input,
 :reset forgets everything, :quit leaves.
 ";
+
+/// How an input that is not finished stops
+#[derive(Clone, Copy, PartialEq)]
+pub enum Open {
+    No,
+    /// In the middle of a block, a bracket or a statement
+    Code,
+    /// Inside a multi-line string or a block comment: every line belongs to it
+    Text,
+}
 
 /// What a front end does for the REPL
 pub trait Inputs {
     /// Does the text stop in the middle of something?
-    fn unfinished(&mut self, text: &str) -> bool;
+    fn unfinished(&mut self, text: &str) -> Open;
     /// Checks the input with all that came before and runs what is new
     fn evaluate(
         &mut self,
@@ -41,7 +53,7 @@ struct Here {
 }
 
 impl Inputs for Here {
-    fn unfinished(&mut self, text: &str) -> bool {
+    fn unfinished(&mut self, text: &str) -> Open {
         is_unfinished(text)
     }
 
@@ -71,18 +83,31 @@ pub fn run_with(
     out: &mut impl Write,
 ) -> std::io::Result<()> {
     let mut typed = String::new();
+    let mut open = Open::No;
     writeln!(out, "Nawa. :help for help, :quit to leave.")?;
     loop {
         write!(out, "{}", if typed.is_empty() { "> " } else { "... " })?;
         out.flush()?;
         let mut line = String::new();
         if input.read_line(&mut line)? == 0 {
-            return writeln!(out);
+            writeln!(out)?;
+            // The input ended in the middle: say what is missing
+            if !typed.is_empty() {
+                front.evaluate(&typed, input, out)?;
+            }
+            return Ok(());
         }
-        let line = line.trim_end();
+        // Only the line ending goes: spaces at the end may be inside a string
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !typed.is_empty() && line.trim_end() == ":cancel" {
+            typed.clear();
+            open = Open::No;
+            continue;
+        }
         if typed.is_empty() {
             match line.trim() {
-                "" => continue,
+                "" | ":cancel" => continue,
                 ":quit" | ":exit" => return Ok(()),
                 ":help" => {
                     write!(out, "{HELP}")?;
@@ -95,31 +120,50 @@ pub fn run_with(
                 _ => {}
             }
         }
-        // An empty line ends an unfinished input
-        let given_up = line.is_empty();
+        // An empty line ends an unfinished input, unless it is part of a text
+        let given_up = open != Open::Text && line.trim().is_empty();
         typed.push_str(line);
         typed.push('\n');
-        if !given_up && front.unfinished(&typed) {
-            continue;
+        if !given_up {
+            open = front.unfinished(&typed);
+            if open != Open::No {
+                continue;
+            }
         }
+        open = Open::No;
         let entry = std::mem::take(&mut typed);
-        front.evaluate(&entry, input, out)?;
+        // Nothing but comments: nothing to run
+        if !only_comments(&entry) {
+            front.evaluate(&entry, input, out)?;
+        }
     }
+}
+
+// The lexer's words for a text that is still open
+fn still_open(message: &str) -> bool {
+    message == "unterminated block comment" || message == "unterminated multi-line string"
 }
 
 fn parse(text: &str) -> Result<(), ParseError> {
     let tokens = Lexer::new(text).tokenize().map_err(|e| {
         // A block comment or a """ string that is not closed yet goes on
-        let at_end = e.message == "unterminated block comment"
-            || e.message == "unterminated multi-line string";
+        let at_end = still_open(&e.message);
         ParseError { message: e.message.to_string(), line: e.line, column: e.column, at_end }
     })?;
     Parser::new(tokens).parse_file().map(|_| ())
 }
 
+fn only_comments(text: &str) -> bool {
+    matches!(Lexer::new(text).tokenize(), Ok(tokens) if tokens.len() == 1)
+}
+
 // The text stops in the middle of something
-fn is_unfinished(text: &str) -> bool {
-    matches!(parse(text), Err(e) if e.at_end) && parse(&format!("{text};")).is_err()
+fn is_unfinished(text: &str) -> Open {
+    match parse(text) {
+        Err(e) if e.at_end && still_open(&e.message) => Open::Text,
+        Err(e) if e.at_end && parse(&format!("{text};")).is_err() => Open::Code,
+        _ => Open::No,
+    }
 }
 
 // Without ";" the input may be an expression (show its value) or a statement
@@ -215,6 +259,21 @@ mod tests {
             f(10) + g(10) + N.made\nb\nu == 5\n";
         let out = session(typed);
         assert!(out.contains("boom") && out.ends_with("34\ns\ntrue\n"), "{out}");
+    }
+
+    // Spaces and empty lines inside a multi-line string are its text
+    #[test]
+    fn keeps_a_text_as_it_was_typed() {
+        let typed = "var s = \"\"\"\n    a  \n\n    b\n    \"\"\"\ns.length\n/* open\n\nshut */\n1 + 1\n";
+        assert_eq!(session(typed).trim(), "6\n2");
+    }
+
+    #[test]
+    fn cancel_drops_the_input_and_the_end_reports_it() {
+        let out = session("var w = \"\"\"\n lost\n:cancel\n2 + 3\n");
+        assert_eq!(out.trim(), "5");
+        let out = session("var z = \"\"\"\n never closed\n");
+        assert!(out.contains("unterminated multi-line string"), "{out}");
     }
 
     #[test]

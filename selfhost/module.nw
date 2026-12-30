@@ -46,6 +46,11 @@ function readings(entry as String) as Array of String
             "${text}\n;"];
 end
 
+// Is this the lexer's report of a text that is still open?
+function stillOpen(message as String) as Bool
+    return message == "unterminated block comment" or message == "unterminated multi-line string";
+end
+
 // Why "text" does not parse, or null when it does
 function parseProblem(text as String) as ParseError?
     try
@@ -57,18 +62,24 @@ function parseProblem(text as String) as ParseError?
         var made = new ParseError(e.message, e.line, e.column);
         // A block comment or a """ string that is not closed yet goes on: the REPL
         // asks for the next line
-        made.atEnd = e.message == "unterminated block comment"
-            or e.message == "unterminated multi-line string";
+        made.atEnd = stillOpen(e.message);
         return made;
     end
     return null;
 end
 
-// "more <file>": exit code 3 when the text stops in the middle of something
+// "more <file>": exit code 3 when the text stops in the middle of code, 4 in the
+// middle of a multi-line string or comment
 function more(file as String) as Void
     var text = File.read(file) ?? "";
     var problem = parseProblem(text);
-    if problem != null and problem.atEnd and parseProblem(text + ";") != null then
+    if problem == null or not problem.atEnd then
+        return;
+    end
+    if stillOpen(problem.message) then
+        Env.exit(4);
+    end
+    if parseProblem(text + ";") != null then
         Env.exit(3);
     end
 end

@@ -191,7 +191,7 @@ fn the_new_front_behaves_as_nawa_does() {
     let sessions = scratch.join("sessions");
     std::fs::create_dir_all(sessions.join("m")).unwrap();
     std::fs::write(sessions.join("m/util.nw"), UTIL).unwrap();
-    for file in ["values", "types", "errors", "tasks"] {
+    for file in ["values", "types", "errors", "tasks", "literals"] {
         let typed = std::fs::read_to_string(root.join(format!("tests/repl/{file}.txt"))).unwrap();
         let typed = typed.replace('\r', "");
         let wanted = run(&sessions, &["--legacy-front", "repl"], &typed);

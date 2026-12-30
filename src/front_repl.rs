@@ -10,7 +10,7 @@
 //! written to a private folder for one compilation, and removed with it. What is
 //! kept is in memory: nothing stays behind, however the program ends.
 
-use crate::repl::{Inputs, TOO_LONG};
+use crate::repl::{Inputs, Open, TOO_LONG};
 use crate::loader::LIBRARY;
 use crate::sources::SourceFile;
 use crate::vm::Session;
@@ -21,8 +21,10 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// The front end says this with "more": the text stops in the middle
+// The front end says these with "more": the text stops in the middle, of code
+// or of a multi-line string or comment
 const UNFINISHED: i32 = 3;
+const OPEN_TEXT: i32 = 4;
 
 pub struct Native {
     front: PathBuf,
@@ -118,16 +120,20 @@ impl Native {
 }
 
 impl Inputs for Native {
-    fn unfinished(&mut self, text: &str) -> bool {
+    fn unfinished(&mut self, text: &str) -> Open {
         let Ok(folder) = front::private_folder() else {
-            return false;
+            return Open::No;
         };
         let at = folder.join("typed.nw");
         let done = fs::write(&at, text).ok().and_then(|()| {
             Command::new(&self.front).arg("more").arg(&at).stdin(Stdio::null()).output().ok()
         });
         let _ = fs::remove_dir_all(&folder);
-        done.map_or(false, |d| d.status.code() == Some(UNFINISHED))
+        match done.and_then(|d| d.status.code()) {
+            Some(UNFINISHED) => Open::Code,
+            Some(OPEN_TEXT) => Open::Text,
+            _ => Open::No,
+        }
     }
 
     fn evaluate(

@@ -1,0 +1,28 @@
+var s = """
+    first   
+
+    third /* not a comment */  
+    """
+s.length
+s
+/* a comment
+
+with an empty line */
+var t = 1 +
+
+t
+var u = [1,
+:cancel
+var w = """
+  dropped
+:cancel
+echo! "after";
+function f() as Int
+    /*
+
+    */
+    return 7;
+end
+f()
+var z = """
+  never closed
