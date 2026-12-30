@@ -94,7 +94,18 @@ The pass that rewrites ownership must place releases before the check of `ensure
 after it; today both are deferred code. Tests: each row above, a failing condition in a `nawa test`
 block followed by `Memory.owned()`, a `defer` that changes a borrowed buffer, VM and native.
 
-## Open question for the language owner
+## Testing a contract
 
-Keep contract failure fatal (proposed, no change of behaviour) or let it be caught. Catchable
-contracts would need release on the failing path and is a change of failure semantics.
+A `test` block is the mechanism: a failed contract fails that test, the VM releases its buffers, and
+the next test starts clean. No way to catch a violation is added for testing.
+
+## Possible later policies
+
+Turning checks off in chosen builds, or reporting and ending only one task, could be proposed later.
+Each changes failure semantics and needs the owner's decision.
+
+## Decision
+
+The language owner keeps contract failure **fatal** for the current language version (30 December
+2026). Application errors stay catchable; contract violations, memory-safety violations and runtime
+corruption do not.

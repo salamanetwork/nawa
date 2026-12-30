@@ -11,6 +11,42 @@
 | Borrowed | `View` و `MutableView` من `OwnedBuffer` فقط، وتُفحص وقت الترجمة | وصول بلا نسخ ولا ملكية |
 | Manual/Unsafe | موجود: [SYSTEMS](SYSTEMS.md) | تحكم كامل |
 
+## مصفوفة التوافق
+
+**آمن**: مدعوم في الكود الآمن. **unsafe**: مدعوم داخل `unsafe` فقط، وصحته مسؤولية المبرمج. **مرفوض**: خطأ ترجمة.
+**غير مدعوم**: لا توجد طريقة. **مخطط**: مصمم أو مقصود، وغير منفذ.
+
+| من وإلى | الحالة | ملاحظات |
+| --- | --- | --- |
+| كائنات managed حية بجانب المالكين والـ views | آمن | الـ GC لا يحرك ولا يحرر buffer |
+| تخزين buffer مملوك أو مستعار في حقل أو `Array` أو tuple أو enum أو `Any` أو داخل نص أو closure | مرفوض | |
+| ‏buffer مملوك لقيم managed ‏(`String` أو كائنات) | مرفوض | |
+| ‏`borrow` لقيمة managed | مرفوض | الإعارة للـ buffers المملوكة فقط |
+| من owned إلى borrowed | آمن | `borrow` و `borrow mut` |
+| من borrowed إلى owned، أو إعادة استعارة view | مرفوض | ‏reborrowing: مخطط |
+| نسخ العناصر بين buffer أو view وبين `Slice` | unsafe | تُنسخ القيم، ولا يُعطى عنوان الـ buffer |
+| عنوان أو slice من buffer مملوك | مرفوض | |
+| عناصر native record داخل buffers مملوكة | مخطط | |
+| حفظ `Pointer` أو `Slice` في record أو `Array` أو closure | حفظه آمن واستعماله unsafe | لا شيء يتتبع عمر الكتلة |
+| مرجع managed داخل ذاكرة يدوية أو `native record` | مرفوض | الـ GC لا ينظر هناك |
+| عنوان كائن managed | غير مدعوم | لا يوجد pinning |
+| التحويل بالإسناد بين `Array` و `Slice` و `Pointer` و `RawPointer` و `Int` | مرفوض | ‏`raw()` و `Memory.cast` صريحان |
+| ‏`external` بأرقام و `Bool` ومؤشرات و `RawPointer` | unsafe | ‏native فقط |
+| ‏`external` بـ `String` أو `Array` أو `Slice` أو buffers أو views | مرفوض | مرر `pointer()` و `length` للـ slice |
+| ‏callbacks من C، والتصدير لـ C، و struct بالقيمة | غير مدعوم | |
+| إعطاء buffer مملوك أو view لـ task | مرفوض | كل task تنشئ ما يخصها |
+| إعطاء `Pointer` أو `Slice` لـ task | مسموح | التحرير قبل أن تستعمله الـ task سلوك غير معرّف |
+
+الذاكرة اليدوية والخارجية في البرامج المبنية فقط. حالات الرفض محفوظة في `tests/memory/refused.txt` و
+`tests/newfront/mistakes.txt` و `tests/native/`.
+
+## تنفيذ فاشل داخل نفس العملية
+
+إدخال الـ REPL ينتظر الـ tasks التي بدأها، وإن لم تستطع الانتهاء يفشل بـ deadlock وتنتهي. وبعد فشل إدخال أو كتلة
+`test` يحرر الـ VM الـ buffers التي أُنشئت خلالها. الذاكرة اليدوية و C لا توجد على الـ VM.
+
+لا تستطيع task رمي خطأ لمن ينتظرها: ‏`spawn` لدالة `throws` مرفوض حتى داخل `try`. امسك الخطأ داخل الـ task.
+
 ## ضمانات اللغة وافتراضات التنفيذ
 
 - **تضمنه اللغة (في الكود الآمن):** لا مرجع معلق لـ object يديره الـ GC، وفحص الحدود والـ overflow، وتحرير كل buffer مملوك مرة واحدة على المخارج العادية ومخارج الأخطاء، ومنع نقل أو تحرير أو كتابة buffer مستعار حين تمنع الاستعارة ذلك.

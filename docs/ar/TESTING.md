@@ -25,6 +25,7 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 | `tests/all_features.rs` | كل ميزات اللغة |
 | `tests/selfhost.rs` | الواجهة المكتوبة بـ NAWA مقابل واجهة Rust |
 | `tests/front.rs` | الواجهة الافتراضية: برامج وجلسات REPL والملكية والاستعارة |
+| `tests/memory.rs` | ذاكرة managed و owned و borrowed ويدوية معًا، وحالات الرفض، وتكرار الفشل في REPL |
 | `tests/module.rs` | برامج الـ module تعطي نفس الناتج والأخطاء وكود الخروج، والملفات التالفة |
 | `tests/bootstrap.rs` | الأجيال متطابقة byte-for-byte |
 | `tests/native.rs` | تخطيط C و FFI وفحوص الذاكرة و GC roots |

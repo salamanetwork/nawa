@@ -13,6 +13,45 @@
 
 There is no implicit conversion between them.
 
+## Compatibility matrix
+
+**Safe**: supported in safe code. **Unsafe**: supported only inside `unsafe`; correctness is the
+author's responsibility. **Rejected**: a compile error. **Unsupported**: no way exists. **Planned**:
+designed or intended, not implemented.
+
+| From and to | Status | Notes |
+| --- | --- | --- |
+| Managed objects alive beside owners and views | Safe | the collector cannot move or free a buffer |
+| Owned or borrowed buffer stored in a field, `Array`, tuple, enum, `Any`, interpolation or closure | Rejected | |
+| Owned buffer of managed values (`String`, objects) | Rejected | |
+| `borrow` of a managed value | Rejected | only owned buffers are lent |
+| Owned to borrowed | Safe | `borrow`, `borrow mut` |
+| Borrowed to owned, or a view borrowed again | Rejected | reborrowing: Planned |
+| Items copied between a buffer or view and a `Slice` | Unsafe | values are copied; no address of the buffer is given |
+| Address or slice of an owned buffer | Rejected | |
+| Native record items in owned buffers | Planned | |
+| `Pointer`, `Slice` kept in a record, `Array`, closure | Safe to keep, Unsafe to use | nothing tracks the block's lifetime |
+| Managed reference inside manual memory or a `native record` | Rejected | the collector does not look there |
+| Address of a managed object | Unsupported | there is no pinning |
+| Conversion between `Array`, `Slice`, `Pointer`, `RawPointer`, `Int` by assignment | Rejected | `raw()` and `Memory.cast` are explicit |
+| `external` with numbers, `Bool`, pointers, `RawPointer` | Unsafe | native only |
+| `external` with `String`, `Array`, `Slice`, buffers or views | Rejected | pass `pointer()` and `length` of a slice |
+| Callbacks from C, export to C, structs by value | Unsupported | |
+| Owned buffer or view given to a task | Rejected | each task may make its own |
+| `Pointer` or `Slice` given to a task | Allowed | freeing before the task has used it is undefined |
+
+Manual and foreign memory exist in built programs only. The refused rows are kept in
+`tests/memory/refused.txt`, `tests/newfront/mistakes.txt` and `tests/native/`.
+
+## Failed runs that share a process
+
+A REPL input waits for the tasks it starts; if they cannot finish, it fails with a deadlock and they
+end. After a failed input or `test` block the VM releases the buffers made during it. Manual memory
+and C do not exist on the VM.
+
+A task cannot throw to its waiter: `spawn` of a function that `throws` is refused, also inside `try`.
+Catch inside the task.
+
 ## Guarantees and assumptions
 
 - **Guaranteed by the language (in safe code):** no dangling reference to managed objects; bounds and

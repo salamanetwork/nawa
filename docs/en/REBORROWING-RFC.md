@@ -100,7 +100,19 @@ Programs that compile today keep their meaning. Implementation needs accepted an
 every row above, recursion, both exits of a loop, exceptions, and the run-time stack on the VM and
 native.
 
-## Open question
+## Later: partial ranges
 
-Whether a view name may be reborrowed partly (a range of items). Not proposed here: it would need
-ranges in the identity of a borrow.
+Approved by the language owner as a direction, not for implementation. Full-buffer reborrowing comes
+first. Then, in order: read-only subviews, mutable subviews, several disjoint mutable ranges (proved
+at compile time where practical, checked at run time otherwise). Parallel access waits for an approved
+concurrency safety model.
+
+| Must hold | Meaning |
+| --- | --- |
+| Root and parent identity | a subview knows its allocation and its lender |
+| Containment | it ends before its lender and cannot escape |
+| Bounds | offset and length are checked without overflow; an empty range is valid and overlaps nothing |
+| Permissions | the lender is suspended for what is lent, and restored on every exit, errors included |
+| Zero copy | a subview reads and writes the same items |
+
+Open: the syntax of a range, and whether the lender may still use the items outside a lent range.

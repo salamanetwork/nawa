@@ -340,5 +340,14 @@ and looks up the table.
 
 ## Planned next
 
-Loads and stores emitted directly in LLVM, and fewer holder allocations. Reborrowing and non-lexical
-lifetimes are not approved for implementation.
+Performance, correctness first: moving without an allocation, fewer holder objects, typed loads and
+stores emitted directly in LLVM, fewer runtime calls, better use of ownership in optimization, and a
+cheaper checked mode.
+
+Diagnostics:
+
+- the identity of the access path, so that using a suspended or lending name is seen at run time;
+- finding a borrow that was abandoned and never ends;
+- an end-to-end test of unbalanced borrow counters.
+
+Reborrowing and non-lexical lifetimes are not approved for implementation.
