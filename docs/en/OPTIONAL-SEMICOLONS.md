@@ -38,7 +38,8 @@ Here `;` means "no body":
 ## Words that stay on one line
 
 `else if`, `throws` with its first name, `move x`, `borrow x`, `borrow mut x`, `borrow x as view` and
-`owned Buffer` must not be split. Splitting one is a compile error. Layout in general is in the
+`owned Buffer` must not be split. Splitting one is a compile error; the one exception is an `if`
+meant to be nested under `else`, which is valid with its own `end`. Layout in general is in the
 [style guide](NAWA-STYLE-GUIDE.md).
 
 ## Verification

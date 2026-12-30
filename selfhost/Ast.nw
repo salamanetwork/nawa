@@ -107,6 +107,44 @@ class Ids
     end
 end
 
+// What is kept about expressions beside the tree, by their numbers: most
+// passes never ask, so the tree stays as small as it was
+class SideTable
+    public
+        // What the parser saw around an expression and a report about it
+        // should say: a word that belongs to the line before
+        property split as Map of (Int, String) = [:];
+
+        function note(id as Int, said as String)
+            self.split[id] = said;
+        end
+    end
+end
+
+class Notes
+    public
+        static var table as SideTable? = null;     // Made when first needed
+
+        static function side() as SideTable
+            var there = Notes.table;
+            if there != null then
+                return there;
+            end
+            var made = new SideTable();
+            Notes.table = made;
+            return made;
+        end
+
+        static function add(id as Int, said as String)
+            Notes.side().note(id, said);
+        end
+
+        static function of_(id as Int) as String?
+            return Notes.side().split[id];
+        end
+    end
+end
+
 // A new expression, with a number of its own
 function node(kind as ExprKind) as Expr
     return new Expr(Ids.take(), kind);

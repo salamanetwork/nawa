@@ -2168,8 +2168,15 @@ class Parser
             end
             // "max of Int": a generic function with its type written
             if next == TokenKind.Keyword("of") then
+                var split = self.pos > 0 and self.tokens[self.pos - 1].kind == TokenKind.Ident("owned")
+                    and self.tokens[self.pos - 1].line < self.tokens[self.pos].line;
                 self.advance();
-                return node(ExprKind.Generic(name, self.typeArguments()));
+                var found = node(ExprKind.Generic(name, self.typeArguments()));
+                if split and name == "Buffer" then
+                    Notes.add(found.id, "an owned buffer is written 'owned Buffer of T(n)', with 'owned' and "
+                        + "'Buffer' on one line");
+                end
+                return found;
             end
             // "spawn work(x)"
             if name == "spawn" and self.startsCall(next) then
@@ -2208,7 +2215,29 @@ class Parser
                     else
                 end
             end
-            return node(ExprKind.Name(name));
+            var found = node(ExprKind.Name(name));
+            self.noteSplit(found, name);
+            return found;
+        end
+
+        // "name" was just read as a plain name. Was it meant as part of what is
+        // on the line before or after it? Then a report about it says so
+        function noteSplit(found as Expr, name as String)
+            if (name == "move" or name == "borrow" or name == "owned") and self.onNewLine() then
+                match self.peek()
+                    case Ident(word) then
+                        Notes.add(found.id, "as a word of ownership it is written on the same line "
+                            + "as what follows it");
+                    else
+                end
+            end
+            // "throws" with nothing on its line, and a name alone on the next
+            var before = self.pos - 2;
+            if before >= 0 and self.tokens[before].kind == TokenKind.Keyword("throws")
+                    and self.tokens[before].line < self.tokens[self.pos - 1].line
+                    and (self.onNewLine() or self.isSymbol("Comma")) then
+                Notes.add(found.id, "after 'throws', the first error is written on the same line");
+            end
         end
 
         function startsCall(next as TokenKind) as Bool

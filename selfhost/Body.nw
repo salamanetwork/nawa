@@ -2279,7 +2279,29 @@ class Checker inherits Rules
         // ------------------------------------------------ expressions
         // The type of any expression, the centre of the checker. A sized
         // variable, field or element keeps its own type here
+        // A mistake belongs to the innermost expression being checked when it
+        // was found
         function declaredTypeOf(e as Expr) as Ty throws CheckError
+            try
+                return self.foundType(e);
+            catch problem as CheckError
+                if problem.at != 0 then
+                    throw problem;
+                end
+                var said = problem.message;
+                var split = Notes.of_(e.id);
+                if split != null then
+                    said += " (${split})";
+                end
+                var placed = new CheckError(said);
+                placed.code = problem.code;
+                placed.subject = problem.subject;
+                placed.at = e.id;
+                throw placed;
+            end
+        end
+
+        function foundType(e as Expr) as Ty throws CheckError
             match e.kind
                 case Call(c, a) then
                     var pair = self.caseOf(e, null);
@@ -2340,11 +2362,10 @@ class Checker inherits Rules
                         made = self.typeOf(node(ExprKind.Lambda(params, returns, [work], body, "", self.line)));
                     catch problem as CheckError
                         // "use try" does not help here: the call runs later, outside that try
-                        var parts = problem.message.split(": use try ... catch");
-                        if parts.length == 1 then
+                        if problem.code != "unhandled" then
                             throw problem;
                         end
-                        throw new CheckError(parts[0] + ", so 'spawn' cannot start it, "
+                        throw new CheckError(problem.subject + ", so 'spawn' cannot start it, "
                             + "also inside try: a task cannot throw to the code that waits for it. "
                             + "Spawn a function that catches the error itself");
                     end
@@ -2519,9 +2540,7 @@ class Checker inherits Rules
                 throw new CheckError("${name} needs: import Nawa.${name};");
             end
             if self.globals.classes.has(name) then
-                // "throws" with the name on the next line: the name is read as the body
-                throw new CheckError("'${name}' is a type, not a value (after 'throws', the first error "
-                    + "is written on the same line)");
+                throw new CheckError("'${name}' is a type, not a value");
             end
             throw new CheckError(problem);
         end

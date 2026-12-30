@@ -215,16 +215,16 @@ class Instances inherits Walker
         end
 
         // The name of the function for "name of types", made if it is new
-        function instanceFunction(name as String, types as Array of TypeRef) as String
+        function instanceFunction(name as String, types as Array of TypeRef, at as Int = 0) as String
             var full = nameOf(name, shownTypes(types));
             var template = self.functions[name];
             if template == null then
-                if name == "Buffer" then
-                    self.note("'Buffer' is not a generic function (an owned buffer is written "
-                        + "'owned Buffer of T(n)', with 'owned' and 'Buffer' on one line)");
-                    return full;
+                var message = "'${name}' is not a generic function";
+                var split = Notes.of_(at);
+                if split != null then
+                    message += " (${split})";
                 end
-                self.note("'${name}' is not a generic function");
+                self.note(message);
                 return full;
             end
             if template.generics.length != types.length then
@@ -345,7 +345,7 @@ class Instances inherits Walker
                         self.note("a generic function cannot use '${name} of ...'");
                         return node(ExprKind.Generic(name, none));
                     end
-                    return node(ExprKind.Name(self.instanceFunction(name, types)));
+                    return node(ExprKind.Name(self.instanceFunction(name, types, e.id)));
                 case Call(callee, args) then
                     match callee.kind
                         case Name(name) then

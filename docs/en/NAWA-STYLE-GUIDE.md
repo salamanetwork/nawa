@@ -92,7 +92,7 @@ Names are never shortened or renamed by a tool, and there is no limit on their l
 
 | Keep together | If split |
 | --- | --- |
-| `else if` | a new `if` inside `else`, which needs its own `end` |
+| `else if` | a new `if` inside `else`: allowed, but it needs its own `end` |
 | `throws FirstError` | the name is read as the body: an error. Later names may follow on new lines, after a `,` |
 | `move name` | `move` is read as a name: an error |
 | `borrow name` | the same |
@@ -100,7 +100,9 @@ Names are never shortened or renamed by a tool, and there is no limit on their l
 | `borrow name as view` | the block form is not recognized: an error |
 | `owned Buffer` | `owned` is read as a name: an error |
 
-Each of these is a compile error when split, never a silently different program.
+An `if` written on the line after `else` is not an error when that is what you mean: it is a nested `if` with
+its own `end`, and the outer `if` needs another one. It is an error only when the second `end` is missing, as
+happens when a chain was split by accident. Each of the other rows is a compile error when split.
 
 ## Where a statement ends
 

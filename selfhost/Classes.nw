@@ -11,6 +11,14 @@ import Ast;
 // Why the checker stops: the message is what the program's writer reads
 class CheckError inherits Error
     public
+        // Which mistake, where code needs to know; "" when none does. Never
+        // worked out from the words of the message
+        property code as String = "";
+        // The expression it is about (Ids), 0 when only the statement is known
+        property at as Int = 0;
+        // For "unhandled": what throws what, without the advice
+        property subject as String = "";
+
         function CheckError(message as String) as Self
             super(message);
         end

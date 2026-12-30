@@ -483,8 +483,11 @@ open class Rules
         function mayThrow(errors as Array of String, what as String) as Void throws CheckError
             for e in errors do
                 if not covered(self.globals, e, self.allowed) then
-                    throw new CheckError("${what} can throw ${e}: use try ... catch e as ${e}, "
+                    var problem = new CheckError("${what} can throw ${e}: use try ... catch e as ${e}, "
                         + "or write 'throws ${e}' after the return type");
+                    problem.code = "unhandled";
+                    problem.subject = "${what} can throw ${e}";
+                    throw problem;
                 end
             end
         end
@@ -513,11 +516,6 @@ open class Rules
                 if self.globals.templates.has(name) then
                     throw new CheckError("'${name}' takes its types from each call: call it, or "
                         + "write its types to use it as a value");
-                end
-                if name == "move" or name == "borrow" or name == "owned" then
-                    // Alone on its line it is read as a name, not as the word of ownership
-                    throw new CheckError("'${name}' is not declared (as a word of ownership it is written "
-                        + "on the same line as what follows it)");
                 end
                 throw new CheckError("'${name}' is not declared");
             end
