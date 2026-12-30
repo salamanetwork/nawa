@@ -72,6 +72,12 @@ not started. Old numbers stay as they are.
 A separate, narrow milestone: long lines in any construct, with the existing syntax. See the
 [style guide](NAWA-STYLE-GUIDE.md) and the [formatter specification](FORMATTER-SPEC.md).
 
+## Source infrastructure and precise diagnostics
+
+Ranges for tokens and expressions, provenance, precise reports and a faithful REPL; no new language
+features. See [Source locations](SOURCE-LOCATIONS.md). Not included: columns in NIR, type-name spans, a
+machine-readable report format.
+
 ## Later phases
 
 - **FFI and freestanding:** C imports and linking exist. Missing: C strings and buffers, export,

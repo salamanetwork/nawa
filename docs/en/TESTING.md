@@ -27,6 +27,7 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 | `tests/front.rs` | the default front end: programs, REPL sessions, ownership, borrowing |
 | `tests/memory.rs` | managed, owned, borrowed and manual memory together; refused crossings; repeated REPL failures |
 | `tests/multiline.rs` | one program on one line and on many: same module and output; broken input; REPL |
+| `tests/locations.rs` | exact ranges and notes of reports; lines at run time, VM and native; token ranges and lossless pieces |
 | `tests/module.rs` | module programs give the same output, errors and exit code; damaged modules |
 | `tests/bootstrap.rs` | generations are byte-identical |
 | `tests/native.rs` | C layout, FFI, memory checks, GC roots |

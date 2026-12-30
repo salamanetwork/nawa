@@ -32,6 +32,7 @@
 | [NIR](NIR.md) | منفذ | git history |
 | [NIR module](NIR-MODULE.md) | منفذ | git history |
 | [تصميم الـ REPL](REPL-DESIGN.md) | منفذ | git history |
+| [مواقع المصدر](SOURCE-LOCATIONS-RFC.md) | منفذ (أعمدة وقت التشغيل غير مشمولة) | e24fc35, 38a6ce7 |
 | [Backend](BACKEND.md) | معتمد، لم يبدأ | |
 | [السلوك](SEMANTICS.md) | مرجع ملزم | |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |

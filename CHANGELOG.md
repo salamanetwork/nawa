@@ -6,6 +6,15 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Source infrastructure and precise diagnostics
+- Reports underline the expression that is wrong, over several lines when it has several, with `note:`
+  lines for an unclosed bracket, an earlier move and a macro's copy
+  ([Source locations](docs/en/SOURCE-LOCATIONS.md)).
+- At run time the line is that of the operator, call or index that failed, not of its statement.
+- REPL: multi-line strings and comments are kept as typed; `:cancel`; the end of the input reports what
+  is missing; a comment alone runs nothing.
+- `selfhost/Source.nw` gives byte offsets and UTF-16 columns. NIR is unchanged.
+
 ### Source readability and multiline validation
 - [Style guide](docs/en/NAWA-STYLE-GUIDE.md): 125 characters by default, not enforced by the compiler.
   A [formatter](docs/en/FORMATTER-SPEC.md) is specified, not built.

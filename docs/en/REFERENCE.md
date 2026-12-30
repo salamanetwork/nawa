@@ -222,3 +222,6 @@ a fatal error. Contracts are checked in every build; there is no switch to remov
 
 A later input cannot redefine a name. "Assign once" (`let`) is not remembered between inputs. `owned`
 works inside functions only. See [REPL design](REPL-DESIGN.md).
+
+An empty line gives an unfinished input up, except inside an open `"""` string or `/*` comment, where it
+is part of the text. `:cancel` alone on a line drops an unfinished input.

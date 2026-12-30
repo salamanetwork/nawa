@@ -35,6 +35,7 @@ Testing, Limitations, Open questions, Commits.
 | [NIR](NIR.md) | Implemented | git history |
 | [NIR module](NIR-MODULE.md) | Implemented | git history |
 | [REPL design](REPL-DESIGN.md) | Implemented | git history |
+| [Source locations](SOURCE-LOCATIONS-RFC.md) | Implemented (columns at run time not included) | e24fc35, 38a6ce7 |
 | [Back end](BACKEND.md) | Approved, not started | |
 | [Semantics](SEMANTICS.md) | Binding reference | |
 | [Roadmap](ROADMAP.md) | Approved | |
