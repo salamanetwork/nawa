@@ -1,6 +1,6 @@
 # RFC: ‏Ownership و Borrowing
 
-**الحالة:** مسودة 2. القرارات في "المعتمد" من مالك اللغة (29 ديسمبر 2026). الصيغ لم تُعتمد. **لا تنفيذ بعد.**
+**الحالة:** مسودة 3. الدلالات والصيغة معتمدة من مالك اللغة (30 ديسمبر 2026). **لا تنفيذ بعد.**
 
 ## المعتمد
 
@@ -41,22 +41,54 @@
 ### 9. المؤجل
 ‏`owned class` العامة، و destructors يكتبها المستخدم، و lifetimes الصريحة، وإرجاع الـ borrow.
 
-## صيغ تصورية (غير معتمدة)
-
-`OwnedBuffer of Int32`، و `borrow data as ...`، و `borrow var data as ...`، و `take data as ...`. تُحسم مع [نظام المعاملات](PARAMETER-SYSTEM.md): نظام واحد للمراجع والاستعارة.
-
-## قرار مطلوب من المالك قبل التنفيذ (30 ديسمبر 2026)
-
-الدلالات معتمدة، لكن **لا صيغة معتمدة** لتعريف owned أو نقلها أو استعارتها، فلم يُنفذ شيء. المقترح:
+## الصيغة المعتمدة (30 ديسمبر 2026)
 
 ```nawa
-var buffer = owned Buffer of Int32(1024);   // تعريف
-var other = move buffer;                    // نقل؛ buffer بعدها غير صالح
-borrow other as view do ... end             // استعارة للقراءة
-borrow mut other as view do ... end         // استعارة حصرية للكتابة
+var buffer = owned Buffer of Int32(1024);    // النوع: OwnedBuffer of Int32
+var other = move buffer;                     // استعمال buffer بعدها خطأ ترجمة
+
+borrow other as view                         // مشتركة، قراءة فقط، يجوز أكثر من واحدة
+    echo!(view[0]);
+end
+
+borrow mut other as view                     // حصرية، قراءة وكتابة
+    view[0] = 7;
+end
+
+function consume(take data as OwnedBuffer of Int32)      // consume(move buffer);
+function inspect(borrow data as Slice of Int32)
+function process(borrow mut data as Slice of Int32)
 ```
 
-`owned` و `move` و `borrow` تكون contextual. البداية بـ owned buffer فقط.
+- ‏`Buffer` تُكتب بعد `owned` فقط؛ النوع الناتج `OwnedBuffer of T`. ليسا نوعين.
+- ‏`owned` و `move` و `borrow` و `take` كلمات سياقية: البرامج التي تستعملها أسماءً تظل تعمل.
+- ‏`var other = buffer;` لقيمة owned خطأ: النقل يُكتب.
+- نموذج الذاكرة ثلاثة: GC (الافتراضي)، واليدوي `unsafe`، والملكية. لا تحويل ضمنيًا بينها.
+
+## تفاصيل مقترحة لم ينص عليها المستند
+
+تُنفذ هكذا ما لم يغيّرها المالك:
+
+| السؤال | المقترح | السبب |
+| --- | --- | --- |
+| عناصر `OwnedBuffer` في v1 | الأرقام و `Bool` و `Char` و native record فقط | الـ GC لا يمسح الذاكرة اليدوية |
+| القيمة الأولى | أصفار | لا قراءة من ذاكرة غير مهيأة |
+| إرجاع قيمة owned من دالة | مسموح: `return move x;` | نقل ملكية، وليس borrow |
+| استعارة في نداء | `inspect(borrow other);` و `process(borrow mut other);`، أو تمرير view مفتوحة: `inspect(view);` | الاستعارة ظاهرة عند النداء |
+| ‏`Slice of T` في معامل `borrow` | تعني view مستعارة، وليست الـ Raw Slice؛ لا تقبل Raw Slice | نفس الاسم لنوعين: **يحتاج انتباه المالك** |
+| الـ VM | مدعوم من البداية، بالتنزيل على نداءات الحجز والتحرير الموجودة | لا فرق سلوك بين VM و native |
+| حدود الـ index | تُفحص دائمًا، وخطأ قاتل بالسطر | كباقي المصفوفات |
+
+## مراحل التنفيذ
+
+| المرحلة | المحتوى |
+| --- | --- |
+| 3 | ‏`owned Buffer`، و `move`، و `take`، والتحرير التلقائي، وفحص ما بعد النقل في المسار المستقيم |
+| 4 | ‏`borrow` و `borrow mut`، ومعاملات الاستعارة، ومنع التسرب |
+| 5 | الدمج والحلقات على control-flow graph، و drop flags، و `try/catch` و `defer` |
+| 6 | اختبارات GC واليدوي والملكية معًا |
+
+إلى أن تكتمل المرحلة 5، أي حالة لا يستطيع التحليل إثباتها تُرفض.
 
 ## التنفيذ والقبول
 
@@ -66,7 +98,7 @@ pass مستقل بعد الـ type checker على control-flow graph، ويُن�
 
 | البند | الحالة |
 | --- | --- |
-| الـ RFC (هذه المسودة) | ينتظر مراجعة المالك للقواعد 4 و 6 و 7 وللصيغ |
+| الـ RFC (هذه المسودة) | الصيغة معتمدة؛ الجدول المقترح ينتظر أي اعتراض |
 | Owned buffers | لم يبدأ |
 | Move semantics وفحص ما بعد النقل | لم يبدأ |
 | Borrow checker (lexical) | لم يبدأ |

@@ -174,7 +174,7 @@ var r = m.reshape(3, 2);   // [[1, 2], [3, 4], [5, 6]]
 | `elementSize` و `dataByteSize` | Core | تم للمستطيلة |
 | API شامل | Standard Library | 2.4 |
 | Search، Sorting، Functional ops، Aggregation | Standard Library | الموجود في `Core` للديناميكية، والباقي 2.4 |
-| Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` (هي flatten)، و `transpose()` للـ rank 2. الباقي لم يبدأ |
+| Reshape، Flatten، Transpose، Axis manipulation | Standard Library | `toArray()` (هي flatten)، و `reshape`، و `transpose()` للـ rank 2. الباقي لم يبدأ |
 | Broadcasting، Vector/Matrix/Tensor ops، Statistics | `Nawa.Numerics` | لاحقًا |
 | Sparse | `Nawa.Numerics` | لاحقًا |
 | FFI للمصفوفات | Compiler Core | مع مرحلة FFI |
