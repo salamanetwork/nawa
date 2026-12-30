@@ -346,7 +346,8 @@ fn parse(source: &str, file: usize) -> Result<Program, String> {
 mod tests {
     #[test]
     fn the_runtime_knows_the_modules() {
-        let here: Vec<&str> = super::STANDARD.iter().map(|(name, _)| *name).collect();
+        let here: Vec<&str> = super::STANDARD.iter().chain(super::FRONT_ONLY_STANDARD.iter())
+            .map(|(name, _)| *name).collect();
         assert_eq!(here, crate::sources::MODULES);
     }
 }
