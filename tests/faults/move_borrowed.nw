@@ -1,0 +1,13 @@
+// Breaks an ownership rule on purpose (tests/faults.rs): The owner is moved while a borrow block holds a view of it.
+// The real compiler refuses this program.
+import Nawa.IO;
+import Nawa.Types.*;
+
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(2);
+    borrow b as v
+        eat(move b);
+    end
+end

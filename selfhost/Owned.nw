@@ -1504,6 +1504,11 @@ end
 
 // The class of one kind of item, and what makes one
 function writtenOwned(element as String) as String
+    // Only under "--check-memory": an ordinary build has no call here
+    var moving = "";
+    if watched() then
+        moving = "        nwMemory.moving(self.handle);\n";
+    end
     var format = itemFormat(element);
     var kind = itemKind_(element);
     var width = format % 16;
@@ -1521,6 +1526,7 @@ function writtenOwned(element as String) as String
         + "        nwMemory.store${kind}(self.handle, index, value);\n    end\n"
         // The buffer goes to a new holder; this one has nothing left to release
         + "    function take() as nwOwned\n"
+        + moving
         + "        var made = new nwOwned(self.handle, self.count);\n"
         + "        self.handle = 0;\n        self.count = 0;\n        return made;\n    end\n"
         // The other holder's buffer replaces this one's
@@ -1550,7 +1556,8 @@ function writtenOwnedMemory() as String
         + "    static native function make(count as Int, format as Int) as Int;\n"
         + "    static native function free(handle as Int) as Void;\n"
         + "    static native function lend(handle as Int, mutable as Bool) as Void;\n"
-        + "    static native function back(handle as Int, mutable as Bool) as Void;\n";
+        + "    static native function back(handle as Int, mutable as Bool) as Void;\n"
+        + "    static native function moving(handle as Int) as Void;\n";
     var kinds = ["Int", "Long", "Float", "Bool", "Char"];
     var types = ["Int", "nwLong", "Float", "Bool", "Char"];
     for i in 0..<kinds.length do

@@ -1,0 +1,13 @@
+// Breaks an ownership rule on purpose (tests/faults.rs): Two writable borrows of one buffer at the same call.
+// The real compiler refuses this program.
+import Nawa.IO;
+import Nawa.Types.*;
+
+function eat(take x as OwnedBuffer of Int32)
+end
+function two(borrow mut a as MutableView of Int32, borrow mut c as MutableView of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(2);
+    two(borrow mut b, borrow mut b);
+end

@@ -43,6 +43,7 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_owned_free(i64)",
         "declare void @nawa_rt_owned_lend(i64, i64, i64)",
         "declare void @nawa_rt_owned_back(i64, i64, i64)",
+        "declare void @nawa_rt_owned_moving(i64, i64)",
         "declare i64 @nawa_rt_checked_owned_make(i64, i64, i64)",
         "declare void @nawa_rt_checked_owned_free(i64, i64)",
         "declare i64 @nawa_rt_checked_owned_load(i64, i64, i64)",
@@ -51,6 +52,7 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_checked_owned_store_float(i64, i64, double, i64)",
         "declare void @nawa_rt_checked_owned_lend(i64, i64, i64)",
         "declare void @nawa_rt_checked_owned_back(i64, i64, i64)",
+        "declare void @nawa_rt_checked_owned_moving(i64, i64)",
         "declare i64 @nawa_rt_owned_load(i64, i64, i64)",
         "declare double @nawa_rt_owned_load_float(i64, i64, i64)",
         "declare void @nawa_rt_owned_store(i64, i64, i64, i64)",
@@ -2191,6 +2193,8 @@ class LlvmFunction
                     var mode = self.temporary("zext i1 ${v[1]} to i64");
                     var which = name[13..<name.length];     // "lend" or "back"
                     self.line("call void @${self.ownedCall()}${which}(i64 ${v[0]}, i64 ${mode}, i64 ${self.at})");
+                case "owned memory.moving" then
+                    self.line("call void @${self.ownedCall()}moving(i64 ${v[0]}, i64 ${self.at})");
                 case "Memory.used" then
                     self.line("${r} = call i64 @nawa_rt_memory_used()");
                 case "Memory.limit" then

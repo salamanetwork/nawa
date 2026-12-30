@@ -1,0 +1,12 @@
+// Breaks an ownership rule on purpose (tests/faults.rs): A buffer that a call gives and nobody keeps.
+// The real compiler refuses this program.
+import Nawa.IO;
+import Nawa.Types.*;
+
+function make() as OwnedBuffer of Int32
+    return owned Buffer of Int32(2);
+end
+function main()
+    make();
+    echo!("done");
+end

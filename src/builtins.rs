@@ -79,6 +79,7 @@ pub enum Builtin {
     OwnedFree,
     OwnedLend,
     OwnedBack,
+    OwnedMoving,
     OwnedLoadInt,
     OwnedLoadLong,
     OwnedLoadFloat,
@@ -133,6 +134,11 @@ fn owned_call(builtin: Builtin, stack: &mut Vec<Value>) -> Result<Value, String>
                 } else {
                     block.back(mutable)?;
                 }
+                Value::Nothing
+            }
+            // Only under NAWA_CHECK_MEMORY
+            OwnedMoving => {
+                table.block(pop_int(stack)?)?.moving()?;
                 Value::Nothing
             }
             OwnedLoadInt | OwnedLoadLong | OwnedLoadFloat | OwnedLoadBool | OwnedLoadChar => {
@@ -200,6 +206,7 @@ impl Builtin {
             ("owned memory", "free") => OwnedFree,
             ("owned memory", "lend") => OwnedLend,
             ("owned memory", "back") => OwnedBack,
+            ("owned memory", "moving") => OwnedMoving,
             ("owned memory", "loadInt") => OwnedLoadInt,
             ("owned memory", "loadLong") => OwnedLoadLong,
             ("owned memory", "loadFloat") => OwnedLoadFloat,
@@ -275,7 +282,8 @@ impl Builtin {
             | OwnedLoadChar | OwnedStoreInt | OwnedStoreLong | OwnedStoreFloat | OwnedStoreBool
             | OwnedStoreChar
             | OwnedLend
-            | OwnedBack => owned_call(self, stack)?,
+            | OwnedBack
+            | OwnedMoving => owned_call(self, stack)?,
             MemoryUsed => Value::Int(i64::try_from(crate::meter::used()).unwrap_or(i64::MAX)),
             ConsoleError => {
                 let text = pop_text(stack)?;

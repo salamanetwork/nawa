@@ -82,6 +82,15 @@ impl Block {
         Ok(())
     }
 
+    /// The buffer is about to go to another holder. The compiler has proved
+    /// that nothing borrows it; under "--check-memory" this checks the proof
+    pub fn moving(&self) -> Result<(), String> {
+        if self.writer || self.readers > 0 {
+            return Err("this buffer is moved while it is borrowed".into());
+        }
+        Ok(())
+    }
+
     // Where item "index" is, when there is one
     fn place(&self, index: i64) -> Result<usize, String> {
         match usize::try_from(index) {
@@ -274,6 +283,19 @@ mod diagnostics_tests {
         assert!(one.lend(true).is_err());
         one.back(true).unwrap();
         assert!(one.back(true).is_err());
+    }
+
+    #[test]
+    fn a_borrowed_buffer_is_not_moved() {
+        let mut one = block();
+        assert!(one.moving().is_ok());
+        one.lend(false).unwrap();
+        assert!(one.moving().unwrap_err().contains("moved while it is borrowed"));
+        one.back(false).unwrap();
+        one.lend(true).unwrap();
+        assert!(one.moving().is_err());
+        one.back(true).unwrap();
+        assert!(one.moving().is_ok());
     }
 
     // A module could be written to ask for any handle: none but a live one

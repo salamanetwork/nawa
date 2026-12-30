@@ -45,7 +45,13 @@ pub fn run(
     input: &mut dyn BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    fresh(program, program.entry, args, input, out)
+    fresh(program, program.entry, args, input, out)?;
+    // The same words as a built program under "--check-memory"
+    let left = crate::owned::live();
+    if left > 0 && std::env::var_os("NAWA_CHECK_MEMORY").is_some() {
+        eprintln!("memory leak: {left} owned buffers were never released");
+    }
+    Ok(())
 }
 
 /// Runs one "test" block, with fresh memory

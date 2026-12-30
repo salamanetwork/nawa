@@ -1131,6 +1131,11 @@ pub extern "C" fn nawa_rt_owned_back(handle: i64, mutable: i64, line: i64) {
     or_fail(block(handle, line).back(mutable != 0), line)
 }
 
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_moving(handle: i64, line: i64) {
+    or_fail(block(handle, line).moving(), line)
+}
+
 // Under "--check-memory" a handle is not an address: it is looked up in the
 // table of "owned.rs", so that an old one is reported, never followed
 static OWNED: std::sync::Mutex<owned::Table> = std::sync::Mutex::new(owned::Table::new());
@@ -1200,6 +1205,11 @@ pub extern "C" fn nawa_rt_checked_owned_lend(handle: i64, mutable: i64, line: i6
 #[no_mangle]
 pub extern "C" fn nawa_rt_checked_owned_back(handle: i64, mutable: i64, line: i64) {
     checked(handle, line, |b| b.back(mutable != 0))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_moving(handle: i64, line: i64) {
+    checked(handle, line, |b| b.moving())
 }
 
 #[no_mangle]

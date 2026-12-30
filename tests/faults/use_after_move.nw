@@ -1,0 +1,12 @@
+// Breaks an ownership rule on purpose (tests/faults.rs): An owner is read after its buffer was moved away.
+// The real compiler refuses this program.
+import Nawa.IO;
+import Nawa.Types.*;
+
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(2);
+    eat(move b);
+    echo!(b[0]);
+end
