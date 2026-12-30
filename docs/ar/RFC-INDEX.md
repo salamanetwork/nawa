@@ -14,9 +14,10 @@
 
 | الوثيقة | الحالة | commits التنفيذ |
 | --- | --- | --- |
-| [الملكية والاستعارة](OWNERSHIP.md) | منفذ جزئيًا (المراحل 3 إلى 5.6، و5.6 تنتظر المراجعة) | 90decfd، 1ac52f2، 95d2583، 296cefa، da5f1a2، c10aabf |
+| [الملكية والاستعارة](OWNERSHIP.md) | منفذ جزئيًا (المراحل 3 إلى 6، معتمدة) | 90decfd، 1ac52f2، 95d2583، 296cefa، da5f1a2، c10aabf |
 | [‏Reborrowing](REBORROWING-RFC.md) | مقترح، غير معتمد | لا يوجد |
 | [العقود على دوال الـ buffers](CONTRACTS-RFC.md) | مقترح، غير معتمد | لا يوجد |
+| [استثناء ربط للـ runtime](RUNTIME-EXCEPTION-RFC.md) | مقترح، غير معتمد | لا شيء |
 | [الاقتراح الأول للاثنين](OWNERSHIP-NEXT.md) | مستبدَل | لا يوجد |
 | [المصفوفات](ARRAYS.md) | منفذ جزئيًا | 4e469d6 |
 | [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | git history |

@@ -1,0 +1,20 @@
+// A task reads manual memory that was freed before it ran: "--check-memory" says so
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+function first(values as Slice of Int32) as Int
+    unsafe
+        return values[0];
+    end
+end
+
+function main()
+    unsafe
+        var block = Memory.allocate of Int32(4);
+        block[0] = 7;
+        var later = spawn first(block);
+        Memory.free(block);
+        echo!(later.wait());
+    end
+end

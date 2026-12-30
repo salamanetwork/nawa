@@ -47,16 +47,30 @@ still box it.
 2. **Phase 5, done:** safety audit, ownership analysis along the paths of a program, reassignment.
 3. **Phase 5, done:** ownership diagnostics under `--check-memory` and benchmarks.
 4. **Phase 5.6, done (review closure):** macro audit, more path tests, end-to-end diagnostic tests,
-   missing measurements, license, documentation. **Stopped here for review; Phase 6 is not started.**
+   missing measurements, license, documentation. Accepted.
 5. **Design only, not approved for implementation:** [reborrowing](REBORROWING-RFC.md),
    [contracts on borrowing functions](CONTRACTS-RFC.md).
 
-**Checkpoint `phase-5-checkpoint`:** commit `f644eef` (CI and Dist passed; Bench passed on `b37af30`,
-the last code change).
+**Ownership series, Phase 6, memory integration and validation: done and accepted** (30 December
+2026). It tests how the existing memory models work together and adds no features. It is functional
+acceptance within the documented scope, not a proof of memory safety.
 
-**Phase 6 of the ownership series: memory integration and validation** (authorized 30 December 2026).
-It tests how the existing memory models work together and adds no features. It is not the
-"Independence" work listed below, which has not started.
+Checkpoints (the tags could not be published from the working session, so the commits are recorded
+here):
+
+| Checkpoint | Commit |
+| --- | --- |
+| `phase-5-checkpoint` | `f644eefcdce81a4fc0a70718c39c1e0ab8a43ca3` |
+| `ownership-memory-integration-checkpoint` | `a3c8eaaafe802c439224dc0b4aa270d3d4f0cec9` |
+
+**Two tracks.** The ownership series and the main roadmap both number their steps. A step is named by
+its track and title: "Ownership: Memory Integration" is not "Main roadmap: Independence", which has
+not started. Old numbers stay as they are.
+
+## Source readability and multiline validation
+
+A separate, narrow milestone: long lines in any construct, with the existing syntax. See the
+[style guide](NAWA-STYLE-GUIDE.md) and the [formatter specification](FORMATTER-SPEC.md).
 
 ## Later phases
 

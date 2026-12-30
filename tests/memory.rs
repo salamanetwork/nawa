@@ -68,6 +68,16 @@ fn the_memory_models_work_together() {
         }
     }
 
+    // Using freed manual memory is the author's error. The checked program stops
+    // with a report while the block is still held, inside a task too. Without
+    // the check the value is undefined, so nothing is said about it here
+    let program = scratch.join(format!("freed{}", std::env::consts::EXE_SUFFIX));
+    let built = command(root, &["build", "tests/memory/freed_task.nw", "--check-memory", "-o",
+                                program.to_str().unwrap()]).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let (code, out, err) = said(Command::new(&program).output().unwrap());
+    assert!(code != Some(0) && out.is_empty() && err.contains("use after free"), "{out}\n{err}");
+
     for case in include_str!("memory/refused.txt").replace("\r\n", "\n").split("---\n") {
         let wanted = case.lines().next().unwrap().trim_start_matches("// ");
         std::fs::write(scratch.join("wrong.nw"), case).unwrap();

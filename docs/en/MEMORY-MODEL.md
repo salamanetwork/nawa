@@ -92,9 +92,14 @@ Safe code cannot make an address up: there is no `new` for a pointer or slice, a
 | `Memory.cast` with wrong alignment | always found | found |
 | `free` of an address that does not start a live block | found | found |
 | Double free | **may be missed** if the address was reused | found while the block is held (last 16 MB) |
-| Use after free | not found (undefined) | same limit |
+| Use after free | not found (undefined) | found while the block is held (last 16 MB) |
 | Reading outside a block | not found (undefined) | found if outside every block, not inside another |
 | Leaks | no | report at exit |
+
+A use after free is reported, also inside a task, while the freed block is still held: the last 16 MB
+of freed blocks. After more was freed, or when the address was given out again, it is **not** found.
+The check looks at addresses, not at which pointer is used. `--check-memory` is a help for finding
+errors and is not a proof of memory safety.
 
 ## Identity, lifetime and provenance of pointers
 
