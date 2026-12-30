@@ -26,6 +26,8 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
   refused.
 
 ### Documentation
+- The historical documents have English counterparts and are marked as archived; the book is built
+  in English and in Arabic from the current documents.
 - English is the canonical documentation, with a complete Arabic companion; new index, getting
   started, reference, command line, architecture, testing, glossary and contributor documents.
 - Documentation checker (`tools/check_docs.py`).
