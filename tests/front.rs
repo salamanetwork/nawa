@@ -75,12 +75,12 @@ fn the_new_front_behaves_as_nawa_does() {
     std::fs::write(scratch.join("Nawa/Statistics.nw"), "class Wrong end").unwrap();
     std::fs::write(scratch.join("official.nw"), "import Nawa.Statistics; import Nawa.IO; echo! Statistics.sum([1.0, 2.0]);").unwrap();
     let (code, out, err) = run(&scratch, &["official.nw"], "");
-    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "3\n", ""));
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "3.0\n", ""));
     let (code, _, err) = run(&scratch, &["--legacy-front", "official.nw"], "");
     assert!(code != Some(0) && err.contains("requires the Nawa front end"), "{err}");
     // Explicit imports also work in the self-hosted REPL.
     let (_, out, _) = run(&scratch, &[], "import Nawa.Statistics;\nStatistics.sum([1.0, 2.0])\n");
-    assert!(out.ends_with("> 3\n> \n"), "{out}");
+    assert!(out.ends_with("> 3.0\n> \n"), "{out}");
 
     // A failed test or REPL input gives back its buffers, also moved ones
     let (code, out, _) = run(root, &["test", "tests/newfront/ownedfail.nw"], "");
