@@ -1,0 +1,87 @@
+// Pure NAWA vector and rank-2 rectangular matrix operations.
+import Nawa.Math;
+
+class LinearAlgebra
+    public
+        static function dot(a as Array of Float, b as Array of Float) as Float
+            requires a.length == b.length
+            var total = 0.0;
+            var compensation = 0.0;
+            for i in 0..<a.length do
+                var adjusted = a[i] * b[i] - compensation;
+                var nextTotal = total + adjusted;
+                compensation = (nextTotal - total) - adjusted;
+                total = nextTotal;
+            end
+            return total;
+        end
+
+        static function squaredNorm(values as Array of Float) as Float
+            return LinearAlgebra.dot(values, values);
+        end
+
+        // Scaled sum of squares avoids avoidable overflow in x*x.
+        static function norm(values as Array of Float) as Float
+            var scale = 0.0;
+            var scaledSquares = 1.0;
+            for value in values do
+                var magnitude = Math.abs(value);
+                if magnitude != 0.0 then
+                    if scale < magnitude then
+                        var ratio = scale / magnitude;
+                        scaledSquares = 1.0 + scaledSquares * ratio * ratio;
+                        scale = magnitude;
+                    else
+                        var ratio = magnitude / scale;
+                        scaledSquares += ratio * ratio;
+                    end
+                end
+            end
+            if scale == 0.0 then
+                return 0.0;
+            end
+            return scale * Math.sqrt(scaledSquares);
+        end
+
+        static function add(a as Array of Float, b as Array of Float) as Array of Float
+            requires a.length == b.length
+            var output as Array of Float = [];
+            for i in 0..<a.length do
+                output.add(a[i] + b[i]);
+            end
+            return output;
+        end
+
+        static function scale(values as Array of Float, factor as Float) as Array of Float
+            var output as Array of Float = [];
+            for value in values do
+                output.add(value * factor);
+            end
+            return output;
+        end
+
+        static function multiply(a as Array with rank 2 of Float, b as Array with rank 2 of Float) as Array with rank 2 of Float
+            requires a.shape()[1] == b.shape()[0]
+            var aShape = a.shape();
+            var bShape = b.shape();
+            var rows = aShape[0];
+            var inner = aShape[1];
+            var columns = bShape[1];
+            var output as Array of Float[rows, columns];
+            for i in 0..<rows do
+                for j in 0..<columns do
+                    var total = 0.0;
+                    var compensation = 0.0;
+                    for k in 0..<inner do
+                        var adjusted = a[i, k] * b[k, j] - compensation;
+                        var nextTotal = total + adjusted;
+                        compensation = (nextTotal - total) - adjusted;
+                        total = nextTotal;
+                    end
+                    output[i, j] = total;
+                end
+            end
+            return output;
+        end
+    end
+end

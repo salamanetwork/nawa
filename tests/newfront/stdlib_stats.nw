@@ -1,0 +1,8 @@
+// Import the official module only; Math must be a transitive dependency.
+import Nawa.Statistics;
+import Nawa.IO;
+var values as Array of Float = [1.0, 2.0, 3.0];
+assert Statistics.mean(values) == 2.0;
+assert Statistics.sampleVariance(values) == 1.0;
+assert Statistics.sampleStdDev(values) == 1.0;
+echo!("statistics OK");
