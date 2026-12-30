@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 // The one place where the ownership pass records a mistake
-const RECORD: &str = "self.mistake = \"line ${self.line}: ${message}\";";
+const RECORD: &str = "self.mistake = said;";
 
 // Each program, the line its report points at, and the words of the report
 const FAULTS: [(&str, u32, &str); 5] = [
