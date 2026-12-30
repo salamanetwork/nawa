@@ -1,0 +1,28 @@
+// Reads and writes through a borrow: a call into the runtime each, which clang
+// cannot inline
+import Nawa.IO;
+import Nawa.Types.*;
+
+function fill(borrow mut v as MutableView of Int32, round as Int)
+    for i in 0..<v.length do
+        v[i] = i % 100 + round;
+    end
+end
+
+function sum(borrow v as View of Int32) as Int
+    var total = 0;
+    for i in 0..<v.length do
+        total += v[i];
+    end
+    return total;
+end
+
+function main()
+    var b = owned Buffer of Int32(1000000);
+    var total = 0;
+    for round in 0..<20 do
+        fill(borrow mut b, round);
+        total += sum(borrow b);
+    end
+    echo!(total, Memory.owned());
+end

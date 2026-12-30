@@ -120,6 +120,8 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
         MemoryOwned => fixed(&[], I64),
         OwnedMake => fixed(&[I64, I64], I64),
         OwnedFree => fixed(&[I64], Void),
+        OwnedLend => fixed(&[I64, Bool], Void),
+        OwnedBack => fixed(&[I64, Bool], Void),
         OwnedLoadInt => fixed(&[I64, I64], I64),
         OwnedLoadLong => fixed(&[I64, I64], U64),
         OwnedLoadFloat => fixed(&[I64, I64], F64),

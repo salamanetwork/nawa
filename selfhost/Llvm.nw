@@ -41,6 +41,16 @@ function llvmDeclarations() as String
         "declare i64 @nawa_rt_memory_owned()",
         "declare i64 @nawa_rt_owned_make(i64, i64, i64)",
         "declare void @nawa_rt_owned_free(i64)",
+        "declare void @nawa_rt_owned_lend(i64, i64, i64)",
+        "declare void @nawa_rt_owned_back(i64, i64, i64)",
+        "declare i64 @nawa_rt_checked_owned_make(i64, i64, i64)",
+        "declare void @nawa_rt_checked_owned_free(i64, i64)",
+        "declare i64 @nawa_rt_checked_owned_load(i64, i64, i64)",
+        "declare double @nawa_rt_checked_owned_load_float(i64, i64, i64)",
+        "declare void @nawa_rt_checked_owned_store(i64, i64, i64, i64)",
+        "declare void @nawa_rt_checked_owned_store_float(i64, i64, double, i64)",
+        "declare void @nawa_rt_checked_owned_lend(i64, i64, i64)",
+        "declare void @nawa_rt_checked_owned_back(i64, i64, i64)",
         "declare i64 @nawa_rt_owned_load(i64, i64, i64)",
         "declare double @nawa_rt_owned_load_float(i64, i64, i64)",
         "declare void @nawa_rt_owned_store(i64, i64, i64, i64)",
@@ -1078,6 +1088,14 @@ class LlvmFunction
         function LlvmFunction(code as Code, world as LlvmWorld) as Self
             self.code = code;
             self.world = world;
+        end
+
+        // Under "--check-memory" a buffer is reached through a checked table
+        function ownedCall() as String
+            if Env.get("NAWA_CHECK_MEMORY") != null then
+                return "nawa_rt_checked_owned_";
+            end
+            return "nawa_rt_owned_";
         end
 
         function line(text as String)
@@ -2138,30 +2156,41 @@ class LlvmFunction
                 case "Memory.owned" then
                     self.line("${r} = call i64 @nawa_rt_memory_owned()");
                 case "owned memory.make" then
-                    self.line("${r} = call i64 @nawa_rt_owned_make(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @nawa_rt_native_checking()");
+                    end
+                    self.line("${r} = call i64 @${self.ownedCall()}make(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                 case "owned memory.free" then
-                    self.line("call void @nawa_rt_owned_free(i64 ${v[0]})");
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @${self.ownedCall()}free(i64 ${v[0]}, i64 ${self.at})");
+                    else
+                        self.line("call void @${self.ownedCall()}free(i64 ${v[0]})");
+                    end
                 case "owned memory.loadInt", "owned memory.loadLong" then
-                    self.line("${r} = call i64 @nawa_rt_owned_load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    self.line("${r} = call i64 @${self.ownedCall()}load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                 case "owned memory.loadFloat" then
-                    self.line("${r} = call double @nawa_rt_owned_load_float(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    self.line("${r} = call double @${self.ownedCall()}load_float(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                 case "owned memory.loadBool" then
-                    var found = self.temporary("call i64 @nawa_rt_owned_load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    var found = self.temporary("call i64 @${self.ownedCall()}load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                     self.line("${r} = icmp ne i64 ${found}, 0");
                 case "owned memory.loadChar" then
-                    var found = self.temporary("call i64 @nawa_rt_owned_load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    var found = self.temporary("call i64 @${self.ownedCall()}load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                     self.line("${r} = trunc i64 ${found} to i32");
                 case "owned memory.storeInt", "owned memory.storeLong" then
-                    self.line("call void @nawa_rt_owned_store(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
+                    self.line("call void @${self.ownedCall()}store(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
                 case "owned memory.storeFloat" then
-                    self.line("call void @nawa_rt_owned_store_float(i64 ${v[0]}, i64 ${v[1]}, double ${v[2]}, i64 ${self.at})");
+                    self.line("call void @${self.ownedCall()}store_float(i64 ${v[0]}, i64 ${v[1]}, double ${v[2]}, i64 ${self.at})");
                 case "owned memory.storeBool", "owned memory.storeChar" then
                     var from = "i32";
                     if name == "owned memory.storeBool" then
                         from = "i1";
                     end
                     var wide = self.temporary("zext ${from} ${v[2]} to i64");
-                    self.line("call void @nawa_rt_owned_store(i64 ${v[0]}, i64 ${v[1]}, i64 ${wide}, i64 ${self.at})");
+                    self.line("call void @${self.ownedCall()}store(i64 ${v[0]}, i64 ${v[1]}, i64 ${wide}, i64 ${self.at})");
+                case "owned memory.lend", "owned memory.back" then
+                    var mode = self.temporary("zext i1 ${v[1]} to i64");
+                    var which = name[13..<name.length];     // "lend" or "back"
+                    self.line("call void @${self.ownedCall()}${which}(i64 ${v[0]}, i64 ${mode}, i64 ${self.at})");
                 case "Memory.used" then
                     self.line("${r} = call i64 @nawa_rt_memory_used()");
                 case "Memory.limit" then

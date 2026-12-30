@@ -37,7 +37,7 @@ is not a stable interface.
 | `-o name` | Name of the executable |
 | `--emit-llvm` | Write the LLVM IR |
 | `--no-source` | Do not keep source lines in the executable (errors show file and line only) |
-| `--check-memory` | Check manual (`unsafe`) memory at run time. Slower. See [Systems](SYSTEMS.md) |
+| `--check-memory` | Check manual (`unsafe`) memory and [owned buffers](OWNERSHIP.md) at run time. Slower. See [Systems](SYSTEMS.md) |
 | `--link <library>` | Link an object file or library for `external function` (`--link sum.o`, `--link m`) |
 
 ## Front ends

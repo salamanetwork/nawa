@@ -18,6 +18,7 @@
 // not used afterwards. No flag is needed at run time: "take()" empties the old
 // holder, and releasing an empty holder does nothing.
 import Nawa.Text;
+import Nawa.Env;
 import Nawa.Set;
 import Ast;
 import Walk;
@@ -27,6 +28,12 @@ import Parser;
 // Where the code written here is said to be: in the standard library
 const OWNED_FILE = 4102;
 const OWNED_STRIDE = 1000000;
+
+// Under "--check-memory" the program also counts its borrows while it runs: a
+// check of what this pass proved, so that a mistake of the compiler is reported
+function watched() as Bool
+    return Env.get("NAWA_CHECK_MEMORY") != null;
+end
 
 // The bytes of one item, plus 16 when it has a sign and 32 for a "Float32";
 // 0 for a type that cannot be in a buffer
@@ -1064,6 +1071,15 @@ class Ownership inherits Walker
             return made;
         end
 
+        // "name.lend(mutable);" and "defer name.back(mutable);"
+        function watch(name as String, mutable as Bool, line as Int) as Array of Stmt
+            var given = [new Arg("", node(ExprKind.BoolValue(mutable)))];
+            var lend = new Stmt(line, StmtKind.Evaluate(self.method(name, "lend", given)));
+            var again = [new Arg("", node(ExprKind.BoolValue(mutable)))];
+            var back = new Stmt(line, StmtKind.Evaluate(self.method(name, "back", again)));
+            return [lend, new Stmt(line, StmtKind.Deferred(back))];
+        end
+
         // "borrow b as v ... end": inside, "v" is the same buffer and "b" is
         // lent. After the block neither is
         function borrowBlock(s as Stmt, view as String, value as Expr, body as Array of Stmt) as Stmt
@@ -1099,6 +1115,11 @@ class Ownership inherits Walker
             var same = StmtKind.VarDecl(view, none, [node(ExprKind.Name(owner))]);
             var made = [new Stmt(s.line, StmtKind.Evaluate(node(ExprKind.Name("scope#")))),
                         new Stmt(s.line, same)];
+            if watched() then
+                for extra in self.watch(view, mutable, s.line) do
+                    made.add(extra);
+                end
+            end
             for next in walked do
                 made.add(next);
             end
@@ -1424,6 +1445,12 @@ class Ownership inherits Walker
                     shown.shows(signature.lends[i], signature.shown[i]);
                     self.held.add(shown);
                     params[i] = new ParamDecl(p.name, self.classType(signature.shown[i]), p.fallback, p.rest, "");
+                    if watched() then
+                        // Counted by the function, so every way of calling it is
+                        for extra in self.watch(p.name, signature.lends[i] == "MutableView", f.line) do
+                            first.add(extra);
+                        end
+                    end
                 else
                     var fallback = self.all(p.fallback);
                     params[i] = new ParamDecl(p.name, self.typeRef(kind), fallback, p.rest, p.mode);
@@ -1504,6 +1531,10 @@ function writtenOwned(element as String) as String
         // Its buffer is another holder's now: nothing is released
         + "    function empty()\n"
         + "        self.handle = 0;\n        self.count = 0;\n    end\n"
+        + "    function lend(mutable as Bool)\n"
+        + "        nwMemory.lend(self.handle, mutable);\n    end\n"
+        + "    function back(mutable as Bool)\n"
+        + "        nwMemory.back(self.handle, mutable);\n    end\n"
         + "    function release()\n"
         + "        nwMemory.free(self.handle);\n        self.handle = 0;\n        self.count = 0;\n    end\n"
         + "end\n"
@@ -1517,7 +1548,9 @@ end
 function writtenOwnedMemory() as String
     var made = "class nwMemory\npublic\n"
         + "    static native function make(count as Int, format as Int) as Int;\n"
-        + "    static native function free(handle as Int) as Void;\n";
+        + "    static native function free(handle as Int) as Void;\n"
+        + "    static native function lend(handle as Int, mutable as Bool) as Void;\n"
+        + "    static native function back(handle as Int, mutable as Bool) as Void;\n";
     var kinds = ["Int", "Long", "Float", "Bool", "Char"];
     var types = ["Int", "nwLong", "Float", "Bool", "Char"];
     for i in 0..<kinds.length do

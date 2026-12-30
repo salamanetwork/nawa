@@ -42,6 +42,6 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 
 ## القياسات
 
-البرامج في `bench/`، و `tools/bench.py` يقيس الوسيط وزمن البدء والذاكرة، و `bench/newfront/{arrays,owned,borrow}/run.py <nawa>` تقيس ميزة واحدة.
+البرامج في `bench/`، و `tools/bench.py` يقيس الوسيط وزمن البدء والذاكرة، و `bench/newfront/{arrays,owned,borrow,ownership}/run.py <nawa>` تقيس ميزة واحدة.
 
 سجّل مع كل رقم: التاريخ، والـ commit، والجهاز، ونظام التشغيل، ونسخة `clang`، وعدد المرات والمدى. لا تقارن أرقام جهازين مختلفين. القياس المحسّن قد يحذف العمل الذي يقيسه (inlining أو حذف الحجز)، فالرقم الصغير لا يثبت أن الشيء مجاني. النتائج السابقة محفوظة في وثيقة كل ميزة وفي [سجل الـ NIR module](NIR-MODULE-POC.md). النتائج المقاسة لا تُعدَّل بل يُضاف إليها.

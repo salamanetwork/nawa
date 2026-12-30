@@ -64,12 +64,12 @@ use of `box` in `selfhost/Llvm.nw` must be added to the tests.
 - `View` and `MutableView` have no representation of their own: they are the same object reference.
   Nothing is allocated or copied, and all restrictions are compile-time.
 
-### Ownership diagnostics with --check-memory (design, not implemented)
+### Ownership diagnostics with --check-memory
 
-The VM already detects stale or invalid handles and double release (a table with a generation per
-slot). A built program relies on the compiler's proof. The design: with `--check-memory` the runtime
-uses the same table instead of the address, and a borrow counter in the block, maintained by code the
-pass emits in this mode only. It stays separate from the checks of raw `Memory.allocate`.
+In this mode the handle of a built program is not the address: it is a slot and a generation in the
+same table the VM uses (`src/owned.rs`), reached through separate `nawa_rt_checked_owned_*`
+functions. A normal build calls the unchecked functions and contains none of this. See
+[Ownership](OWNERSHIP.md#run-time-diagnostics).
 
 ## Measurement
 

@@ -1,0 +1,13 @@
+// Ten million new buffers for one owner
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var b = owned Buffer of Int32(4);
+    var total = 0;
+    for i in 0..<10000000 do
+        b = owned Buffer of Int32(4);
+        total += b.length;
+    end
+    echo!(total, Memory.owned());
+end

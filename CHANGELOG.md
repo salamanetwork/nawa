@@ -9,6 +9,7 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 ### Ownership, phase 5 (in progress)
 - A buffer may be moved inside `if`, `match`, loops and `try`; a use where it may be gone is refused.
 - An owner may be given a new buffer: `b = owned Buffer of T(n)`, `b = move c`, `b = make()`.
+- `--check-memory` also checks owned buffers: old handles, double release, borrow conflicts, leaks.
 
 ### Fixed
 - `defer`, and so an `OwnedBuffer`, in a constructor no longer stops the compilation.

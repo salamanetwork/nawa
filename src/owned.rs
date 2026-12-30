@@ -24,6 +24,9 @@ pub struct Block {
     signed: bool,
     single: bool,
     bytes: Vec<u8>,
+    // Borrows, counted only under "--check-memory"
+    readers: u32,
+    writer: bool,
 }
 
 pub const GONE: &str = "this buffer was moved or released";
@@ -47,7 +50,36 @@ impl Block {
         bytes.resize(size, 0);
         crate::meter::took(size);
         LIVE.fetch_add(1, Ordering::Relaxed);
-        Ok(Block { count: items, width, signed: format & SIGNED != 0, single: format & SINGLE != 0, bytes })
+        let (signed, single) = (format & SIGNED != 0, format & SINGLE != 0);
+        Ok(Block { count: items, width, signed, single, bytes, readers: 0, writer: false })
+    }
+
+    /// A borrow begins. The compiler has proved that it may; this is the check
+    /// of the compiler, under "--check-memory"
+    pub fn lend(&mut self, mutable: bool) -> Result<(), String> {
+        if self.writer || (mutable && self.readers > 0) {
+            return Err("conflicting borrows of this buffer".into());
+        }
+        if mutable {
+            self.writer = true;
+        } else {
+            self.readers += 1;
+        }
+        Ok(())
+    }
+
+    /// A borrow ends
+    pub fn back(&mut self, mutable: bool) -> Result<(), String> {
+        let lent = if mutable { self.writer } else { self.readers > 0 };
+        if !lent {
+            return Err("a borrow of this buffer ends that never began".into());
+        }
+        if mutable {
+            self.writer = false;
+        } else {
+            self.readers -= 1;
+        }
+        Ok(())
     }
 
     // Where item "index" is, when there is one
@@ -88,9 +120,191 @@ impl Block {
     }
 }
 
+struct Slot {
+    round: u32,          // How often this place has been used
+    block: Option<Block>,
+    born: u64,           // Which buffer it holds
+    freed_at: i64,       // Where the last one was released, or 0
+}
+
+/// Buffers reached by a number that is checked: the place in the table and how
+/// often that place has been used. An old number stops working when its buffer
+/// is released, even after the place holds another one. The VM always works
+/// this way; a built program does under "--check-memory"
+#[derive(Default)]
+pub struct Table {
+    slots: Vec<Slot>,
+    free: Vec<usize>,
+    made: u64,
+}
+
+impl Table {
+    #[allow(dead_code)] // For the runtime of built programs
+    pub const fn new() -> Table {
+        Table { slots: Vec::new(), free: Vec::new(), made: 0 }
+    }
+
+    pub fn add(&mut self, block: Block) -> i64 {
+        let at = self.free.pop().unwrap_or_else(|| {
+            self.slots.push(Slot { round: 0, block: None, born: 0, freed_at: 0 });
+            self.slots.len() - 1
+        });
+        self.slots[at].block = Some(block);
+        self.slots[at].born = self.made;
+        self.made += 1;
+        (i64::from(self.slots[at].round) << 32) | (at as i64 + 1)
+    }
+
+    fn place(&self, handle: i64) -> Option<usize> {
+        let at = ((handle & 0xFFFF_FFFF) as usize).checked_sub(1)?;
+        let slot = self.slots.get(at)?;
+        (slot.block.is_some() && i64::from(slot.round) == handle >> 32).then_some(at)
+    }
+
+    pub fn block(&mut self, handle: i64) -> Result<&mut Block, String> {
+        let at = self.place(handle).ok_or(GONE)?;
+        self.slots[at].block.as_mut().ok_or_else(|| GONE.into())
+    }
+
+    /// The line that released the buffer of an old handle, when still known
+    #[allow(dead_code)]
+    pub fn freed_at(&self, handle: i64) -> Option<i64> {
+        let at = ((handle & 0xFFFF_FFFF) as usize).checked_sub(1)?;
+        let slot = self.slots.get(at)?;
+        let just_before = i64::from(slot.round) == (handle >> 32) + 1;
+        (just_before && slot.freed_at != 0).then_some(slot.freed_at)
+    }
+
+    /// Releases the buffer of "handle"; 0 is a holder that was moved away
+    pub fn release(&mut self, handle: i64, line: i64) -> Result<(), String> {
+        if handle == 0 {
+            return Ok(());
+        }
+        let at = self.place(handle).ok_or("this buffer was released already")?;
+        if self.slots[at].block.as_ref().is_some_and(|b| b.writer || b.readers > 0) {
+            return Err("this buffer is released while it is borrowed".into());
+        }
+        self.remove(at, line);
+        Ok(())
+    }
+
+    fn remove(&mut self, at: usize, line: i64) {
+        let slot = &mut self.slots[at];
+        slot.block = None;
+        slot.freed_at = line;
+        slot.round = slot.round.wrapping_add(1) & 0x7FFF_FFFF;
+        self.free.push(at);
+    }
+
+    #[allow(dead_code)] // For the VM
+    /// Buffers made so far: the mark that "release_since" goes back to
+    pub fn made(&self) -> u64 {
+        self.made
+    }
+
+    #[allow(dead_code)]
+    /// Destroys the buffers made since "mark" that are still here
+    pub fn release_since(&mut self, mark: u64) {
+        for at in 0..self.slots.len() {
+            if self.slots[at].block.is_some() && self.slots[at].born >= mark {
+                self.remove(at, 0);
+            }
+        }
+    }
+}
+
 impl Drop for Block {
     fn drop(&mut self) {
         crate::meter::gave_back(self.bytes.len());
         LIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::{Block, Table, GONE};
+
+    fn block() -> Block {
+        Block::new(2, 8).unwrap()
+    }
+
+    #[test]
+    fn an_old_handle_does_not_reach_the_next_buffer() {
+        let mut table = Table::new();
+        let first = table.add(block());
+        table.release(first, 7).unwrap();
+        let second = table.add(block());
+        assert_ne!(first, second);
+        assert_eq!(table.block(first).err().as_deref(), Some(GONE));
+        assert_eq!(table.freed_at(first), Some(7));
+        assert!(table.block(second).is_ok());
+    }
+
+    #[test]
+    fn a_second_release_is_an_error() {
+        let mut table = Table::new();
+        let handle = table.add(block());
+        table.release(handle, 1).unwrap();
+        assert!(table.release(handle, 2).unwrap_err().contains("released already"));
+        // 0 is a holder that was moved away
+        assert!(table.release(0, 3).is_ok());
+    }
+
+    #[test]
+    fn a_borrowed_buffer_is_not_released() {
+        let mut table = Table::new();
+        let handle = table.add(block());
+        table.block(handle).unwrap().lend(false).unwrap();
+        assert!(table.release(handle, 1).unwrap_err().contains("while it is borrowed"));
+        table.block(handle).unwrap().back(false).unwrap();
+        assert!(table.release(handle, 2).is_ok());
+    }
+
+    #[test]
+    fn borrows_that_conflict_are_errors() {
+        let mut one = block();
+        one.lend(false).unwrap();
+        one.lend(false).unwrap();
+        assert!(one.lend(true).is_err());
+        one.back(false).unwrap();
+        one.back(false).unwrap();
+        assert!(one.back(false).is_err());
+        one.lend(true).unwrap();
+        assert!(one.lend(false).is_err());
+        assert!(one.lend(true).is_err());
+        one.back(true).unwrap();
+        assert!(one.back(true).is_err());
+    }
+
+    // A module could be written to ask for any handle: none but a live one
+    #[test]
+    fn a_failed_run_gives_back_only_its_own_buffers() {
+        let mut table = Table::new();
+        let old = table.add(Block::new(1, 8).unwrap());
+        for _ in 0..100 {
+            let mark = table.made();
+            let new = table.add(Block::new(4, 8).unwrap());
+            table.release_since(mark);
+            assert!(table.block(new).is_err());
+        }
+        assert!(table.block(old).is_ok());
+        assert!(table.slots.len() == 2, "a freed place is used again");
+    }
+
+    #[test]
+    fn a_handle_that_is_not_a_live_buffer_is_refused() {
+        let mut table = Table::new();
+        for handle in [0, 1, -1, 99, i64::MAX] {
+            assert!(table.block(handle).is_err(), "{handle}");
+        }
+        let first = table.add(Block::new(2, 4).unwrap());
+        assert!(table.block(first).is_ok());
+        let at = table.place(first).unwrap();
+        table.remove(at, 0);
+        assert!(table.block(first).is_err());
+        // The place is used again, and the old handle still is not good
+        let second = table.add(Block::new(1, 8).unwrap());
+        assert!(table.block(second).is_ok());
+        assert!(table.block(first).is_err());
     }
 }

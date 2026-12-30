@@ -144,6 +144,10 @@ pub fn report_leaks() {
     if !checking() {
         return;
     }
+    let owned = crate::owned::live();
+    if owned > 0 {
+        eprintln!("memory leak: {owned} owned buffers were never released");
+    }
     let left = blocks();
     if left.is_empty() {
         return;

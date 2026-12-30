@@ -1122,6 +1122,87 @@ pub extern "C" fn nawa_rt_owned_free(handle: i64) {
 }
 
 #[no_mangle]
+pub extern "C" fn nawa_rt_owned_lend(handle: i64, mutable: i64, line: i64) {
+    or_fail(block(handle, line).lend(mutable != 0), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_back(handle: i64, mutable: i64, line: i64) {
+    or_fail(block(handle, line).back(mutable != 0), line)
+}
+
+// Under "--check-memory" a handle is not an address: it is looked up in the
+// table of "owned.rs", so that an old one is reported, never followed
+static OWNED: std::sync::Mutex<owned::Table> = std::sync::Mutex::new(owned::Table::new());
+
+fn table() -> std::sync::MutexGuard<'static, owned::Table> {
+    OWNED.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+// Runs "work" on the block of "handle", or stops with what is wrong with it.
+// The table is let go before anything fails
+fn checked<T>(handle: i64, line: i64, work: impl FnOnce(&mut owned::Block) -> Result<T, String>) -> T {
+    let done = {
+        let mut held = table();
+        match held.block(handle) {
+            Ok(block) => work(block),
+            Err(gone) => Err(match held.freed_at(handle) {
+                Some(at) => format!("use after release: this buffer was released at {}", place(at)),
+                None => gone,
+            }),
+        }
+    };
+    or_fail(done, line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_make(count: i64, format: i64, line: i64) -> i64 {
+    let made = or_fail(owned::Block::new(count, format), line);
+    if meter::over() {
+        heap::collect_now();
+        check_memory();
+    }
+    table().add(made)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_free(handle: i64, line: i64) {
+    let site = users_line(line);
+    let done = table().release(handle, site);
+    or_fail(done, line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_load(handle: i64, index: i64, line: i64) -> i64 {
+    checked(handle, line, |b| b.load(index)) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_load_float(handle: i64, index: i64, line: i64) -> f64 {
+    checked(handle, line, |b| b.load_float(index))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_store(handle: i64, index: i64, bits: i64, line: i64) {
+    checked(handle, line, |b| b.store(index, bits as u64))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_store_float(handle: i64, index: i64, value: f64, line: i64) {
+    checked(handle, line, |b| b.store_float(index, value))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_lend(handle: i64, mutable: i64, line: i64) {
+    checked(handle, line, |b| b.lend(mutable != 0))
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_back(handle: i64, mutable: i64, line: i64) {
+    checked(handle, line, |b| b.back(mutable != 0))
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_owned_load(handle: i64, index: i64, line: i64) -> i64 {
     or_fail(block(handle, line).load(index), line) as i64
 }

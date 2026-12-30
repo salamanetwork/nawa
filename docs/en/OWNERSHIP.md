@@ -219,7 +219,42 @@ directly through the owner 0.36 s (range 0.28 to 0.36, so within noise). 10 mill
 a parameter: 0.04 s for a buffer of one element and of a million, no GC collections. clang inlines
 this call, so the number shows the cost does not depend on size, not the price of a call.
 
+## Run-time diagnostics
+
+`nawa build --check-memory` (or `NAWA_CHECK_MEMORY=1`, also for running on the VM) checks while the
+program runs what the compiler has proved. It is a net under the compiler: a correct compiler never
+lets these happen.
+
+| Reported | How |
+| --- | --- |
+| Invalid or old handle, use after release (also through a view) | slot and generation; the line of the release when still known |
+| Double release | same table |
+| Release while borrowed, conflicting borrows | a borrow count in the block, kept by code added in this mode only |
+| Buffers never released | counted when the program ends well (built programs) |
+
+The VM always checks handles; it counts borrows only in this mode. A normal build has none of this
+code. It is separate from the checks of manual (`unsafe`) memory. Not reported: a move while
+borrowed, which only the compile-time pass refuses.
+
+## Cost of phase 5
+
+`python3 bench/newfront/ownership/run.py <nawa>`, Linux x86-64, 2 CPUs, clang 18, median of 3.
+
+| Program | VM | Native | Native, checked |
+| --- | --- | --- | --- |
+| 10 million buffers, released by their owner | 10.55 s | 1.08 s | 4.93 s |
+| the same, half of them moved on a branch | 14.48 s | 1.39 s | 7.52 s |
+| 10 million new buffers for one owner | 9.75 s | 1.13 s | 5.19 s |
+| 40 million checked accesses through borrows | 13.19 s | 0.29 s | 0.90 s |
+
+- Peak memory: 15 to 21 MB in all of them. GC collections in native runs: 38 to 57, from the small
+  holder objects (one per buffer made or moved); none in the access program.
+- There are no drop flags. The difference in the second row is the move itself: `take()` makes a new
+  holder.
+- Every access, `release` and `take` is a call that clang does not inline into the runtime.
+- Building each file took under 0.3 s, checked or not.
+
 ## Planned next
 
-Run-time ownership diagnostics under `--check-memory`. Reborrowing and non-lexical lifetimes are not
-approved for implementation.
+Loads and stores emitted directly in LLVM. Reborrowing and non-lexical lifetimes are not approved
+for implementation.

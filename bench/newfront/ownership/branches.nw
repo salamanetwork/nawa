@@ -1,0 +1,26 @@
+// Ten million moves that happen on some paths only: what a moved-or-not owner
+// costs when it is released
+import Nawa.IO;
+import Nawa.Types.*;
+
+function eat(take x as OwnedBuffer of Int32) as Int
+    return x.length;
+end
+
+function once(i as Int) as Int
+    var b = owned Buffer of Int32(4);
+    var n = 0;
+    if i % 2 == 0 then
+        var got = eat(move b);
+        n = got;
+    end
+    return n;
+end
+
+function main()
+    var total = 0;
+    for i in 0..<10000000 do
+        total += once(i);
+    end
+    echo!(total, Memory.owned());
+end

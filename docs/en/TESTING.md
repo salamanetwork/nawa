@@ -45,7 +45,7 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 ## Benchmarks
 
 Programs are in `bench/`; `tools/bench.py` measures medians, start-up and memory;
-`bench/newfront/{arrays,owned,borrow}/run.py <nawa>` measure single features.
+`bench/newfront/{arrays,owned,borrow,ownership}/run.py <nawa>` measure single features.
 
 Record with every number: date, commit, machine, operating system, `clang` version, number of runs and
 the range. Do not compare numbers from different machines. An optimized benchmark can remove the work

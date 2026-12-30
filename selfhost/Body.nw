@@ -74,6 +74,7 @@ function hasNative(owner as String, name as String) as Bool
         "Math.abs", "Math.min", "Math.max", "Math.sqrt", "Console.readLine", "Memory.collect",
         "Memory.used", "Memory.limit", "Memory.owned",
         "owned memory.make", "owned memory.free", "owned memory.loadInt", "owned memory.loadLong",
+        "owned memory.lend", "owned memory.back",
         "owned memory.loadFloat", "owned memory.loadBool", "owned memory.loadChar",
         "owned memory.storeInt", "owned memory.storeLong", "owned memory.storeFloat",
         "owned memory.storeBool", "owned memory.storeChar", "Console.error", "Directory.list", "Directory.create",

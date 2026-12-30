@@ -35,7 +35,7 @@ nawa [--warnings | --warnings-as-errors] [--legacy-front | --new-front] [command
 | `-o name` | اسم الملف التنفيذي |
 | `--emit-llvm` | يكتب LLVM IR |
 | `--no-source` | لا يحتفظ بسطور المصدر داخل الملف (الأخطاء تعرض الملف والسطر فقط) |
-| `--check-memory` | يفحص الذاكرة اليدوية (`unsafe`) وقت التشغيل. أبطأ. انظر [Systems](SYSTEMS.md) |
+| `--check-memory` | يفحص الذاكرة اليدوية (`unsafe`) و[الـ buffers المملوكة](OWNERSHIP.md) وقت التشغيل. أبطأ. انظر [Systems](SYSTEMS.md) |
 | `--link <library>` | يربط ملف object أو مكتبة لـ `external function` (‏`--link sum.o` و `--link m`) |
 
 ## الواجهتان

@@ -69,6 +69,20 @@ fn the_new_front_behaves_as_nawa_does() {
         assert_eq!(built_out.status.code(), Some(0), "{name}: {said}");
         assert_eq!(said, "", "{name}");
         assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted, "{name}");
+        // The ownership programs again with every handle and borrow checked:
+        // they say the same, and report nothing
+        if ["owned", "ownedpaths", "borrow", "flow"].contains(&name) {
+            let on_vm = Command::new(nawa).arg(&source).current_dir(root)
+                .env("NAWA_FRONT", &front).env("NAWA_LIBRARY", root.join("lib/Nawa"))
+                .env("NAWA_CHECK_MEMORY", "1").output().unwrap();
+            let checked = scratch.join(format!("{name}-checked{}", std::env::consts::EXE_SUFFIX));
+            let (code, _, err) = run(root, &["build", &source, "--check-memory", "-o", checked.to_str().unwrap()], "");
+            assert_eq!(code, Some(0), "{err}");
+            for out in [on_vm, Command::new(&checked).output().unwrap()] {
+                let said = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+                assert_eq!((said, String::from_utf8_lossy(&out.stderr).into_owned()), (wanted.clone(), String::new()), "{name}");
+            }
+        }
     }
     // A failed test or REPL input gives back its buffers, also moved ones
     let (code, out, _) = run(root, &["test", "tests/newfront/ownedfail.nw"], "");
