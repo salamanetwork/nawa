@@ -2509,3 +2509,16 @@ function main()
     while take1(move b) do
     end
 end
+---
+// a task cannot throw to the code that waits for it
+function risky() as Int throws Error
+    throw new Error("x");
+end
+
+function main()
+    try
+        var t = spawn risky();
+        var x = t.wait();
+    catch e as Error
+    end
+end

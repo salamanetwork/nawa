@@ -50,6 +50,7 @@ end. After a failed input or `test` block the VM releases the buffers made durin
 and C do not exist on the VM.
 
 A task cannot throw to its waiter: `spawn` of a function that `throws` is refused, also inside `try`.
+Spawn a function that catches the error itself and returns what happened.
 Catch inside the task.
 
 ## Guarantees and assumptions

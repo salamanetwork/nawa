@@ -2335,8 +2335,20 @@ class Checker inherits Rules
                     var params as Array of LambdaParam = [];
                     var returns as Array of TypeRef = [];
                     var body as Array of Stmt = [];
-                    var made = self.typeOf(node(ExprKind.Lambda(params, returns, [work], body, "", self.line)));
-                    if made.tag() != "Function" then
+                    var made as Ty? = null;
+                    try
+                        made = self.typeOf(node(ExprKind.Lambda(params, returns, [work], body, "", self.line)));
+                    catch problem as CheckError
+                        // "use try" does not help here: the call runs later, outside that try
+                        var parts = problem.message.split(": use try ... catch");
+                        if parts.length == 1 then
+                            throw problem;
+                        end
+                        throw new CheckError(parts[0] + ", so 'spawn' cannot start it, "
+                            + "also inside try: a task cannot throw to the code that waits for it. "
+                            + "Spawn a function that catches the error itself");
+                    end
+                    if made == null or made.tag() != "Function" then
                         throw new CheckError("'spawn' starts a call");
                     end
                     self.globals.addRequest(new Request(e, "spawn", ["T"],

@@ -2817,7 +2817,16 @@ impl<'a> Checker<'a> {
             // Which task it makes depends on what the call gives: templates.rs
             // writes it out once that is known, and everything is checked again
             Expr::Spawn(work) => {
-                let Ty::Function(_, returns) = self.type_of(work)? else {
+                // "use try" does not help here: the call runs later, outside that try
+                let made = self.type_of(work).map_err(|problem| match problem.find(": use try ... catch") {
+                    Some(at) => format!(
+                        "{}, so 'spawn' cannot start it, also inside try: a task cannot throw to \
+                         the code that waits for it. Spawn a function that catches the error itself",
+                        &problem[..at]
+                    ),
+                    None => problem,
+                })?;
+                let Ty::Function(_, returns) = made else {
                     return Err("'spawn' starts a call".into());
                 };
                 self.globals.requests.borrow_mut().push(Request {
