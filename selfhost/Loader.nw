@@ -42,10 +42,19 @@ end
 const STRIDE = 1000000;
 const LIBRARY = 4000;   // File numbers from here on are the standard library
 
-// The position in this list is the module's number, as in loader.rs
-function standardModules() as Array of String
+// Stable bootstrap module numbers; append new modules, never reorder.
+function bootstrapModules() as Array of String
     return ["Core", "IO", "Math", "File", "Text", "Decimal", "Set", "Types", "Memory", "Result",
             "Process", "Path", "Directory", "Env", "Time", "Random", "Json", "Event", "Tasks"];
+end
+
+// The position in this list is the module's number, as in src/sources.rs.
+// Stage 0 does not parse front-end-only modules.
+function standardModules() as Array of String
+    var modules = bootstrapModules();
+    modules.add("Statistics");
+    modules.add("LinearAlgebra");
+    return modules;
 end
 
 // Added even without "import": built-in types or syntax need them
@@ -203,8 +212,9 @@ class Loader
         function loadSession(folder as String, count as Int) as ProgramTree throws LoadError
             self.snapshots = folder;
             var program = new ProgramTree();
-            // A session may use the whole standard library without asking
-            for name in standardModules() do
+            // Preserve implicit bootstrap imports; new library modules are opt-in
+            // to avoid loading the growing standard library on every REPL input.
+            for name in bootstrapModules() do
                 program.addImports("Nawa.${name}");
             end
             var parts as Array of ProgramTree = [];
@@ -252,6 +262,11 @@ class Loader
                 if not modules.contains(one[5..<one.length]) then
                     throw new LoadError("1:1: unknown module '${one}'");
                 end
+            end
+            // These pure Nawa modules depend on Math. Resolve the dependency
+            // before the ordered load, without requiring an import by the caller.
+            if (asked.contains("Nawa.Statistics") or asked.contains("Nawa.LinearAlgebra")) and not asked.contains("Nawa.Math") then
+                asked.add("Nawa.Math");
             end
             // Names the program declares itself
             var own = new Set of String();

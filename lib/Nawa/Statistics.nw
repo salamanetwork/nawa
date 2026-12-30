@@ -1,0 +1,81 @@
+// Pure NAWA numerical statistics. Inputs are not mutated.
+// Domain: finite Float values with representable intermediate computations.
+import Nawa.Math;
+
+class Statistics
+    public
+        // Kahan compensated summation; the empty sum is zero.
+        static function sum(values as Array of Float) as Float
+            var total = 0.0;
+            var compensation = 0.0;
+            for value in values do
+                var adjusted = value - compensation;
+                var nextTotal = total + adjusted;
+                compensation = (nextTotal - total) - adjusted;
+                total = nextTotal;
+            end
+            return total;
+        end
+
+        static function mean(values as Array of Float) as Float
+            requires values.length > 0
+            return Statistics.sum(values) / Float(values.length);
+        end
+
+        static function minimum(values as Array of Float) as Float
+            requires values.length > 0
+            var smallest = values[0];
+            for i in 1..<values.length do
+                if values[i] < smallest then
+                    smallest = values[i];
+                end
+            end
+            return smallest;
+        end
+
+        static function maximum(values as Array of Float) as Float
+            requires values.length > 0
+            var largest = values[0];
+            for i in 1..<values.length do
+                if values[i] > largest then
+                    largest = values[i];
+                end
+            end
+            return largest;
+        end
+
+        // Welford's online centered second moment, without a second array.
+        static function centeredMoment(values as Array of Float) as Float
+            var count = 0;
+            var average = 0.0;
+            var m2 = 0.0;
+            for value in values do
+                count += 1;
+                var delta = value - average;
+                average += delta / Float(count);
+                m2 += delta * (value - average);
+            end
+            return m2;
+        end
+
+        static function populationVariance(values as Array of Float) as Float
+            requires values.length > 0
+            return Statistics.centeredMoment(values) / Float(values.length);
+        end
+
+        static function sampleVariance(values as Array of Float) as Float
+            requires values.length > 1
+            return Statistics.centeredMoment(values) / Float(values.length - 1);
+        end
+
+        static function populationStdDev(values as Array of Float) as Float
+            requires values.length > 0
+            return Math.sqrt(Statistics.populationVariance(values));
+        end
+
+        static function sampleStdDev(values as Array of Float) as Float
+            requires values.length > 1
+            return Math.sqrt(Statistics.sampleVariance(values));
+        end
+    end
+end

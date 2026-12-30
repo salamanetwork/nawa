@@ -48,12 +48,19 @@ const STANDARD: [(&str, &str); 19] = [
     ("Nawa.Tasks", include_str!("../lib/Nawa/Tasks.nw")),
 ];
 
+// Pure NAWA modules for the self-hosted front end. Embed them for setup, but
+// keep them out of STANDARD: Stage 0 cannot parse rectangular array syntax.
+const FRONT_ONLY_STANDARD: [(&str, &str); 2] = [
+    ("Nawa.Statistics", include_str!("../lib/Nawa/Statistics.nw")),
+    ("Nawa.LinearAlgebra", include_str!("../lib/Nawa/LinearAlgebra.nw")),
+];
+
 /// Writes the files of the standard library into "folder", for a compiler that
 /// reads them from disk (selfhost/nawac.nw)
 pub fn write_library(folder: &std::path::Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
     std::fs::create_dir_all(folder).map_err(fail)?;
-    for (module, text) in STANDARD {
+    for (module, text) in STANDARD.into_iter().chain(FRONT_ONLY_STANDARD) {
         let name = module.trim_start_matches("Nawa.");
         std::fs::write(folder.join(format!("{name}.nw")), text).map_err(fail)?;
     }
@@ -278,6 +285,9 @@ pub fn linked(
 fn add_library(program: &mut Program) -> Result<bool, (usize, String)> {
     let imports = std::mem::take(&mut program.imports);
     if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
+        if FRONT_ONLY_STANDARD.iter().any(|(name, _)| name == other) {
+            return Err((1, format!("module '{other}' requires the Nawa front end")));
+        }
         return Err((1, format!("unknown module '{other}'")));
     }
     // Names the program declares itself; a newer module must not take one of them
@@ -336,7 +346,8 @@ fn parse(source: &str, file: usize) -> Result<Program, String> {
 mod tests {
     #[test]
     fn the_runtime_knows_the_modules() {
-        let here: Vec<&str> = super::STANDARD.iter().map(|(name, _)| *name).collect();
+        let here: Vec<&str> = super::STANDARD.iter().chain(super::FRONT_ONLY_STANDARD.iter())
+            .map(|(name, _)| *name).collect();
         assert_eq!(here, crate::sources::MODULES);
     }
 }

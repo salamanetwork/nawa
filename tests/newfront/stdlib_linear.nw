@@ -1,0 +1,10 @@
+// No local copy and no explicit Nawa.Math import.
+import Nawa.LinearAlgebra;
+import Nawa.IO;
+var values as Array of Float = [3.0, 4.0];
+assert LinearAlgebra.norm(values) == 5.0;
+var a as Array of Float[1, 2] = [[1.0, 2.0]];
+var b as Array of Float[2, 1] = [[3.0], [4.0]];
+var product = LinearAlgebra.multiply(a, b);
+assert product[0, 0] == 11.0;
+echo!("linear algebra OK");

@@ -56,7 +56,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "stdlib_stats", "stdlib_linear"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -70,6 +70,18 @@ fn the_new_front_behaves_as_nawa_does() {
         assert_eq!(said, "", "{name}");
         assert_eq!(String::from_utf8_lossy(&built_out.stdout).replace('\r', ""), wanted, "{name}");
     }
+    // The reserved namespace resolves only to the trusted library, not local files.
+    std::fs::create_dir_all(scratch.join("Nawa")).unwrap();
+    std::fs::write(scratch.join("Nawa/Statistics.nw"), "class Wrong end").unwrap();
+    std::fs::write(scratch.join("official.nw"), "import Nawa.Statistics; import Nawa.IO; echo! Statistics.sum([1.0, 2.0]);").unwrap();
+    let (code, out, err) = run(&scratch, &["official.nw"], "");
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "3.0\n", ""));
+    let (code, _, err) = run(&scratch, &["--legacy-front", "official.nw"], "");
+    assert!(code != Some(0) && err.contains("requires the Nawa front end"), "{err}");
+    // Explicit imports also work in the self-hosted REPL.
+    let (_, out, _) = run(&scratch, &[], "import Nawa.Statistics;\nStatistics.sum([1.0, 2.0])\n");
+    assert!(out.ends_with("> 3.0\n> \n"), "{out}");
+
     // A failed test or REPL input gives back its buffers, also moved ones
     let (code, out, _) = run(root, &["test", "tests/newfront/ownedfail.nw"], "");
     assert!(code == Some(1) && out.contains("ok    nothing is left") && out.ends_with("1 passed, 4 failed\n"), "{out}");
