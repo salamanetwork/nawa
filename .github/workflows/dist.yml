@@ -139,7 +139,8 @@ jobs:
       - name: The licenses are inside the archive
         shell: bash
         run: |
-          unzip -Z1 nawa-windows-x64.zip > inside.txt
+          # This runner's bash has no "unzip"; Python is there on every runner
+          python -c "import zipfile; print(*zipfile.ZipFile('nawa-windows-x64.zip').namelist(), sep=chr(10))" > inside.txt
           for name in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt rust-COPYRIGHT-library.html; do
             tr -d '\r' < inside.txt | grep -qx "$name"
           done
