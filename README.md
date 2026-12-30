@@ -44,7 +44,8 @@ language and compiler design. Libraries for web, AI, embedded and similar areas 
 | Pointers, slices, manual memory, `unsafe`, C calls (FFI) | Implemented for native builds on x86-64 |
 | Self-hosted front end and bootstrap through a NIR module | Implemented |
 | Function extensions | Experimental |
-| Control-flow ownership analysis, reborrowing, package manager, LSP, other architectures | Planned |
+| Moves along branches and loops, reassigning an owned buffer | Implemented |
+| Reborrowing, package manager, LSP, other architectures | Planned |
 
 ## Quick start
 

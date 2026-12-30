@@ -1,0 +1,133 @@
+// Ownership along the paths of a program: moves in "if", "match", loops and
+// "try", a new buffer for an owner, and what is released on each way
+import Nawa.IO;
+import Nawa.Types.*;
+
+function eat(take x as OwnedBuffer of Int32)
+    echo!("eat", x.length);
+end
+
+function fail(take x as OwnedBuffer of Int32) throws Error
+    throw new Error("in callee ${x.length}");
+end
+
+function make(n as Int) as OwnedBuffer of Int32
+    return owned Buffer of Int32(n + 1);
+end
+
+function pick(n as Int)
+    var b = owned Buffer of Int32(n + 1);
+    if n == 0 then
+        eat(move b);
+    else if n == 1 then
+        echo!("keep", b.length);
+    else
+        eat(move b);
+        b = owned Buffer of Int32(7);
+        echo!("new", b.length);
+    end
+    echo!("after", n, Memory.owned());
+end
+
+function matched(n as Int)
+    var b = owned Buffer of Int32(2);
+    match n
+        case 0 then
+            eat(move b);
+        case 1 then
+            b[0] = 1;
+            echo!("kept", b[0]);
+        else
+            b = make(n);
+            echo!("made", b.length);
+    end
+    echo!("matched", Memory.owned());
+end
+
+function loops()
+    var b = owned Buffer of Int32(2);
+    for i in 0..<5 do
+        var t = owned Buffer of Int32(i + 1);
+        if i == 1 then
+            eat(move t);
+            continue;
+        end
+        if i == 3 then
+            eat(move b);
+            break;
+        end
+        eat(move b);
+        b = owned Buffer of Int32(i + 10);
+    end
+    echo!("loops", Memory.owned());
+end
+
+function early(stop as Bool) as Int
+    var b = owned Buffer of Int32(3);
+    var i = 0;
+    while true do
+        if stop then
+            eat(move b);
+            return 0;
+        end
+        i += 1;
+        if i == 2 then
+            return b.length;
+        end
+    end
+    return 0;
+end
+
+function tries()
+    var b = owned Buffer of Int32(4);
+    try
+        fail(move b);
+    catch e as Error
+        echo!(e.message, Memory.owned());
+    end
+    b = owned Buffer of Int32(5);
+    var c = owned Buffer of Int32(6);
+    b = move c;
+    b = make(b.length);
+    echo!("tries", b.length, Memory.owned());
+    try
+        var inside = owned Buffer of Int32(1);
+        b = owned Buffer of Int32(8);
+        throw new Error("after");
+    catch e as Error
+        echo!(e.message, b.length, Memory.owned());
+    end
+end
+
+// The new buffer cannot be made: the owner keeps its own
+function unmade() throws Error
+    throw new Error("no buffer");
+end
+
+function source(bad as Bool) as OwnedBuffer of Int32 throws Error
+    if bad then
+        unmade();
+    end
+    return owned Buffer of Int32(9);
+end
+
+function kept()
+    var b = owned Buffer of Int32(2);
+    try
+        b = source(true);
+    catch e as Error
+        echo!(e.message, b.length, Memory.owned());
+    end
+end
+
+function main()
+    for n in 0..<3 do
+        pick(n);
+        matched(n);
+    end
+    loops();
+    echo!(early(true), early(false), Memory.owned());
+    tries();
+    kept();
+    echo!(Memory.owned());
+end

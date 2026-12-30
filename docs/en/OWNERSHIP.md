@@ -4,8 +4,9 @@
 
 **Status (30 December 2026):** `OwnedBuffer`, `move`, `take`, automatic release, `View`,
 `MutableView`, `borrow` and the borrow checker are **implemented** on the VM and native, in the NAWA
-front end. The semantics and syntax are approved by the language owner. The restrictions below are
-**temporary**; control-flow analysis is approved and planned.
+front end, and so are moves along the paths of a program and giving an owner a new buffer (phase 5).
+The semantics and syntax are approved by the language owner. The restrictions below are
+**temporary**.
 
 ## Four memory models
 
@@ -71,20 +72,70 @@ alive.
 - An owner is its declaration, not its name: every new declaration hides earlier ones with the same
   name in its scope only.
 
+## Moves along paths
+
+An owner may be moved inside `if`, `match`, a loop or `try`. The compiler follows every path and
+refuses a use where the buffer may be gone:
+
+| Where paths meet | The owner is | Using or moving it |
+| --- | --- | --- |
+| no path moved it | live | allowed |
+| every path moved it | moved | error: `'b' was moved and cannot be used` |
+| some paths moved it | maybe moved | error: `'b' may have been moved on the way here` |
+
+- A path that ends in `return`, `throw`, `break` or `continue` does not reach the code after it.
+- A loop: a buffer from outside must be there again when the next turn starts. Move it only before a
+  `break` or `return`, or give the owner a new buffer before the turn ends.
+- A `catch` can be reached from any statement of the `try`, so whatever the `try` moved may be gone.
+- A `match` statement without `else` counts "no case matched" as one more path.
+
+**Release needs no flag.** `move` empties the old owner, and releasing an empty owner does nothing,
+so each buffer is released exactly once on every path.
+
+The analysis runs on the structured syntax tree (NAWA has no `goto`), in one pass: a loop whose end
+could differ from its start is refused rather than iterated.
+
+## Giving an owner a new buffer
+
+`b = owned Buffer of T(n);`, `b = move c;` or `b = make();`, with the same element type. The new
+buffer is made first: if that fails, `b` keeps the one it has. Then the old one is released. It is
+refused for `const`, `let` and `immut`, while `b` is borrowed, for a view, inside `defer`, for
+`b = move b`, and with `+=` and the like.
+
+```nawa
+import Nawa.IO;
+import Nawa.Types.*;
+
+function consume(take data as OwnedBuffer of Int32)
+    echo! data.length;
+end
+
+function main()
+    var buffer = owned Buffer of Int32(4);
+    for i in 0..<3 do
+        consume(move buffer);
+        buffer = owned Buffer of Int32(i + 1);    // the next turn finds a buffer again
+    end
+    if buffer.length > 2 then
+        consume(move buffer);
+    end
+    buffer = owned Buffer of Int32(8);            // valid again, moved or not
+    echo! buffer.length;
+end
+```
+
 ## Temporarily refused
 
 What the compiler cannot prove is a compile error.
 
 | Refused | Planned to open with |
 | --- | --- |
-| `move` of an owner declared outside the current block (`if`, `else`, `match`, loop, `try`). Exception: `return move x;` | control-flow analysis and drop flags |
-| Assigning the owner again `b = ...` | same |
-| `move` of an owner used by a `defer` | same |
-| `defer` in a function that returns a buffer | same |
-| `requires` / `ensures` on a function with buffers | same |
-| In a call with `move`: any other argument than a literal or variable name | same |
-| A call with `move` inside a larger expression | same |
-| In a call with `move`: leaving a parameter to a default that is not a literal | same |
+| `move` of an owner used by a `defer` | later |
+| `defer` in a function that returns a buffer | later |
+| `requires` / `ensures` on a function with buffers | later (design needed) |
+| In a call with `move`: any other argument than a literal or variable name | later |
+| A call with `move` inside a larger expression | later |
+| In a call with `move`: leaving a parameter to a default that is not a literal | later |
 | Buffers as parameters or results of methods, interfaces or lambdas, or in a field, `Array`, `Any` or generic (a local variable inside a method is allowed) | later |
 | An owner in a closure or `spawn`, printing it or copying it | not allowed in this version |
 | A `native record` element | after its rules are fixed |
@@ -141,7 +192,8 @@ parameters in methods, interfaces and lambdas; `requires`/`ensures` on a borrowi
 
 - `selfhost/Owned.nw`: a pass before the type checker. It checks the rules on the AST, writes a small
   class per element type, adds `defer x.release();` and turns `move x` into `x.take()`. For each owner
-  it tracks the element type, the number of read borrows, a write borrow and whether it moved.
+  it tracks the element type, the number of read borrows, a write borrow and whether it is live, moved
+  or maybe moved on the path being walked.
 - `src/owned.rs`: the block itself, outside the GC, with the same checks on the VM and native.
 - VM: the handle is a number in a table and is checked. Native: the block's address.
 - One small GC object per creation or move. Indexing allocates nothing.
@@ -169,6 +221,5 @@ this call, so the number shows the cost does not depend on size, not the price o
 
 ## Planned next
 
-Per owner a state `live`, `moved` or `maybe moved` from a control-flow graph, drop flags where
-branches differ, then opening the refused table. Run-time ownership diagnostics under
-`--check-memory`. Reborrowing and non-lexical lifetimes are not approved for implementation.
+Run-time ownership diagnostics under `--check-memory`. Reborrowing and non-lexical lifetimes are not
+approved for implementation.

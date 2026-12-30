@@ -12,7 +12,11 @@
 //
 // Phase 3 keeps the proof simple: whatever cannot be proved is refused.
 //   - an owner is used as "b[i]", "b[i] = v", "b.length" or "move b" only
-//   - it is moved in the block that declares it ("return move b" from anywhere)
+//
+// Phase 5 follows the paths a program can take: a buffer may be moved inside
+// "if", "match", loops and "try", and a buffer that may be gone on any path is
+// not used afterwards. No flag is needed at run time: "take()" empties the old
+// holder, and releasing an empty holder does nothing.
 import Nawa.Text;
 import Nawa.Set;
 import Ast;
@@ -71,19 +75,87 @@ function maker(element as String) as String
     return "make ${ownedClass(element)}";
 end
 
+// What is known about an owner at one point of a function
+const LIVE = 0;             // It has its buffer
+const MAYBE_MOVED = 1;      // Moved on some of the paths that come here
+const MOVED = 2;            // Moved on every one of them
+
+// The states of the owners at one point. "dead": no path comes here, because
+// of a "return", "throw", "break" or "continue" before it
+class Flow
+    public
+        property states as Array of Int = [];
+        property dead as Bool = false;
+
+        function note(state as Int)
+            self.states.add(state);
+        end
+
+        // Perhaps moved from here on
+        function doubt(i as Int)
+            if self.states[i] == LIVE then
+                self.states[i] = MAYBE_MOVED;
+            end
+        end
+
+        function reachable(yes as Bool)
+            self.dead = not yes;
+        end
+
+        // What is known where the two paths meet
+        function join(other as Flow) as Flow
+            if self.dead then
+                return other;
+            end
+            if other.dead then
+                return self;
+            end
+            var made = new Flow();
+            for i in 0..<self.states.length do
+                var one = self.states[i];
+                if one != other.states[i] then
+                    one = MAYBE_MOVED;
+                end
+                made.note(one);
+            end
+            return made;
+        end
+    end
+end
+
+// A loop being walked: the names declared outside it, and what each "break"
+// knows
+class Loop
+    public
+        property before as Flow = new Flow();
+        property out as Flow = new Flow();
+
+        function Loop(before as Flow) as Self
+            self.before = before;
+            self.out = before;      // Zero turns of the loop
+        end
+
+        function leave(at_ as Flow)
+            self.out = self.out.join(at_);
+        end
+    end
+end
+
 // A name declared in a function, the owners and what may hide them
 class Held
     public
         property name as String = "";
         property depth as Int = 0;
         property owner as Bool = false;
-        property moved as Bool = false;
+        property state as Int = LIVE;           // LIVE, MAYBE_MOVED or MOVED
+        property transfers as Int = 0;          // Times it was moved, on any path
         property deferred as Bool = false;      // A "defer" of the program uses it
         property element as String = "";        // The item of an owner's or view's buffer
         property view as String = "";           // "View" or "MutableView"
         property readers as Int = 0;            // Shared borrows of an owner
         property writer as Bool = false;        // It is borrowed for writing
         property closure as Int = 0;            // Function values around its declaration
+        property fixed as Bool = false;         // Declared "const", "let" or "immut"
 
         function Held(name as String, depth as Int, owner as Bool) as Self
             self.name = name;
@@ -117,11 +189,25 @@ class Held
         end
 
         function markMoved()
-            self.moved = true;
+            self.state = MOVED;
+            self.transfers += 1;
+        end
+
+        // It was given a new buffer
+        function markAssigned()
+            self.state = LIVE;
+        end
+
+        function setState(state as Int)
+            self.state = state;
         end
 
         function declaredIn(closure as Int)
             self.closure = closure;
+        end
+
+        function keepValue()
+            self.fixed = true;
         end
 
         function markDeferred()
@@ -174,6 +260,8 @@ class Ownership inherits Walker
         var inClosure as Int = 0;
         var gives as String = "";      // What the function being walked returns
         var declared as String = "";   // The owner the last statement declared
+        var dead as Bool = false;      // No path reaches this point
+        var loops as Array of Loop = [];
     end
 
     public
@@ -293,8 +381,10 @@ class Ownership inherits Walker
             if self.inClosure > one.closure then
                 self.wrong("a function value cannot use the owned buffer '${one.name}'");
             end
-            if one.moved then
+            if one.state == MOVED then
                 self.wrong("'${one.name}' was moved and cannot be used");
+            else if one.state == MAYBE_MOVED then
+                self.wrong("'${one.name}' may have been moved on the way here and cannot be used");
             end
             if self.inDefer > 0 then
                 one.markDeferred();
@@ -305,6 +395,111 @@ class Ownership inherits Walker
             while self.held.length > mark do
                 self.held.removeAt(self.held.length - 1);
             end
+        end
+
+        // ------------------------------------------------ the paths
+        // What is known now about the first "count" names
+        function snapshot(count as Int) as Flow
+            var made = new Flow();
+            made.reachable(not self.dead);
+            for i in 0..<count do
+                made.note(self.held[i].state);
+            end
+            return made;
+        end
+
+        function restore(at_ as Flow)
+            self.dead = at_.dead;
+            for i in 0..<at_.states.length do
+                self.held[i].setState(at_.states[i]);
+            end
+        end
+
+        // The next turn of the loop must find what the first one found
+        function around(loop_ as Loop)
+            if self.dead then
+                return;
+            end
+            for i in 0..<loop_.before.states.length do
+                if loop_.before.states[i] == LIVE and self.held[i].state != LIVE then
+                    self.wrong("'${self.held[i].name}' is moved inside a loop, so the next turn would not have it: 'break' or 'return' after the move, or give it a new buffer");
+                end
+            end
+        end
+
+        // The body of a loop, walked once. That is enough: "around" refuses
+        // any body whose end differs from its start in a way that matters
+        function turns(body as Array of Stmt) as Array of Stmt
+            var loop_ = new Loop(self.snapshot(self.held.length));
+            self.loops.add(loop_);
+            var made = self.block(body);
+            self.around(loop_);
+            self.loops.removeAt(self.loops.length - 1);
+            self.restore(loop_.out);
+            return made;
+        end
+
+        // "break" and "continue"
+        function jump(leaving as Bool)
+            if self.loops.length > 0 then
+                var loop_ = self.loops[self.loops.length - 1];
+                if leaving then
+                    loop_.leave(self.snapshot(loop_.before.states.length));
+                else
+                    self.around(loop_);
+                end
+            end
+            self.dead = true;
+        end
+
+        function chain(branches as Array of Branch, otherwise as Array of Stmt) as StmtKind
+            var conditions as Array of Expr = [];
+            for one in branches do
+                conditions.add(self.expr(one.condition));
+            end
+            var entry = self.snapshot(self.held.length);
+            var made as Array of Branch = [];
+            var out = new Flow();
+            out.reachable(false);
+            for i in 0..<branches.length do
+                self.restore(entry);
+                made.add(new Branch(conditions[i], self.block(branches[i].body)));
+                out = out.join(self.snapshot(entry.states.length));
+            end
+            self.restore(entry);
+            var last = self.block(otherwise);     // Empty: the path past them all
+            out = out.join(self.snapshot(entry.states.length));
+            self.restore(out);
+            return StmtKind.IfChain(made, last);
+        end
+
+        // Any statement of "try" may be where it failed, so a "catch" knows
+        // only that what the body moved may be gone
+        function attempt(body as Array of Stmt, catches_ as Array of Catch) as StmtKind
+            var count = self.held.length;
+            var entry = self.snapshot(count);
+            var before as Array of Int = [];
+            for one in self.held do
+                before.add(one.transfers);
+            end
+            var made = self.block(body);
+            var out = self.snapshot(count);
+            var failed = entry.join(out);
+            failed.reachable(not entry.dead);
+            for i in 0..<count do
+                if self.held[i].transfers != before[i] then
+                    failed.doubt(i);
+                end
+            end
+            var caught as Array of Catch = [];
+            for one in catches_ do
+                self.restore(failed);
+                var next = self.catches([one]);
+                caught.add(next[0]);
+                out = out.join(self.snapshot(count));
+            end
+            self.restore(out);
+            return StmtKind.TryCatch(made, caught);
         end
 
         // ------------------------------------------------ borrowing
@@ -425,9 +620,6 @@ class Ownership inherits Walker
                 self.wrong("'${name}' cannot be moved: a 'defer' uses it");
             end
             if not leaving then
-                if one.depth != self.depth then
-                    self.wrong("'${name}' is moved only in the block that declares it (moves in 'if', loops and 'try' come with drop flags)");
-                end
                 one.markMoved();
             end
             return self.method(name, "take", none);
@@ -674,6 +866,10 @@ class Ownership inherits Walker
                 case Lambda(params, returns, arrow, body, own, line) then
                     var gives = self.gives;
                     var declared = self.declared;
+                    var dead = self.dead;
+                    var loops = self.loops;
+                    self.dead = false;
+                    self.loops = [];
                     var mark = self.held.length;
                     self.gives = "";        // Its "return" is not the function's
                     for p in params do
@@ -685,6 +881,8 @@ class Ownership inherits Walker
                     self.forget(mark);
                     self.gives = gives;
                     self.declared = declared;
+                    self.dead = dead;
+                    self.loops = loops;
                     return made;
                 case MatchOf(subject, arms, otherwise) then
                     var on = self.expr(subject);
@@ -926,27 +1124,42 @@ class Ownership inherits Walker
                     var by = self.all(step);
                     var mark = self.held.length;
                     self.hide(name);
-                    var walked = self.block(body);
+                    var walked = self.turns(body);
                     self.forget(mark);
                     return new Stmt(s.line, StmtKind.ForRange(name, low, high, by, inclusive, walked));
                 case ForEachIn(name, items, body) then
                     var over = self.expr(items);
                     var mark = self.held.length;
                     self.hide(name);
-                    var walked = self.block(body);
+                    var walked = self.turns(body);
                     self.forget(mark);
                     return new Stmt(s.line, StmtKind.ForEachIn(name, over, walked));
                 case MatchBlocks(subject, cases, otherwise) then
                     var on = self.expr(subject);
                     var made as Array of CaseBlock = [];
+                    var entry = self.snapshot(self.held.length);
+                    var out = new Flow();
+                    out.reachable(false);
                     for one in cases do
+                        self.restore(entry);
                         var mark = self.held.length;
                         var patterns = self.bound(one.patterns);
                         var guard = self.all(one.guard);
                         made.add(new CaseBlock(patterns, guard, self.block(one.body)));
                         self.forget(mark);
+                        out = out.join(self.snapshot(entry.states.length));
                     end
-                    return new Stmt(s.line, StmtKind.MatchBlocks(on, made, self.blocks(otherwise)));
+                    var rest as Array of Array of Stmt = [];
+                    for one in otherwise do
+                        self.restore(entry);
+                        rest.add(self.block(one));
+                        out = out.join(self.snapshot(entry.states.length));
+                    end
+                    if otherwise.length == 0 then
+                        out = out.join(entry);      // Perhaps no case matched
+                    end
+                    self.restore(out);
+                    return new Stmt(s.line, StmtKind.MatchBlocks(on, made, rest));
                 case Unpack(names, value) then
                     var walked = self.expr(value);
                     for name in names do
@@ -973,11 +1186,32 @@ class Ownership inherits Walker
                     var made as Array of Expr = [];
                     var typed as Array of TypeRef = [];
                     self.declare(name, kinds, value, made, typed);
+                    self.held[self.held.length - 1].keepValue();
                     return new Stmt(s.line, StmtKind.ConstDecl(name, typed, made[0]));
                 case ReturnWith(value) then
-                    if value.length == 1 then
-                        return new Stmt(s.line, StmtKind.ReturnWith([self.returned(value[0])]));
+                    var given as Array of Expr = [];
+                    for one in value do
+                        given.add(self.returned(one));
                     end
+                    self.dead = true;
+                    return new Stmt(s.line, StmtKind.ReturnWith(given));
+                case ThrowError(value) then
+                    var thrown = self.expr(value);
+                    self.dead = true;
+                    return new Stmt(s.line, StmtKind.ThrowError(thrown));
+                case IfChain(branches, otherwise) then
+                    return new Stmt(s.line, self.chain(branches, otherwise));
+                case WhileLoop(condition, body) then
+                    var check = self.expr(condition);
+                    return new Stmt(s.line, StmtKind.WhileLoop(check, self.turns(body)));
+                case TryCatch(body, catches_) then
+                    return new Stmt(s.line, self.attempt(body, catches_));
+                case BreakLoop then
+                    self.jump(true);
+                    return s;
+                case ContinueLoop then
+                    self.jump(false);
+                    return s;
                 case Evaluate(value) then
                     var signature = self.signatureGiven(value);
                     if signature != null and signature.gives != "" then
@@ -1039,9 +1273,9 @@ class Ownership inherits Walker
         end
 
         function assigned(target as Expr, op as String, value as Expr, as_ as StmtKind) as StmtKind
-            if self.ownerOf(target) != null then
-                self.wrong("an owned buffer or a view is not assigned again: declare a new variable");
-                return as_;
+            var owner = self.ownerOf(target);
+            if owner != null then
+                return self.reassigned(owner, op, value, as_);
             end
             match target.kind
                 case Index(whole, at) then
@@ -1066,6 +1300,39 @@ class Ownership inherits Walker
             end
             var place = self.expr(target);
             return StmtKind.Assign(place, op, self.expr(value));
+        end
+
+        // "b = owned Buffer of T(n)", "b = move c", "b = make()". The new
+        // buffer is made first: if that fails, "b" keeps the one it has. Then
+        // the old one is released and "b" takes the new one
+        function reassigned(one as Held, op as String, value as Expr, as_ as StmtKind) as StmtKind
+            var name = one.name;
+            if one.view != "" then
+                self.wrong("'${name}' is a view: it is not assigned (write its items: '${name}[i] = ...')");
+            else if one.fixed then
+                self.wrong("'${name}' cannot be assigned again: declare it with 'var'");
+            else if op != "Set" then
+                self.wrong("an owned buffer is only assigned with '='");
+            else if one.writer or one.readers > 0 then
+                self.wrong("'${name}' cannot be assigned while it is borrowed");
+            else if self.inDefer > 0 then
+                self.wrong("'defer' cannot assign '${name}'");
+            else if self.inClosure > one.closure then
+                self.wrong("a function value cannot use the owned buffer '${name}'");
+            else if (self.moved(value) ?? "") == name then
+                self.wrong("'${name}' cannot be moved into itself");
+            end
+            var made as Array of Expr = [];
+            var element = self.source(value, made);
+            if element == "" then
+                self.wrong("an owned buffer is assigned 'owned Buffer of T(n)', 'move x' or a call that gives one");
+                return as_;
+            end
+            if element != one.element then
+                self.wrong("expected OwnedBuffer of ${itemName(one.element)}, found OwnedBuffer of ${itemName(element)}");
+            end
+            one.markAssigned();
+            return StmtKind.Evaluate(self.method(name, "adopt", [new Arg("", made[0])]));
         end
 
         // ------------------------------------------------ functions
@@ -1136,6 +1403,8 @@ class Ownership inherits Walker
             var signature = self.signatures[f.name];
             self.held = [];
             self.gives = "";
+            self.dead = false;
+            self.loops = [];
             var first as Array of Stmt = [];
             var params = f.params;      // The list itself: changed in place
             for i in 0..<params.length do
@@ -1175,14 +1444,19 @@ class Ownership inherits Walker
             f.body = first;
             self.held = [];
             self.gives = "";
+            self.dead = false;      // The statements of a script come later
         end
 
         // Methods, tests and the like: they may own buffers, not pass them
         override function functionDecl(f as FunctionDecl)
             var held = self.held;
             var gives = self.gives;
+            var dead = self.dead;
+            var loops = self.loops;
             self.held = [];
             self.gives = "";
+            self.dead = false;
+            self.loops = [];
             for p in f.params do
                 if p.mode == "take" then
                     self.wrong("'take' is for functions outside a class");
@@ -1195,6 +1469,8 @@ class Ownership inherits Walker
             super.functionDecl(f);
             self.held = held;
             self.gives = gives;
+            self.dead = dead;
+            self.loops = loops;
         end
     end
 end
@@ -1220,6 +1496,14 @@ function writtenOwned(element as String) as String
         + "    function take() as nwOwned\n"
         + "        var made = new nwOwned(self.handle, self.count);\n"
         + "        self.handle = 0;\n        self.count = 0;\n        return made;\n    end\n"
+        // The other holder's buffer replaces this one's
+        + "    function adopt(other as nwOwned)\n"
+        + "        nwMemory.free(self.handle);\n"
+        + "        self.handle = other.handle;\n        self.count = other.count;\n"
+        + "        other.empty();\n    end\n"
+        // Its buffer is another holder's now: nothing is released
+        + "    function empty()\n"
+        + "        self.handle = 0;\n        self.count = 0;\n    end\n"
         + "    function release()\n"
         + "        nwMemory.free(self.handle);\n        self.handle = 0;\n        self.count = 0;\n    end\n"
         + "end\n"

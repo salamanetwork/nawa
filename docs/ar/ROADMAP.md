@@ -49,9 +49,9 @@
 
 ## المرحلة 3: Ownership و Borrowing — جارية
 
-المواصفة: [OWNERSHIP](OWNERSHIP.md). منفذ: buffers مملوكة و `move`، ثم `View` و `MutableView` و borrow checker (تنتظر مراجعة مستقلة). باقٍ: drop flags و control flow، ثم اختبارات التكامل، ثم المصفوفات، و non-lexical lifetimes عند الحاجة.
+المواصفة: [OWNERSHIP](OWNERSHIP.md). منفذ: buffers مملوكة و `move`، ثم `View` و `MutableView` و borrow checker، ثم من المرحلة 5: تدقيق الأمان وتحليل الملكية على مسارات البرنامج وإعادة الإسناد. باقٍ: تشخيص الملكية مع `--check-memory` والقياسات، ثم اختبارات التكامل، ثم المصفوفات، و non-lexical lifetimes عند الحاجة.
 
-**المعتمد التالي (المرحلة 5 من الملكية):** تدقيق أمان، وتحليل الملكية على control flow، و drop flags وإعادة الإسناد، وأمان الأخطاء، وتشخيص الملكية مع `--check-memory`، ثم التوقف للمراجعة. ‏Reborrowing وعقود الدوال المستعيرة: تصميم فقط.
+**المرحلة 5 من الملكية:** تم تدقيق الأمان والتحليل على المسارات وإعادة الإسناد. **التالي:** تشخيص الملكية مع `--check-memory` والقياسات، ثم التوقف للمراجعة. ‏Reborrowing وعقود الدوال المستعيرة: تصميم فقط.
 
 ## المرحلة 4: ‏FFI و Freestanding
 

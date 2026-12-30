@@ -44,9 +44,9 @@ still box it.
 
 1. **Done:** owned buffers and `move`; `View`, `MutableView` and the lexical borrow checker;
    functionally accepted by independent review.
-2. **Approved next (phase 5):** safety audit, control-flow ownership analysis, drop flags and
-   reassignment, exception safety, ownership diagnostics under `--check-memory`. Then stop for review.
-3. **Design only, not approved for implementation:** reborrowing, contracts on borrowing functions.
+2. **Phase 5, done:** safety audit, ownership analysis along the paths of a program, reassignment.
+3. **Phase 5, next:** ownership diagnostics under `--check-memory`, benchmarks. Then stop for review.
+4. **Design only, not approved for implementation:** reborrowing, contracts on borrowing functions.
 
 ## Later phases
 

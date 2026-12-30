@@ -579,16 +579,17 @@ function main()
     var d = move b;
 end
 ---
-// 'b' is moved only in the block that declares it
+// 'b' may have been moved on the way here
 import Nawa.Types.*;
 function main()
     var b = owned Buffer of Int32(4);
     if true then
         var c = move b;
     end
+    var n = b.length;
 end
 ---
-// 'b' is moved only in the block that declares it
+// 'b' is moved inside a loop
 import Nawa.Types.*;
 function main()
     var b = owned Buffer of Int32(4);
@@ -611,10 +612,10 @@ function main()
     var f = function() => b[0];
 end
 ---
-// an owned buffer or a view is not assigned again
+// 'b' cannot be assigned again: declare it with 'var'
 import Nawa.Types.*;
 function main()
-    var b = owned Buffer of Int32(4);
+    const b = owned Buffer of Int32(4);
     b = owned Buffer of Int32(2);
 end
 ---
@@ -1479,7 +1480,7 @@ function main()
 
 end
 ---
-// is not assigned again
+// 'v' is a view: it is not assigned
 import Nawa.IO;
 import Nawa.Types.*;
 function read(borrow d as View of Int32)
@@ -1940,4 +1941,159 @@ function main()
     borrow mut b as v
         var x = v.take;
     end
+end
+---
+// 'b' may have been moved on the way here
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    match 2
+        case 1 then
+            eat(move b);
+    end
+    eat(move b);
+end
+---
+// 'b' may have been moved on the way here
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function risky(take x as OwnedBuffer of Int32) throws Error
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    try
+        risky(move b);
+    catch e as Error
+        var n = b.length;
+    end
+end
+---
+// 'b' may have been moved on the way here
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var i = 0;
+    while i < 3 do
+        i += 1;
+        if i == 2 then
+            eat(move b);
+            break;
+        end
+    end
+    var n = b.length;
+end
+---
+// 'b' is moved inside a loop
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var i = 0;
+    while i < 3 do
+        i += 1;
+        if i == 2 then
+            eat(move b);
+            continue;
+        end
+    end
+end
+---
+// 'b' is moved inside a loop
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    for i in 0..<2 do
+        for j in 0..<2 do
+            eat(move b);
+            break;
+        end
+    end
+end
+---
+// 'b' cannot be assigned while it is borrowed
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    borrow b as v
+        b = owned Buffer of Int32(2);
+    end
+end
+---
+// 'b' cannot be moved into itself
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    b = move b;
+end
+---
+// an owned buffer is assigned
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    b = 3;
+end
+---
+// expected OwnedBuffer of Int32, found OwnedBuffer of Float
+import Nawa.IO;
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    b = owned Buffer of Float(4);
+end
+---
+// 'b' is 'let': it takes one value
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    let b = owned Buffer of Int32(4);
+    b = owned Buffer of Int32(2);
+end
+---
+// 'defer' cannot assign 'b'
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    defer b = owned Buffer of Int32(2);
+end
+---
+// a function value cannot use the owned buffer 'b'
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = function()
+        b = owned Buffer of Int32(2);
+    end;
+end
+---
+// 'b' is moved inside a loop
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+var b = owned Buffer of Int32(4);
+for i in 0..<2 do
+    eat(move b);
+end
+function last() as Int
+    return 1;
 end
