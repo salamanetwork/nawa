@@ -74,6 +74,108 @@ pub enum Builtin {
     TaskWake,
     TaskPause,
     RequireInside, // Array of Int: an index of a rectangular array
+    // The memory of "OwnedBuffer of T" (owned.rs). No program can name these
+    OwnedMake,
+    OwnedFree,
+    OwnedLoadInt,
+    OwnedLoadLong,
+    OwnedLoadFloat,
+    OwnedLoadBool,
+    OwnedLoadChar,
+    OwnedStoreInt,
+    OwnedStoreLong,
+    OwnedStoreFloat,
+    OwnedStoreBool,
+    OwnedStoreChar,
+    MemoryOwned,
+}
+
+// The buffers of this program. A handle is a number that is checked here, so a
+// wrong module cannot reach memory that is not a buffer: it holds the place in
+// the table and how often that place has been used
+#[derive(Default)]
+struct OwnedTable {
+    slots: Vec<(u32, Option<crate::owned::Block>)>,
+    free: Vec<usize>,
+}
+
+thread_local! {
+    static OWNED: std::cell::RefCell<OwnedTable> = Default::default();
+}
+
+impl OwnedTable {
+    fn add(&mut self, block: crate::owned::Block) -> i64 {
+        let at = self.free.pop().unwrap_or_else(|| {
+            self.slots.push((0, None));
+            self.slots.len() - 1
+        });
+        self.slots[at].1 = Some(block);
+        (i64::from(self.slots[at].0) << 32) | (at as i64 + 1)
+    }
+
+    fn place(&self, handle: i64) -> Result<usize, String> {
+        let at = (handle & 0xFFFF_FFFF) as usize;
+        match at.checked_sub(1).and_then(|at| self.slots.get(at).map(|slot| (at, slot))) {
+            Some((at, (round, Some(_)))) if i64::from(*round) == handle >> 32 => Ok(at),
+            _ => Err(crate::owned::GONE.into()),
+        }
+    }
+
+    fn block(&mut self, handle: i64) -> Result<&mut crate::owned::Block, String> {
+        let at = self.place(handle)?;
+        self.slots[at].1.as_mut().ok_or_else(|| crate::owned::GONE.into())
+    }
+}
+
+fn owned_call(builtin: Builtin, stack: &mut Vec<Value>) -> Result<Value, String> {
+    use Builtin::*;
+    let wrong = || String::from("internal error: not for a buffer");
+    OWNED.with(|table| {
+        let table = &mut *table.borrow_mut();
+        Ok(match builtin {
+            OwnedMake => {
+                let format = pop_int(stack)?;
+                let block = crate::owned::Block::new(pop_int(stack)?, format)?;
+                Value::Int(table.add(block))
+            }
+            // Nothing to give back after a move: the handle is then 0
+            OwnedFree => {
+                let handle = pop_int(stack)?;
+                if handle != 0 {
+                    let at = table.place(handle)?;
+                    table.slots[at].1 = None;
+                    table.slots[at].0 = table.slots[at].0.wrapping_add(1) & 0x7FFF_FFFF;
+                    table.free.push(at);
+                }
+                Value::Nothing
+            }
+            OwnedLoadInt | OwnedLoadLong | OwnedLoadFloat | OwnedLoadBool | OwnedLoadChar => {
+                let index = pop_int(stack)?;
+                let block = table.block(pop_int(stack)?)?;
+                match builtin {
+                    OwnedLoadInt => Value::Int(block.load(index)? as i64),
+                    OwnedLoadLong => Value::ULong(block.load(index)?),
+                    OwnedLoadFloat => Value::Float(block.load_float(index)?),
+                    OwnedLoadBool => Value::Bool(block.load(index)? != 0),
+                    _ => Value::Char(char::from_u32(block.load(index)? as u32).ok_or_else(wrong)?),
+                }
+            }
+            _ => {
+                let value = stack.pop().ok_or_else(wrong)?;
+                let index = pop_int(stack)?;
+                let block = table.block(pop_int(stack)?)?;
+                match value {
+                    Value::Int(v) => block.store(index, v as u64)?,
+                    Value::ULong(v) => block.store(index, v)?,
+                    Value::Float(v) => block.store_float(index, v)?,
+                    Value::Bool(v) => block.store(index, u64::from(v))?,
+                    Value::Char(v) => block.store(index, u64::from(v as u32))?,
+                    _ => return Err(wrong()),
+                }
+                Value::Nothing
+            }
+        })
+    })
 }
 
 impl Builtin {
@@ -108,6 +210,19 @@ impl Builtin {
             ("Array" | "List", "removeAt") => RemoveAt,
             ("Array", "sort") => Sort,
             ("Array", "requireInside") => RequireInside,
+            ("owned memory", "make") => OwnedMake,
+            ("owned memory", "free") => OwnedFree,
+            ("owned memory", "loadInt") => OwnedLoadInt,
+            ("owned memory", "loadLong") => OwnedLoadLong,
+            ("owned memory", "loadFloat") => OwnedLoadFloat,
+            ("owned memory", "loadBool") => OwnedLoadBool,
+            ("owned memory", "loadChar") => OwnedLoadChar,
+            ("owned memory", "storeInt") => OwnedStoreInt,
+            ("owned memory", "storeLong") => OwnedStoreLong,
+            ("owned memory", "storeFloat") => OwnedStoreFloat,
+            ("owned memory", "storeBool") => OwnedStoreBool,
+            ("owned memory", "storeChar") => OwnedStoreChar,
+            ("Memory", "owned") => MemoryOwned,
             ("Map", "has") => MapHas,
             ("Map", "remove") => MapRemove,
             ("Map", "keys") => MapKeys,
@@ -167,6 +282,10 @@ impl Builtin {
         use Builtin::*;
         let result = match self {
             Collect => Value::Nothing,
+            MemoryOwned => Value::Int(crate::owned::live()),
+            OwnedMake | OwnedFree | OwnedLoadInt | OwnedLoadLong | OwnedLoadFloat | OwnedLoadBool
+            | OwnedLoadChar | OwnedStoreInt | OwnedStoreLong | OwnedStoreFloat | OwnedStoreBool
+            | OwnedStoreChar => owned_call(self, stack)?,
             MemoryUsed => Value::Int(i64::try_from(crate::meter::used()).unwrap_or(i64::MAX)),
             ConsoleError => {
                 let text = pop_text(stack)?;
@@ -540,5 +659,30 @@ fn pop_text(stack: &mut Vec<Value>) -> Result<crate::text::Text, String> {
     match pop(stack)? {
         Value::Str(text) => Ok(text),
         _ => Err("internal error: not a String".into()),
+    }
+}
+
+#[cfg(test)]
+mod owned_tests {
+    use super::OwnedTable;
+    use crate::owned::Block;
+
+    // A module could be written to ask for any handle: none but a live one
+    #[test]
+    fn a_handle_that_is_not_a_live_buffer_is_refused() {
+        let mut table = OwnedTable::default();
+        for handle in [0, 1, -1, 99, i64::MAX] {
+            assert!(table.block(handle).is_err(), "{handle}");
+        }
+        let first = table.add(Block::new(2, 4).unwrap());
+        assert!(table.block(first).is_ok());
+        let at = table.place(first).unwrap();
+        table.slots[at] = (table.slots[at].0 + 1, None);
+        table.free.push(at);
+        assert!(table.block(first).is_err());
+        // The place is used again, and the old handle still is not good
+        let second = table.add(Block::new(1, 8).unwrap());
+        assert!(table.block(second).is_ok());
+        assert!(table.block(first).is_err());
     }
 }

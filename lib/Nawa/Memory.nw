@@ -5,6 +5,8 @@ class Memory
         static native function collect() as Void;
         // The bytes the program holds now
         static native function used() as Int;
+        // The "owned Buffer" blocks that have not been given back
+        static native function owned() as Int;
         // Holding more than this is an error; 0 takes the limit away
         static native function limit(bytes as Int) as Void;
     end

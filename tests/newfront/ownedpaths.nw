@@ -1,0 +1,49 @@
+// Release on the ways out: errors, loops, "try", "match", a "defer"
+import Nawa.IO;
+import Nawa.Types.*;
+
+function deferThrows() throws Error
+    var b = owned Buffer of Int32(4);
+    defer echo!("defer runs first", b.length);
+    var c = owned Buffer of Int32(4);
+    echo!("inside", Memory.owned());
+    throw new Error("leaving");
+end
+
+function nested(take d as OwnedBuffer of Int32) as Int
+    for i in 0..<3 do
+        var t = owned Buffer of Int32(2);
+        var u = move t;
+        try
+            var v = owned Buffer of Int32(2);
+            var w = move v;
+            if i == 1 then
+                throw new Error("x");
+            end
+        catch e as Error
+            echo!("caught", d.length);
+        end
+    end
+    return d.length;
+end
+
+function main()
+    try
+        deferThrows();
+    catch e as Error
+        echo!(e.message, Memory.owned());
+    end
+    var d = owned Buffer of Int32(9);
+    var n = nested(move d);
+    echo!(n, Memory.owned());
+    match n
+        case 9 then
+            var inner = owned Buffer of Float32(2);
+            inner[1] = 0.5;
+            inner[1] += 1.0;
+            echo!(inner[1], Memory.owned());
+        else
+            echo!("no");
+    end
+    echo!(Memory.owned());
+end

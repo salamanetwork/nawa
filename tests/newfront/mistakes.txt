@@ -555,3 +555,207 @@ function main()
     var m as Array of Int[2, 2];
     var r = m.reshape(3037000500, 3037000500);
 end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b': it is not a value to copy or pass
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    var c = b;
+end
+---
+// 'b' was moved and cannot be used
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    var c = move b;
+    var x = b[0];
+end
+---
+// 'b' was moved and cannot be used
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    var c = move b;
+    var d = move b;
+end
+---
+// 'b' is moved only in the block that declares it
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    if true then
+        var c = move b;
+    end
+end
+---
+// 'b' is moved only in the block that declares it
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    for i in 0..<2 do
+        var c = move b;
+    end
+end
+---
+// it is not a value to copy or pass
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    var a as Any = b;
+end
+---
+// a function value cannot use the owned buffer 'b'
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = function() => b[0];
+end
+---
+// an owned buffer is not assigned again
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    b = owned Buffer of Int32(2);
+end
+---
+// 'b' cannot be moved: a 'defer' uses it
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    defer b[0] = 1;
+    var c = move b;
+end
+---
+// an owned buffer has no method 'release'
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+    b.release();
+end
+---
+// this parameter takes ownership: write 'move name'
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    eat(b);
+end
+---
+// a call that moves a buffer stands alone
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    var t = spawn eat(move b);
+end
+---
+// it can only be called
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var f = eat;
+end
+---
+// put this one in a variable first
+import Nawa.Types.*;
+function two(take x as OwnedBuffer of Int32, y as Int)
+end
+function one() as Int
+    return 1;
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    two(move b, one());
+end
+---
+// expected OwnedBuffer of Int32, found OwnedBuffer of Float
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Float(4);
+    eat(move b);
+end
+---
+// keep the buffer this call gives
+import Nawa.Types.*;
+function make() as OwnedBuffer of Int32
+    return owned Buffer of Int32(1);
+end
+function main()
+    make();
+end
+---
+// a buffer is passed as 'take name as OwnedBuffer of T'
+import Nawa.Types.*;
+function eat(x as OwnedBuffer of Int32)
+end
+function main()
+
+end
+---
+// takes no 'requires' or 'ensures' yet
+import Nawa.Types.*;
+function eat(take x as OwnedBuffer of Int32)
+    requires x.length > 0
+end
+function main()
+
+end
+---
+// takes no 'defer' yet
+import Nawa.Types.*;
+function make() as OwnedBuffer of Int32
+    var a = owned Buffer of Int32(1);
+    defer Console.writeLine(1);
+    return move a;
+end
+function main()
+
+end
+---
+// is the type of a variable, of a 'take' parameter
+import Nawa.Types.*;
+function main()
+    var a as Array of OwnedBuffer of Int32 = [];
+end
+---
+// an owned buffer holds numbers, 'Bool' or 'Char'
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of String(4);
+end
+---
+// a buffer cannot have -1 items
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(-1);
+end
+---
+// a buffer of 4611686018427387904 items is too large
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int(4611686018427387904);
+end
+---
+// index 3 is outside the buffer of length 3
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(3);
+    b[3] = 1;
+end
+---
+// index -1 is outside the buffer of length 0
+import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(0);
+    var x = b[-1];
+end
+---
+// unknown type 'Int32'; write: import Nawa.Types.*;
+function main()
+    var b = owned Buffer of Int32(4);
+end

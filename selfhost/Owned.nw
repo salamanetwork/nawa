@@ -1,0 +1,885 @@
+// Owned.nw: "owned Buffer of T", "move" and "take" (docs/ar/OWNERSHIP.md).
+//
+// The checker knows nothing of ownership. This pass, which runs before it,
+// proves that a buffer has one owner and writes what that means as ordinary
+// Nawa: a small class for each kind of item, "defer x.release();" after every
+// owner, and "x.take()" where it is moved. "defer" already runs on every way
+// out of a block, errors too, and a buffer that was taken releases nothing.
+//
+// Phase 3 keeps the proof simple: whatever cannot be proved is refused.
+//   - an owner is used as "b[i]", "b[i] = v", "b.length" or "move b" only
+//   - it is moved in the block that declares it ("return move b" from anywhere)
+import Nawa.Text;
+import Nawa.Set;
+import Ast;
+import Walk;
+import Lexer;
+import Parser;
+
+// Where the code written here is said to be: in the standard library
+const OWNED_FILE = 4102;
+const OWNED_STRIDE = 1000000;
+
+// The bytes of one item, plus 16 when it has a sign and 32 for a "Float32";
+// 0 for a type that cannot be in a buffer
+function itemFormat(name as String) as Int
+    return match name
+        case "#Byte" => 1;
+        case "#Int8" => 17;
+        case "Bool" => 1;
+        case "#Word" => 2;
+        case "#Short" => 18;
+        case "#UnsignedInteger32" => 4;
+        case "#Int32" => 20;
+        case "Char" => 4;
+        case "Float32", "#Float32" => 36;
+        case "#UnsignedInteger64" => 8;
+        case "Int" => 24;
+        case "Float" => 8;
+        else => 0;
+    end;
+end
+
+// Which "load" and "store" the items use
+function itemKind_(name as String) as String
+    return match name
+        case "Float", "Float32", "#Float32" => "Float";
+        case "#UnsignedInteger64" => "Long";
+        case "Bool" => "Bool";
+        case "Char" => "Char";
+        else => "Int";
+    end;
+end
+
+// A name as a program writes it
+function itemName(name as String) as String
+    if name.startsWith("#") then
+        return name[1..<name.length];
+    end
+    return name;
+end
+
+function ownedClass(element as String) as String
+    return "OwnedBuffer of ${itemName(element)}";
+end
+
+function maker(element as String) as String
+    return "make ${ownedClass(element)}";
+end
+
+// A name declared in a function, the owners and what may hide them
+class Held
+    public
+        property name as String = "";
+        property depth as Int = 0;
+        property owner as Bool = false;
+        property moved as Bool = false;
+        property deferred as Bool = false;      // A "defer" of the program uses it
+
+        function Held(name as String, depth as Int, owner as Bool) as Self
+            self.name = name;
+            self.depth = depth;
+            self.owner = owner;
+        end
+
+        function markMoved()
+            self.moved = true;
+        end
+
+        function markDeferred()
+            self.deferred = true;
+        end
+    end
+end
+
+// What a top-level function does with buffers
+class Signature
+    public
+        property names as Array of String = [];     // Of its parameters
+        property takes as Array of Bool = [];
+        property gives as String = "";              // The item of what it returns
+
+        function moves() as Bool
+            return self.takes.contains(true);
+        end
+
+        function addParam(name as String, taken as Bool)
+            self.names.add(name);
+            self.takes.add(taken);
+        end
+
+        function giving(element as String)
+            self.gives = element;
+        end
+    end
+end
+
+class Ownership inherits Walker
+    private
+        var line as Int = 0;
+        var held as Array of Held = [];
+        var depth as Int = 0;
+        var inDefer as Int = 0;
+        var inClosure as Int = 0;
+        var gives as String = "";      // What the function being walked returns
+        var declared as String = "";   // The owner the last statement declared
+    end
+
+    public
+        property own as Set of String = new Set of String();   // The program's classes
+        property signatures as Map of (String, Signature) = [:];
+        property elements as Array of String = [];    // Each one needs its class
+        property mistake as String = "";
+
+        function Ownership() as Self
+            super();
+        end
+
+        function wrong(message as String)
+            if self.mistake == "" then
+                self.mistake = "line ${self.line}: ${message}";
+            end
+        end
+
+        override function atLine(line as Int)
+            self.line = line;
+        end
+
+        // Where the type was not one of the places handled here
+        override function atType(t as TypeRef) as TypeRef
+            if t.name == "OwnedBuffer" then
+                self.wrong("'OwnedBuffer of T' is the type of a variable, of a 'take' parameter or of what a function returns");
+            end
+            return t;
+        end
+
+        // "OwnedBuffer of Int32" as written: gives the name of the item
+        function elementOf(t as TypeRef) as String
+            if t.inner.length != 1 or t.nullable then
+                self.wrong("write the type as 'OwnedBuffer of T'; it cannot be null");
+                return "Int";
+            end
+            return self.element(t.inner[0]);
+        end
+
+        function element(t as TypeRef) as String
+            var sized = ["Byte", "Int8", "Short", "Word", "Int32", "UnsignedInteger32",
+                         "UnsignedInteger64", "Float32"];
+            if sized.contains(t.name) and t.name != "Float32" and not self.own.contains(t.name) then
+                self.wrong("unknown type '${t.name}'; write: import Nawa.Types.*;");
+                return "Int";
+            end
+            if t.nullable or t.inner.length > 0 or t.items.length > 0 or itemFormat(t.name) == 0 then
+                self.wrong("an owned buffer holds numbers, 'Bool' or 'Char' (native records come later), not ${itemName(t.name)}");
+                return "Int";
+            end
+            if not self.elements.contains(t.name) then
+                self.elements.add(t.name);
+            end
+            return t.name;
+        end
+
+        function classType(element as String) as TypeRef
+            var none as Array of TypeRef = [];
+            return new TypeRef(ownedClass(element), false, none, none);
+        end
+
+        // ------------------------------------------------ names
+        function find(name as String) as Held?
+            var i = self.held.length - 1;
+            while i >= 0 do
+                if self.held[i].name == name then
+                    var one = self.held[i];
+                    if one.owner then
+                        return one;
+                    end
+                    return null;
+                end
+                i -= 1;
+            end
+            return null;
+        end
+
+        function ownerOf(e as Expr) as Held?
+            match e.kind
+                case Name(name) then
+                    return self.find(name);
+                else
+                    return null;
+            end
+        end
+
+        // Every use of an owner passes here
+        function use(one as Held)
+            if self.inClosure > 0 then
+                self.wrong("a function value cannot use the owned buffer '${one.name}'");
+            end
+            if one.moved then
+                self.wrong("'${one.name}' was moved and cannot be used");
+            end
+            if self.inDefer > 0 then
+                one.markDeferred();
+            end
+        end
+
+        function forget(mark as Int)
+            while self.held.length > mark do
+                self.held.removeAt(self.held.length - 1);
+            end
+        end
+
+        // ------------------------------------------------ "move x"
+        function moved(e as Expr) as String?
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Name(word) then
+                            if word == "move#" then
+                                match args[0].value.kind
+                                    case Name(name) then
+                                        return name;
+                                    else
+                                end
+                            end
+                        else
+                    end
+                else
+            end
+            return null;
+        end
+
+        function method(owner as String, name as String, args as Array of Arg) as Expr
+            var member = node(ExprKind.Member(node(ExprKind.Name(owner)), name));
+            return node(ExprKind.Call(member, args));
+        end
+
+        // "move name", giving "name.take()". "leaving" is a plain "return",
+        // after which no code of this function runs
+        function moveOut(name as String, leaving as Bool) as Expr
+            var one = self.find(name);
+            var none as Array of Arg = [];
+            if one == null then
+                self.wrong("'move' takes an owned buffer; '${name}' is not one");
+                return node(ExprKind.Name(name));
+            end
+            self.use(one);
+            if self.inDefer > 0 then
+                self.wrong("'defer' cannot move '${name}'");
+            end
+            if one.deferred then
+                self.wrong("'${name}' cannot be moved: a 'defer' uses it");
+            end
+            if not leaving then
+                if one.depth != self.depth then
+                    self.wrong("'${name}' is moved only in the block that declares it (moves in 'if', loops and 'try' come with drop flags)");
+                end
+                one.markMoved();
+            end
+            return self.method(name, "take", none);
+        end
+
+        // ------------------------------------------------ calls
+        function signatureOf(callee as Expr) as Signature?
+            match callee.kind
+                case Name(name) then
+                    return self.signatures[name];
+                else
+                    return null;
+            end
+        end
+
+        // Can working this out throw, or lose a buffer already taken?
+        function plain(e as Expr) as Bool
+            return match e.kind
+                case IntValue(value) => true;
+                case FloatValue(value) => true;
+                case TextValue(value) => true;
+                case BoolValue(value) => true;
+                case CharValue(value) => true;
+                case Name(name) => true;
+                else => false;
+            end;
+        end
+
+        // A call standing alone: the only place where an argument may be moved
+        function call(e as Expr) as Expr
+            match e.kind
+                case Call(callee, args) then
+                    var signature = self.signatureOf(callee);
+                    if signature == null then
+                        if self.moved(e) != null then
+                            return self.expr(e);
+                        end
+                        return self.expr(e);
+                    end
+                    if not signature.moves() then
+                        var made as Array of Arg = [];
+                        for a in args do
+                            made.add(new Arg(a.name, self.expr(a.value)));
+                        end
+                        return node(ExprKind.Call(callee, made));
+                    end
+                    var made as Array of Arg = [];
+                    for i in 0..<args.length do
+                        var a = args[i];
+                        var at = i;
+                        if a.name != "" then
+                            at = signature.names.indexOf(a.name) ?? -1;
+                        end
+                        var taken = at >= 0 and at < signature.takes.length and signature.takes[at];
+                        var name = self.moved(a.value);
+                        if taken then
+                            if name == null then
+                                self.wrong("this parameter takes ownership: write 'move name'");
+                                made.add(a);
+                            else
+                                made.add(new Arg(a.name, self.moveOut(name, false)));
+                            end
+                        else
+                            if name != null then
+                                self.wrong("'move' goes only to a 'take' parameter");
+                            end
+                            if not self.plain(a.value) then
+                                self.wrong("beside 'move', an argument is a value or a variable: put this one in a variable first");
+                            end
+                            made.add(new Arg(a.name, self.expr(a.value)));
+                        end
+                    end
+                    return node(ExprKind.Call(callee, made));
+                else
+                    return self.expr(e);
+            end
+        end
+
+        // ------------------------------------------------ expressions
+        override function expr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    if self.find(name) != null then
+                        self.wrong("an owned buffer is used as '${name}[i]', '${name}.length' or 'move ${name}': it is not a value to copy or pass");
+                    else if self.signatures.has(name) then
+                        self.wrong("'${name}' takes or gives a buffer: it can only be called");
+                    end
+                    return e;
+                case Index(whole, at) then
+                    var one = self.ownerOf(whole);
+                    if one != null then
+                        self.use(one);
+                        var index = self.expr(at);
+                        return self.method(one.name, "get", [new Arg("", index)]);
+                    end
+                case Member(object, name) then
+                    var one = self.ownerOf(object);
+                    if one != null then
+                        self.use(one);
+                        if name != "length" and name != "elementSize" and name != "dataByteSize" then
+                            self.wrong("an owned buffer has 'length', 'elementSize' and 'dataByteSize', not '${name}'");
+                        end
+                        return e;
+                    end
+                case Call(callee, args) then
+                    if self.moved(e) != null then
+                        self.wrong("'move' is written as the value of a new variable, after 'return', or as the argument of a 'take' parameter in a call standing alone");
+                        return e;
+                    end
+                    var signature = self.signatureOf(callee);
+                    if signature != null then
+                        if signature.moves() then
+                            self.wrong("a call that moves a buffer stands alone: a statement, or the value of a new variable");
+                        else
+                            self.wrong("keep the buffer this call gives: var x = ...;");
+                        end
+                        return e;
+                    end
+                    match callee.kind
+                        case Member(object, name) then
+                            if self.ownerOf(object) != null then
+                                self.wrong("an owned buffer has no method '${name}'");
+                                return e;
+                            end
+                        else
+                    end
+                case NewObject(owner, args, types) then
+                    if owner == "owned#" then
+                        self.wrong("'owned Buffer' starts a variable: var b = owned Buffer of T(n);");
+                        return e;
+                    end
+                case Lambda(params, returns, arrow, body, own, line) then
+                    self.inClosure += 1;
+                    var made = super.expr(e);
+                    self.inClosure -= 1;
+                    return made;
+                else
+            end
+            return super.expr(e);
+        end
+
+        // ------------------------------------------------ declarations
+        // The value of a new variable. Gives the item when it is an owner
+        function source(value as Expr, into as Array of Expr) as String
+            match value.kind
+                case NewObject(owner, args, types) then
+                    if owner == "owned#" then
+                        if types.length != 1 or args.length != 1 or args[0].name != "" then
+                            self.wrong("write: owned Buffer of T(count)");
+                            into.add(value);
+                            return "Int";
+                        end
+                        var element = self.element(types[0]);
+                        var count = new Arg("", self.expr(args[0].value));
+                        into.add(node(ExprKind.Call(node(ExprKind.Name(maker(element))), [count])));
+                        return element;
+                    end
+                case Call(callee, args) then
+                    var name = self.moved(value);
+                    if name != null then
+                        var one = self.find(name);
+                        var element = "";
+                        if one != null then
+                            element = self.itemOf[name] ?? "Int";
+                        end
+                        into.add(self.moveOut(name, false));
+                        return element;
+                    end
+                    var signature = self.signatureOf(callee);
+                    if signature != null and signature.gives != "" then
+                        into.add(self.call(value));
+                        return signature.gives;
+                    end
+                else
+            end
+            into.add(self.call(value));
+            return "";
+        end
+
+        property itemOf as Map of (String, String) = [:];
+
+        // A declaration. "made" gets the new value and, for an owner, "kinds"
+        // gets its type
+        function declare(name as String, kinds as Array of TypeRef, value as Expr,
+                         made as Array of Expr, typed as Array of TypeRef)
+            var wanted = "";
+            if kinds.length == 1 and kinds[0].name == "OwnedBuffer" then
+                wanted = self.elementOf(kinds[0]);
+            end
+            var element = self.source(value, made);
+            if element == "" then
+                if wanted != "" then
+                    self.wrong("an 'OwnedBuffer' starts as 'owned Buffer of T(n)', 'move x' or a call that gives one");
+                end
+                for k in kinds do
+                    typed.add(self.typeRef(k));
+                end
+                self.held.add(new Held(name, self.depth, false));
+                return;
+            end
+            if wanted != "" and wanted != element then
+                self.wrong("expected OwnedBuffer of ${itemName(wanted)}, found OwnedBuffer of ${itemName(element)}");
+            end
+            if kinds.length == 1 then
+                if wanted == "" then
+                    self.wrong("this value is an owned buffer: its type is 'OwnedBuffer of ${itemName(element)}'");
+                end
+                typed.add(self.classType(element));
+            end
+            self.held.add(new Held(name, self.depth, true));
+            self.itemOf[name] = element;
+            self.declared = name;
+        end
+
+        // "defer name.release();"
+        function release(name as String, line as Int) as Stmt
+            var none as Array of Arg = [];
+            var call = new Stmt(line, StmtKind.Evaluate(self.method(name, "release", none)));
+            return new Stmt(line, StmtKind.Deferred(call));
+        end
+
+        override function block(body as Array of Stmt) as Array of Stmt
+            var mark = self.held.length;
+            self.depth += 1;
+            var made as Array of Stmt = [];
+            for one in body do
+                self.declared = "";
+                var next = self.statement(one);
+                made.add(next);
+                if self.declared != "" then
+                    made.add(self.release(self.declared, one.line));
+                    self.declared = "";
+                end
+            end
+            self.depth -= 1;
+            self.forget(mark);
+            return made;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            self.atLine(s.line);
+            match s.kind
+                case VarDecl(name, kinds, value) then
+                    if value.length == 1 then
+                        var made as Array of Expr = [];
+                        var typed as Array of TypeRef = [];
+                        self.declare(name, kinds, value[0], made, typed);
+                        return new Stmt(s.line, StmtKind.VarDecl(name, typed, made));
+                    end
+                    self.held.add(new Held(name, self.depth, false));
+                case Binding(mode, name, kinds, value) then
+                    if value.length == 1 then
+                        var made as Array of Expr = [];
+                        var typed as Array of TypeRef = [];
+                        self.declare(name, kinds, value[0], made, typed);
+                        return new Stmt(s.line, StmtKind.Binding(mode, name, typed, made));
+                    end
+                    self.held.add(new Held(name, self.depth, false));
+                case ConstDecl(name, kinds, value) then
+                    var made as Array of Expr = [];
+                    var typed as Array of TypeRef = [];
+                    self.declare(name, kinds, value, made, typed);
+                    return new Stmt(s.line, StmtKind.ConstDecl(name, typed, made[0]));
+                case ReturnWith(value) then
+                    if value.length == 1 then
+                        return new Stmt(s.line, StmtKind.ReturnWith([self.returned(value[0])]));
+                    end
+                case Evaluate(value) then
+                    var signature = self.signatureGiven(value);
+                    if signature != null and signature.gives != "" then
+                        self.wrong("keep the buffer this call gives: var x = ...;");
+                    end
+                    return new Stmt(s.line, StmtKind.Evaluate(self.call(value)));
+                case Assign(target, op, value) then
+                    return new Stmt(s.line, self.assigned(target, op, value, s.kind));
+                case GroupAssign(fields, values) then
+                    for field in fields do
+                        if self.find(field) != null then
+                            self.wrong("an owned buffer is not assigned again: declare a new variable");
+                        end
+                    end
+                case Deferred(later) then
+                    if self.gives != "" then
+                        self.wrong("a function that returns a buffer takes no 'defer' yet: an error in it would lose the buffer");
+                    end
+                    self.inDefer += 1;
+                    var inside = self.statement(later);
+                    self.inDefer -= 1;
+                    return new Stmt(s.line, StmtKind.Deferred(inside));
+                else
+            end
+            return super.statement(s);
+        end
+
+        function signatureGiven(e as Expr) as Signature?
+            match e.kind
+                case Call(callee, args) then
+                    return self.signatureOf(callee);
+                else
+                    return null;
+            end
+        end
+
+        function returned(value as Expr) as Expr
+            var name = self.moved(value);
+            if name != null then
+                var one = self.find(name);
+                if one != null and self.gives != (self.itemOf[name] ?? "") then
+                    self.wrong("'return move' needs a function that returns 'OwnedBuffer of ${itemName(self.itemOf[name] ?? "Int")}'");
+                end
+                return self.moveOut(name, true);
+            end
+            if self.gives != "" then
+                var made as Array of Expr = [];
+                var element = self.source(value, made);
+                if element != self.gives then
+                    self.wrong("return 'move x', 'owned Buffer of ${itemName(self.gives)}(n)' or a call that gives one");
+                end
+                return made[0];
+            end
+            return self.call(value);
+        end
+
+        function assigned(target as Expr, op as String, value as Expr, as_ as StmtKind) as StmtKind
+            if self.ownerOf(target) != null then
+                self.wrong("an owned buffer is not assigned again: declare a new variable");
+                return as_;
+            end
+            match target.kind
+                case Index(whole, at) then
+                    var one = self.ownerOf(whole);
+                    if one != null then
+                        self.use(one);
+                        var index = self.expr(at);
+                        var put = self.expr(value);
+                        if op != "Set" then
+                            // The index is written twice, so it must be simple
+                            if not self.plain(at) then
+                                self.wrong("'+=' and the like on a buffer take a value or a variable as the index");
+                            end
+                            var now = self.method(one.name, "get", [new Arg("", self.expr(at))]);
+                            put = node(ExprKind.Binary(now, op, put));
+                        end
+                        var args = [new Arg("", index), new Arg("", put)];
+                        return StmtKind.Evaluate(self.method(one.name, "set", args));
+                    end
+                else
+            end
+            var place = self.expr(target);
+            return StmtKind.Assign(place, op, self.expr(value));
+        end
+
+        // ------------------------------------------------ functions
+        // Reads what a top-level function takes and gives
+        function sign(f as FunctionDecl)
+            self.atLine(f.line);
+            var signature = new Signature();
+            var buffers = false;
+            for p in f.params do
+                var owned = p.kind.name == "OwnedBuffer";
+                var taken = p.mode == "take";
+                if taken != owned then
+                    self.wrong("a buffer is passed as 'take name as OwnedBuffer of T'");
+                end
+                if taken and (p.fallback.length > 0 or p.rest) then
+                    self.wrong("a 'take' parameter has no default and is not 'params'");
+                end
+                if taken then
+                    buffers = true;
+                end
+                signature.addParam(p.name, taken);
+            end
+            if f.returns.length == 1 and f.returns[0].name == "OwnedBuffer" then
+                signature.giving(self.elementOf(f.returns[0]));
+                buffers = true;
+            end
+            if buffers then
+                if f.generics.length > 0 or f.isNative or f.isExternal then
+                    self.wrong("a function with buffers has no 'of' and is written in Nawa");
+                end
+                if f.contracts.length > 0 then
+                    self.wrong("a function with buffers takes no 'requires' or 'ensures' yet: a failed one would lose the buffer");
+                end
+                self.signatures[f.name] = signature;
+            end
+        end
+
+        // A top-level function: its "take" parameters are its first owners
+        function topFunction(f as FunctionDecl)
+            self.atLine(f.line);
+            var signature = self.signatures[f.name];
+            self.held = [];
+            self.gives = "";
+            var first as Array of Stmt = [];
+            var params = f.params;      // The list itself: changed in place
+            for i in 0..<params.length do
+                var p = params[i];
+                var kind = p.kind;
+                if p.mode == "take" and p.kind.name == "OwnedBuffer" then
+                    var element = self.elementOf(p.kind);
+                    self.held.add(new Held(p.name, self.depth + 1, true));
+                    self.itemOf[p.name] = element;
+                    first.add(self.release(p.name, f.line));
+                    params[i] = new ParamDecl(p.name, self.classType(element), p.fallback, p.rest, "");
+                else
+                    var fallback = self.all(p.fallback);
+                    params[i] = new ParamDecl(p.name, self.typeRef(kind), fallback, p.rest, p.mode);
+                    self.held.add(new Held(p.name, self.depth + 1, false));
+                end
+            end
+            if signature != null and signature.gives != "" then
+                self.gives = signature.gives;
+                f.returns = [self.classType(signature.gives)];
+            else
+                f.returns = self.types(f.returns);
+            end
+            f.contracts = self.contracts(f.contracts);
+            var body = self.block(f.body);
+            for one in body do
+                first.add(one);
+            end
+            f.body = first;
+            self.held = [];
+            self.gives = "";
+        end
+
+        // Methods, tests and the like: they may own buffers, not pass them
+        override function functionDecl(f as FunctionDecl)
+            var held = self.held;
+            var gives = self.gives;
+            self.held = [];
+            self.gives = "";
+            for p in f.params do
+                if p.mode == "take" then
+                    self.wrong("'take' is for functions outside a class");
+                end
+            end
+            super.functionDecl(f);
+            self.held = held;
+            self.gives = gives;
+        end
+    end
+end
+
+// The class of one kind of item, and what makes one
+function writtenOwned(element as String) as String
+    var format = itemFormat(element);
+    var kind = itemKind_(element);
+    var width = format % 16;
+    return "class nwOwned\n"
+        + "private\n    var handle as Int;\n    var count as Int;\nend\n"
+        + "public\n"
+        + "    function nwOwned(handle as Int, count as Int) as Self\n"
+        + "        self.handle = handle;\n        self.count = count;\n    end\n"
+        + "    property length as Int get return self.count; end end\n"
+        + "    property elementSize as Int get return ${width}; end end\n"
+        + "    property dataByteSize as Int get return self.count * ${width}; end end\n"
+        + "    function get(index as Int) as nwT\n"
+        + "        return nwMemory.load${kind}(self.handle, index);\n    end\n"
+        + "    function set(index as Int, value as nwT)\n"
+        + "        nwMemory.store${kind}(self.handle, index, value);\n    end\n"
+        // The buffer goes to a new holder; this one has nothing left to release
+        + "    function take() as nwOwned\n"
+        + "        var made = new nwOwned(self.handle, self.count);\n"
+        + "        self.handle = 0;\n        self.count = 0;\n        return made;\n    end\n"
+        + "    function release()\n"
+        + "        nwMemory.free(self.handle);\n        self.handle = 0;\n        self.count = 0;\n    end\n"
+        + "end\n"
+        + "end\n"
+        + "function nwMake(count as Int) as nwOwned\n"
+        + "    return new nwOwned(nwMemory.make(count, ${format}), count);\n"
+        + "end\n";
+end
+
+// The calls into the runtime (src/owned.rs)
+function writtenOwnedMemory() as String
+    var made = "class nwMemory\npublic\n"
+        + "    static native function make(count as Int, format as Int) as Int;\n"
+        + "    static native function free(handle as Int) as Void;\n";
+    var kinds = ["Int", "Long", "Float", "Bool", "Char"];
+    var types = ["Int", "nwLong", "Float", "Bool", "Char"];
+    for i in 0..<kinds.length do
+        made += "    static native function load${kinds[i]}(handle as Int, index as Int) as ${types[i]};\n";
+        made += "    static native function store${kinds[i]}(handle as Int, index as Int, value as ${types[i]}) as Void;\n";
+    end
+    return made + "end\nend\n";
+end
+
+// Puts the real names where the written code has stand-ins
+class OwnedNames inherits Walker
+    private
+        var element as String = "";
+    end
+
+    public
+        function OwnedNames(element as String) as Self
+            super();
+            self.element = element;
+        end
+
+        override function atType(t as TypeRef) as TypeRef
+            var name = match t.name
+                case "nwT" => self.element;
+                case "nwLong" => "#UnsignedInteger64";
+                case "nwOwned" => ownedClass(self.element);
+                else => t.name;
+            end;
+            return new TypeRef(name, t.nullable, t.inner, t.items);
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Name(name) then
+                    if name == "nwMemory" then
+                        return node(ExprKind.Name("owned memory"));
+                    end
+                case NewObject(owner, args, types) then
+                    if owner == "nwOwned" then
+                        return node(ExprKind.NewObject(ownedClass(self.element), args, types));
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
+// Adds one piece of written code to the program
+function addWritten(program as ProgramTree, text as String, element as String, line as Int)
+        as Void throws ParseError, LexError
+    var tokens = new Lexer(text, line).tokenize();
+    var made = new Parser(tokens).file();
+    var names = new OwnedNames(element);
+    for c in made.classes do
+        names.classDecl(c);
+        if c.name == "nwMemory" then
+            c.name = "owned memory";
+        else
+            c.name = ownedClass(element);
+        end
+        for m in c.methods do
+            if m.code.name == "nwOwned" then
+                m.code.rename(c.name);      // Its constructor
+            end
+        end
+        program.addClasses(c);
+    end
+    for f in made.functions do
+        names.functionDecl(f);
+        f.rename(maker(element));
+        program.addFunctions(f);
+    end
+end
+
+function ownership(program as ProgramTree) as String
+    var pass = new Ownership();
+    for c in program.classes do
+        pass.own.add(c.name);
+    end
+    for f in program.functions do
+        pass.sign(f);
+    end
+    if pass.mistake != "" then
+        return pass.mistake;
+    end
+    for c in program.classes do
+        pass.classDecl(c);
+    end
+    for f in program.functions do
+        pass.topFunction(f);
+    end
+    for f in program.tests do
+        pass.functionDecl(f);
+    end
+    for i in program.interfaces do
+        for f in i.methods do
+            pass.functionDecl(f);
+        end
+    end
+    var consts as Array of FieldDecl = [];
+    for one in program.consts do
+        consts.add(pass.fieldDecl(one));
+    end
+    program.consts = consts;
+    program.statements = pass.block(program.statements);
+    for extension in program.extensions do
+        for m in extension.methods do
+            pass.functionDecl(m.code);
+        end
+    end
+    if pass.mistake != "" then
+        return pass.mistake;
+    end
+    if pass.elements.length == 0 then
+        return "";
+    end
+    var line = OWNED_FILE * OWNED_STRIDE + 1;
+    try
+        addWritten(program, writtenOwnedMemory(), "Int", line);
+        for element in pass.elements do
+            line += 100;
+            addWritten(program, writtenOwned(element), element, line);
+        end
+    catch e as ParseError
+        return "internal error in the code for owned buffers: ${e.message}";
+    catch e as LexError
+        return "internal error in the code for owned buffers: ${e.message}";
+    end
+    return "";
+end

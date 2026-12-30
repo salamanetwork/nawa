@@ -1,0 +1,15 @@
+// Many small blocks: owned buffers, released at the end of each call
+import Nawa.IO;
+import Nawa.Types.*;
+
+function one(i as Int) as Int
+    var data = owned Buffer of Int32(256);
+    data[0] = 1;
+    return data[0] + data.length;
+end
+
+function main()
+    var total = 0;
+    for i in 0..<100000 do total += one(i); end
+    echo!(total);
+end

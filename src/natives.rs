@@ -26,7 +26,7 @@ fn element(t: &Type) -> Option<Type> {
 /// The type the call gives, or what is wrong with what it was given
 pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
     use Builtin::*;
-    use Type::{Bool, Char, Dec, Str, Void, F64, I64};
+    use Type::{Bool, Char, Dec, Str, Void, F64, I64, U64};
     // Methods whose types are fixed
     let fixed = |wanted: &[Type], gives: Type| {
         match args.len() == wanted.len() && args.iter().zip(wanted).all(|(a, w)| *a == w) {
@@ -117,6 +117,19 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
             _ => wrong(),
         },
         Collect => fixed(&[], Void),
+        MemoryOwned => fixed(&[], I64),
+        OwnedMake => fixed(&[I64, I64], I64),
+        OwnedFree => fixed(&[I64], Void),
+        OwnedLoadInt => fixed(&[I64, I64], I64),
+        OwnedLoadLong => fixed(&[I64, I64], U64),
+        OwnedLoadFloat => fixed(&[I64, I64], F64),
+        OwnedLoadBool => fixed(&[I64, I64], Bool),
+        OwnedLoadChar => fixed(&[I64, I64], Char),
+        OwnedStoreInt => fixed(&[I64, I64, I64], Void),
+        OwnedStoreLong => fixed(&[I64, I64, U64], Void),
+        OwnedStoreFloat => fixed(&[I64, I64, F64], Void),
+        OwnedStoreBool => fixed(&[I64, I64, Bool], Void),
+        OwnedStoreChar => fixed(&[I64, I64, Char], Void),
         MemoryUsed => fixed(&[], I64),
         MemoryLimit => fixed(&[I64], Void),
         EnvGet => fixed(&[Str], optional(Str)),

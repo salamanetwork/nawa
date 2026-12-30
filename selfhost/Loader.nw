@@ -26,6 +26,7 @@ import Types;
 import Generics;
 import Pointers;
 import Grids;
+import Owned;
 import Desugar;
 
 // What stops the loading, already written the way it is shown
@@ -342,6 +343,9 @@ class Loader
             end
             if problem == "" then
                 problem = renameTypes(program, asked.contains("Nawa.Types"));
+            end
+            if problem == "" then
+                problem = ownership(program);
             end
             if problem == "" then
                 problem = gridTypes(program);

@@ -14,6 +14,8 @@ mod meter;
 mod system;
 #[global_allocator]
 static METER: meter::Meter = meter::Meter;
+#[path = "../src/owned.rs"]
+mod owned;
 #[path = "../src/numbers.rs"]
 mod numbers;
 #[allow(dead_code)]
@@ -1086,6 +1088,57 @@ pub extern "C" fn nawa_rt_time_sleep(time: i64, line: i64) {
 #[no_mangle]
 pub extern "C" fn nawa_rt_memory_used() -> i64 {
     i64::try_from(meter::used()).unwrap_or(i64::MAX)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_memory_owned() -> i64 {
+    owned::live()
+}
+
+// The memory of "OwnedBuffer of T". A built program is made by the compiler
+// only, so a handle is the address of its block; 0 after a move or a release
+fn block<'a>(handle: i64, line: i64) -> &'a mut owned::Block {
+    if handle == 0 {
+        fail(line, owned::GONE);
+    }
+    unsafe { &mut *(handle as usize as *mut owned::Block) }
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_make(count: i64, format: i64, line: i64) -> i64 {
+    let made = or_fail(owned::Block::new(count, format), line);
+    if meter::over() {
+        heap::collect_now();
+        check_memory();
+    }
+    Box::into_raw(Box::new(made)) as usize as i64
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_free(handle: i64) {
+    if handle != 0 {
+        drop(unsafe { Box::from_raw(handle as usize as *mut owned::Block) });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_load(handle: i64, index: i64, line: i64) -> i64 {
+    or_fail(block(handle, line).load(index), line) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_load_float(handle: i64, index: i64, line: i64) -> f64 {
+    or_fail(block(handle, line).load_float(index), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_store(handle: i64, index: i64, bits: i64, line: i64) {
+    or_fail(block(handle, line).store(index, bits as u64), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_store_float(handle: i64, index: i64, value: f64, line: i64) {
+    or_fail(block(handle, line).store_float(index, value), line)
 }
 
 #[no_mangle]

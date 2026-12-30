@@ -1,106 +1,116 @@
-# RFC: ‏Ownership و Borrowing
+# Ownership و Borrowing
 
-**الحالة:** مسودة 3. الدلالات والصيغة معتمدة من مالك اللغة (30 ديسمبر 2026). **لا تنفيذ بعد.**
+**الحالة (30 ديسمبر 2026):** المرحلة 3 منفذة: `OwnedBuffer` و `move` و `take` وإرجاع الملكية والتحرير التلقائي، على الـ VM والـ native. **الاستعارة لم تُنفذ** (المرحلة 4). الدلالات والصيغة معتمدة من مالك اللغة.
 
-## المعتمد
+## أربعة نماذج للذاكرة
 
-- اختياري: لا يخضع له إلا ما أُعلن owned. كود الـ GC لا يتغير.
-- ملكية واحدة، و move، و borrow مشترك للقراءة أو حصري للكتابة، وتدمير محدد الوقت.
-- الـ borrow **lexical** أولًا. **لا دالة تُرجع borrow** في الإصدار الأول.
-- ممنوع: استعمال بعد النقل، و double free في المسارات الآمنة، و borrow معلّق.
-- **لا نقل لمورد owned إلى Task** حتى تثبت سلامة النقل ونموذج الذاكرة.
-- ‏`borrow` لا يجعل Raw Manual Slice آمنة.
-- البداية محدودة: owned buffers وموارد بسيطة. إرجاع الـ borrow و non-lexical lifetimes بعد استقرار الأول.
+| النموذج | الأنواع |
+| --- | --- |
+| Garbage Collected (الافتراضي) | `Array`، `String`، object، `Map` |
+| Manual (`unsafe`، ‏native فقط) | `Pointer`، `RawPointer`، `Slice` |
+| Ownership | `OwnedBuffer` |
+| Borrowed (المرحلة 4) | `View`، `MutableView` |
 
-## القواعد المقترحة
+لا تحويل ضمنيًا بينها.
 
-### 1. Raw Slice مقابل Safe Borrowed View
-`Slice of T` اليوم عنوان وطول، بلا مالك يعرفه المترجم، وتظل داخل `unsafe`. الـ **view المستعارة** نوع آخر لا يُصنع إلا من قيمة owned يراها المترجم، فيعرف مصدرها. لا تحويل ضمنيًا من Raw Slice إلى view. التحويل اليدوي (إن وُجد) داخل `unsafe` والمسؤولية على المبرمج.
-
-### 2. إثبات أن المصدر حي
-كل view مربوطة باسم متغير owned محلي أو معامل borrow. طالما هي في النطاق: المصدر لا يُنقل ولا يُحرَّر ولا يُعاد إسناده، ولو كانت للكتابة لا يُقرأ أيضًا.
-
-### 3. منع التسرب
-قيمة owned أو view **لا تدخل**: ‏`Any`، و interface، و collection أو tuple يديرها الـ GC، و field لـ object عادي، و static، و closure، و Task أو Channel، و exception، وقيمة إرجاع (للـ view). و `of T` لا يقبل owned أو view حتى يعرف المترجم أنه لا ينسخها. الرفض وقت الترجمة.
-
-### 4. الحالات عند الدمج والحلقات
-لكل متغير owned حالة: `empty`، `live`، `moved`، `borrowed`. عند دمج فرعين: إن اختلفت `live`/`moved` صار `maybe-moved`، ولا يُستعمل، ويُحرَّر في نهاية نطاقه بعلامة وقت التشغيل (drop flag). في الحلقة: نقل متغير معرَّف خارجها خطأ، إلا إذا أعيد إسناده في كل مسار قبل الدورة التالية. التحليل fixed point على control-flow graph.
-
-### 5. إعادة إسناد متغير يحمل موردًا
-`a = newBuffer;` يحسب الطرف الأيمن أولًا (ولو رمى خطأ بقي القديم كما هو)، ثم يحرر القديم، ثم يخزن الجديد. ممنوع أثناء borrow.
-
-### 6. ترتيب defer والتدمير
-على كل مخرج (نهاية البلوك، `return`، `break`، `continue`، `throw`): كل `defer` والتحرير الضمني **بعكس ترتيب التعريف** في قائمة واحدة، فيرى `defer` المكتوب بعد المورد المورد حيًا. قيمة `return` تُحسب قبل أي تحرير. خطأ قاتل ينهي البرنامج دون تحرير، ويقع التحرير على نظام التشغيل.
-
-### 7. التهيئة الجزئية وفشلها
-المورد لا يُعد `live` إلا بعد نجاح صنعه كاملًا. في تهيئة مصفوفة owned عنصرًا عنصرًا: يُحفظ عدد ما تهيأ، وعند الفشل تُحرَّر العناصر المهيأة بعكس الترتيب ثم الذاكرة.
-
-### 8. ‏Tasks
-ممنوع تمرير owned أو view إلى `spawn` أو `Channel`.
-
-### 9. المؤجل
-‏`owned class` العامة، و destructors يكتبها المستخدم، و lifetimes الصريحة، وإرجاع الـ borrow.
-
-## الصيغة المعتمدة (30 ديسمبر 2026)
+## ما يعمل الآن
 
 ```nawa
-var buffer = owned Buffer of Int32(1024);    // النوع: OwnedBuffer of Int32
-var other = move buffer;                     // استعمال buffer بعدها خطأ ترجمة
+import Nawa.Types.*;
 
-borrow other as view                         // مشتركة، قراءة فقط، يجوز أكثر من واحدة
-    echo!(view[0]);
+function createBuffer() as OwnedBuffer of Int32
+    var data = owned Buffer of Int32(1024);   // كلها أصفار
+    return move data;
 end
 
-borrow mut other as view                     // حصرية، قراءة وكتابة
-    view[0] = 7;
-end
+function consume(take data as OwnedBuffer of Int32)
+    echo! data.length;
+end                                          // تتحرر هنا
 
-function consume(take data as OwnedBuffer of Int32)      // consume(move buffer);
-function inspect(borrow data as Slice of Int32)
-function process(borrow mut data as Slice of Int32)
+function main()
+    var buffer = createBuffer();
+    buffer[0] = 7;
+    var other = move buffer;                  // buffer بعدها غير صالح
+    consume(move other);
+    echo! Memory.owned();                     // 0
+end
 ```
 
-- ‏`Buffer` تُكتب بعد `owned` فقط؛ النوع الناتج `OwnedBuffer of T`. ليسا نوعين.
-- ‏`owned` و `move` و `borrow` و `take` كلمات سياقية: البرامج التي تستعملها أسماءً تظل تعمل.
-- ‏`var other = buffer;` لقيمة owned خطأ: النقل يُكتب.
-- نموذج الذاكرة ثلاثة: GC (الافتراضي)، واليدوي `unsafe`، والملكية. لا تحويل ضمنيًا بينها.
+- العناصر: `Byte` و `Int8` و `Short` و `Word` و `Int32` و `UnsignedInteger32` و `Int` (64) و `UnsignedInteger64` و `Float32` و `Float` (64) و `Bool` و `Char`.
+- ‏`b[i]` و `b[i] = v` و `+=` وأخواتها، و `b.length` و `b.elementSize` و `b.dataByteSize`.
+- الحجم صفر صالح. حجم سالب، أو overflow، أو نفاد الذاكرة، أو تجاوز `Memory.limit`: خطأ قاتل بالسطر. كل index يُفحص.
+- ‏`Memory.owned()`: عدد الـ buffers التي لم تتحرر (للفحص والاختبار).
+- ‏`owned` و `move` و `take` كلمات سياقية: البرامج التي تستعملها أسماءً تعمل كما هي.
 
-## تفاصيل مقترحة لم ينص عليها المستند
+## التحرير
 
-تُنفذ هكذا ما لم يغيّرها المالك:
+بعد كل مالك يُضاف `defer` يحرره، فيعمل على كل مخرج: نهاية البلوك، `return`، `break`، `continue`، و `throw`. ترتيب التحرير مع `defer` المبرمج: بعكس ترتيب التعريف (فالـ `defer` المكتوب بعد المورد يراه حيًا). ‏`defer` لا يقدر يرمي خطأ غير ممسوك أصلًا. المنقول لا يحرر شيئًا. قيمة `return` تُحسب قبل أي تحرير. الخطأ القاتل ينهي العملية ونظام التشغيل يسترد الذاكرة.
 
-| السؤال | المقترح | السبب |
-| --- | --- | --- |
-| عناصر `OwnedBuffer` في v1 | الأرقام و `Bool` و `Char` و native record فقط | الـ GC لا يمسح الذاكرة اليدوية |
-| القيمة الأولى | أصفار | لا قراءة من ذاكرة غير مهيأة |
-| إرجاع قيمة owned من دالة | مسموح: `return move x;` | نقل ملكية، وليس borrow |
-| استعارة في نداء | `inspect(borrow other);` و `process(borrow mut other);`، أو تمرير view مفتوحة: `inspect(view);` | الاستعارة ظاهرة عند النداء |
-| ‏`Slice of T` في معامل `borrow` | تعني view مستعارة، وليست الـ Raw Slice؛ لا تقبل Raw Slice | نفس الاسم لنوعين: **يحتاج انتباه المالك** |
-| الـ VM | مدعوم من البداية، بالتنزيل على نداءات الحجز والتحرير الموجودة | لا فرق سلوك بين VM و native |
-| حدود الـ index | تُفحص دائمًا، وخطأ قاتل بالسطر | كباقي المصفوفات |
+## المرفوض مؤقتًا
 
-## مراحل التنفيذ
+ما لا يستطيع المترجم إثباته يُرفض وقت الترجمة:
 
-| المرحلة | المحتوى |
+| المرفوض | متى يُفتح |
 | --- | --- |
-| 3 | ‏`owned Buffer`، و `move`، و `take`، والتحرير التلقائي، وفحص ما بعد النقل في المسار المستقيم |
-| 4 | ‏`borrow` و `borrow mut`، ومعاملات الاستعارة، ومنع التسرب |
-| 5 | الدمج والحلقات على control-flow graph، و drop flags، و `try/catch` و `defer` |
-| 6 | اختبارات GC واليدوي والملكية معًا |
+| ‏`move` لمالك معرَّف خارج البلوك الحالي (`if`، `else`، `match`، حلقة، `try`). المستثنى: `return move x;` | المرحلة 5 (drop flags) |
+| إعادة إسناد المالك `b = ...` | المرحلة 5 |
+| ‏`move` لمالك يستعمله `defer` | المرحلة 5 |
+| ‏`defer` في دالة تُرجع buffer (خطأ فيه كان سيضيّع المورد) | المرحلة 5 |
+| ‏`requires` و `ensures` على دالة لها buffers | المرحلة 5 |
+| في نداء فيه `move`: أي argument آخر غير قيمة أو اسم متغير (قد يرمي خطأ بعد النقل) | المرحلة 5 |
+| نداء فيه `move` داخل تعبير أكبر (يُكتب جملة، أو قيمة متغير جديد) | المرحلة 5 |
+| buffers في methods أو interfaces أو lambdas كمعاملات أو إرجاع، أو في field أو `Array` أو `Any` أو generic | لاحقًا (المتغير المحلي داخل method مسموح) |
+| مالك في closure أو `spawn`، أو طباعته أو نسخه | ممنوع في V1 |
+| native record كعنصر | بعد تثبيت قواعده الأربع |
+| ‏`owned` في أعلى مدخل REPL | لاحقًا (داخل function يعمل) |
 
-إلى أن تكتمل المرحلة 5، أي حالة لا يستطيع التحليل إثباتها تُرفض.
+لحظة انتقال الملكية: عند تقييم `move x` نفسه. ولأن باقي المعاملات قيم أو أسماء، لا شيء يمكن أن يفشل بين النقل واستلام الدالة.
 
-## التنفيذ والقبول
+## كيف نُفذت
 
-pass مستقل بعد الـ type checker على control-flow graph، ويُنزَّل التحرير إلى نداءات صريحة في NIR. الاختبارات: **برنامج مرفوض لكل قاعدة أعلاه**، وبرامج مقبولة نظيفة تحت `--check-memory`. نجاح `--check-memory` ليس إثباتًا للـ borrow checker.
+- ‏`selfhost/Owned.nw`: pass قبل الـ type checker. يثبت القواعد على الـ AST، ويكتب class صغيرة لكل نوع عنصر، و `defer x.release();`، و `x.take()` مكان `move x`.
+- ‏`src/owned.rs`: الكتلة نفسها، خارج الـ GC، يستعملها الـ VM والـ native بنفس الفحوص والرسائل.
+- ‏VM: الـ handle رقم في جدول ويُفحص (module مشوه لا يصل لذاكرة غير buffer حي). native: عنوان الكتلة.
+- لكل إنشاء أو نقل object صغير واحد يديره الـ GC يحمل الـ handle. الـ indexing لا يحجز شيئًا.
+- صيغة الـ NIR Module لم تتغير (natives جديدة بالاسم)، فرقم نسختها كما هو.
 
-## قائمة التنفيذ
+## الأداء (baseline)
 
-| البند | الحالة |
+`python3 bench/newfront/owned/run.py <nawa>`، ‏Linux x86-64، ‏2 CPUs، الوسيط من 5.
+
+| البرنامج | الوقت |
 | --- | --- |
-| الـ RFC (هذه المسودة) | الصيغة معتمدة؛ الجدول المقترح ينتظر أي اعتراض |
-| Owned buffers | لم يبدأ |
-| Move semantics وفحص ما بعد النقل | لم يبدأ |
-| Borrow checker (lexical) | لم يبدأ |
-| اختبارات الرفض | لم تبدأ |
-| Owned arrays و borrowed views | لم يبدأ |
+| ‏20 دورة كتابة وقراءة على مليون `Int32`: ‏`Array` | 0.19 s |
+| نفسه: `Slice` يدوية | 0.12 s |
+| نفسه: `OwnedBuffer` | 0.35 s |
+| ‏100 ألف حجز وتحرير 256 عنصرًا: `Array` | 0.19 s |
+| نفسه: `OwnedBuffer` | 0.02 s |
+
+(الرقم اليدوي للحجز 0.01 s، والأرجح أن clang حذف الحجز، فلا يُقارن به.) الـ indexing أبطأ لأن كل وصول نداء لدالة في الـ runtime غير مدمج. التحسين: توليد load/store مباشرة في LLVM. استعارة View لم تُنفذ فلا قياس لها بعد.
+
+## المرحلة 4: الاستعارة (معتمدة، لم تُنفذ)
+
+```nawa
+borrow buffer as view            // View of Int32: قراءة، يجوز أكثر من واحدة
+    echo! view[0];
+end
+
+borrow mut buffer as view        // MutableView of Int32: حصرية
+    view[0] = 100;
+end
+
+function inspect(borrow data as View of Int32)
+function process(borrow mut data as MutableView of Int32)
+inspect(borrow buffer);
+process(borrow mut buffer);
+```
+
+- ‏`View` و `MutableView` نوعان مستقلان عن `Slice`. لا تحويل من `Slice` أو `Pointer` إليهما. لا Nullable Views ولا view بلا مالك.
+- لا تملك ولا تحرر، وكل وصول مفحوص الحدود، ولا تحتاج `unsafe`.
+- ‏`borrow mut` يحتاج مالكًا يسمح بالتعديل. تعديل المحتوى غير إعادة إسناد المتغير.
+- ‏`processTwo(borrow mut b, borrow b)` مرفوض. استعارة المعامل تنتهي بانتهاء النداء، حتى عبر exception.
+- ممنوع في V1: إرجاع borrow، وتخزينه في collection أو field، وclosure، ونقل المالك أثناء استعارته، و reborrow غير مدعوم، وتمريره عبر `Any` أو `by reference` أو Raw Pointer.
+
+## المرحلة 5 وما بعدها
+
+الحالة لكل مالك `live` أو `moved` أو `maybe-moved` بتحليل على control-flow graph، و drop flags لما يختلف الفرعان، ثم فتح ما في جدول المرفوض. ثم المرحلة 6: اختبارات GC واليدوي والملكية معًا.

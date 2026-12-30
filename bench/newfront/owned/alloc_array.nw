@@ -1,0 +1,16 @@
+// Many small blocks: managed arrays
+import Nawa.IO;
+import Nawa.Types.*;
+
+function one(i as Int) as Int
+    var data as Array of Int32 = [];
+    for k in 0..<256 do data.add(0); end
+    data[0] = 1;
+    return data[0] + data.length;
+end
+
+function main()
+    var total = 0;
+    for i in 0..<100000 do total += one(i); end
+    echo!(total);
+end

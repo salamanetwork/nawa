@@ -1,0 +1,16 @@
+// The same work on manual memory
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    unsafe
+        var data = Memory.allocate of Int32(1000000);
+        defer Memory.free(data);
+        var total = 0;
+        for round in 0..<20 do
+            for i in 0..<data.length do data[i] = 3; end
+            for i in 0..<data.length do total += data[i]; end
+        end
+        echo!(total);
+    end
+end

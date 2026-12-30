@@ -1,0 +1,137 @@
+// "owned Buffer of T": one owner, "move", "take", returning one, and the
+// release on every way out of a block. "Memory.owned()" counts live buffers
+import Nawa.IO;
+import Nawa.Types.*;
+
+function fill(take data as OwnedBuffer of Int32, value as Int32) as Int
+    for i in 0..<data.length do
+        data[i] = value;
+    end
+    var total = 0;
+    for i in 0..<data.length do
+        total += data[i];
+    end
+    return total;
+end
+
+function createBuffer(count as Int) as OwnedBuffer of Int32
+    var data = owned Buffer of Int32(count);
+    data[0] = 42;
+    return move data;
+end
+
+function pick(flag as Bool) as OwnedBuffer of Int32
+    var first = owned Buffer of Int32(2);
+    if flag then
+        return move first;
+    end
+    return owned Buffer of Int32(3);
+end
+
+function forward(take data as OwnedBuffer of Int32) as OwnedBuffer of Int32
+    data[0] += 1;
+    return move data;
+end
+
+function fails(take data as OwnedBuffer of Int32) throws
+    throw new Error("stopped with ${data.length} items");
+end
+
+function throwing() throws
+    var kept = owned Buffer of Int32(8);
+    var given = owned Buffer of Int32(4);
+    echo!("live before", Memory.owned());
+    fails(move given);
+end
+
+function loops()
+    for i in 0..<100 do
+        var block = owned Buffer of Byte(1000);
+        if i % 3 == 0 then
+            continue;
+        end
+        if i == 50 then
+            break;
+        end
+        block[999] = 1;
+    end
+    echo!("after the loop", Memory.owned());
+end
+
+function early(stop as Bool) as Int
+    var block = owned Buffer of Int(10);
+    block[9] = 5;
+    if stop then
+        return block[9];
+    end
+    return block[9] + 1;
+end
+
+function kinds()
+    var bytes = owned Buffer of Byte(2);
+    var small = owned Buffer of Int8(2);
+    var shorts = owned Buffer of Short(2);
+    var words = owned Buffer of Word(2);
+    var ints = owned Buffer of Int32(2);
+    var unsigned = owned Buffer of UnsignedInteger32(2);
+    var longs = owned Buffer of Int(2);
+    var huge = owned Buffer of UnsignedInteger64(2);
+    var halves = owned Buffer of Float32(2);
+    var floats = owned Buffer of Float(2);
+    var flags = owned Buffer of Bool(2);
+    var letters = owned Buffer of Char(2);
+    echo!(bytes[0], small[0], ints[0], floats[0], flags[0]);
+    bytes[0] = 255;
+    small[0] = -128;
+    shorts[0] = -32768;
+    words[0] = 65535;
+    ints[0] = -2147483648;
+    unsigned[0] = 4294967295;
+    longs[0] = -9223372036854775807;
+    huge[1] = 7;
+    halves[0] = 1.5;
+    floats[0] = 2.25;
+    flags[1] = true;
+    letters[1] = 'n';
+    echo!(bytes[0], small[0], shorts[0], words[0], ints[0], unsigned[0]);
+    echo!(longs[0], huge[1], halves[0], floats[0], flags[1], letters[1]);
+    echo!(bytes.elementSize, ints.dataByteSize, floats.dataByteSize);
+    echo!("twelve", Memory.owned());
+end
+
+function main()
+    var buffer = owned Buffer of Int32(1024);
+    echo!(buffer.length, buffer.elementSize, buffer.dataByteSize, buffer[1023]);
+    buffer[0] = 7;
+    buffer[0] += 3;
+    buffer[0] *= 4;
+    echo!(buffer[0]);
+
+    var destination = move buffer;
+    echo!(destination[0], destination.length, Memory.owned());
+    var total = fill(move destination, 2);
+    echo!(total);
+    echo!("after take", Memory.owned());
+
+    var made = createBuffer(5);
+    var passed = forward(move made);
+    echo!(passed[0], passed.length, Memory.owned());
+
+    var a = pick(true);
+    var b = pick(false);
+    echo!(a.length, b.length, Memory.owned());
+
+    immut empty = owned Buffer of Int32(0);
+    echo!(empty.length, empty.dataByteSize, Memory.owned());
+
+    echo!(early(true), early(false));
+    loops();
+    kinds();
+
+    try
+        throwing();
+    catch e as Error
+        echo!(e.message);
+    end
+    echo!("after the error", Memory.owned());
+end

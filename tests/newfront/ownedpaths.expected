@@ -1,0 +1,7 @@
+(inside, 2)
+(defer runs first, 4)
+(leaving, 0)
+(caught, 9)
+(9, 0)
+(1.5, 1)
+0

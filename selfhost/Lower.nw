@@ -720,6 +720,12 @@ class Lowering
                 case BlockOf(body) then
                     self.block(body);
                 else
+                    match s.kind
+                        case Deferred(later) then
+                            // A REPL takes one statement at a time: no block ends
+                            throw new NotYet("'defer' or an owned buffer at the top of a REPL input: put it in a function");
+                        else
+                    end
                     throw new NotYet("this statement");
             end
         end

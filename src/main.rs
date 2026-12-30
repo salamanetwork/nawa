@@ -33,6 +33,7 @@ mod types;
 mod loader;
 mod namespaces;
 mod numbers;
+mod owned;
 mod parser;
 mod repl;
 mod sources;

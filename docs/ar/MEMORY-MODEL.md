@@ -5,7 +5,7 @@
 | النموذج | الحالة | الهدف |
 | --- | --- | --- |
 | Managed (الافتراضي، GC) | موجود | سهولة البرمجة |
-| Owned/Borrowed | RFC: ‏[OWNERSHIP](OWNERSHIP.md) | أمان وتحرير حتمي |
+| Ownership | `OwnedBuffer` موجود: [OWNERSHIP](OWNERSHIP.md). الاستعارة لم تُنفذ | أمان وتحرير حتمي |
 | Manual/Unsafe | موجود: [SYSTEMS](SYSTEMS.md) | تحكم كامل |
 
 ## الفصل بين Managed و Native

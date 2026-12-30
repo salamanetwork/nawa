@@ -1,0 +1,18 @@
+// Many small blocks: allocate and free by hand
+import Nawa.IO;
+import Nawa.Types.*;
+
+function one(i as Int) as Int
+    unsafe
+        var data = Memory.allocate of Int32(256);
+        defer Memory.free(data);
+        data[0] = 1;
+        return data[0] + data.length;
+    end
+end
+
+function main()
+    var total = 0;
+    for i in 0..<100000 do total += one(i); end
+    echo!(total);
+end

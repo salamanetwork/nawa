@@ -955,7 +955,8 @@ class Parser
                     end
                     // "mut x", "immut x": only words when a name follows
                     var mode = "";
-                    if (self.isName("mut") or self.isName("immut")) and self.namedNext() then
+                    if (self.isName("mut") or self.isName("immut") or self.isName("take"))
+                            and self.namedNext() then
                         mode = self.name();
                     end
                     var name = self.name();
@@ -2137,6 +2138,25 @@ class Parser
                 return self.spawned();
             end
             self.advance();
+            // "move x" and "owned Buffer of T(n)": words only when what they
+            // need follows on the same line (Owned.nw)
+            if (name == "move" or name == "owned") and not self.onNewLine() then
+                match self.peek()
+                    case Ident(word) then
+                        if name == "move" then
+                            self.advance();
+                            var moved = [new Arg("", node(ExprKind.Name(word)))];
+                            return node(ExprKind.Call(node(ExprKind.Name("move#")), moved));
+                        end
+                        if word == "Buffer" then
+                            self.advance();
+                            var types = self.typeArguments();
+                            self.expect("LParen", "'('");
+                            return node(ExprKind.NewObject("owned#", self.arguments("RParen"), types));
+                        end
+                    else
+                end
+            end
             return node(ExprKind.Name(name));
         end
 

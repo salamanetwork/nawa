@@ -14,6 +14,8 @@ pub fn render(path: &str, files: &[SourceFile], error: &str) -> String {
 const WRITTEN_FOR_POINTERS: usize = crate::loader::LIBRARY + 100;
 // And the one for rectangular arrays (selfhost/Grids.nw)
 const WRITTEN_FOR_GRIDS: usize = crate::loader::LIBRARY + 101;
+// And for "owned Buffer" (selfhost/Owned.nw)
+const WRITTEN_FOR_OWNED: usize = crate::loader::LIBRARY + 102;
 
 // An error inside that code is shown at the line of the program that called it,
 // and its functions are left out of the list of calls
@@ -22,7 +24,8 @@ fn at_the_caller(error: &str, calls: &str) -> (String, String) {
     let Some((line, _, message)) = locate(error) else {
         return same();
     };
-    let written = |file: usize| file == WRITTEN_FOR_POINTERS || file == WRITTEN_FOR_GRIDS;
+    let written = |file: usize| file == WRITTEN_FOR_POINTERS || file == WRITTEN_FOR_GRIDS
+        || file == WRITTEN_FOR_OWNED;
     if !written(line / STRIDE) {
         return same();
     }
