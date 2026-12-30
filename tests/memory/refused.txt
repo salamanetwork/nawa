@@ -1,0 +1,359 @@
+// Memory.addressOf takes an element of a slice
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var b = owned Buffer of Int32(4);
+        var p = Memory.addressOf(b[0]);
+    end
+end
+---
+// an owned buffer has no method 'pointer'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var p = b.pointer();
+end
+---
+// not 'handle'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    echo!(b.handle);
+end
+---
+// an owned buffer has no method 'release'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    b.release();
+end
+---
+// an owned buffer has no method 'take'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var c = b.take();
+end
+---
+// an owned buffer has no method 'adopt'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var c = owned Buffer of Int32(2);
+    b.adopt(c);
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var b = owned Buffer of Int32(4);
+        Memory.free(b);
+    end
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of Int32(3);
+        var b = owned Buffer of Int32(4);
+        Memory.copy(s, b);
+        Memory.free(s);
+    end
+end
+---
+// 'OwnedBuffer of T' is the type of a variable
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of OwnedBuffer of Int32(4);
+    end
+end
+---
+// 'OwnedBuffer of T' is the type of a variable
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+record R(b as OwnedBuffer of Int32);
+function main()
+end
+---
+// 'OwnedBuffer of T' is the type of a variable
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+native record R(b as OwnedBuffer of Int32);
+function main()
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var a = [b];
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var t = (b, 1);
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var x as Any = b;
+end
+---
+// an owned buffer is used as 'b[i]', 'b.length' or 'move b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    echo!("${b}");
+end
+---
+// a function value cannot use the owned buffer 'b'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of Int32(4);
+    var f = function() => b.length;
+end
+---
+// an owned buffer holds numbers, 'Bool' or 'Char'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var b = owned Buffer of String(1);
+end
+---
+// a task takes, borrows and gives no buffers
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function w(take b as OwnedBuffer of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    spawn w(move b);
+end
+---
+// a task takes, borrows and gives no buffers
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function w(borrow b as View of Int32)
+end
+function main()
+    var b = owned Buffer of Int32(4);
+    spawn w(borrow b);
+end
+---
+// a function with buffers has no 'of' and is written in Nawa
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f(take b as OwnedBuffer of Int32);
+function main()
+end
+---
+// a function with buffers has no 'of' and is written in Nawa
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f(borrow v as View of Int32);
+function main()
+end
+---
+// a function with buffers has no 'of' and is written in Nawa
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f() as OwnedBuffer of Int32;
+function main()
+end
+---
+// external function 'f' cannot take Slice of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f(s as Slice of Int32);
+function main()
+end
+---
+// external function 'f' cannot take String
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f(s as String);
+function main()
+end
+---
+// external function 'f' cannot take Array
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f(a as Array of Int);
+function main()
+end
+---
+// external function 'f' cannot give String back
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+external function f() as String;
+function main()
+end
+---
+// 'borrow' takes an owned buffer; 'a' is not one
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var a = [1];
+    borrow a as v
+    end
+end
+---
+// this parameter reads: pass 'borrow name'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function f(borrow v as View of Int32)
+end
+function main()
+    unsafe
+        var s = Memory.allocate of Int32(3);
+        f(s);
+        Memory.free(s);
+    end
+end
+---
+// String is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+native record R(n as String);
+function main()
+end
+---
+// String is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function f(p as Pointer of String)
+end
+function main()
+end
+---
+// Array is not a native type
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of Array of Int(1);
+    end
+end
+---
+// expected Slice of Int32, found Array of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var a as Array of Int32 = [];
+    var s as Slice of Int32 = a;
+end
+---
+// expected Array of Int32, found Slice of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of Int32(3);
+        var a as Array of Int32 = s;
+        Memory.free(s);
+    end
+end
+---
+// expected Slice of Int32, found Pointer of Int32
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of Int32(3);
+        var x as Slice of Int32 = s.pointer();
+        Memory.free(s);
+    end
+end
+---
+// expected Pointer of Int32, found RawPointer
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        var s = Memory.allocate of Int32(3);
+        var p as Pointer of Int32 = s.pointer().raw();
+        Memory.free(s);
+    end
+end
+---
+// expected Pointer of Int32, found Int
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var p as Pointer of Int32 = 5;
+end
+---
+// a pointer or a slice is not made with 'new'
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    var p = new Pointer of Int32();
+end
+---
+// reading or writing a Slice of Int32 is unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function f(s as Slice of Int32)
+    echo!(s[0]);
+end
+function main()
+end

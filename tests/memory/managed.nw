@@ -1,0 +1,83 @@
+// Managed objects beside owned and borrowed buffers. The collector runs on every
+// allocation under NAWA_GC_STRESS, so a root it misses shows at once.
+import Nawa.IO;
+import Nawa.Types.*;
+
+record Item(name as String, values as Array of Int);
+
+class Store
+    private
+        var items as Array of Item = [];
+    end
+
+    public
+        function add(item as Item) as Void
+            self.items.add(item);
+        end
+
+        function total() as Int
+            var sum = 0;
+            for item in self.items do
+                for v in item.values do
+                    sum += v;
+                end
+            end
+            return sum;
+        end
+    end
+end
+
+// Allocates managed objects while the caller holds buffers and views
+function churn(rounds as Int) as Int
+    var store = new Store();
+    for i in 0..<rounds do
+        store.add(new Item("item ${i}", [i, i + 1]));
+    end
+    return store.total();
+end
+
+function fail(rounds as Int) as Int throws Error
+    var t = churn(rounds);
+    throw new Error("after ${t}");
+end
+
+function use(borrow data as View of Int32) as Int
+    var sum = churn(10);
+    for i in 0..<data.length do
+        sum += data[i];
+    end
+    return sum;
+end
+
+function make(n as Int) as OwnedBuffer of Int32
+    var b = owned Buffer of Int32(n);
+    var managed = churn(5);
+    b[0] = managed;
+    return move b;
+end
+
+function main()
+    var kept = new Item("kept", [7, 8, 9]);
+    var owner = make(4);
+    borrow mut owner as view
+        view[1] = churn(20);
+    end
+    echo!(owner[0], owner[1], use(borrow owner));
+    var nested = [[new Item("a", [1])], [new Item("b", [2, 3])]];
+    for i in 0..<20 do
+        var temp = owned Buffer of Int32(8);
+        temp[0] = i;
+        try
+            var inner = move temp;
+            borrow inner as view
+                fail(view[0] + 1);
+            end
+        catch e as Error
+            if i % 7 == 0 then
+                echo!(e.message);
+            end
+        end
+    end
+    echo!(kept.name, kept.values, nested[1][0].values, owner[1]);
+    echo!(Memory.owned());
+end

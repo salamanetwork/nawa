@@ -1,0 +1,99 @@
+// Owned buffers along every supported way through a program, several at once
+import Nawa.IO;
+import Nawa.Types.*;
+
+function consume(take data as OwnedBuffer of Int32) as Int
+    return data.length;
+end
+
+function make(n as Int) as OwnedBuffer of Int32 throws Error
+    if n < 0 then
+        throw new Error("cannot make ${n}");
+    end
+    var b = owned Buffer of Int32(n);
+    return move b;
+end
+
+// The second resource fails to start: the first is still released
+function half() as Int throws Error
+    var first = owned Buffer of Int32(3);
+    var second = make(-1);
+    return first.length + second.length;
+end
+
+function early(n as Int) as Int
+    var a = owned Buffer of Int32(1);
+    var b = owned Buffer of Int32(2);
+    defer echo!("defer sees", a.length, b.length);
+    if n > 0 then
+        var c = owned Buffer of Int32(3);
+        return c.length;
+    end
+    return 0;
+end
+
+function loops() as Int
+    var total = 0;
+    for i in 0..<8 do
+        var b = owned Buffer of Int32(i + 1);
+        if i == 2 then
+            continue;
+        end
+        if i == 6 then
+            break;
+        end
+        if i % 2 == 0 then
+            var n = consume(move b);
+            total += n;
+        end
+    end
+    return total;
+end
+
+function reassign() as Int
+    var b = owned Buffer of Int32(1);
+    var total = 0;
+    for i in 0..<5 do
+        try
+            b = make(i - 1);
+        catch e as Error
+            echo!(e.message);
+        end
+        total += b.length;
+    end
+    return total;
+end
+
+class Holder
+    public
+        function run(n as Int) as Int
+            var b = owned Buffer of Int32(n);
+            return b.length;
+        end
+    end
+end
+
+function main()
+    try
+        half();
+    catch e as Error
+        echo!(e.message, Memory.owned());
+    end
+    echo!(early(1), early(0), Memory.owned());
+    echo!(loops(), Memory.owned());
+    echo!(reassign(), Memory.owned());
+    var h = new Holder();
+    var f = function() as Int
+        var b = owned Buffer of Int32(6);
+        return b.length;
+    end;
+    echo!(h.run(5), f(), Memory.owned());
+    var count = 0;
+    for i in 0..<2000 do
+        var x = owned Buffer of Int32(16);
+        var y = move x;
+        var got = consume(move y);
+        count += got;
+    end
+    echo!(count, Memory.owned());
+end

@@ -1,0 +1,65 @@
+// Manual memory (built programs only) beside owned, borrowed and managed memory
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+native record Pair(left as Int32, right as Int32);
+
+record Named(name as String, cells as Slice of Int32);
+
+function copyIn(borrow source as View of Int32, target as Slice of Int32)
+    unsafe
+        for i in 0..<source.length do
+            target[i] = source[i];
+        end
+    end
+end
+
+function failing(n as Int) as Int throws Error
+    unsafe
+        var block = Memory.allocate of Pair(n);
+        defer Memory.free(block);
+        var b = owned Buffer of Int32(n);
+        throw new Error("left with ${block.length} and ${b.length}");
+    end
+end
+
+function maybe(values as Slice? of Int32, one as Pointer? of Int32) as Int
+    if values == null or one == null then
+        return -1;
+    end
+    unsafe
+        return values[0] + one.read();
+    end
+end
+
+function main()
+    var held = owned Buffer of Int32(4);
+    for i in 0..<4 do
+        held[i] = i * 3;
+    end
+    unsafe
+        var cells = Memory.allocate of Int32(4);
+        defer Memory.free(cells);
+        copyIn(borrow held, cells);
+        var named = new Named("cells", cells);
+        var moved = move held;
+        var all = [named];
+        for i in 0..<200 do
+            var junk = ["junk ${i}"];
+        end
+        echo!(all[0].name, all[0].cells[3], moved[3]);
+        var block = named.cells;
+        echo!(maybe(block, block.pointer()), maybe(null, null));
+        for i in 0..<50 do
+            try
+                failing(2);
+            catch e as Error
+                if i == 49 then
+                    echo!(e.message);
+                end
+            end
+        end
+    end
+    echo!(Memory.owned());
+end

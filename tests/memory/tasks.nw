@@ -1,0 +1,48 @@
+// Tasks own their own buffers; no buffer passes from one task to another
+import Nawa.IO;
+
+import Nawa.Types.*;
+
+function worker(input as Channel of Int) as Int
+    var b = owned Buffer of Int32(4);
+    for i in 0..<4 do
+        b[i] = input.receive() ?? 0;
+        var managed = ["task ${i}", "waits"];
+    end
+    return b[0] + b[1] + b[2] + b[3];
+end
+
+// A task cannot throw to its waiter: it catches inside, while holding a buffer
+function thrower() as String
+    var b = owned Buffer of Int32(4);
+    try
+        var c = move b;
+        throw new Error("in a task, holding ${c.length}");
+    catch e as Error
+        return e.message;
+    end
+end
+
+function main()
+    var first = new Channel of Int(1);
+    var second = new Channel of Int(1);
+    var t = spawn worker(first);
+    var u = spawn worker(second);
+    var mine = owned Buffer of Int32(2);
+    borrow mut mine as view
+        for i in 0..<4 do
+            first.send(i);
+            second.send(i * 10);
+            view[0] = view[0] + i;
+        end
+    end
+    echo!(t.wait(), u.wait(), mine[0]);
+    for i in 0..<20 do
+        var x = spawn thrower();
+        var said = x.wait();
+        if i == 19 then
+            echo!(said);
+        end
+    end
+    echo!(Memory.owned());
+end

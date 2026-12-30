@@ -1,0 +1,61 @@
+// Borrows that end by every exit leave the owner usable
+import Nawa.IO;
+import Nawa.Types.*;
+
+function sum(borrow data as View of Int32) as Int
+    var total = 0;
+    for i in 0..<data.length do
+        total += data[i];
+    end
+    return total;
+end
+
+function fill(borrow mut data as MutableView of Int32, value as Int32) throws Error
+    for i in 0..<data.length do
+        data[i] = value;
+    end
+    if value > 2 then
+        throw new Error("filled ${value}");
+    end
+end
+
+function leaveEarly(borrow data as View of Int32) as Int
+    for i in 0..<data.length do
+        if i == 2 then
+            return data[i];
+        end
+    end
+    return -1;
+end
+
+function main()
+    var a = owned Buffer of Int32(4);
+    var b = owned Buffer of Int32(4);
+    for round in 1..<6 do
+        try
+            fill(borrow mut a, Int32(round));
+        catch e as Error
+            echo!(e.message);
+        end
+        borrow a as first
+            borrow a as second
+                borrow mut b as other
+                    var labels = ["r${round}"];
+                    other[0] = first[0];
+                    echo!(labels, other[0] + second[1], sum(borrow a));
+                end
+            end
+        end
+        for i in 0..<3 do
+            borrow mut a as view
+                view[i] = view[i] + 1;
+                if i == 1 then
+                    break;
+                end
+            end
+        end
+        a[3] = leaveEarly(borrow a);
+    end
+    var c = move a;
+    echo!(c.length, c[0], c[3], Memory.owned());
+end

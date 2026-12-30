@@ -1,0 +1,9 @@
+(cannot make -1, 0)
+(defer sees, 1, 2)
+(defer sees, 1, 2)
+(3, 0, 0)
+(6, 0)
+cannot make -1
+(7, 0)
+(5, 6, 0)
+(32000, 0)
