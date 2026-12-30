@@ -1,12 +1,14 @@
-# سلوك Nawa
+# NAWA behaviour
 
-الحالة: **مرجع ملزم.** الـ VM و`nawa build` لازم يطلّعوا نفس النتيجة في كل بند هنا.
-كل مثال بيتشغّل مع `cargo test`.
+[English](SEMANTICS.md) | [العربية](../ar/SEMANTICS.md)
 
-## 1. ترتيب التنفيذ
+Status: **binding reference.** The VM and `nawa build` must give the same result for every item here.
+Every example is run by `cargo test`.
 
-التعبيرات بتتحسب من الشمال لليمين. في `a[i] = v` بيتحسب `a` و`i` وبعدين `v`.
-المعاملات المسمّاة كمان بتتحسب **بترتيب كتابتها**، وبعدها القيم الافتراضية بترتيب تعريفها.
+## 1. Order of evaluation
+
+Expressions are evaluated from left to right. In `a[i] = v`, `a` and `i` come first, then `v`. Named
+arguments are also evaluated **in the order written**, then default values in the order declared.
 
 ```nawa
 import Nawa.IO;
@@ -36,9 +38,9 @@ end
 5
 ```
 
-## 2. الأعداد الصحيحة
+## 2. Integers
 
-الـ overflow خطأ، مش لف. القسمة على صفر خطأ.
+Overflow is an error, not a wrap-around. Division by zero is an error.
 
 ```nawa
 function main(args as Array of String) as Void
@@ -62,13 +64,13 @@ end
 division by zero
 ```
 
-## 3. Float و Decimal
+## 3. Float and Decimal
 
-`Float` بيتبع IEEE 754، فالقسمة على صفر مش خطأ. في `Decimal` خطأ.
+`Float` follows IEEE 754, so dividing by zero is not an error. With `Decimal` it is.
 
-## 4. طباعة Float
+## 4. Printing Float
 
-دايمًا فيها `.0` لو عدد صحيح، والأعداد الكبيرة جدًا والصغيرة جدًا بصيغة `e`.
+A whole number always shows `.0`; very large and very small numbers use `e`.
 
 ```nawa
 import Nawa.IO;
@@ -95,9 +97,10 @@ NaN
 1e-7
 ```
 
-## 5. ترتيب Map و Set
+## 5. Order of Map and Set
 
-بترتيب الإضافة. تعديل قيمة مفتاح موجود بيسيبه مكانه، وحذفه وإضافته تاني بينقله للآخر.
+Insertion order. Changing the value of an existing key keeps its place; removing and adding again
+moves it to the end.
 
 ```nawa
 import Nawa.IO;
@@ -123,10 +126,11 @@ b,c,a
 y,x
 ```
 
-## 6. العقود
+## 6. Contracts
 
-`requires` قبل الدالة، و`ensures` بعد ما ترجع عادي (مش لو رمت خطأ).
-`invariant` بيتفحص بعد إنشاء الـ object، وبعد كل استدعاء من براه حتى لو خرج بخطأ. الاستدعاء من جوه الـ object ما بيتفحصش.
+`requires` is checked before the function, `ensures` after it returns normally (not when it throws).
+`invariant` is checked after construction and after every call from outside, even when that call
+leaves with an error. A call from inside the object is not checked.
 
 ```nawa
 import Nawa.IO;
@@ -168,11 +172,10 @@ end
 invariant
 ```
 
-## 7. النصوص
+## 7. Strings
 
-العد والفهرسة بالحروف (Unicode scalar values)، مش البايتات. `length` و`s[i]` سرعتهم ثابتة
-مهما كان النص طويل (أول وصول لنص فيه حروف غير ASCII بيبني فهرس مرة واحدة).
-النص ما بيتغيرش.
+Length and indexing count Unicode scalar values, not bytes. `length` and `s[i]` take constant time
+(the first access to a non-ASCII string builds an index once). Strings never change.
 
 ```nawa
 import Nawa.IO;
@@ -191,10 +194,10 @@ end
 😀ن
 ```
 
-## 8. أخطاء التشغيل
+## 8. Runtime errors
 
-الـ overflow والخروج عن الحدود والمدى والعقود المكسورة **بتوقف البرنامج**، و`catch` ما بتمسكهاش.
-`catch` بتمسك اللي اترمى بـ `throw` بس.
+Overflow, out-of-bounds, out-of-range values and broken contracts **stop the program**; `catch` does
+not catch them. `catch` catches only what `throw` threw.
 
 ```nawa
 import Nawa.IO;

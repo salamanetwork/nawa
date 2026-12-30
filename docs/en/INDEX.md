@@ -1,0 +1,40 @@
+# NAWA documentation
+
+[English](INDEX.md) | [العربية](../ar/INDEX.md)
+
+English is the canonical version; every page has a complete Arabic companion.
+
+## Getting started
+
+- [Getting started](GETTING-STARTED.md): install, build, distribute, troubleshoot
+- [Command line](CLI.md)
+
+## The language
+
+- [Guide](GUIDE.md): a tour by example
+- [Reference](REFERENCE.md): the rules
+- [Semantics](SEMANTICS.md): behaviour both back ends share
+- [Standard library](STDLIB.md)
+- [Arrays](ARRAYS.md) · [Variables](VARIABLE-SYSTEM.md) · [Parameters](PARAMETER-SYSTEM.md) ·
+  [Attributes](ATTRIBUTES.md) · [Semicolons](OPTIONAL-SEMICOLONS.md) ·
+  [Function extensions](FUNCTION-EXTENSIONS.md)
+
+## Memory and systems
+
+- [Memory model](MEMORY-MODEL.md)
+- [Ownership and borrowing](OWNERSHIP.md)
+- [NAWA Systems](SYSTEMS.md): pointers, slices, `unsafe`, FFI
+- [Native representation](NATIVE-REPRESENTATION.md)
+
+## Inside
+
+- [Architecture](ARCHITECTURE.md)
+- [NIR](NIR.md) · [NIR module](NIR-MODULE.md) · [REPL design](REPL-DESIGN.md) ·
+  [Back end](BACKEND.md)
+
+## Project
+
+- [Roadmap](ROADMAP.md) · [Design documents](RFC-INDEX.md) · [Testing](TESTING.md) ·
+  [Glossary](GLOSSARY.md)
+- [Contributing](../../CONTRIBUTING.md) · [Changelog](../../CHANGELOG.md) ·
+  [Security](../../SECURITY.md)

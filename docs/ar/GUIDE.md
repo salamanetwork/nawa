@@ -1,6 +1,8 @@
 # دليل لغة Nawa
 
-كل مثال هنا برنامج كامل. احفظه في ملف `x.nw` وشغّله بـ `cargo run -- x.nw`.
+[English](../en/GUIDE.md) | [العربية](GUIDE.md)
+
+كل مثال هنا برنامج كامل. احفظه في ملف `x.nw` وشغّله بـ `nawa x.nw` (أو `cargo run -- x.nw`). التثبيت في [البداية](GETTING-STARTED.md).
 الأمثلة دي بتتشغّل كلها مع `cargo test`، والناتج المكتوب تحت كل مثال بيتقارن بالناتج الحقيقي.
 
 ## المحتويات
@@ -40,12 +42,12 @@
 import Nawa.IO;
 
 function main(args as Array of String) as Void
-    echo! "أهلا";
+    echo! "Hello";
 end
 ```
 
 ```text
-أهلا
+Hello
 ```
 
 ## 2. المتغيرات والأنواع
@@ -175,19 +177,19 @@ not positive
 ```nawa
 import Nawa.IO;
 
-function greet(name as String, greeting as String = "أهلا") as String
+function greet(name as String, greeting as String = "Hello") as String
     return "${greeting} ${name}";
 end
 
 function main(args as Array of String) as Void
-    echo! greet("أحمد");
-    echo! greet(name = "سلامة", greeting = "صباح الخير");
+    echo! greet("Ahmed");
+    echo! greet(name = "Salama", greeting = "Good morning");
 end
 ```
 
 ```text
-أهلا أحمد
-صباح الخير سلامة
+Hello Ahmed
+Good morning Salama
 ```
 
 ## 5. أمان null
@@ -1485,7 +1487,7 @@ bad JSON at line 1, column 4: expected a value
 
 ## 20. الاختبارات
 
-`test` بلوك بيتشغّل بـ `cargo run -- test x.nw`، وكل بلوك بيبدأ بذاكرة جديدة.
+`test` بلوك بيتشغّل بـ `nawa test x.nw`، وكل بلوك بيبدأ بذاكرة جديدة.
 
 ```nawa
 import Nawa.IO;
@@ -1526,10 +1528,10 @@ end
 | `nawa selfhost/build.nw lib/Nawa file.nw out.ll` ثم `nawa link out.ll -o out` | برنامج native من المترجم المكتوب بـ Nawa، بكل ميزات اللغة: الـ classes والـ records، و `throw`/`try`، و `Map` و `Decimal`، والـ lambdas والـ tasks، ومعاهم الـ garbage collector. وبيقدر يبني نفسه (bootstrapping) |
 | `nawac [--fast] file.nw [-o name]` | نفس المترجم المكتوب بـ Nawa بس في خطوة واحدة، وبيشغّل clang بنفسه. ابنيه مرة بـ `nawa build selfhost/nawac.nw -o nawac`. و `--fast` بيترجم أسرع من غير تحسين، والبرنامج بيبقى أبطأ |
 | `nawa setup [folder]` | يكتب المكتبة القياسية والـ runtime اللي `nawac` محتاجهم (من غير folder: في `~/.nawa`). شغّله مرة، وتاني بعد أي تحديث لـ `nawa`. ولو الـ folder غير الافتراضي حط مكانه في `NAWA_HOME` |
-| `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي لكل اللغة (محتاج `clang` من LLVM 23.1): `docs/LLVM.md` و `docs/M5.md` |
+| `nawa build file.nw [-o name]` | يطلّع ملف تنفيذي لكل اللغة (محتاج `clang` من LLVM 23.1): [CLI](CLI.md) |
 | `nawa` أو `nawa repl` | يفتح REPL، وفيه `:help` و`:reset` و`:quit` |
 
-ومن غير تثبيت: `cargo run -- file.nw`.
+ومن غير تثبيت: `cargo run -- file.nw` (الواجهة القديمة بـ Rust). كل الأوامر في [CLI](CLI.md).
 
 ## 22. النصوص
 
@@ -1585,16 +1587,16 @@ import Nawa.IO;
 
 function main(args as Array of String) as Void
     var text = """
-        أول سطر
-          تاني سطر
+        first line
+          second line
         """;
     echo! text;
 end
 ```
 
 ```text
-أول سطر
-  تاني سطر
+first line
+  second line
 ```
 
 ### StringBuilder
@@ -1641,7 +1643,7 @@ end
     end
 
 الأحجام ثابتة بعد الإنشاء، وكل index بيتفحص. `var b = matrix;` مش نسخة: `matrix.copy()` هي النسخة.
-التفاصيل في [ar/ARRAYS.md](ar/ARRAYS.md). (في الواجهة المكتوبة بـ Nawa بس.)
+التفاصيل في [ar/ARRAYS.md](ARRAYS.md). (في الواجهة المكتوبة بـ Nawa بس.)
 
 ### اختصارات للكتابة
 
@@ -1915,4 +1917,4 @@ got 3
 
 ## 27. ميزات الأنظمة
 
-المؤشرات و `Slice` و `unsafe` والذاكرة اليدوية واستدعاء C: للبرامج المبنية بس (`nawa build`). شرحها في [NAWA Systems](ar/SYSTEMS.md)، ومثالها في `examples/systems/reading.nw`.
+المؤشرات و `Slice` و `unsafe` والذاكرة اليدوية واستدعاء C: للبرامج المبنية بس (`nawa build`). شرحها في [NAWA Systems](SYSTEMS.md)، ومثالها في `examples/systems/reading.nw`.

@@ -1,5 +1,7 @@
 # Attributes والتحذيرات
 
+[English](../en/ATTRIBUTES.md) | [العربية](ATTRIBUTES.md)
+
 **الحالة:** نظام التحذيرات و `@unused` و `@deprecated` و `@suppress` **منفذ** في واجهة Nawa (30 ديسمبر 2026). الباقي غير منفذ.
 
 ## التحذيرات

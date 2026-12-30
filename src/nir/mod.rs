@@ -1,4 +1,4 @@
-// NIR, the typed form between the checker and the backends (docs/NIR.md).
+// NIR, the typed form between the checker and the backends (docs/en/NIR.md).
 // A function is a list of blocks; a block is instructions and one terminator.
 // Nothing is implicit: every conversion and check is an instruction.
 #![allow(dead_code)] // Parts are used from step 2.3 on

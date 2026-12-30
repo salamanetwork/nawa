@@ -1,8 +1,10 @@
 # Function Extensions (RFC و PoC)
 
+[English](../en/FUNCTION-EXTENSIONS.md) | [العربية](FUNCTION-EXTENSIONS.md)
+
 **الحالة:** PoC محدود **منفذ** في واجهة Nawa (30 ديسمبر 2026). التوسيع إلى methods و interfaces يحتاج مراجعة المالك للقواعد.
 
-```nawa
+```nawa fragment
 function sum(x as Int, y as Int) as Int
     return x + y;
 end

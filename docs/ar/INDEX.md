@@ -1,0 +1,40 @@
+# توثيق NAWA
+
+[English](../en/INDEX.md) | [العربية](INDEX.md)
+
+النسخة الإنجليزية هي المرجع، ولكل صفحة مقابل عربي كامل.
+
+## البداية
+
+- [البداية](GETTING-STARTED.md): التثبيت والبناء والتوزيع وحل المشاكل
+- [سطر الأوامر](CLI.md)
+
+## اللغة
+
+- [الدليل](GUIDE.md): جولة بالأمثلة
+- [المرجع](REFERENCE.md): القواعد
+- [السلوك](SEMANTICS.md): ما يتطابق فيه الـ back ends
+- [المكتبة القياسية](STDLIB.md)
+- [المصفوفات](ARRAYS.md) · [المتغيرات](VARIABLE-SYSTEM.md) · [المعاملات](PARAMETER-SYSTEM.md) ·
+  [Attributes](ATTRIBUTES.md) · [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) ·
+  [توسيع الدوال](FUNCTION-EXTENSIONS.md)
+
+## الذاكرة والأنظمة
+
+- [نموذج الذاكرة](MEMORY-MODEL.md)
+- [الملكية والاستعارة](OWNERSHIP.md)
+- [NAWA Systems](SYSTEMS.md): المؤشرات و Slice و `unsafe` و FFI
+- [التمثيل الـ native](NATIVE-REPRESENTATION.md)
+
+## من الداخل
+
+- [المعمارية](ARCHITECTURE.md)
+- [NIR](NIR.md) · [NIR module](NIR-MODULE.md) · [تصميم الـ REPL](REPL-DESIGN.md) · [Backend](BACKEND.md)
+
+## المشروع
+
+- [خارطة الطريق](ROADMAP.md) · [وثائق التصميم](RFC-INDEX.md) · [الاختبارات](TESTING.md) ·
+  [القاموس](GLOSSARY.md)
+- [المساهمة](../../CONTRIBUTING.ar.md) · [سجل التغييرات](../../CHANGELOG.ar.md) ·
+  [الأمان](../../SECURITY.ar.md)
+- [كتاب Nawa (تاريخي)](README.md)

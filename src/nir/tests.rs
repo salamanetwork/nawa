@@ -1,7 +1,7 @@
 use super::*;
 use super::{print, verify};
 
-// total(prices): the example of docs/NIR.md
+// total(prices): the example of docs/en/NIR.md
 fn total() -> Module {
     let mut f = Function::new("total", &[Type::Array(Box::new(Type::I64))], Type::I64);
     let prices = f.params[0];

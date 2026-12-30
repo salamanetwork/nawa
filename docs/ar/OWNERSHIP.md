@@ -1,6 +1,8 @@
 # Ownership و Borrowing
 
-**الحالة (30 ديسمبر 2026):** المرحلتان 3 و 4 منفذتان: `OwnedBuffer` و `move` و `take` والتحرير التلقائي، و `View` و `MutableView` و `borrow` و borrow checker، على الـ VM والـ native. المرحلة 4 تنتظر المراجعة المستقلة. الدلالات والصيغة معتمدة من مالك اللغة.
+[English](../en/OWNERSHIP.md) | [العربية](OWNERSHIP.md)
+
+**الحالة (30 ديسمبر 2026):** المرحلتان 3 و 4 منفذتان: `OwnedBuffer` و `move` و `take` والتحرير التلقائي، و `View` و `MutableView` و `borrow` و borrow checker، على الـ VM والـ native. المرحلة 4 مقبولة وظيفيًا في المراجعة المستقلة. القيود تحت **مؤقتة**، وتحليل control flow معتمد ومخطط. الدلالات والصيغة معتمدة من مالك اللغة.
 
 ## أربعة نماذج للذاكرة
 
@@ -16,6 +18,7 @@
 ## ما يعمل الآن
 
 ```nawa
+import Nawa.IO;
 import Nawa.Types.*;
 
 function createBuffer() as OwnedBuffer of Int32
@@ -97,7 +100,7 @@ end
 
 ## الاستعارة (المرحلة 4)
 
-```nawa
+```nawa fragment
 borrow buffer as view            // View of Int32: قراءة، ويجوز أكثر من واحدة
     echo! view[0];
 end

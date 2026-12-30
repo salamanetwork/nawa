@@ -46,3 +46,11 @@ jobs:
           NAWA_CHECK_BUILD: "1"
       # Bootstrapping through the NIR module; skipped by the debug run above
       - run: cargo test --release --test bootstrap
+      # Links, the English and Arabic pairs, and every example, through the
+      # front end written in Nawa
+      - name: Documentation
+        shell: bash
+        run: |
+          cargo build --release
+          target/release/nawa --legacy-front build selfhost/module.nw -o target/release/nawa-front
+          NAWA_LIBRARY="$PWD/lib/Nawa" PYTHONUTF8=1 python tools/check_docs.py target/release/nawa

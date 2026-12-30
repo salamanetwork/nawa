@@ -1,5 +1,7 @@
 # ‏NAWA Systems
 
+[English](../en/SYSTEMS.md) | [العربية](SYSTEMS.md)
+
 ميزات الأنظمة: أنواع بأحجام محددة، وذاكرة يدوية، واستدعاء C. **للبرامج المبنية فقط** (`nawa build` أو `nawac`)، على x86-64 ‏Windows و Linux. الـ VM والـ REPL يرفضانها برسالة. تنفيذها في واجهة Nawa وحدها.
 
 مثال كامل: `examples/systems/reading.nw`.

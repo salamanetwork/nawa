@@ -1,10 +1,12 @@
 # نظام المعاملات المتقدم
 
-**الحالة:** `mut` و `immut` و `by value` و `by reference` و `ref` و `params` **منفذة** في واجهة Nawa (30 ديسمبر 2026). ‏`borrow` و `take` غير معتمدة وغير منفذة.
+[English](../en/PARAMETER-SYSTEM.md) | [العربية](PARAMETER-SYSTEM.md)
+
+**الحالة:** `mut` و `immut` و `by value` و `by reference` و `ref` و `params` **منفذة** في واجهة Nawa (30 ديسمبر 2026). و `take` و `borrow` و `borrow mut` لتمرير الـ buffers المملوكة في [Ownership](OWNERSHIP.md).
 
 ## `mut` و `immut`
 
-```nawa
+```nawa fragment
 function f(mut x, mut y as Int, immut z)
 ```
 
@@ -30,13 +32,13 @@ calculate(10, ref total);
 - النوع يجب أن يطابق تمامًا: لا `Int` إلى `Any` ولا إلى `Int?`.
 - ممنوع: نفس المتغير مرتين في نداء واحد، و function value أو `defer` تستعمل معاملًا `by reference`، وتمريره إلى `spawn`، وأخذ الدالة كقيمة.
 - في الإصدار الأول: الدوال خارج الـ class فقط، بلا `of`، وبلا default. ‏named arguments تعمل: `swap(b = ref x, a = ref y)`.
-- العلاقة مع الـ borrow checker: لا يوجد بعد. عند تنفيذ [Ownership](OWNERSHIP.md) يصبح `by reference` استعارة حصرية.
+- ‏`by reference` لا يفحصه الـ borrow checker بعد.
 
 ## `params`
 
 يعمل الآن في دوال الـ class، والـ static، والـ constructors، والـ interfaces، والـ generic classes، ومع default قبله:
 
-```nawa
+```nawa fragment
 function tagged(tag as String = "t", params n as Array of Int) as String
 ```
 

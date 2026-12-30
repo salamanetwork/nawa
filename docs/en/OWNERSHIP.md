@@ -1,0 +1,174 @@
+# Ownership and borrowing
+
+[English](OWNERSHIP.md) | [العربية](../ar/OWNERSHIP.md)
+
+**Status (30 December 2026):** `OwnedBuffer`, `move`, `take`, automatic release, `View`,
+`MutableView`, `borrow` and the borrow checker are **implemented** on the VM and native, in the NAWA
+front end. The semantics and syntax are approved by the language owner. The restrictions below are
+**temporary**; control-flow analysis is approved and planned.
+
+## Four memory models
+
+| Model | Types |
+| --- | --- |
+| Garbage collected (default) | `Array`, `String`, objects, `Map` |
+| Manual (`unsafe`, native only) | `Pointer`, `RawPointer`, `Slice` |
+| Ownership | `OwnedBuffer` |
+| Borrowed | `View`, `MutableView` |
+
+No implicit conversion between them.
+
+## Owning
+
+```nawa
+import Nawa.IO;
+import Nawa.Types.*;
+
+function createBuffer() as OwnedBuffer of Int32
+    var data = owned Buffer of Int32(1024);   // all zeros
+    return move data;
+end
+
+function consume(take data as OwnedBuffer of Int32)
+    echo! data.length;
+end                                          // released here
+
+function main()
+    var buffer = createBuffer();
+    buffer[0] = 7;
+    var other = move buffer;                  // 'buffer' is invalid from here
+    consume(move other);
+    echo! Memory.owned();                     // 0
+end
+```
+
+- Element types: `Byte`, `Int8`, `Short`, `Word`, `Int32`, `UnsignedInteger32`, `Int`,
+  `UnsignedInteger64`, `Float32`, `Float`, `Bool`, `Char`.
+- `b[i]`, `b[i] = v`, `+=` and the like, `b.length`, `b.elementSize`, `b.dataByteSize`.
+- Size 0 is valid. A negative size, overflow, running out of memory or passing `Memory.limit` is a
+  fatal error with the line. Every index is checked.
+- `Memory.owned()` counts unreleased buffers (a diagnostic). One counter for the **whole process**,
+  including all tasks, REPL inputs and tests of one `nawa test` run.
+- `owned`, `move` and `take` are contextual words.
+
+## Release
+
+After every owner a `defer` releases it, so it happens on every exit: end of block, `return`,
+`break`, `continue`, `throw`. Release and your own `defer`s run in reverse order of declaration, so a
+`defer` written after the resource sees it alive. A moved value releases nothing. The value of
+`return` is computed first.
+
+A fatal error runs no `defer`: a program ends and the operating system takes the memory. `nawa test`
+and the REPL continue, so the VM releases every buffer made during the failed execution that is still
+alive.
+
+## Keeping ownership from getting lost
+
+- A call that returns a buffer is accepted in two places only: the value of a new variable, or
+  `return` in a function returning `OwnedBuffer`. Not as an argument, a collection element, `spawn`,
+  or returned as `Any`.
+- `return` inside a lambda belongs to the lambda.
+- An owner is its declaration, not its name: every new declaration hides earlier ones with the same
+  name in its scope only.
+
+## Temporarily refused
+
+What the compiler cannot prove is a compile error.
+
+| Refused | Planned to open with |
+| --- | --- |
+| `move` of an owner declared outside the current block (`if`, `else`, `match`, loop, `try`). Exception: `return move x;` | control-flow analysis and drop flags |
+| Assigning the owner again `b = ...` | same |
+| `move` of an owner used by a `defer` | same |
+| `defer` in a function that returns a buffer | same |
+| `requires` / `ensures` on a function with buffers | same |
+| In a call with `move`: any other argument than a literal or variable name | same |
+| A call with `move` inside a larger expression | same |
+| In a call with `move`: leaving a parameter to a default that is not a literal | same |
+| Buffers as parameters or results of methods, interfaces or lambdas, or in a field, `Array`, `Any` or generic (a local variable inside a method is allowed) | later |
+| An owner in a closure or `spawn`, printing it or copying it | not allowed in this version |
+| A `native record` element | after its rules are fixed |
+| `owned` at the top level of a REPL input (inside a function it works) | later |
+
+Ownership moves at the moment `move x` is evaluated. Because the other arguments are literals or
+names, no catchable error can occur between the move and the function receiving it.
+
+## Borrowing
+
+```nawa fragment
+borrow buffer as view            // View of Int32: read only, several allowed
+    echo! view[0];
+end
+
+borrow mut buffer as view        // MutableView of Int32: exclusive
+    view[0] = 100;
+end
+
+function inspect(borrow data as View of Int32)
+    echo! data[0];
+end
+function process(borrow mut data as MutableView of Int32)
+    data[0] = 100;
+end
+
+inspect(borrow buffer);
+process(borrow mut buffer);
+```
+
+- A view gives `v[i]`, `v.length`, `v.elementSize`, `v.dataByteSize`; `v[i] = x` and `+=` for a
+  `MutableView` only.
+- The borrow ends with the block or the call, however it is left (`return`, `break`, `continue`, an
+  error). Borrows are **lexical**.
+- It does not own, release or copy: the view is the same buffer under another name, so making it
+  allocates nothing and does not depend on the size.
+- `View` and `MutableView` come only from an `OwnedBuffer`.
+
+| While borrowed by | Read owner | Write owner | another `borrow` | `borrow mut` | `move` |
+| --- | --- | --- | --- | --- | --- |
+| `borrow` | yes | no | yes | no | no |
+| `borrow mut` | no (not even `length`) | no | no | no | no |
+
+**Binding and content:** `let` and `immut` forbid assigning the variable again; they say nothing about
+changing the buffer's content. The kind of borrow decides that, so `borrow mut` of a `let` owner is
+allowed.
+
+**Refused:** a view in a variable, field, collection or `Any`; returning, copying, printing or
+`for x in` a view; capturing it in a closure; `spawn` of a borrowing function; borrowing a view
+(no reborrowing: a function with a view parameter cannot pass it on or recurse with it); `borrow`
+parameters in methods, interfaces and lambdas; `requires`/`ensures` on a borrowing function.
+
+## How it is implemented
+
+- `selfhost/Owned.nw`: a pass before the type checker. It checks the rules on the AST, writes a small
+  class per element type, adds `defer x.release();` and turns `move x` into `x.take()`. For each owner
+  it tracks the element type, the number of read borrows, a write borrow and whether it moved.
+- `src/owned.rs`: the block itself, outside the GC, with the same checks on the VM and native.
+- VM: the handle is a number in a table and is checked. Native: the block's address.
+- One small GC object per creation or move. Indexing allocates nothing.
+- The NIR module format did not change.
+
+## Performance (baseline)
+
+`python3 bench/newfront/owned/run.py <nawa>`, Linux x86-64, 2 CPUs, median of 5.
+
+| Program | Time |
+| --- | --- |
+| 20 rounds of write and read on a million `Int32`: `Array` | 0.19 s |
+| same with a manual `Slice` | 0.12 s |
+| same with `OwnedBuffer` | 0.35 s |
+| 100 thousand allocations and releases of 256 elements: `Array` | 0.19 s |
+| same with `OwnedBuffer` | 0.02 s |
+
+Indexing is slower because each access calls a runtime function that is not inlined; emitting load and
+store directly in LLVM is the planned improvement.
+
+`python3 bench/newfront/borrow/run.py <nawa>`: 20 rounds on a million `Int32` through a view 0.29 s,
+directly through the owner 0.36 s (range 0.28 to 0.36, so within noise). 10 million borrows passed to
+a parameter: 0.04 s for a buffer of one element and of a million, no GC collections. clang inlines
+this call, so the number shows the cost does not depend on size, not the price of a call.
+
+## Planned next
+
+Per owner a state `live`, `moved` or `maybe moved` from a control-flow graph, drop flags where
+branches differ, then opening the refused table. Run-time ownership diagnostics under
+`--check-memory`. Reborrowing and non-lexical lifetimes are not approved for implementation.

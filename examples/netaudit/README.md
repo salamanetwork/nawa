@@ -1,13 +1,16 @@
 # NetAudit
 
-برنامج صغير مكتوب بـ Nawa بيفحص ملفات إعدادات شبكة، ويطلّع تقرير JSON. هو **التطبيق المرجعي** لاختبار اللغة.
+[English](README.md) | [العربية](README.ar.md)
+
+A small NAWA program that checks network configuration files and writes a JSON report. It is the
+**reference application** used to test the language.
 
 ```text
-nawa examples/netaudit/netaudit.nw <file.conf> [ملفات تانية]
+nawa examples/netaudit/netaudit.nw <file.conf> [more files]
 nawa build examples/netaudit/netaudit.nw -o netaudit
 ```
 
-## شكل الملف
+## File form
 
 ```text
 device NAME
@@ -16,22 +19,23 @@ interface NAME 192.168.1.1 255.255.255.0
 # comment
 ```
 
-## اللي بيكتشفه
+## What it finds
 
-| kind | المعنى |
+| kind | Meaning |
 |---|---|
-| `address` و `mask` | عنوان أو mask غلط |
-| `network-address` و `broadcast-address` | العنوان هو عنوان الشبكة نفسها أو الـ broadcast |
-| `duplicate-address` | نفس العنوان في مكانين |
-| `overlap` | interface-ين على نفس الجهاز في نفس الشبكة |
-| `duplicate-device` و `duplicate-interface` | اسم متكرر |
-| `syntax` | سطر مش مفهوم |
+| `address`, `mask` | a wrong address or mask |
+| `network-address`, `broadcast-address` | the address is the network's own or its broadcast address |
+| `duplicate-address` | the same address in two places |
+| `overlap` | two interfaces of one device in the same network |
+| `duplicate-device`, `duplicate-interface` | a repeated name |
+| `syntax` | a line that is not understood |
 
-الـ exit code: ‏0 سليم، 1 فيه مشاكل، 2 البرنامج ما قدرش يشتغل.
+Exit code: 0 clean, 1 problems found, 2 the program could not run.
 
-ده شكل ملفات مبسّط، مش صيغة إعدادات Cisco أو غيرها.
+This is a simplified file form, not the configuration format of Cisco or any other vendor.
 
-## اللي كشفه عن اللغة
+## What it showed about the language
 
-- `var s as Set of String = [];` مرفوض (لازم `new Set of String()`)، ورسالة الخطأ بتشاور على سطر الـ `class` وبتتكلم عن `Array`.
-- حساب الـ subnet اتعمل بالقسمة والباقي.
+- `var s as Set of String = [];` is refused (write `new Set of String()`), and the message points at
+  the `class` line and talks about `Array`.
+- Subnet arithmetic was done with division and remainder.

@@ -1,5 +1,7 @@
 # Optional Semicolons (RFC وتنفيذ)
 
+[English](../en/OPTIONAL-SEMICOLONS.md) | [العربية](OPTIONAL-SEMICOLONS.md)
+
 **الحالة:** **منفذ** في واجهة Nawa (30 ديسمبر 2026). واجهة Rust القديمة ما زالت تطلب `;`، فكود `selfhost/` يكتبها.
 
 ## القاعدة

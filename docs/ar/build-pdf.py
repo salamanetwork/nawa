@@ -3,7 +3,7 @@
 import pathlib, re, subprocess, tempfile, shutil, markdown
 
 here = pathlib.Path(__file__).resolve().parent
-files = sorted(here.glob("[0-9]-*.md")) + [here.parent / "GUIDE.md"]
+files = sorted(here.glob("[0-9]-*.md")) + [here / "GUIDE.md"]
 work = pathlib.Path(tempfile.mkdtemp())
 chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
 drawings = 0

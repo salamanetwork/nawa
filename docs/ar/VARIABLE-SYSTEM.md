@@ -1,5 +1,7 @@
 # نظام المتغيرات: `let` و `auto` و `mut` و `immut` و `Unknown`
 
+[English](../en/VARIABLE-SYSTEM.md) | [العربية](VARIABLE-SYSTEM.md)
+
 **الحالة:** معتمد (29 ديسمبر 2026) و**منفذ** في واجهة Nawa (30 ديسمبر 2026)، VM و native. واجهة Rust القديمة (`--legacy-front`) لا تعرفه.
 
 ## الدلالات المعتمدة
@@ -18,7 +20,7 @@
 
 ## طريقة الكتابة
 
-```nawa
+```nawa fragment
 let a = 5;                  // قيمة فورية، والنوع من القيمة
 let b;                      // مثل: let b = Unknown;  و  let b as Unknown;
 auto c as Unknown;

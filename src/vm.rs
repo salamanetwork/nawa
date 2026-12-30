@@ -2254,7 +2254,7 @@ mod tests {
     // Every "nawa" block of the guide runs, and prints what the guide says it does
     #[test]
     fn the_guide_examples_work() {
-        assert!(examples_run(include_str!("../docs/GUIDE.md")) > 15);
+        assert!(examples_run(include_str!("../docs/ar/GUIDE.md")) > 15);
     }
 
     // The catalogue of docs/ar: the same rule as the guide
@@ -2265,7 +2265,7 @@ mod tests {
 
     #[test]
     fn the_semantics_examples_hold() {
-        assert!(examples_run(include_str!("../docs/SEMANTICS.md")) >= 8);
+        assert!(examples_run(include_str!("../docs/ar/SEMANTICS.md")) >= 8);
     }
 
     // Runs each program in a document and compares what the document says

@@ -1,5 +1,7 @@
 # نظام المصفوفات (مواصفة المرحلة 2)
 
+[English](../en/ARRAYS.md) | [العربية](ARRAYS.md)
+
 **الحالة:** ‏2.1 (`Array with depth`) و 2.2 (المستطيلة) و 2.3 (تخزين مضغوط للأنواع الأساسية) منفذة، في الواجهة المكتوبة بـ NAWA فقط (VM و `nawa build`). الباقي في قائمة التنفيذ تحت.
 
 ## الموجود قبل المرحلة
@@ -12,7 +14,7 @@
 
 ## المستطيلة
 
-```nawa
+```nawa fragment
 var vector as Array of Int[100];                 // 100 صفر
 var matrix as Array of Int[10, 20];              // [rows, columns]
 var cube as Array of Double[10, 20, 30];

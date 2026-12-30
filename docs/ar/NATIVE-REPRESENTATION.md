@@ -1,5 +1,7 @@
 # التمثيل الـ Native
 
+[English](../en/NATIVE-REPRESENTATION.md) | [العربية](NATIVE-REPRESENTATION.md)
+
 كيف تُمثَّل قيم NAWA Systems في البرنامج المبني (`nawa build`). الـ VM لا يملك هذه الأنواع.
 
 ## الأحجام على x86-64

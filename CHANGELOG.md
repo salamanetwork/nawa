@@ -1,0 +1,38 @@
+# Changelog
+
+[English](CHANGELOG.md) | [العربية](CHANGELOG.ar.md)
+
+The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed under Unreleased.
+
+## Unreleased
+
+### Documentation
+- English is the canonical documentation, with a complete Arabic companion; new index, getting
+  started, reference, command line, architecture, testing, glossary and contributor documents.
+- Documentation checker (`tools/check_docs.py`).
+- The guide, semantics and NIR documents moved to `docs/ar/` with English versions in `docs/en/`.
+
+### Language
+- Ownership: `OwnedBuffer`, `move`, `take`; `View`, `MutableView`, `borrow`, `borrow mut` and a
+  lexical borrow checker.
+- `let`, `immut`, `auto`, `mut`, `Unknown`; `by reference` parameters; optional semicolons;
+  warnings and attributes; experimental `extend function`.
+- Rectangular arrays, `Array with depth`, element factories, metadata and `reshape`; compact storage.
+- Systems features: `native record`, pointers, slices, manual memory, `unsafe`, C FFI.
+
+### Compiler and tools
+- The front end written in NAWA became the default; the Rust one is Stage 0 (`--legacy-front`).
+- NIR module format (version 5), REPL on the new front end, distribution without Rust or LLVM.
+
+### Fixed
+- Owned buffers could leak through `Any`, methods, lambdas and pass-through of `take`.
+- Ownership followed names instead of declarations in shadowed scopes.
+- A failed test or REPL input did not release its buffers.
+
+## 0.5.0 (28 December 2026)
+Array functions written in NAWA, generic methods in `extend`, `for key, value`, `type` aliases,
+`--help` and `--version`, and the features that led to the native build.
+
+## 0.4.0, 0.3.0, 0.2.0, 0.1.0 (27 December 2026)
+First releases: the interpreter and VM, then conversions, null safety, classes and contracts, and the
+0.4 additions. Details are in the Git history.

@@ -1,5 +1,7 @@
 # خارطة طريق NAWA المعتمدة
 
+[English](../en/ROADMAP.md) | [العربية](ROADMAP.md)
+
 المصدر: قرار مالك اللغة (Ahmed Salama) بتاريخ 29 ديسمبر 2026.
 المبدأ: **Simple by Design. Safe by Default. Powerful by Choice. Built to Evolve.**
 
@@ -48,6 +50,8 @@
 ## المرحلة 3: Ownership و Borrowing — جارية
 
 المواصفة: [OWNERSHIP](OWNERSHIP.md). منفذ: buffers مملوكة و `move`، ثم `View` و `MutableView` و borrow checker (تنتظر مراجعة مستقلة). باقٍ: drop flags و control flow، ثم اختبارات التكامل، ثم المصفوفات، و non-lexical lifetimes عند الحاجة.
+
+**المعتمد التالي (المرحلة 5 من الملكية):** تدقيق أمان، وتحليل الملكية على control flow، و drop flags وإعادة الإسناد، وأمان الأخطاء، وتشخيص الملكية مع `--check-memory`، ثم التوقف للمراجعة. ‏Reborrowing وعقود الدوال المستعيرة: تصميم فقط.
 
 ## المرحلة 4: ‏FFI و Freestanding
 

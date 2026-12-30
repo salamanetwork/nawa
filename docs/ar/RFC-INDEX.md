@@ -1,0 +1,45 @@
+# وثائق التصميم (RFCs والقرارات)
+
+[English](../en/RFC-INDEX.md) | [العربية](RFC-INDEX.md)
+
+## الحالات
+
+‏Proposed (مقترح)، Approved (معتمد)، Experimental (تجريبي)، Implemented (منفذ)، Partially implemented (منفذ جزئيًا)، Deferred (مؤجل)، Superseded (حل غيره محله)، Rejected (مرفوض). المتطلب المعتمد لا يُحذف بصمت، والوثيقة المستبدلة تُعلَّم Superseded وتشير إلى خليفتها.
+
+## قالب المقترح الجديد
+
+‏Title، Status، Motivation، Syntax، Semantics، Alternatives، Compatibility، Safety، Implementation، Testing، Limitations، Open questions، Commits.
+
+## الوثائق
+
+| الوثيقة | الحالة | commits التنفيذ |
+| --- | --- | --- |
+| [الملكية والاستعارة](OWNERSHIP.md) | منفذ جزئيًا (المرحلتان 3 و 4، والخامسة معتمدة) | 90decfd، 1ac52f2، 95d2583، 296cefa |
+| [المصفوفات](ARRAYS.md) | منفذ جزئيًا | 4e469d6 |
+| [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | git history |
+| [المعاملات](PARAMETER-SYSTEM.md) | منفذ (‏`take`/`borrow` في الملكية) | git history |
+| [Attributes والتحذيرات](ATTRIBUTES.md) | منفذ جزئيًا | git history |
+| [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) | منفذ | git history |
+| [توسيع الدوال](FUNCTION-EXTENSIONS.md) | تجريبي | git history |
+| [NAWA Systems](SYSTEMS.md) | منفذ (‏native على x86-64) | git history |
+| [نموذج الذاكرة](MEMORY-MODEL.md) | منفذ (مرجع) | |
+| [التمثيل الـ native](NATIVE-REPRESENTATION.md) | منفذ، وتشخيص الملكية معتمد | git history |
+| [NIR](NIR.md) | منفذ | git history |
+| [NIR module](NIR-MODULE.md) | منفذ | git history |
+| [تصميم الـ REPL](REPL-DESIGN.md) | منفذ | git history |
+| [Backend](BACKEND.md) | معتمد، لم يبدأ | |
+| [السلوك](SEMANTICS.md) | مرجع ملزم | |
+| [خارطة الطريق](ROADMAP.md) | معتمدة | |
+
+## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)
+
+| الوثيقة | ما كانت | حالتها اليوم |
+| --- | --- | --- |
+| [الخارطة القديمة 0.3 إلى 1.0](../ROADMAP.md) | أول خطة | Superseded بـ [خارطة الطريق](ROADMAP.md) |
+| [مواصفة 0.4](../spec/0.4.md) | إضافات 0.4 المعتمدة | منفذة، والدليل هو الحالي |
+| [الأساسات](../FOUNDATIONS.md) | قرارات LLVM و bootstrapping | منفذة |
+| [LLVM المرحلة 3](../LLVM.md) و[4](../M4.md) و[5](../M5.md) | خطط البناء الـ native | منفذة |
+| [RFC: ‏NAWA Systems](RFC-SYSTEMS.md) | القرار المعتمد | منفذ، انظر [Systems](SYSTEMS.md) |
+| [تجربة الـ module](NIR-MODULE-POC.md) | إثبات الفكرة والقياسات | Superseded بـ [NIR module](NIR-MODULE.md) |
+| [Baseline](BASELINE.md) و[Profiling](PROFILE.md) و[AI hand-off](AI-HANDOFF.md) | لقطات من وقتها | تاريخية |
+| [الكتاب، الفصول 1 إلى 6](README.md) | قصة المشروع | تاريخي، وقد يصف سلوكًا أقدم |

@@ -1,5 +1,7 @@
 # معمارية الـ Backend
 
+[English](../en/BACKEND.md) | [العربية](BACKEND.md)
+
 ## اليوم
 
 ```
@@ -8,7 +10,7 @@ NIR -> ModuleWriter -> VM (Rust)
 NIR -> Llvm.nw -> LLVM IR -> clang + runtime (Rust) -> executable
 ```
 
-- الواجهة المرجعية مكتوبة بـ NAWA في `selfhost/`. ‏NIR موصوف في [NIR](../NIR.md) و `selfhost/Nir.nw`.
+- الواجهة المرجعية مكتوبة بـ NAWA في `selfhost/`. ‏NIR موصوف في [NIR](NIR.md) و `selfhost/Nir.nw`.
 - الـ backend يستلم `Code` (دوال) و `Shape` (أوصاف الأنواع)، ولا يقرأ الـ AST.
 - ميزات الأنظمة في LLVM وحده، على x86-64 ‏Windows و Linux.
 

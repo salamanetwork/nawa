@@ -1,5 +1,5 @@
 // Nir.nw: NIR, the typed form between the checker and the backends, as in
-// src/nir/mod.rs and src/nir/print.rs (docs/NIR.md explains it).
+// src/nir/mod.rs and src/nir/print.rs (docs/en/NIR.md explains it).
 //
 // Only the part that Lower.nw makes is here: it grows with Lower.nw. A function
 // is a list of blocks; a block is instructions and one way out.

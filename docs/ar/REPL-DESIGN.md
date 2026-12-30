@@ -1,5 +1,7 @@
 # تصميم الـ REPL على واجهة Nawa
 
+[English](../en/REPL-DESIGN.md) | [العربية](REPL-DESIGN.md)
+
 **الحالة: الخيار أ معتمد ومُنفذ بمراحله الأربع.** التشغيل: `nawa` أو `nawa repl` (واجهة Nawa المعتمدة حين توجد `nawa-front`)، و `nawa --legacy-front` لواجهة Rust.
 
 ## 1. المطلوب
