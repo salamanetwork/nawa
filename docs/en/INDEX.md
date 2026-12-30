@@ -42,3 +42,4 @@ English is the canonical version; every page has a complete Arabic companion.
   [Security](../../SECURITY.md)
 - [Archive of historical documents](history/README.md)
 - [The book (PDF)](Nawa-book.pdf)
+- [Licensing](LICENSING.md)

@@ -51,6 +51,13 @@ still box it.
 5. **Design only, not approved for implementation:** [reborrowing](REBORROWING-RFC.md),
    [contracts on borrowing functions](CONTRACTS-RFC.md).
 
+**Checkpoint `phase-5-checkpoint`:** commit `f644eef` (CI and Dist passed; Bench passed on `b37af30`,
+the last code change).
+
+**Phase 6 of the ownership series: memory integration and validation** (authorized 30 December 2026).
+It tests how the existing memory models work together and adds no features. It is not the
+"Independence" work listed below, which has not started.
+
 ## Later phases
 
 - **FFI and freestanding:** C imports and linking exist. Missing: C strings and buffers, export,

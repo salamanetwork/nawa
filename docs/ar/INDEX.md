@@ -42,3 +42,4 @@
 - [كتاب Nawa (تاريخي)](README.md)
 - [أرشيف المستندات التاريخية](../en/history/README.md)
 - [الكتاب (PDF)](Nawa-book.pdf)
+- [الترخيص](LICENSING.md)

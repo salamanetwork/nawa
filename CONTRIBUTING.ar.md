@@ -6,6 +6,14 @@
 
 اقرأ [البداية](docs/ar/GETTING-STARTED.md) و[المعمارية](docs/ar/ARCHITECTURE.md). المشروع مرخّص `MIT OR Apache-2.0` ‏([MIT](LICENSE-MIT) و [Apache-2.0](LICENSE-APACHE)). ساهم فقط بكود تملك حق تقديمه تحت هاتين الرخصتين.
 
+## رخصة المساهمات
+
+المساهمة التي تقدمها عمدًا لضمها للمشروع تكون مرخصة `MIT OR Apache-2.0` بلا شروط إضافية. تحتفظ بحقوقك، ولا توجد
+اتفاقية مساهمين (CLA) ولا تنازل.
+
+وثّق كل commit بـ [Developer Certificate of Origin 1.1](https://developercertificate.org/): الأمر `git commit -s`
+يضيف سطر `Signed-off-by` باسمك وبريدك. أضفه عن نفسك فقط. انظر [الترخيص](docs/ar/LICENSING.md).
+
 ## التنظيم
 
 | الفولدر | المحتوى |

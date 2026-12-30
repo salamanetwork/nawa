@@ -6,6 +6,15 @@
 
 Read [Getting started](docs/en/GETTING-STARTED.md) and [Architecture](docs/en/ARCHITECTURE.md). The project is licensed `MIT OR Apache-2.0` ([MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE)). Contribute only code you have the right to give under these licenses.
 
+## License of contributions
+
+A contribution you intentionally submit for inclusion is licensed `MIT OR Apache-2.0`, with no other
+conditions. You keep your copyright; there is no Contributor License Agreement and no assignment.
+
+Certify each commit with the [Developer Certificate of Origin 1.1](https://developercertificate.org/):
+`git commit -s` adds the `Signed-off-by` line with your name and email. Add it only for yourself. See
+[Licensing](docs/en/LICENSING.md).
+
 ## Layout
 
 | Folder | Contents |
