@@ -17,6 +17,10 @@ var w = """
   dropped
 :cancel
 echo! "after";
+var v = """
+::cancel
+"""
+v
 function f() as Int
     /*
 

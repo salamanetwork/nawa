@@ -12,7 +12,8 @@ use std::io::{BufRead, Write};
 const HELP: &str = "Type a statement, an expression or a declaration (class, function ...).
 A block stays open until its 'end'; an empty line gives it up. Inside an open
 \"\"\" string or /* comment an empty line is part of the text.
-:cancel (alone on a line) drops an unfinished input,
+:cancel (alone on a line) drops an unfinished input; inside a string or comment
+write ::cancel for a line that reads :cancel,
 :reset forgets everything, :quit leaves.
 ";
 
@@ -105,6 +106,13 @@ pub fn run_with(
             open = Open::No;
             continue;
         }
+        // Inside a text "::cancel" is how to write ":cancel": one colon goes,
+        // so any number of them can be written
+        let word = line.trim_end();
+        let line = match word.strip_suffix("cancel") {
+            Some(colons) if open == Open::Text && colons.len() > 1 && colons.bytes().all(|b| b == b':') => &line[1..],
+            _ => line,
+        };
         if typed.is_empty() {
             match line.trim() {
                 "" | ":cancel" => continue,
@@ -274,6 +282,15 @@ mod tests {
         assert_eq!(out.trim(), "5");
         let out = session("var z = \"\"\"\n never closed\n");
         assert!(out.contains("unterminated multi-line string"), "{out}");
+    }
+
+    #[test]
+    fn cancel_can_be_written_as_text() {
+        let typed = "var kept = 7\nvar s = \"\"\"\n::cancel\n:::cancel  \n\"\"\"\ns\nkept\n";
+        assert_eq!(session(typed).trim(), ":cancel\n::cancel  \n7");
+        // Cancelling inside an open text keeps what the session holds
+        let out = session("var kept = 7\nvar s = \"\"\"\nx\n:cancel\nkept\n");
+        assert_eq!(out.trim(), "7");
     }
 
     #[test]
