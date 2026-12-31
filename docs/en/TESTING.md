@@ -32,6 +32,7 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 | `tests/module.rs` | module programs give the same output, errors and exit code; damaged modules |
 | `tests/bootstrap.rs` | generations are byte-identical |
 | `tests/native.rs` | C layout, FFI, memory checks, GC roots |
+| `tests/library.rs` | Libraries for C: C hosts, header, shared library, symbols, fatal cases, runtime mismatch |
 | `tests/baseline.rs` | a recorded baseline |
 
 **Negative tests:** `tests/newfront/mistakes.txt` holds programs that must be refused, separated by

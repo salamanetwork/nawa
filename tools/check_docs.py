@@ -95,7 +95,7 @@ def pairs():
     found = []
     for name in ROOT_PAIRS:
         found.append((ROOT / f"{name}.md", ROOT / f"{name}.ar.md"))
-    for folder in ("bench", "examples/netaudit"):
+    for folder in ("bench", "examples/netaudit", "examples/clibrary"):
         found.append((ROOT / folder / "README.md", ROOT / folder / "README.ar.md"))
     for english in sorted(EN.glob("*.md")):
         found.append((english, AR / english.name))

@@ -30,6 +30,7 @@ nawa --warnings-as-errors program.nw
 | `@unused` | statement أو دالة خارج الـ class | يسكت `unused` |
 | `@suppress(unused, deprecated)` | statement أو دالة خارج الـ class | يسكت المذكور |
 | `@deprecated` أو `@deprecated("use add")` | دالة خارج الـ class | كل نداء لها يعطي NW002 |
+| `@export` أو `@export("c_name")` | دالة عليا | يقدر C يناديها في [مكتبة](EXPORTS-RFC.md)؛ وخطأ في أي بناء آخر |
 
 - attribute أو تصنيف غير معروف خطأ.
 - ‏`suppress` يسكت التحذيرات فقط، لا يتجاوز أي خطأ (أنواع، definite assignment، ملكية، ذاكرة).
@@ -46,6 +47,5 @@ nawa --warnings-as-errors program.nw
 | --- | --- |
 | Diagnostic | `nodiscard` |
 | Optimization hint | `inline`، `noinline` |
-| ABI | `export` |
 | Memory layout | `align`، `packed` |
 | Semantic | `pure` (لا يُبنى عليها حذف قبل أن يتحقق منها المترجم) |

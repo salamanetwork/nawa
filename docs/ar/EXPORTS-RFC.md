@@ -1,32 +1,17 @@
-# ‏FFI المرحلة 2: الـ exports وملفات الـ object (تصميم)
+# مكتبات لـ C: ‏exports وملفات object ومكتبات مشتركة
 
 [English](../en/EXPORTS-RFC.md) | [العربية](EXPORTS-RFC.md)
 
-**الحالة: معتمد (31 ديسمبر 2026)، ويُنفَّذ على خطوات [الخطة](EXPORTS-PLAN.md).** ما لم تُعلَّم خطوته هناك
-أنها تمت، فما تصفه غير متاح بعد. القرارات في القسم 8.
+**الحالة: مُنفَّذ (‏FFI المرحلة 2، 31 ديسمبر 2026)، تجريبي، وينتظر المراجعة المستقلة.** برنامج C يقدر ينادي
+دوال NAWA. الأنواع هي أنواع [الـ C ABI](FFI-ABI.md). مكتبة و host كاملان يعملان على Linux و Windows في
+[examples/clibrary](../../examples/clibrary/README.ar.md).
 
-## 1. الموجود اليوم
+> **خطأ NAWA القاتل ينهي عملية الـ host كلها**: فهرس خارج الحدود، أو overflow، أو `assert` فاشل، أو حد
+> الذاكرة، أو stack overflow، أو استخدام خاطئ للمكتبة. لا يتحول خطأ قاتل إلى `0` أو `NULL`. هذا مقبول للـ ABI
+> التجريبي وليس الإجابة النهائية؛ راجع milestone «أخطاء المكتبات القابلة للاسترداد وتفكيك الـ runtime» في
+> [خارطة الطريق](ROADMAP.md).
 
-| الجزء | اليوم | معناه للـ exports |
-| --- | --- | --- |
-| الواجهة الأمامية | `external function` تستورد دالة C. لا visibility على المستوى الأعلى: كل اسم ظاهر | نحتاج طريقة لتعليم الدالة المصدَّرة |
-| ‏LLVM IR | `selfhost/Llvm.nw` يكتب كل دالة NAWA بصفة `internal`؛ التعريف الوحيد الظاهر خارجًا هو `main` | الـ exports أغلفة (wrappers) جديدة؛ لا يظهر شيء بالصدفة |
-| `main` | تنادي بدء الـ runtime، وتسجل المصادر والـ stack والـ roots والـ tasks والأصناف والأسماء والثوابت، وتشغل الـ statics وعبارات المستوى الأعلى و `main`، ثم تنتظر الـ tasks وتنهي | المكتبة تحتاج نفس التجهيز بلا `main` الخاصة بـ NAWA |
-| ‏Runtime | مكتبة Rust ساكنة داخل `nawa`. الـ heap والـ tasks لكل thread؛ جداول الذاكرة والـ globals لكل process | thread مالك واحد |
-| الأخطاء | الخطأ القاتل يطبع وينهي الـ process. ‏`throws` يفحصها المترجم: لا يخرج خطأ من دالة لا تعلنه | لا طريق رجوع من الأخطاء القاتلة إلى C |
-| ‏Stack | الـ runtime يرفع حد stack الـ process ويحسب أرضية النداءات لـ thread البرنامج نفسه | كلاهما خطأ داخل host |
-| البناء | `nawa build` يعطي الـ IR والـ runtime لـ Clang في خطوة واحدة؛ `--emit-llvm` يكتب الـ IR؛ `nawa setup` يكتب الـ runtime و `clang.args` | إخراج الـ object وضع إضافي لـ Clang |
-
-تجربة واحدة (Linux، ‏Clang 18، برنامج من سطر واحد مبني كمكتبة مشتركة): 1976 رمزًا مصدَّرًا، منها 171 من
-`nawa_rt_*` الخاصة بالـ runtime. ومع `-Wl,--exclude-libs,ALL` لا يبقى إلا `main`. إذن المكتبة المشتركة تحتاج
-إخفاء الـ runtime عمدًا، وإلا قد ترتبط مكتبتا NAWA (أو مكتبة وبرنامج) كل منهما بـ runtime الأخرى. لم يُجرَّب
-Windows.
-
-## 2. الدوال المصدَّرة
-
-### 2.1 الصياغة (تحتاج موافقة)
-
-الموصى به، بصياغة الـ attributes الموجودة:
+## 1. الـ export
 
 ```text
 @export
@@ -37,159 +22,141 @@ end
 @export("vec_length")
 function length(v as Pointer of Vec) as Float
     unsafe
-        return Math.sqrt(v.x * v.x + v.y * v.y);
+        var one = v.read();
+        return Math.sqrt(one.x * one.x + one.y * one.y);
     end
 end
 ```
 
-| البديل | له | عليه |
-| --- | --- | --- |
-| ‏A. ‏`@export` و `@export("name")` (موصى به) | بلا كلمة محجوزة جديدة؛ الكود القديم لا يتأثر | attribute يغير الناتج، بخلاف الموجود اليوم |
-| ‏B. ‏`export function add(...)` و `export "name" function ...` | يُقرأ مثل `external function` | كلمة محجوزة أو سياقية جديدة |
-| ‏C. قائمة تُعطى للبناء: `--export add` | لا تغيير في اللغة | المصدر لا يقول ما هو العام؛ التوقيعات تنزاح |
+لا ينادي C إلا الدالة المعلَّمة بـ `@export`. كل دالة أخرى تبقى داخلية.
 
-### 2.2 القواعد
+| المسموح | المرفوض، برسالة |
+| --- | --- |
+| الدوال العليا | الـ methods و lambdas والدوال الـ generic |
+| المعاملات: الأرقام و `Bool` والحروف و `Pointer of T` و `Pointer? of T` و `RawPointer` (‏`T`: رقم أو مؤشر أو `native record`) | `String` و `Array` والكائنات والـ slices و `ForeignSlice` والـ buffers والـ tuples والـ records بالقيمة وقيم الدوال و `Int?` |
+| النتيجة: واحد من هذه، أو لا شيء | `throws` و `take` و `ref` و `borrow` والقيم الافتراضية و `params` |
 
-- دالة على المستوى الأعلى فقط: لا method ولا lambda ولا `async` ولا generic، ولا defaults أو `params`.
-- لا تعلن `throws`. المترجم يجبرها أصلًا على التقاط ما تناديه.
-- المعاملات والنتيجة هي أنواع C في [الـ ABI](FFI-ABI.md): الأرقام، و `Bool`، والحروف، و `Pointer of T`، و
-  `Pointer? of T`، و `RawPointer`، حيث `T` رقم أو `native record`؛ أو بلا نتيجة. ‏`String` و `Array` والكائنات
-  والـ slices و `ForeignSlice` والـ buffers وقيم الدوال والـ tuples والـ records بالقيمة مرفوضة: لا يعبر كائن
-  يديره الـ GC أبدًا.
-- الـ buffer يصل مؤشرًا وطولًا، وتصنع الدالة منه `ForeignSlice`.
-- معامل `Pointer` غير القابل لـ null إذا استقبل NULL فهو خطأ قاتل، يُفحص عند الدخول. استعمل `Pointer? of T`
-  عندما يكون NULL argument صالحًا.
-- ‏Calling convention: المعتاد لـ C على المنصة فقط. القيم الضيقة تُمدَّد كما في الاستيراد.
+الرمز هو اسم الدالة، أو نص `@export("...")`. ويجب أن يكون اسم C (حروف ASCII وأرقام و `_`). المرفوض: ‏export
+بنفس الرمز مرتين؛ ورمز `external function`؛ و `<lib>_init` و `<lib>_shutdown`؛ والأسماء البادئة بـ `_` أو
+`nawa`؛ وكلمات C و C++ المحجوزة؛ وأشهر أسماء مكتبة C (`memcpy` و `malloc` و `exit` و ...). التعارض مع
+مكتبة أخرى عند الـ host يكتشفه الـ linker أو لا يُكتشف: أعط كل مكتبة prefix.
 
-### 2.3 الأسماء
+المكتبة فيها export واحد على الأقل، وبلا `main`، وبلا `Env.exit` يصل إليها أي كود فيها. ‏`@export` في
+`nawa build` العادي أو على الـ VM أو في الـ REPL أو في `nawa test` خطأ، ولا يُتجاهل. المكتبات يبنيها الـ
+front end المكتوب بـ NAWA؛ والـ legacy يرفض الـ attribute.
 
-الرمز هو اسم الدالة، أو النص المعطى لـ `@export`. بلا mangling. يُرفض وقت الترجمة: exportان برمز واحد؛ رمز هو
-أيضًا `external`؛ و `main`؛ والأسماء التي تبدأ بـ `nawa` أو `_`؛ وكلمات C و C++ المحجوزة (يجب أن يُترجم الـ
-header)؛ و `<lib>_init` و `<lib>_shutdown` الخاصتان بالمكتبة. التصادم مع رموز الـ host أو مكتبات أخرى يكتشفه
-الـ linker أو لا يكتشفه أحد: النصيحة prefix لكل مكتبة.
-
-### 2.4 المؤشرات الخارجة
-
-المؤشر المرجَع إلى C ذاكرة يدوية (`Memory.allocate`) أو ذاكرة أعطاها الـ host. لا يكون أبدًا ذاكرة كائن مُدار
-أو `OwnedBuffer`. ومن يحرر جزء من عقد كل دالة: ذاكرة NAWA تحررها دالة NAWA مصدَّرة، لا `free` الخاصة بـ C. لا
-يستطيع المترجم إثبات ذلك لكل مؤشر؛ يوثَّق كواجب على المبرمج، و `--check-memory` يبلغ عن التسريب عند الإغلاق.
-
-المؤشر الداخل قد يشير إلى ذاكرة C أو يعود إلى ذاكرة NAWA. ‏`p.read()` المفحوصة تقبل ذاكرة NAWA فقط، و
-`FFI.slice` تقبل الأجنبية فقط، لذلك **يجب أن تعرف الدالة أيهما تنتظر**. هذا قيد حقيقي في المرحلة 2.
-
-## 3. ملفات الـ object
+## 2. البناء
 
 ```text
-nawa build lib.nw --emit-object -o lib.o          # lib.obj on Windows
+nawa build lib.nw --emit-object [-o lib.o] [--emit-header lib.h]
+nawa build lib.nw --shared [-o liblib.so] [--emit-header lib.h] [--link <library>]
 nawa build lib.nw --emit-header lib.h
-nawa setup runtime/                               # exists: the runtime library and clang.args
-clang host.c lib.o runtime/libnawart.a ...        # the host links
+    [--library-name <name>] [--no-source] [--check-memory]
 ```
 
-- المترجم يكتب LLVM IR كما الآن؛ و `clang -c` يصنع ELF على Linux و COFF على Windows. ‏NAWA لا تكتب ملفات
-  object ولا linker ولا back end من عندها.
-- الـ object يحوي البرنامج فقط. الـ runtime يبقى مكتبة ساكنة منفصلة.
-- ‏`--emit-object` تقبل ملفًا بلا `main`؛ والملف الذي فيه `main` و exports يُرفض في البداية (قاعدة واحدة، بلا
-  نقطة دخول ثانية مخفية). الأوامر الحالية ومخرجاتها لا تتغير.
-- ‏`nawac` تأخذ نفس الخيارات عبر نفس الـ IR.
+| الخيار | ينتج | الاسم الافتراضي |
+| --- | --- | --- |
+| `--emit-object` | ‏object ‏ELF (‏Linux) أو COFF (‏Windows)، بلا الـ runtime | `<file>.o` و `<file>.obj` |
+| `--shared` | ‏`.so`، أو `.dll` مع الـ import `.lib`، والـ runtime داخلها | `lib<name>.so` و `<name>.dll` |
+| `--emit-header` وحده | الـ header فقط، بلا object ولا برنامج | كما تكتبه |
 
-## 4. المكتبات
+`--library-name` يحدد prefix الـ `init` و `shutdown` (الافتراضي: اسم الملف). الـ header والـ object يأتيان من
+نفس التعريفات المفحوصة حين يُطلبان في أمر واحد. ‏`nawac` يقبل نفس الخيارات بعد `nawa setup`. المرفوض:
+`--emit-object` مع `--shared`؛ و `--link` بلا `--shared`؛ و `--emit-llvm` مع أي منها؛ و `-o` مع header وحده؛
+ومخرج يكتب فوق ملف المصدر.
 
-| الشكل | Linux | Windows | متى |
-| --- | --- | --- | --- |
-| ‏Object ومكتبة runtime (ملفان) | `.o` و `.a` | `.obj` و `.lib` | أولًا |
-| مكتبة مشتركة | `.so` | `.dll` و import `.lib` | ثانيًا |
-| مكتبة ساكنة واحدة مدمجة | `.a` | `.lib` | لاحقًا: تحتاج `llvm-ar` أو `lib.exe`، أي أداة مطلوبة جديدة |
+### ربط host مع الـ object
 
-- المشتركة: لا يظهر إلا دوال `@export` و init و shutdown (version script على Linux، وقائمة `.def` أو
-  `dllexport` على Windows). كل ما عداها، ومنه الـ runtime، مخفي. واختبار يسرد الرموز.
-- يجب أن يكون الـ runtime ‏position independent. نجح في تجربة Linux؛ و Windows يحتاج تحققًا.
-- الـ header: ‏`#include <stdint.h>` و `<stdbool.h>` و `<uchar.h>`؛ كل `native record` مستعمل بحقوله بترتيب
-  التصريح، مع `_Static_assert` على الحجم؛ والـ prototypes؛ وحارس `extern "C"`؛ وتعليقات تقول أي المؤشرات قد تكون
-  NULL. يُولَّد من نفس التوقيعات المفحوصة التي تُولَّد منها الأغلفة.
-- ‏`--link` تعمل كما هي. وعلى الـ host أن يربط أيضًا مكتبات النظام في `clang.args`.
+```sh
+nawa setup runtime
+clang host.c lib.o runtime/libnawart.a $(cat runtime/clang.args) -o host        # Linux
+```
 
-## 5. البدء والإنهاء
+```powershell
+clang host.c lib.obj runtime\nawart.lib @(Get-Content runtime\clang.args) -o host.exe   # Windows
+```
 
-### 5.1 الواجهة (تحتاج موافقة)
+`clang.args` فيه مكتبات النظام التي يحتاجها الـ runtime، ‏argument في كل سطر. ومكتبات `external function`
+يربطها الـ host أيضًا.
+
+**يجب أن يكون الـ runtime هو runtime نفس الـ compiler الذي صنع الـ object.** يذكر الـ object رمزًا
+`nawa_rt_abi_<hash>`، والـ hash من مصادر الـ runtime والإصدار. مع أي runtime آخر يفشل الربط لأن الرمز غير
+معرَّف، بدل أن يُربط ويُفسد الذاكرة.
+
+### المكتبات المشتركة
+
+لا يظهر منها إلا الـ exports و `<lib>_init` و `<lib>_shutdown`؛ والـ runtime مخفي داخلها. كل ما تناديه
+المكتبة يجب أن يوجد وقت ربطها: أعطِ مكتبات الـ `external function` بـ `--link`. المكتبة المشتركة لا تقدر
+تنادي دالة موجودة في برنامج الـ host فقط.
+
+## 3. واجهة C
 
 ```c
-/* 0: ready. 1: was already ready. Negative: cannot start (shut down before, or another thread owns it) */
 int32_t mylib_init(void);
-/* 0: done. Negative: not initialized, wrong thread, or called from inside the library */
 int32_t mylib_shutdown(void);
 ```
 
-الـ prefix هو اسم المكتبة (`--library-name`، وافتراضيًا اسم الملف). اسم عام مثل `nawa_init` يتصادم بين مكتبتين.
-
-### 5.2 القواعد
-
-| السؤال | جواب المرحلة 2 | عند المخالفة |
+| الكود | الاسم | المعنى |
 | --- | --- | --- |
-| الاستعمال قبل `init` | غير مسموح | قاتل، مع اسم الـ export |
-| ‏`init` مرتين | ترجع 1 ولا تفعل شيئًا؛ بلا عدّ | |
-| ‏`shutdown` مرتين، أو `init` بعد `shutdown` | غير مدعوم | نتيجة سالبة؛ ونداء export بعدها قاتل |
-| ‏Threads | الـ thread الذي نادى `init` يملك المكتبة | export من thread آخر: قاتل؛ ‏`init` و `shutdown`: سالب |
-| ‏Reentrancy (‏export تنادي C التي تنادي export) | غير مدعوم | قاتل |
-| عدة مكتبات NAWA في process واحدة | غير مدعوم ولم يُختبر. ‏runtimeان ساكنان لا يرتبطان | |
-| التفريغ (`dlclose` و `FreeLibrary`) | غير مدعوم: حالة الـ thread و stacks الـ tasks تبقى. ‏Linux: ربط `nodelete`؛ ‏Windows: الـ module يثبت نفسه | |
-| ‏`fork` بعد `init` | غير مدعوم | غير معرف |
+| 0 | `NAWA_OK` | تم |
+| 1 | `NAWA_ALREADY_INITIALIZED` | ‏`init` مرة ثانية على الـ thread المالك: لم يحدث شيء |
+| -1 | `NAWA_NOT_INITIALIZED` | ‏`shutdown` قبل `init` |
+| -2 | `NAWA_WRONG_THREAD` | ‏thread آخر يملك المكتبة |
+| -3 | `NAWA_REENTRANT` | نداء أثناء بدء المكتبة أو تنفيذ نداء أو الإغلاق |
+| -4 | `NAWA_SHUT_DOWN` | أُغلقت المكتبة؛ ولا تبدأ من جديد |
+| -5 | `NAWA_NO_STACK` | الباقي من stack هذا الـ thread قليل؛ لم يُحجز شيء، ويمكن لـ thread آخر المحاولة |
 
-### 5.3 ما تفعله `init` وكل نداء
+الحالات: غير مهيأة، وتتهيأ، وجاهزة، ونشطة (داخل export)، وتُغلق، ومغلقة. الحالة والمالك يتغيران في خطوة
+ذرية واحدة، فلو نادى thread-ان `init` معًا يحصل واحد فقط على `NAWA_OK`.
 
-- ‏`init` تفعل ما تفعله `main` قبل البرنامج: المصادر والأسماء والأصناف والثوابت والـ roots والـ tasks؛ ثم الـ
-  statics وعبارات المستوى الأعلى، مرة واحدة. **لا** تغير حد stack الـ process ولا تثبت signal handlers. تقرأ
-  الحدود الحقيقية لـ thread المنادي (`pthread_getattr_np` و `GetCurrentThreadStackLimits`) لفحوص الـ 10,000
-  نداء والـ stack. العبارة التي تفشل قاتلة.
-- كل export غلاف: يفحص الحالة والـ thread والـ reentrancy؛ يصفر عمق النداءات؛ ينادي الدالة؛ يشغل الـ tasks
-  المنتظرة إلى نهايتها؛ يفرغ مخرجات NAWA؛ يرجع.
-- الـ roots: الـ statics وحدها تعيش بين النداءات. لا يُعطى شيء مُدار للخارج، فلا يحمل الـ host أي root.
-- الـ tasks: ‏`spawn` يعمل داخل النداء، وكل task تنتهي قبل رجوعه. ‏task لا تنتهي تمنع النداء من الرجوع. لا تعمل
-  task بين النداءات، ولا ينطلق timer ولا event وقتها.
-- ‏`shutdown` لا تنتظر جديدًا، تفرغ المخرجات، تبلغ عن التسريب في البناء المفحوص، وتعلّم المكتبة ميتة. **لا تحرر
-  الـ heap المُدار** في النسخة الأولى؛ نظام التشغيل يحرره عند خروج الـ process. تحريره يحتاج teardown للـ runtime
-  غير موجود.
-
-## 6. الأخطاء عند الحدود
-
-لا يعبر خطأ NAWA ولا unwinding إلى C: الـ exports لا تستطيع إعلان `throws`، وإن وصل خطأ إلى غلاف مع ذلك فهو عيب
-في المترجم وقاتل. ‏C++ exception أو `longjmp` عبر frames الخاصة بـ NAWA يظل غير معرف.
-
-الإخفاقات القابلة للمعالجة نتائج عادية: الدالة تلتقط وترجع كودًا، أو تملأ `native record` معطى بمؤشر. لا تُضاف
-قناة أخطاء ضمنية.
-
-**الأخطاء القاتلة (تحتاج قرارًا):** فهرس خارج الحدود، و overflow، و `assert` فاشل، وحد الذاكرة، وما شابه.
-
-| الخيار | أثره |
+| السؤال | الإجابة |
 | --- | --- |
-| ‏A. إنهاء process الـ host (موصى به للمرحلة 2) | ما يحدث اليوم؛ بسيط وصادق؛ **المكتبة تستطيع قتل الـ host**، ويجب ذكر ذلك في الـ header والوثائق |
-| ‏B. الرجوع إلى الـ host بـ `setjmp`/`longjmp` | يتخطى `defer` ويترك الـ locks وحالة الـ runtime مكسورة. مرفوض |
-| ‏C. ‏Unwinding إلى الغلاف ثم status code | صحيح، لكنه يحتاج تنظيفًا عند الـ unwinding في المترجم والـ runtime كله: milestone مستقلة |
-| ‏D. دالة من الـ host تُنادى قبل الإنهاء | تحتاج callbacks، وهي غير معتمدة |
+| الـ threads | الـ thread الذي نادى `init` يملك المكتبة. لو انتهى فلا يأخذ مكانه thread آخر، حتى لو أعطاه النظام نفس المعرّف |
+| ‏export قبل `init`، أو بعد `shutdown`، أو من thread آخر، أو من داخل نداء | قاتل: التوقيع لا مكان فيه لكود |
+| أكثر من مكتبة NAWA في العملية | غير مدعوم. ‏runtime-ان ثابتان لا يُربطان |
+| التفريغ (`dlclose` و `FreeLibrary`) | غير مدعوم. المكتبة المشتركة تبقى محمَّلة (`-z nodelete`؛ وعلى Windows تثبّت نفسها). ‏object مربوط داخل مكتبة مشتركة خاصة بالـ host لا يأخذ هذه الحماية على Linux: اربط تلك المكتبة بـ `-Wl,-z,nodelete` |
+| ‏`fork` بعد `init` | غير مدعوم |
 
-`Env.exit` في المكتبة تُرفض وقت الترجمة (تحتاج موافقة).
+**`init`** تجهّز الـ runtime ثم تشغّل الحقول الـ static وأوامر الملف العليا، مرة واحدة. والـ tasks التي تبدؤها
+تنتهي قبل أن ترجع. ولا تغيّر حد stack العملية ولا الـ signal handlers.
 
-## 7. الأمان والتوافق
+**الـ stack.** تعمل NAWA على stack الـ thread الخاص بالـ host وتقرأ حدوده الحقيقية. تحتفظ بربع الـ stack
+الصغير (بحد أقصى 1 ‏MB) للـ runtime، وتبلّغ «stack overflow» عند السطر. يحتاج الـ thread نحو 96 ‏KB على
+الأقل؛ والـ recursion العميق يحتاج thread أكبر.
 
-- البرامج التي لا تصدّر تُبنى كما اليوم؛ و `@export` في `nawa build` عادي أو على الـ VM تُرفض ولا تُتجاهل.
-- ‏C تستطيع كسر كل ضمانة: طول خاطئ، أو مؤشر محرر، أو thread خاطئ داخل نداء. ‏NAWA تفحص ما تراه، والمذكور أعلاه.
-- ‏`NAWA_MAX_MEMORY` و `Memory.limit` يعدّان ذاكرة NAWA فقط، لا ذاكرة الـ host.
-- مخرجات NAWA و `stdout` الخاصة بـ C لكل منهما buffer منفصل.
-- الترخيص لا يتغير: MIT OR Apache-2.0. استثناء ربط الـ runtime المعلّق يصبح أهم عندما يشحن آخرون مكتبات فيها
-  الـ runtime ‏([RFC](RUNTIME-EXCEPTION-RFC.md)).
+**كل نداء** يفحص الحالة والـ thread، ويفحص NULL لكل مؤشر غير nullable ومدى `WideCharacter` و `Char`،
+ويشغّل الدالة، وينهي الـ tasks، ويفرغ output ‏NAWA، ثم يرجع. ‏task لا تنتهي تمنع النداء من الرجوع. ولا تعمل
+أي task بين النداءات.
 
-## 8. القرارات
+**`shutdown`** تفرغ الـ output، وتبلّغ عن الـ leaks في بناء `--check-memory`، وتعلّم المكتبة منتهية. **ولا
+تحرر الـ heap**؛ النظام يحرره عند انتهاء العملية.
 
-اتُّخذت في المراجعة المعمارية التي أذنت بالمرحلة 2. حيثما يقول النص أعلاه «موصى به» أو «يحتاج موافقة»،
-فهذا القسم هو الحسم.
+## 4. الذاكرة والملكية
 
-1. الصياغة: ‏`@export` و `@export("c_name")`. لا يظهر للخارج إلا الدوال العليا المعلَّمة.
-2. الأخطاء القاتلة تنهي عملية الـ host. مقبول لهذا الـ ABI التجريبي، **وليس كإجابة نهائية**: يجب أن يقوله
-   الـ header والوثائق صراحة، ولا يتحول خطأ قاتل إلى `0` أو `NULL`. لا `setjmp`/`longjmp`. الاسترداد
-   [milestone مستقلة](ROADMAP.md) وليست جزءًا من المرحلة 2.
-3. ‏`init` و `shutdown` صريحتان. thread مالك واحد ومكتبة NAWA واحدة في العملية. لا reentrancy، ولا `init`
-   ثانية، ولا تفريغ.
-4. التوقيعات غير المدعومة تُرفض؛ وكذلك `main` مع الـ exports، و `Env.exit` في المكتبة.
-5. ملف object و header أولًا، ثم `.so` و DLL. المكتبة الثابتة المدمجة تبقى مؤجلة.
-6. ‏NIR تبقى الإصدار 5. المكتبة المربوطة مع runtime لم تُصنع له يجب أن يفشل ربطها؛ وإصدار NIR وحده لا
-   يقول ذلك.
+- لا يعبر كائن يديره الـ garbage collector أبدًا. الـ statics وحدها تُبقي الكائنات حية بين النداءات؛ والـ host
+  لا يمسك أي root.
+- ‏buffer الـ host يصل كمؤشر وطول؛ و `FFI.slice` تراه. ويبقى ملك الـ host.
+- المؤشر الخارج هو ذاكرة يدوية (`Memory.allocate`) أو ذاكرة أعطاها الـ host. **ذاكرة NAWA تحررها دالة من
+  المكتبة**، وليس `free()` أبدًا. كل export يجب أن يقول من يحرر ماذا؛ والـ compiler لا يقدر يثبت ذلك.
+- `FFI.slice` تقبل الذاكرة الأجنبية فقط، و `p.read()` بالفحص تقبل ذاكرة تعرفها NAWA أو ذاكرة أعطاها C. يجب
+  أن تعرف الدالة أيهما تنتظر: ذاكرة `Memory.allocate` الراجعة لا تُعطى لـ `FFI.slice`.
+- تعليقات الـ header تقول أي المؤشرات قد يكون NULL. و `native record` يظهر في الـ header مع تأكيدات على
+  حجمه ومحاذاته ومكان كل حقل.
+- `NAWA_MAX_MEMORY` و `Memory.limit` يعدّان ذاكرة NAWA فقط.
+
+## 5. الأخطاء
+
+لا تقول الـ exports ‏`throws`، ولا يعبر خطأ ولا unwinding إلى C. الفشل القابل للاسترداد يُلتقط بالداخل ويكون
+نتيجة عادية: كود حالة، أو حقل في record أعطاه الـ host. ‏exception من C++ أو `longjmp` عبر frames ‏NAWA سلوك
+غير معرَّف. ودالة C ‏`external` تنهي العملية بنفسها خارج ما تضمنه NAWA.
+
+## 6. القرارات
+
+1. الصياغة `@export` / `@export("c_name")`.
+2. الأخطاء القاتلة تنهي الـ host، لهذا الـ ABI التجريبي فقط. لا `setjmp`/`longjmp`.
+3. ‏`init`/`shutdown` صريحتان؛ ‏thread مالك واحد ومكتبة واحدة في العملية؛ لا reentrancy ولا `init` ثانية ولا
+   تفريغ.
+4. التوقيعات غير المدعومة و `main` مع الـ exports و `Env.exit` تُرفض.
+5. ‏NIR تبقى الإصدار 5؛ والـ runtime يُعرَّف بـ hash في رمز.
+6. المكتبة الثابتة المدمجة، والـ callbacks، والـ structs بالقيمة، والـ variadic exports، والتحميل وقت التشغيل
+   ليست من هذه المرحلة.

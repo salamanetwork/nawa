@@ -32,6 +32,7 @@ is removed: `var x = readSensor();` still calls the function.
 | `@unused` | a statement or a function outside classes | silences `unused` |
 | `@suppress(unused, deprecated)` | a statement or a function outside classes | silences the listed ones |
 | `@deprecated` or `@deprecated("use add")` | a function outside classes | every call gives NW002 |
+| `@export` or `@export("c_name")` | a top-level function | C can call it in a [library](EXPORTS-RFC.md); an error in any other build |
 
 - An unknown attribute or category is an error.
 - `suppress` silences warnings only; it never skips an error (types, definite assignment, ownership,
@@ -49,6 +50,5 @@ is removed: `var x = readSensor();` still calls the function.
 | --- | --- |
 | Diagnostic | `nodiscard` |
 | Optimization hint | `inline`, `noinline` |
-| ABI | `export` |
 | Memory layout | `align`, `packed` |
 | Semantic | `pure` |

@@ -103,6 +103,13 @@ and `nawac.nw` are the same compiler producing native programs.
 - **Distribution:** `tools/dist.py` ([Getting started](GETTING-STARTED.md)).
 - **Back ends:** [Back end](BACKEND.md). **Semantics both must share:** [Semantics](SEMANTICS.md).
 
+## Libraries for C
+
+`selfhost/Export.nw` checks `@export` and writes the header; `Pointers.nw` makes one NAWA adapter per export
+(scalars and addresses in, the same out); `Llvm.nw` writes the C wrapper, `<lib>_init` and `<lib>_shutdown`
+in place of `main`; `runtime/library.rs` holds the state, the owner thread and the stack bounds; `build.rs`
+names the runtime so that a mismatched link fails. `src/llvm/link.rs` and `selfhost/nawac.nw` call Clang.
+
 ## The FFI library
 
 `lib/Nawa/FFI.nw` is NAWA code; `runtime/ffi.rs` does only what needs raw bytes. `selfhost/Pointers.nw`

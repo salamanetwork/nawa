@@ -18,6 +18,7 @@ nawa [--warnings | --warnings-as-errors] [--legacy-front | --new-front] [command
 | `nawa <file.nw> [arguments]` | يشغّل البرنامج، والـ arguments تصل إلى `main` في `args` |
 | `nawa test <file.nw>` | يشغّل بلوكات `test` |
 | `nawa build <file.nw> [-o name] [options]` | يصنع ملفًا تنفيذيًا native. يحتاج `clang` |
+| `nawa build <lib.nw> --emit-object \| --shared \| --emit-header <file.h>` | مكتبة لـ C من دوال [`@export`](EXPORTS-RFC.md) |
 | `nawa link <file.ll> -o name` | يعطي LLVM IR جاهزًا (من المترجم المكتوب بـ NAWA) إلى `clang` مع الـ runtime |
 | `nawa setup [folder]` | يكتب المكتبة والـ runtime اللذين يحتاجهما `nawac` (الافتراضي `~/.nawa`) |
 | `nawa ir <file.nw>` | يطبع NIR للدوال التي لها اسم (الواجهة القديمة) |
@@ -37,6 +38,10 @@ nawa [--warnings | --warnings-as-errors] [--legacy-front | --new-front] [command
 | `--no-source` | لا يحتفظ بسطور المصدر داخل الملف (الأخطاء تعرض الملف والسطر فقط) |
 | `--check-memory` | يفحص الذاكرة اليدوية (`unsafe`) و[الـ buffers المملوكة](OWNERSHIP.md) وقت التشغيل. أبطأ. انظر [Systems](SYSTEMS.md) |
 | `--link <library>` | يربط ملف object أو مكتبة لـ `external function` (‏`--link sum.o` و `--link m`) |
+| `--emit-object` | ملف object للمكتبة (`.o` أو `.obj`) بلا runtime |
+| `--shared` | مكتبة مشتركة (`.so` أو `.dll` و `.lib`) |
+| `--emit-header <file.h>` | ‏header الـ C للمكتبة |
+| `--library-name <name>` | ‏prefix الـ `init` و `shutdown` (الافتراضي: اسم الملف) |
 
 ## الواجهتان
 

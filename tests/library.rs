@@ -162,6 +162,7 @@ fn libraries_for_c() {
     other_runtime(&built, &host_object, &object);
     shared(&built, &host_object);
     by_nawac(&built, &header);
+    example(&built);
     let _ = std::fs::remove_dir_all(&built.scratch);
 }
 
@@ -356,4 +357,16 @@ fn refusals(built: &Built) {
         let out = built.nawa(&all);
         assert!(!out.status.success() && text(&out.stderr).contains(said), "{all:?}\n{}", text(&out.stderr));
     }
+}
+
+// examples/clibrary, built as its README says
+fn example(built: &Built) {
+    let object = built.at(if cfg!(windows) { "shapes.obj" } else { "shapes.o" });
+    built.built(&["build", "examples/clibrary/shapes.nw", "--emit-object", "-o", &object, "--emit-header",
+                  &built.at("shapes.h")]);
+    let program = built.host("shapes", &["examples/clibrary/main.c", &object, "-D_CRT_SECURE_NO_WARNINGS"]);
+    let (ok, said) = host(&program, &[], &[]);
+    let readme = std::fs::read_to_string(root().join("examples/clibrary/README.md")).unwrap().replace('\r', "");
+    let wanted = readme.split("```text\n").nth(1).unwrap().split("```").next().unwrap();
+    assert!(ok && said == wanted, "{said}");
 }

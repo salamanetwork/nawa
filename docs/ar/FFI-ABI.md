@@ -66,7 +66,7 @@
 - ‏C يبلغ عن الأخطاء بنتائجه؛ ‏NAWA لا تقرأ `errno` ولا `GetLastError` (استعمل دالة مغلِّفة).
 - ‏C++ exception أو `longjmp` عبر frames ‏NAWA سلوك غير معرف: تُتخطى جذور الـ GC و `defer`. على المغلِّف التقاط كل
   شيء.
-- خطأ NAWA لا يدخل C أبدًا: لا callbacks ولا export.
+- لا يدخل خطأ NAWA إلى C: لا callbacks، و [الـ export](#9-الـ-exports-المرحلة-2) لا يقول `throws`. وخطأ قاتل داخل دالة مصدَّرة ينهي عملية الـ host.
 - ‏`Env.exit` والأخطاء القاتلة و `exit` في C تنهي العملية بلا تنظيف الطرف الآخر.
 - ‏buffer الـ `stdout` في C منفصل عن مخرجات NAWA؛ وقد يختلف ترتيبهما.
 
@@ -89,3 +89,9 @@
 هو لا يحمل وحدات UTF-16؛ صرّح عنها بـ `Word`. واختبارات الـ layout والقيم تقارن مع C على النظامين، أما اختبار
 extension attributes مقابل Clang فيطلب أقل على Windows لأن Clang يكتب القليل منها هناك. و `ForeignSlice`
 عبر `FFI.slice`؛ و `view.pointer()` من `MutableView` كمعامل `external`.
+
+## 9. الـ exports (المرحلة 2)
+
+[مكتبات C](EXPORTS-RFC.md) تستخدم الأنواع والاصطلاحات أعلاه في الاتجاه العكسي. الـ argument الضيق القادم من C
+يُوسَّع داخل الغلاف مهما كانت بتاته العليا؛ والنتيجة الضيقة تُمدَّد كما تطلب C على المنصة. ‏arguments من نوع
+`WideCharacter` و `Char` تُفحص. ‏NULL لمؤشر غير nullable خطأ قاتل. الرمز هو اسم الدالة أو نص `@export("...")`.

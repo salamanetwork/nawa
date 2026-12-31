@@ -32,6 +32,7 @@ python3 tools/check_docs.py target/release/nawa   # documentation
 | `tests/module.rs` | برامج الـ module تعطي نفس الناتج والأخطاء وكود الخروج، والملفات التالفة |
 | `tests/bootstrap.rs` | الأجيال متطابقة byte-for-byte |
 | `tests/native.rs` | تخطيط C و FFI وفحوص الذاكرة و GC roots |
+| `tests/library.rs` | مكتبات C: ‏hosts بلغة C، والـ header، والمكتبة المشتركة، والرموز، والحالات القاتلة، وعدم تطابق الـ runtime |
 | `tests/baseline.rs` | baseline مسجل |
 
 **الاختبارات السالبة:** ‏`tests/newfront/mistakes.txt` فيه برامج يجب رفضها، بينها `---`، وأول سطر هو الرسالة المتوقعة. **Regression:** كل عيب يُصلح يأخذ حالة. **التطابق:** حيث ينطبق الاثنان يجب أن يتطابق ناتج وأخطاء وكود خروج الـ VM والـ native.

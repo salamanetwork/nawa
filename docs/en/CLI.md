@@ -18,6 +18,7 @@ The two option groups are written **before** the command, in that order.
 | `nawa <file.nw> [arguments]` | Run the program; the arguments reach `main` as `args` |
 | `nawa test <file.nw>` | Run the `test` blocks |
 | `nawa build <file.nw> [-o name] [options]` | Make a native executable. Needs `clang` |
+| `nawa build <lib.nw> --emit-object \| --shared \| --emit-header <file.h>` | A library for C from the [`@export`](EXPORTS-RFC.md) functions |
 | `nawa link <file.ll> -o name` | Give ready LLVM IR (from the compiler written in NAWA) to `clang` with the runtime |
 | `nawa setup [folder]` | Write the library and runtime that `nawac` needs (default `~/.nawa`) |
 | `nawa ir <file.nw>` | Print the NIR of the named functions (legacy front end) |
@@ -39,6 +40,10 @@ is not a stable interface.
 | `--no-source` | Do not keep source lines in the executable (errors show file and line only) |
 | `--check-memory` | Check manual (`unsafe`) memory and [owned buffers](OWNERSHIP.md) at run time. Slower. See [Systems](SYSTEMS.md) |
 | `--link <library>` | Link an object file or library for `external function` (`--link sum.o`, `--link m`) |
+| `--emit-object` | The library's object file (`.o`, `.obj`), without the runtime |
+| `--shared` | A shared library (`.so`, or `.dll` and `.lib`) |
+| `--emit-header <file.h>` | The library's C header |
+| `--library-name <name>` | Prefix of `init` and `shutdown` (default: the file's name) |
 
 ## Front ends
 

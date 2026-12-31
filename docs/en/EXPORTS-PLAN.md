@@ -2,8 +2,8 @@
 
 [English](EXPORTS-PLAN.md) | [العربية](../ar/EXPORTS-PLAN.md)
 
-**The [design](EXPORTS-RFC.md) is approved (31 December 2026). Steps 2.0 to 2.5 run in order, then an
-independent review.**
+**Steps 2.0 to 2.5 are done (31 December 2026) and wait for the independent review.** The result and its
+limits are in the [reference](EXPORTS-RFC.md).
 
 ## 1. Steps
 
@@ -38,9 +38,8 @@ Each step ends with tests, CI and a review. 2.4 can be approved later.
 | `String` or object in a signature; duplicate or reserved symbol; `main` with exports | compile errors |
 | programs without exports | same IR and behaviour as before |
 
-## 3. Risks
+## 3. What the tests do not cover
 
-- Per-thread and per-process state in the runtime assumes one program: audit every `static` before 2.2.
-- Windows: DLL symbol control and thread stack bounds are untested; no result is assumed.
-- The object needs the runtime of the same compiler version. Proposed: a version symbol that fails to link
-  when they differ.
+- The acceptance tests are `tests/library.rs`, run on Linux and Windows x86-64 by CI.
+- Not tested: several NAWA libraries in one process, `fork`, C++ exceptions through NAWA frames (all
+  unsupported), and memory growth over hours.

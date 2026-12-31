@@ -42,6 +42,7 @@ language and compiler design. Libraries for web, AI, embedded and similar areas 
 | Garbage-collected memory | Implemented |
 | `OwnedBuffer`, `move`, `View`, `MutableView`, `borrow` | Implemented, with [temporary restrictions](docs/en/OWNERSHIP.md) |
 | Pointers, slices, manual memory, `unsafe`, C calls and `Nawa.FFI` | Implemented for native builds on x86-64 |
+| [Libraries that C calls](docs/en/EXPORTS-RFC.md) (`@export`, object, header, `.so`, DLL) | Experimental, x86-64 Linux and Windows; a fatal error ends the host |
 | Self-hosted front end and bootstrap through a NIR module | Implemented |
 | Function extensions | Experimental |
 | Moves along branches and loops, reassigning an owned buffer | Implemented |

@@ -29,7 +29,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [NAWA Systems](SYSTEMS.md): pointers, slices, `unsafe`, FFI
 - [Native representation](NATIVE-REPRESENTATION.md)
 - [FFI Phase 1](FFI-RFC.md) · [C ABI](FFI-ABI.md) · [FFI plan](FFI-PLAN.md)
-- [FFI Phase 2: exports (proposal)](EXPORTS-RFC.md) · [plan](EXPORTS-PLAN.md)
+- [Libraries for C: exports](EXPORTS-RFC.md) · [plan](EXPORTS-PLAN.md) · [example](../../examples/clibrary/README.md)
 
 ## Inside
 

@@ -29,7 +29,7 @@
 - [NAWA Systems](SYSTEMS.md): المؤشرات و Slice و `unsafe` و FFI
 - [التمثيل الـ native](NATIVE-REPRESENTATION.md)
 - [‏FFI المرحلة 1](FFI-RFC.md) · [‏C ABI](FFI-ABI.md) · [خطة FFI](FFI-PLAN.md)
-- [‏FFI المرحلة 2: الـ exports (اقتراح)](EXPORTS-RFC.md) · [الخطة](EXPORTS-PLAN.md)
+- [مكتبات لـ C: ‏exports](EXPORTS-RFC.md) · [الخطة](EXPORTS-PLAN.md) · [مثال](../../examples/clibrary/README.ar.md)
 
 ## من الداخل
 

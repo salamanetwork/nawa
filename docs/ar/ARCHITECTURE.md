@@ -100,6 +100,13 @@ flowchart LR
 - **التوزيع:** ‏`tools/dist.py` ([البداية](GETTING-STARTED.md)).
 - **الـ back ends:** [Backend](BACKEND.md). **ما يجب أن يتطابقا فيه:** [السلوك](SEMANTICS.md).
 
+## مكتبات لـ C
+
+‏`selfhost/Export.nw` يفحص `@export` ويكتب الـ header؛ و `Pointers.nw` يصنع adapter بلغة NAWA لكل export
+(قيم وعناوين داخلة، ومثلها خارجة)؛ و `Llvm.nw` يكتب غلاف C و `<lib>_init` و `<lib>_shutdown` مكان `main`؛
+و `runtime/library.rs` فيه الحالة والـ thread المالك وحدود الـ stack؛ و `build.rs` يسمّي الـ runtime حتى يفشل
+الربط غير المتطابق. و `src/llvm/link.rs` و `selfhost/nawac.nw` يناديان Clang.
+
 ## مكتبة الـ FFI
 
 ‏`lib/Nawa/FFI.nw` كود NAWA؛ و `runtime/ffi.rs` يعمل فقط ما يحتاج bytes خام. ‏`selfhost/Pointers.nw` يكتب records

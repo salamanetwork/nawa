@@ -36,7 +36,8 @@ designed or intended, not implemented.
 | Conversion between `Array`, `Slice`, `Pointer`, `RawPointer`, `Int` by assignment | Rejected | `raw()` and `Memory.cast` are explicit |
 | `external` with numbers, `Bool`, pointers, `RawPointer` | Unsafe | native only |
 | `external` with `String`, `Array`, `Slice`, buffers or views | Rejected | pass `pointer()` and `length` of a slice |
-| Callbacks from C, export to C, structs by value | Unsupported | |
+| Functions exported to C | Implemented (experimental) | [ownership rules](EXPORTS-RFC.md#4-memory-and-ownership) |
+| Callbacks from C, structs by value | Unsupported | |
 | Owned buffer or view given to a task | Rejected | each task may make its own |
 | `Pointer` or `Slice` given to a task | Allowed | freeing before the task has used it is undefined |
 

@@ -6,8 +6,12 @@
 
 ## غير منشور
 
-### ‏FFI المرحلة 2: التصميم
-- الـ exports وملفات الـ object: اقتراح وخطة ([RFC](docs/ar/EXPORTS-RFC.md)). لم يُنفَّذ شيء.
+### ‏FFI المرحلة 2: مكتبات لـ C (تجريبية)
+- ‏`@export` و `@export("c_name")`؛ و `nawa build` مع `--emit-object` و `--emit-header` و `--shared` و
+  `--library-name`، ومثلها في `nawac` ([المرجع](docs/ar/EXPORTS-RFC.md)، [مثال](examples/clibrary/README.ar.md)).
+- `<lib>_init` و `<lib>_shutdown`؛ ‏thread مالك واحد؛ لا reentrancy ولا init ثانية ولا تفريغ.
+- خطأ NAWA القاتل ينهي عملية الـ host.
+- الـ runtime الذي لم يُصنع له الـ object لم يعد يُربط.
 
 ### FFI Phase 1: الإقفال
 - إصلاح: كان يمكن إنشاء `ForeignSlice` بلا عناصر على كتلة `Memory.allocate`، ومؤشرها يحرر الكتلة. يُرفض هذا

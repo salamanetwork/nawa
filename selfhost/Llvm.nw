@@ -19,12 +19,6 @@ const LLVM_DEPTH = 10000;
 function llvmDeclarations() as String
     var all = [
         "declare void @nawa_rt_start()",
-        "declare i32 @nawa_rt_library_begin()",
-        "declare void @nawa_rt_library_ready()",
-        "declare i32 @nawa_rt_library_shutdown()",
-        "declare void @nawa_rt_library_enter(ptr, i64)",
-        "declare void @nawa_rt_library_leave()",
-        "declare void @nawa_rt_library_null(ptr, i64, i64)",
         "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr, ptr)",
         "declare ptr @llvm.stacksave.p0()",
         "declare void @nawa_rt_print_error(ptr)",
@@ -3313,6 +3307,12 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
     if library == null then
         out.add("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
     else
+        out.add("declare i32 @nawa_rt_library_begin()\n");
+        out.add("declare void @nawa_rt_library_ready()\n");
+        out.add("declare i32 @nawa_rt_library_shutdown()\n");
+        out.add("declare void @nawa_rt_library_enter(ptr, i64)\n");
+        out.add("declare void @nawa_rt_library_leave()\n");
+        out.add("declare void @nawa_rt_library_null(ptr, i64, i64)\n");
         out.add("@nawa_rt_abi_${library.abi} = external global i8, align 1\n");
         out.add("\ndefine i32 @${library.name}_init() {\n"
             + "  %state = call i32 @nawa_rt_library_begin()\n"

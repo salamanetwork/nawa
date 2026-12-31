@@ -1,0 +1,70 @@
+// A small library for C: build it with "nawa build --emit-object" or "--shared"
+// (README.md beside this file says how)
+import Nawa.FFI;
+import Nawa.Math;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+// C sees these records as structs with the same layout (shapes.h)
+native record Point(x as Float, y as Float);
+native record Box(low as Point, high as Point);
+
+// Status codes are ordinary results: no NAWA error ever crosses into C
+class Status
+    public
+        static function ok() as Int32
+            return 0;
+        end
+
+        static function tooFew() as Int32
+            return -1;
+        end
+    end
+end
+
+// The host's buffer arrives as a pointer and a length
+@export
+unsafe function shapes_area(points as Pointer of Point, count as Int) as Float
+    var all = FFI.slice of Point(points, count);
+    var twice = 0.0;
+    for i in 0..<all.length do
+        var a = all[i];
+        var b = all[(i + 1) % all.length];
+        twice += a.x * b.y - b.x * a.y;
+    end
+    return Math.abs(twice) / 2.0;
+end
+
+// The answer is written into a record of the host
+@export
+unsafe function shapes_bounds(points as Pointer of Point, count as Int, out as Pointer of Box) as Int32
+    if count < 1 then
+        return Status.tooFew();
+    end
+    var all = FFI.slice of Point(points, count);
+    var low = all[0];
+    var high = all[0];
+    for i in 1..<all.length do
+        var p = all[i];
+        low = new Point(Math.min(low.x, p.x), Math.min(low.y, p.y));
+        high = new Point(Math.max(high.x, p.x), Math.max(high.y, p.y));
+    end
+    out.write(new Box(low, high));
+    return Status.ok();
+end
+
+// NAWA's memory: made here and freed here, never by C's free()
+@export
+unsafe function shapes_rectangle(width as Float, height as Float) as Pointer of Point
+    var made = Memory.allocate of Point(4);
+    made[0] = new Point(0.0, 0.0);
+    made[1] = new Point(width, 0.0);
+    made[2] = new Point(width, height);
+    made[3] = new Point(0.0, height);
+    return made.pointer();
+end
+
+@export
+unsafe function shapes_release(points as Pointer of Point)
+    points.release();
+end

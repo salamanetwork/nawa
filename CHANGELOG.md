@@ -6,8 +6,13 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
-### FFI Phase 2: design
-- Exports and object files: a proposal and plan ([RFC](docs/en/EXPORTS-RFC.md)). Nothing is implemented.
+### FFI Phase 2: libraries for C (experimental)
+- `@export` and `@export("c_name")`; `nawa build` with `--emit-object`, `--emit-header`, `--shared`,
+  `--library-name`, and the same in `nawac` ([reference](docs/en/EXPORTS-RFC.md),
+  [example](examples/clibrary/README.md)).
+- `<lib>_init` and `<lib>_shutdown`; one owner thread; no reentrancy, second init or unloading.
+- A fatal NAWA error ends the host process.
+- A runtime that the object was not made for no longer links.
 
 ### FFI Phase 1: closure
 - Fixed: a `ForeignSlice` of no elements could be made on a block of `Memory.allocate`, and its pointer

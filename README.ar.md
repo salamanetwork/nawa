@@ -41,6 +41,7 @@ virtual machine خاصة بها بـ bytecode، أو يُبنى ملفًا تن�
 | الذاكرة بالـ garbage collector | منفذ |
 | `OwnedBuffer` و `move` و `View` و `MutableView` و `borrow` | منفذ مع [قيود مؤقتة](docs/ar/OWNERSHIP.md) |
 | المؤشرات و Slice والذاكرة اليدوية و `unsafe` واستدعاء C و `Nawa.FFI` | منفذ للبرامج المبنية على x86-64 |
+| [مكتبات يناديها C](docs/ar/EXPORTS-RFC.md) (`@export` و object و header و `.so` و DLL) | تجريبي، x86-64 ‏Linux و Windows؛ والخطأ القاتل ينهي الـ host |
 | الواجهة المكتوبة بـ NAWA والـ bootstrap عبر NIR module | منفذ |
 | Function extensions | تجريبي |
 | النقل على الفروع والحلقات، وإعادة إسناد buffer مملوك | منفذ |

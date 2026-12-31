@@ -33,7 +33,8 @@
 | التحويل بالإسناد بين `Array` و `Slice` و `Pointer` و `RawPointer` و `Int` | مرفوض | ‏`raw()` و `Memory.cast` صريحان |
 | ‏`external` بأرقام و `Bool` ومؤشرات و `RawPointer` | unsafe | ‏native فقط |
 | ‏`external` بـ `String` أو `Array` أو `Slice` أو buffers أو views | مرفوض | مرر `pointer()` و `length` للـ slice |
-| ‏callbacks من C، والتصدير لـ C، و struct بالقيمة | غير مدعوم | |
+| دوال مصدَّرة إلى C | مُنفَّذة (تجريبية) | [قواعد الملكية](EXPORTS-RFC.md#4-الذاكرة-والملكية) |
+| ‏callbacks من C، و struct بالقيمة | غير مدعوم | |
 | إعطاء buffer مملوك أو view لـ task | مرفوض | كل task تنشئ ما يخصها |
 | إعطاء `Pointer` أو `Slice` لـ task | مسموح | التحرير قبل أن تستعمله الـ task سلوك غير معرّف |
 
