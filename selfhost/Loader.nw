@@ -217,8 +217,11 @@ class Loader
             self.snapshots = folder;
             var program = new ProgramTree();
             // A session may use the whole standard library without asking
+            // Not Nawa.FFI: it is for built programs, and a session runs on the VM
             for name in standardModules() do
-                program.addImports("Nawa.${name}");
+                if name != "FFI" then
+                    program.addImports("Nawa.${name}");
+                end
             end
             var parts as Array of ProgramTree = [];
             var names as Array of String = [];

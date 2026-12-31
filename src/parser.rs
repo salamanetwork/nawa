@@ -626,6 +626,10 @@ impl Parser {
         protected: &mut Vec<String>,
     ) -> Parsed<bool> {
                 let shared = self.keyword(K::Static);
+                // "unsafe function": this front end has no native memory to guard
+                if self.word("unsafe") && *self.peek(1) == T::Keyword(K::Function) {
+                    self.advance();
+                }
                 if *self.peek(0) == T::Keyword(K::Const) {
                     statics.push(self.constant_declaration(public)?);
                     return Ok(true);

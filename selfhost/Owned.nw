@@ -970,7 +970,8 @@ class Ownership inherits Walker
                     match callee.kind
                         case Member(object, name) then
                             if self.ownerOf(object) != null then
-                                if name == "pointer" then
+                                var view = self.ownerOf(object);
+                                if name == "pointer" and view != null and view.view != "" then
                                     self.wrong("'pointer()' of a view is written only as an argument of an external function");
                                 else
                                     self.wrong("an owned buffer has no method '${name}'");
