@@ -812,6 +812,9 @@ class Checker inherits Rules
                 if name.startsWith("allocate of ") or name.startsWith("filled of ") then
                     name = "Memory.allocate";
                 end
+                if name.startsWith("foreign of ") then
+                    name = "FFI.slice";
+                end
                 throw new CheckError("'${name}' is unsafe: call it inside 'unsafe ... end'");
             end
         end
@@ -821,7 +824,7 @@ class Checker inherits Rules
             match t
                 case TObject(owner) then
                     var info = self.globals.classes[owner];
-                    return owner.startsWith("Slice of ") and info != null
+                    return (owner.startsWith("Slice of ") or owner.startsWith("ForeignSlice of ")) and info != null
                         and info.def.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
                 else
                     return false;
@@ -3085,6 +3088,9 @@ class Checker inherits Rules
                             end
                             var at = info.slot(wanted);
                             if at < 0 then
+                                if name == "release" and info.def.name.startsWith("ForeignSlice of ") then
+                                    throw new CheckError("memory that C owns is not freed by NAWA (a ForeignSlice has no release)");
+                                end
                                 throw new CheckError("no method '${name}' in '${info.def.name}'");
                             end
                             var slot = info.vtable[at];

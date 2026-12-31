@@ -340,8 +340,9 @@ class Instances inherits Walker
             match e.kind
                 case Generic(name, types) then
                     var none as Array of TypeRef = [];
-                    // "Memory.sizeOf of T" and the like are not functions (Native.nw)
-                    if isNativeQuestion(name) then
+                    // "Memory.sizeOf of T", "FFI.slice of T" and the like are not
+                    // functions (Native.nw, Pointers.nw)
+                    if isNativeQuestion(name) or name == "FFI.slice" then
                         return e;
                     end
                     if usesOpen(shownTypes(types), self.open_) then

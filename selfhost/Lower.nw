@@ -11,6 +11,11 @@ import Nir;
 import Pointers;
 import Walk;
 
+// A slice of native memory, NAWA's or foreign
+function isSliceKind(kind as String) as Bool
+    return kind.startsWith("obj Slice of ") or kind.startsWith("obj ForeignSlice of ");
+end
+
 class NotYet inherits Error
     public
         function NotYet(what as String) as Self
@@ -1281,7 +1286,7 @@ class Lowering
                     var mapped = self.kindOf(whole);
                     kind = itemKind(mapped);
                     var wanted = "i64";
-                    if mapped.startsWith("obj Slice of ") then
+                    if isSliceKind(mapped) then
                         sliced = true;
                         var on = self.classOf(mapped);
                         kind = self.typed(on.slots[on.slotAt("get")].code.returns[0]);
@@ -1763,7 +1768,7 @@ class Lowering
                     return self.value("array " + item, self.newArray(e, made));
                 case Index(of_, at_) then
                     var whole = self.sure(self.expression(of_));
-                    if self.kindOf(whole).startsWith("obj Slice of ") then
+                    if isSliceKind(self.kindOf(whole)) then
                         return self.sliceCall(whole, "get", [self.expressionAs(at_, "i64")]);
                     end
                     if self.kindOf(whole).startsWith("obj Array with rank ") then
@@ -1802,7 +1807,7 @@ class Lowering
                     var start = self.expressionAs(from, "i64");
                     var last = self.expressionAs(to, "i64");
                     var kind = self.kindOf(whole);
-                    if kind.startsWith("obj Slice of ") then
+                    if isSliceKind(kind) then
                         if inclusive then
                             var one = self.value("i64", Op.Constant("i64", "1"));
                             last = self.value("i64", Op.Binary("add", last, one));
@@ -3846,7 +3851,7 @@ function shapeOf(layout as LoweredClass, layouts as Map of (String, LoweredClass
     if layout.line >= NATIVE_FILE * NATIVE_STRIDE then
         if layout.name == "RawPointer" or layout.name.startsWith("Pointer of ") then
             made.unboxed = 1;
-        else if layout.name.startsWith("Slice of ") then
+        else if isSliceName(layout.name) then
             made.unboxed = 2;
         end
     end

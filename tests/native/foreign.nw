@@ -1,0 +1,42 @@
+// Memory that C owns, seen through "FFI.slice of T(pointer, length)"
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+
+native record Item(kind as Byte, size as Int32);
+
+external function c_numbers(count as Pointer of Int) as Pointer of Int32;
+external function c_items() as Pointer of Item;
+external function c_free(data as Pointer of Int32);
+
+unsafe function total(values as ForeignSlice of Int32) as Int
+    var sum = 0;
+    for i in 0..<values.length do
+        sum += values[i];
+    end
+    return sum;
+end
+
+function main()
+    unsafe
+        var count = Memory.allocate of Int(1);
+        defer Memory.free(count);
+        var data = c_numbers(count.pointer());
+        defer c_free(data);
+        var all = FFI.slice of Int32(data, count[0]);
+        echo! "${all.length} ${total(all)} ${total(all[1..<3])}";
+        all[0] = 100;
+        echo! "${all[0]} ${all[1..<3][0]} ${all.pointer().offset(0) == all.at(0)}";
+        var copy = Memory.allocate of Int32(all.length);
+        defer Memory.free(copy);
+        all.copyTo(copy);
+        copy[3] = 7;
+        all.copyFrom(copy[0..<4]);
+        echo! "${copy[0]} ${all[3]}";
+        all.fill(2);
+        echo! total(all);
+        echo! FFI.slice of Int32(data, 0).length;
+        var items = FFI.slice of Item(c_items(), 2);
+        echo! "${items[1].kind} ${items[1].size} ${items[0]}";
+    end
+end

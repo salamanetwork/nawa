@@ -253,6 +253,53 @@ pub fn readable(start: usize, bytes: usize, line: i64) {
     }
 }
 
+// A range given as foreign must not touch memory NAWA knows: that memory has
+// its own slices, with their checks, and only its owner may free it
+fn foreign(start: usize, bytes: usize, line: i64) {
+    if bytes == 0 {
+        return;
+    }
+    let what = match known(start) {
+        Known::Live(..) => "this is memory of Memory.allocate: use its Slice, not FFI.slice".to_string(),
+        Known::Owned(..) => "this is the memory of an owned buffer: it cannot be a foreign slice".to_string(),
+        Known::Freed(at) => format!("use after free: this memory was freed at {}", crate::place(at)),
+        Known::Unknown if start.checked_add(bytes).map_or(true, |end| end > next_known(start)) => {
+            "this foreign range runs into memory of NAWA".to_string()
+        }
+        Known::Unknown => return,
+    };
+    fail(line, &what);
+}
+
+/// "FFI.slice of T(pointer, length)". What can be checked: the arithmetic, the
+/// alignment and what NAWA itself knows. The real size and life of foreign
+/// memory are the program's word
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_foreign_slice(address: i64, count: i64, size: i64, align: i64, line: i64) {
+    if count < 0 {
+        fail(line, &format!("a foreign slice cannot have {count} elements"));
+    }
+    let start = address as u64 as usize;
+    let bytes = count.checked_mul(size).and_then(|b| usize::try_from(b).ok()).filter(|&b| b <= isize::MAX as usize);
+    let Some(bytes) = bytes else {
+        fail(line, &format!("a foreign slice of {count} elements of {size} bytes is too large"));
+    };
+    if start.checked_add(bytes).is_none() {
+        fail(line, "this range runs past the end of memory");
+    }
+    if start % align as usize != 0 {
+        fail(line, &format!("this address is not a multiple of {align}, as the type needs"));
+    }
+    foreign(start, bytes, line);
+}
+
+// Before a foreign read or write, when checking: NAWA may have taken the
+// address for itself since the slice was made
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_foreign_check(address: i64, bytes: i64, line: i64) {
+    foreign(address as u64 as usize, bytes as usize, line);
+}
+
 /// Called when the program ends well: what was allocated and never freed
 pub fn report_leaks() {
     if !checking() {

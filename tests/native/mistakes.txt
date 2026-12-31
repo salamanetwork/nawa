@@ -421,3 +421,105 @@ function main()
         end
     end
 end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var f = FFI.slice of Int32(b.pointer(), 4);
+    end
+end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var f = FFI.slice of Int32(b.at(2), 1);
+    end
+end
+---
+// a foreign slice cannot have -1 elements
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), -1);
+    end
+end
+---
+// is too large
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), 4611686018427387904);
+    end
+end
+---
+// is not a multiple of 4
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(1), 1);
+    end
+end
+---
+// index 2 is outside a slice of 2
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), 2);
+        echo! f[2];
+    end
+end
+---
+// a ForeignSlice has no release
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), 2);
+        Memory.free(f);
+    end
+end
+---
+// 'FFI.slice' needs: import Nawa.FFI;
+import Nawa.IO;
+import Nawa.Types.*;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), 2);
+    end
+end
+---
+// write: FFI.slice of T(pointer, length)
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096));
+    end
+end

@@ -66,6 +66,8 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_native_null(i64)",
         "declare void @nawa_rt_native_scalar(i32, i64)",
         "declare void @nawa_rt_native_tracking()",
+        "declare void @nawa_rt_native_foreign_slice(i64, i64, i64, i64, i64)",
+        "declare void @nawa_rt_native_foreign_check(i64, i64, i64)",
         "declare i64 @nawa_rt_ffi_utf8_length(ptr)",
         "declare i64 @nawa_rt_ffi_utf16_length(ptr)",
         "declare void @nawa_rt_ffi_write_utf8(ptr, i64)",
@@ -2025,7 +2027,8 @@ class LlvmFunction
 
         // Reading and writing native memory is one instruction; the rest is the
         // runtime's, which keeps what was allocated
-        function nativeMemory(r as String, name as String, v as Array of String) throws NotYet
+        function nativeMemory(r as String, called as String, v as Array of String) throws NotYet
+            var name = called;
             if name.startsWith("x_") then
                 self.externalCall(r, name["x_".length..<name.length], v);
                 return;
@@ -2038,6 +2041,11 @@ class LlvmFunction
                 var half = self.temporary("insertvalue ${targetSliceType()} zeroinitializer, i64 ${v[0]}, 0");
                 self.line("${r} = insertvalue ${targetSliceType()} ${half}, i64 ${v[1]}, 1");
                 return;
+            end
+            // "rawload32" is "load32" for foreign memory, checked by its caller
+            var raw = name.startsWith("rawload") or name.startsWith("rawstore");
+            if raw then
+                name = name[3..<name.length];
             end
             if name.startsWith("load") or name.startsWith("store") then
                 var reading = name.startsWith("load");
@@ -2054,7 +2062,7 @@ class LlvmFunction
                     case "F64" => "double";
                     else => "i64";
                 end;
-                if Env.get("NAWA_CHECK_MEMORY") != null then
+                if Env.get("NAWA_CHECK_MEMORY") != null and not raw then
                     var bytes = match cell
                         case "i8" => 1;
                         case "i16" => 2;
@@ -2125,6 +2133,19 @@ class LlvmFunction
                     self.line("call void @nawa_rt_native_outside(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                 case "badSlice" then
                     self.line("call void @nawa_rt_native_slice(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
+                case "foreignSlice" then
+                    self.tracksForeign();
+                    self.line("call void @nawa_rt_native_foreign_slice(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${v[3]}, i64 ${self.at})");
+                case "foreignCheck" then
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @nawa_rt_native_foreign_check(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    end
+                case "strictCheck" then
+                    if Env.get("NAWA_CHECK_MEMORY") != null then
+                        self.line("call void @nawa_rt_native_check(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                    end
+                case "rawcopy" then
+                    self.line("call void @nawa_rt_native_copy(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]})");
                 case "aligned" then
                     self.line("call void @nawa_rt_native_aligned(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                 case "nullFound" then

@@ -34,6 +34,11 @@ function writtenNative(t as TypeRef) as String
     return name;
 end
 
+// "Slice of T" or "ForeignSlice of T": an address and a length
+function isSliceName(name as String) as Bool
+    return name.startsWith("Slice of ") or name.startsWith("ForeignSlice of ");
+end
+
 function isAddressName(name as String) as Bool
     return name == "RawPointer" or name.startsWith("Pointer of ");
 end
@@ -51,6 +56,8 @@ class NativeUses inherits Walker
         property allocations as Set of String = new Set of String();   // Slices made
         property filled as Set of String = new Set of String();        // ... with a value
         property casts as Set of String = new Set of String();
+        property foreigns as Set of String = new Set of String();   // Made by FFI.slice
+        property ffi as Bool = false;                  // Is Nawa.FFI imported?
         property mistake as String = "";
         property externals as Array of FunctionDecl = [];  // Written in C
         property used as Int = 0;
@@ -111,7 +118,8 @@ class NativeUses inherits Walker
                 self.need("RawPointer", self.bare(""));
                 return t;
             end
-            if (t.name == "Pointer" or t.name == "Slice") and not self.own.contains(t.name) then
+            if (t.name == "Pointer" or t.name == "Slice" or t.name == "ForeignSlice")
+                    and not self.own.contains(t.name) then
                 self.note();
                 if t.inner.length != 1 then
                     self.wrong("write the type: ${t.name} of ...");
@@ -136,13 +144,16 @@ class NativeUses inherits Walker
             match e.kind
                 case NewObject(owner, args, types) then
                     if (owner == "Pointer" or owner == "Slice" or owner == "RawPointer"
-                            or owner.startsWith("Pointer of ") or owner.startsWith("Slice of "))
+                            or owner == "ForeignSlice" or owner.startsWith("Pointer of ") or isSliceName(owner))
                             and not self.own.contains(owner) then
                         self.wrong("a pointer or a slice is not made with 'new': use Memory.allocate, or a method of one");
                     end
                 case Call(callee, args) then
                     match callee.kind
                         case Generic(name, types) then
+                            if name == "FFI.slice" and not self.own.contains("FFI") then
+                                return self.foreign(e, types, args);
+                            end
                             if name == "Memory.allocate" or name == "Memory.cast" then
                                 return self.generic(e, name, types, args);
                             end
@@ -190,6 +201,22 @@ class NativeUses inherits Walker
             end
             self.wrong("Memory.allocate of T takes a count, and maybe the value to fill with");
             return e;
+        end
+
+        // "FFI.slice of T(pointer, length)": a view of memory that C owns
+        function foreign(e as Expr, types as Array of TypeRef, args as Array of Arg) as Expr
+            self.note();
+            if not self.ffi then
+                self.wrong("'FFI.slice' needs: import Nawa.FFI;");
+                return e;
+            end
+            if types.length != 1 or args.length != 2 or args[0].name != "" or args[1].name != "" then
+                self.wrong("write: FFI.slice of T(pointer, length)");
+                return e;
+            end
+            var made = self.need("ForeignSlice", types[0]);
+            self.foreigns.add(made);
+            return self.call("foreign of ${made}", args);
         end
 
         // "Memory.free(x)" and the like are methods of what "x" is
@@ -263,6 +290,7 @@ class NativeWriter
         var uses as NativeUses;
         var layouts as NativeTypes;
         var elements as Array of TypeRef = [];
+        var checkedLoads as Array of Bool = [];   // Of the loads written for each
 
         var standIns as Map of (String, String) = [:];     // Real -> stand-in
     end
@@ -314,7 +342,7 @@ class NativeWriter
             var written = self.stand(name);
             var me = "makePointer${self.made.length}";
             var takes = "address as Int";
-            if name.startsWith("Slice of ") then
+            if isSliceName(name) then
                 me = "makeSlice${self.made.length}";
                 takes = "address as Int, length as Int";
             end
@@ -341,18 +369,24 @@ class NativeWriter
         end
 
         // The number of the element's "load" and "store", written once
-        function element(t as TypeRef) as Int throws CheckError
+        function element(t as TypeRef, raw as Bool = false) as Int throws CheckError
+            var prefix = "";
+            if raw then
+                prefix = "raw";
+            end
             for i in 0..<self.elements.length do
-                if self.elements[i].name == t.name and self.elements[i].nullable == t.nullable then
+                if self.elements[i].name == t.name and self.elements[i].nullable == t.nullable
+                        and self.checkedLoads[i] != raw then
                     return i;
                 end
             end
             var number = self.elements.length;
             self.elements.add(t);
+            self.checkedLoads.add(not raw);
             var load = "nwLoad${number}";
             var store = "nwStore${number}";
-            self.names[load] = "load ${writtenNative(t)}";
-            self.names[store] = "store ${writtenNative(t)}";
+            self.names[load] = "${prefix}load ${writtenNative(t)}";
+            self.names[store] = "${prefix}store ${writtenNative(t)}";
             var written = self.type_(t);
             var body = "";
             var stores = "";
@@ -362,21 +396,21 @@ class NativeWriter
                 if t.nullable then
                     missing = "return null;";
                 end
-                body = "    var found = ${self.native("load64")}(address);\n"
+                body = "    var found = ${self.native(prefix + "load64")}(address);\n"
                     + "    if found == 0 then\n        ${missing}\n    end\n"
                     + "    return ${made}(found);\n";
                 if t.nullable then
                     stores = "    var held = 0;\n    if value != null then\n        held = value.address;\n    end\n"
-                        + "    ${self.native("store64")}(address, held);\n";
+                        + "    ${self.native(prefix + "store64")}(address, held);\n";
                 else
-                    stores = "    ${self.native("store64")}(address, value.address);\n";
+                    stores = "    ${self.native(prefix + "store64")}(address, value.address);\n";
                 end
             else
                 var record_ = self.layouts.recordNamed(t.name);
                 if record_ != null then
                     var parts as Array of String = [];
                     for f in record_.fields do
-                        var inner = self.element(f.kind);
+                        var inner = self.element(f.kind, raw);
                         var at = self.layouts.offset(t.name, f.name);
                         parts.add("nwLoad${inner}(address + ${at})");
                         stores += "    nwStore${inner}(address + ${at}, value.${f.name});\n";
@@ -406,8 +440,8 @@ class NativeWriter
                         case "32s" => "32";
                         else => how;
                     end;
-                    body = "    return ${self.native("load" + how)}(address);\n";
-                    stores = "    ${self.native("store" + put)}(address, value);\n";
+                    body = "    return ${self.native(prefix + "load" + how)}(address);\n";
+                    stores = "    ${self.native(prefix + "store" + put)}(address, value);\n";
                 end
             end
             self.text.add("unsafe function ${load}(address as Int) as ${written}\n${body}end\n");
@@ -430,7 +464,7 @@ class NativeWriter
                 throw new CheckError("'${owner}' is not a type: a value in native memory is never null. "
                     + "For a ${word} that may be null write '${kind}? of ${plainName(t.name)}'");
             end
-            if t.name.startsWith("Slice of ") then
+            if isSliceName(t.name) then
                 throw new CheckError("${owner}: a slice cannot be in native memory");
             end
             self.layouts.kind(t, owner);
@@ -447,8 +481,11 @@ class NativeWriter
                     continue;
                 end
                 self.check(name, t);
-                if name.startsWith("Slice of ") then
+                if isSliceName(name) then
                     self.uses.need("Pointer", t);
+                end
+                if name.startsWith("ForeignSlice of ") then
+                    self.uses.need("Slice", t);   // What "copyTo" and "copyFrom" take
                 end
                 self.uses.need("RawPointer", self.uses.bare(""));
                 self.pointed(t, new Set of String());
@@ -624,6 +661,10 @@ class NativeWriter
                     end
                     continue;
                 end
+                if name.startsWith("ForeignSlice of ") then
+                    self.foreign(name, t, layout);
+                    continue;
+                end
                 var pointer = self.stand("Pointer of ${writtenNative(t)}");
                 var place = "self.address + at * ${layout.size}";
                 var inside = "        if at < 0 or at >= self.length then\n"
@@ -669,18 +710,78 @@ class NativeWriter
             self.natives();
         end
 
+        // "ForeignSlice of T": memory NAWA does not own. It is bounds-checked,
+        // never freed, and never the way to memory NAWA knows (native.rs)
+        function foreign(name as String, t as TypeRef, layout as Layout) as Void throws CheckError
+            var me = self.stand(name);
+            var number = self.element(t, true);
+            var written = self.type_(t);
+            var pointer = self.stand("Pointer of ${writtenNative(t)}");
+            var owned = self.stand("Slice of ${writtenNative(t)}");
+            var makePointer = self.maker("Pointer of ${writtenNative(t)}");
+            var make = self.maker(name);
+            var place = "self.address + at * ${layout.size}";
+            var bytes = "self.length * ${layout.size}";
+            var inside = "        if at < 0 or at >= self.length then\n"
+                + "            ${self.native("outside")}(at, self.length);\n        end\n";
+            var whole = "        ${self.native("foreignCheck")}(self.address, ${bytes});\n";
+            self.text.add("record ${me}(address as Int, length as Int)\n"
+                + "    unsafe function get(at as Int) as ${written}\n${inside}"
+                + "        ${self.native("foreignCheck")}(${place}, ${layout.size});\n"
+                + "        return nwLoad${number}(${place});\n    end\n"
+                + "    unsafe function set(at as Int, value as ${written})\n${inside}"
+                + "        ${self.native("foreignCheck")}(${place}, ${layout.size});\n"
+                + "        nwStore${number}(${place}, value);\n    end\n"
+                + "    function slice(from as Int, to as Int) as ${me}\n"
+                + "        if from < 0 or to < from or to > self.length then\n"
+                + "            ${self.native("badSlice")}(from, to, self.length);\n        end\n"
+                + "        return ${make}(self.address + from * ${layout.size}, to - from);\n    end\n"
+                + "    function at(at as Int) as ${pointer}\n${inside}"
+                + "        return ${makePointer}(${place});\n    end\n"
+                + "    function pointer() as ${pointer}\n        return ${makePointer}(self.address);\n    end\n"
+                + "    unsafe function fill(value as ${written})\n${whole}"
+                + "        for at in 0..<self.length do\n            nwStore${number}(${place}, value);\n        end\n    end\n"
+                + "    unsafe function copyTo(other as ${owned})\n"
+                + "        if self.length > other.length then\n"
+                + "            ${self.native("badSlice")}(0, self.length, other.length);\n        end\n${whole}"
+                + "        ${self.native("strictCheck")}(other.address, ${bytes});\n"
+                + "        ${self.native("rawcopy")}(other.address, self.address, ${bytes});\n    end\n"
+                + "    unsafe function copyFrom(other as ${owned})\n"
+                + "        if other.length > self.length then\n"
+                + "            ${self.native("badSlice")}(0, other.length, self.length);\n        end\n"
+                + "        ${self.native("foreignCheck")}(self.address, other.length * ${layout.size});\n"
+                + "        ${self.native("strictCheck")}(other.address, other.length * ${layout.size});\n"
+                + "        ${self.native("rawcopy")}(self.address, other.address, other.length * ${layout.size});\n    end\n"
+                + "end\n");
+            if self.uses.foreigns.contains(name) then
+                var made = "nwForeign${number}";
+                self.names[made] = "foreign of ${name}";
+                var data = self.stand("Pointer of ${writtenNative(t)}");
+                self.text.add("unsafe function ${made}(data as ${data}, length as Int) as ${me}\n"
+                    + "    ${self.native("foreignSlice")}(data.address, length, ${layout.size}, ${layout.align});\n"
+                    + "    return ${make}(data.address, length);\nend\n");
+            end
+        end
+
         function natives()
             var all as Array of String = [];
             var reads = ["8:Int", "8s:Int", "16:Int", "16s:Int", "32:Int", "32s:Int", "64:Int",
                          "Bool:Bool", "Char8:Char", "Char16:Char", "Char32:Char",
                          "U64:${self.stand("#UnsignedInteger64")}", "F32:Float", "F64:Float"];
-            for one in reads do
-                var parts = one.split(":");
-                all.add("load${parts[0]}(address as Int) as ${parts[1]}");
-                if not parts[0].endsWith("s") then
-                    all.add("store${parts[0]}(address as Int, value as ${parts[1]}) as Void");
+            // "raw": the same without the check of each address, for foreign memory
+            for prefix in ["", "raw"] do
+                for one in reads do
+                    var parts = one.split(":");
+                    all.add("${prefix}load${parts[0]}(address as Int) as ${parts[1]}");
+                    if not parts[0].endsWith("s") then
+                        all.add("${prefix}store${parts[0]}(address as Int, value as ${parts[1]}) as Void");
+                    end
                 end
             end
+            all.add("foreignSlice(address as Int, length as Int, size as Int, align as Int) as Void");
+            all.add("foreignCheck(address as Int, bytes as Int) as Void");
+            all.add("strictCheck(address as Int, bytes as Int) as Void");
+            all.add("rawcopy(to as Int, from as Int, bytes as Int) as Void");
             all.add("allocate(count as Int, size as Int, align as Int) as Int");
             all.add("free(address as Int) as Void");
             all.add("copy(to as Int, from as Int, bytes as Int) as Void");
@@ -716,6 +817,9 @@ function nativePointers(program as ProgramTree) as String
     end
     for e in program.enums do
         uses.own.add(e.name);
+    end
+    for c in program.classes do
+        uses.ffi = uses.ffi or (c.name == "FFI" and c.line / NATIVE_STRIDE >= 4000);
     end
     for one in program.classes do
         uses.classDecl(one);

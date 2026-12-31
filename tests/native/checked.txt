@@ -69,3 +69,42 @@ function main()
         end
     end
 end
+---
+// use after free: this memory was freed at
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var p = b.pointer();
+        Memory.free(b);
+        var f = FFI.slice of Int32(p, 4);
+    end
+end
+---
+// memory that C owns is read through FFI.slice
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var one = Memory.allocate of Byte(1);
+        var f = FFI.slice of Int32(llabs(4096), 2);
+        echo! f.pointer().read();
+    end
+end
+---
+// Memory
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var f = FFI.slice of Int32(llabs(4096), 2);
+        Memory.free(f.pointer());
+    end
+end
