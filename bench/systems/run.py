@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """FFI Phase 1 measurements (Linux). Usage, from the root of the project:
-   python3 bench/ffi/run.py <nawa> <front> [<old nawa> <old front> <old library>]
+   python3 bench/systems/run.py <nawa> <front> [<old nawa> <old front> <old library>]
 Each time is the median of 9 runs, with the lowest and highest."""
 import os, statistics, subprocess, sys, tempfile, time
 

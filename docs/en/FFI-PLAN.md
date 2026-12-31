@@ -79,7 +79,7 @@ loading at run time, freestanding, own linker or back end, NIR version 6, reborr
 ## 7. Measured (31 December 2026)
 
 Linux x86-64, 2 CPUs (Intel Xeon 2.10 GHz), clang 18.1.3. Median of 9 runs (3 for whole checked programs),
-lowest and highest in brackets. Repeat with `python3 bench/ffi/run.py`.
+lowest and highest in brackets. Repeat with `python3 bench/systems/run.py`.
 
 | Case | Ordinary | `--check-memory` |
 | --- | --- | --- |
