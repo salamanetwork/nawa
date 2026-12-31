@@ -43,7 +43,8 @@ fn programs(at: &Path, found: &mut Vec<PathBuf>) {
         let path = entry.unwrap().path();
         // Systems features are in the front end in Nawa only, so there is
         // nothing to compare with (tests/native.rs tests them)
-        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")) {
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")
+                || path.ends_with("tests/docs") || path.ends_with("tests/nullable")) {
             continue;
         }
         if path.is_dir() {
@@ -176,7 +177,8 @@ fn nawa_files(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
         let path = entry.unwrap().path();
         // Systems features are in the front end in Nawa only, so there is
         // nothing to compare with (tests/native.rs tests them)
-        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")) {
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")
+                || path.ends_with("tests/docs") || path.ends_with("tests/nullable")) {
             continue;
         }
         if path.is_dir() {
