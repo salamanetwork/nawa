@@ -53,6 +53,14 @@ class ParseError inherits Error
     end
 end
 
+// An attribute of functions written where there is none
+function misplaced(one as String) as String
+    if one.startsWith("export:") then
+        return "'@export' is written before a top-level function";
+    end
+    return "'@deprecated' is written before a function";
+end
+
 class Parser
     private
         var tokens as Array of Token = [];  // Always ends with Eof
@@ -150,7 +158,7 @@ class Parser
                 end
                 for one in names do
                     if not one.startsWith("suppress:") then
-                        throw self.fail("'@deprecated' is written before a function");
+                        throw self.fail(misplaced(one));
                     end
                     self.quiet_.add("${line}:${one}");
                 end
@@ -860,6 +868,25 @@ class Parser
             if name == "unused" then
                 return "suppress:unused";
             end
+            // "@export" and "@export("c_name")": a function of a library that C
+            // may call (Export.nw checks it)
+            if name == "export" then
+                var symbol = "";
+                if self.eat("LParen") then
+                    match self.peek()
+                        case Text(value) then
+                            symbol = value;
+                        else
+                            throw self.fail("'@export' takes a text: the name C calls");
+                    end
+                    self.advance();
+                    self.expect("RParen", "')'");
+                    if symbol == "" then
+                        throw self.fail("'@export(\"\")' names nothing: leave the parentheses out, or give a name");
+                    end
+                end
+                return "export:${symbol}";
+            end
             if name == "deprecated" then
                 var why = "";
                 if self.eat("LParen") then
@@ -904,7 +931,7 @@ class Parser
                     var line = self.line();
                     for one in self.attributes_ do
                         if not one.startsWith("suppress:") then
-                            throw self.fail("'@deprecated' is written before a function");
+                            throw self.fail(misplaced(one));
                         end
                         self.quiet_.add("${line}:${one}");
                     end

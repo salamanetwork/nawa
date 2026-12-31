@@ -71,6 +71,8 @@ class Loader
     public
         property paths as Array of String = [];     // Of each file, in its number's order
         property from as Array of String = [];      // The file read for each, in a session
+        // The name of the library being built; "" for a program
+        property libraryName as String = "";
         function Loader(library as String) as Self
             self.library = library;
         end
@@ -372,7 +374,7 @@ class Loader
                 gridSizes(program);
             end
             if problem == "" then
-                problem = nativePointers(program);
+                problem = nativePointers(program, self.libraryName);
             end
             if problem == "" then
                 problem = desugarProgram(program);
@@ -415,6 +417,8 @@ function script(part as ProgramTree) as Void throws LoadError
     made.body = part.statements;
     made.line = line;
     made.mayThrow = true;
+    // Not a "main" that the program wrote: a library runs it when it starts
+    made.addAttribute("script");
     part.addFunctions(made);
     var empty as Array of Stmt = [];
     part.statements = empty;

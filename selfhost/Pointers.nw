@@ -16,6 +16,7 @@ import Classes;
 import Lexer;
 import Parser;
 import Native;
+import Export;
 
 // Where the code written here is said to be: in the standard library
 const NATIVE_FILE = 4100;
@@ -625,6 +626,121 @@ class NativeWriter
             self.text.add("unsafe function ${me}(${params.joinText(", ")})${answer}\n${body}end\n");
         end
 
+        // For each "@export" function: its signature is checked, a function of
+        // numbers and addresses is made for the wrapper to call, and its C
+        // prototype goes into the header
+        function exports(program as ProgramTree, exported as Array of FunctionDecl,
+                         library as String) as Void throws CheckError
+            var header = new CHeader(self.uses.needed, self.layouts);
+            var taken = takenNames();
+            var symbols = new Set of String();
+            symbols.add("${library}_init");
+            symbols.add("${library}_shutdown");
+            var outside = new Set of String();
+            for f in self.uses.externals do
+                outside.add(f.name);
+            end
+            var number = 0;
+            for f in exported do
+                self.at = f.line;
+                var symbol = exportMark(f) ?? "";
+                var aliased = symbol != "";
+                if not aliased then
+                    symbol = f.name;
+                end
+                var problem = cNameProblem(symbol, taken);
+                if problem != "" then
+                    var advice = "";
+                    if not aliased then
+                        advice = ": write @export(\"another_name\")";
+                    end
+                    throw new CheckError("the symbol '${symbol}' ${problem}${advice}");
+                end
+                if outside.contains(symbol) then
+                    throw new CheckError("'${symbol}' is also an external function: a symbol has one meaning");
+                end
+                if symbols.contains(symbol) then
+                    throw new CheckError("two exports, or an export and '${library}_init' or '${library}_shutdown', "
+                        + "have the symbol '${symbol}'");
+                end
+                symbols.add(symbol);
+
+                var codes = "v";
+                var after = "";
+                if f.returns[0].name != "Void" then
+                    codes = self.cCode(f.returns[0]);
+                    if codes == "" then
+                        self.unimported(f.returns[0]);
+                        throw new CheckError("exported function '${f.name}' cannot give ${writtenNative(f.returns[0])}: "
+                            + "C takes numbers, Bool, characters, pointers and RawPointer");
+                    end
+                    if codes == "p" then
+                        after = " as Int";
+                    else
+                        after = " as ${self.type_(f.returns[0])}";
+                    end
+                end
+                var required = "";
+                var params as Array of String = [];
+                var passed as Array of String = [];
+                var body = "";
+                for i in 0..<f.params.length do
+                    var t = f.params[i].kind;
+                    var code = self.cCode(t);
+                    if code == "" then
+                        self.unimported(t);
+                        throw new CheckError("exported function '${f.name}' cannot take ${writtenNative(t)}: "
+                            + "C gives numbers, Bool, characters, pointers and RawPointer "
+                            + "(for a buffer take a pointer and a length, and use FFI.slice)");
+                    end
+                    codes += code;
+                    if code != "p" then
+                        params.add("x${i} as ${self.type_(t)}");
+                        passed.add("x${i}");
+                        required += "0";
+                        continue;
+                    end
+                    params.add("x${i} as Int");
+                    passed.add("p${i}");
+                    if t.nullable then
+                        required += "0";
+                        body += "    var p${i} as ${self.type_(t)} = null;\n"
+                            + "    if x${i} != 0 then\n        p${i} = ${self.maker(t.name)}(x${i});\n    end\n";
+                    else
+                        required += "1";     // The wrapper refuses NULL
+                        body += "    var p${i} = ${self.maker(t.name)}(x${i});\n";
+                    end
+                end
+                var call = "${f.name}(${passed.joinText(", ")})";
+                if codes.startsWith("v") then
+                    body += "    ${call};\n";
+                else if codes.startsWith("p") then
+                    body += "    var found = ${call};\n";
+                    if f.returns[0].nullable then
+                        body += "    if found == null then\n        return 0;\n    end\n";
+                    end
+                    body += "    return found.address;\n";
+                else
+                    body += "    return ${call};\n";
+                end
+                var adapter = "nwExp${number}";
+                number += 1;
+                self.text.add("unsafe function ${adapter}(${params.joinText(", ")})${after}\n${body}end\n");
+                header.prototype(f, symbol);
+                program.addExport(new ExportDecl(symbol, adapter, codes, required, f.name, f.line));
+            end
+            var all = ["${library}_init", "${library}_shutdown"];
+            for one in program.exports do
+                all.add(one.symbol);
+            end
+            for name in all do
+                if header.names.contains(name) then
+                    throw new CheckError("'${name}' is both a symbol and a record of the header: rename one");
+                end
+            end
+            program.header = header.text(library);
+        end
+
         function write() as Void throws CheckError
             self.complete();
             for f in self.uses.externals do
@@ -823,7 +939,8 @@ class NativeWriter
 end
 
 // Adds what the program's pointers and slices need. "" when all is well
-function nativePointers(program as ProgramTree) as String
+// "library" is the name of the library being built, or "" for any other build
+function nativePointers(program as ProgramTree, library as String) as String
     var uses = new NativeUses();
     for c in program.classes do
         if c.line / NATIVE_STRIDE < 4000 then
@@ -878,7 +995,12 @@ function nativePointers(program as ProgramTree) as String
     if uses.mistake != "" then
         return uses.mistake;
     end
-    if uses.order.length == 0 and uses.externals.length == 0 then
+    var exported as Array of FunctionDecl = [];
+    var wrong = exportedFunctions(program, own, library, exported);
+    if wrong != "" then
+        return wrong;
+    end
+    if uses.order.length == 0 and uses.externals.length == 0 and exported.length == 0 then
         return "";
     end
     program.nativeLine = uses.used;
@@ -896,9 +1018,13 @@ function nativePointers(program as ProgramTree) as String
         end
         declared.add(f.name);
     end
-    var writer = new NativeWriter(uses, new NativeTypes(program));
+    var layouts = new NativeTypes(program);
+    var writer = new NativeWriter(uses, layouts);
     try
         writer.write();
+        if exported.length > 0 then
+            writer.exports(program, exported, library);
+        end
         var tokens = new Lexer(writer.text.toString(), NATIVE_FILE * NATIVE_STRIDE + 1).tokenize();
         var made = new Parser(tokens).file();
         var names = new NativeNames(writer.names);
@@ -927,6 +1053,63 @@ function nativePointers(program as ProgramTree) as String
         return "internal error in the code for pointers: ${e.message}";
     catch e as LexError
         return "internal error in the code for pointers: ${e.message}";
+    end
+    return "";
+end
+
+// The functions with "@export" go into "found", when this build may have them
+function exportedFunctions(program as ProgramTree, own as Array of FunctionDecl, library as String,
+                           found as Array of FunctionDecl) as String
+    var all as Array of FunctionDecl = [];
+    for f in own do
+        all.add(f);
+    end
+    for f in program.templates do
+        all.add(f);
+    end
+    var main as FunctionDecl? = null;
+    for f in all do
+        if f.name == "main" and not f.attributes.contains("script") then
+            main = f;
+        end
+        if exportMark(f) == null then
+            continue;
+        end
+        var at = "line ${f.line}: exported function '${f.name}'";
+        if library == "" then
+            return "${at}: '@export' needs a library build: 'nawa build' with --emit-object, "
+                + "--emit-header or --shared";
+        end
+        if f.generics.length > 0 then
+            return "${at} cannot have 'of': C calls one function";
+        end
+        if f.mayThrow then
+            return "${at} cannot say 'throws': no error crosses into C. Catch it and give a result";
+        end
+        for p in f.params do
+            if p.kind.name == "" then
+                return "${at}: write the type of '${p.name}'";
+            end
+            if p.rest or p.fallback.length > 0 then
+                return "${at} cannot have defaults or 'params': C passes every argument";
+            end
+            if p.mode != "" and p.mode != "mut" and p.mode != "immut" then
+                return "${at} cannot take '${p.name}' by ${p.mode}";
+            end
+        end
+        if f.returns[0].name == "" then
+            return "${at}: write what it gives after 'as'";
+        end
+        found.add(f);
+    end
+    if library != "" then
+        if found.length == 0 then
+            return "a library needs at least one '@export' function";
+        end
+        if main != null then
+            return "line ${main.line}: a library has no 'main': the host has its own. "
+                + "Statements and static fields run at '${library}_init'";
+        end
     end
     return "";
 end

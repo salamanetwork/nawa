@@ -1,0 +1,275 @@
+// Export.nw: "@export", the functions of a library that C may call, and the C
+// header of them (docs/ar/EXPORTS-RFC.md). Pointers.nw calls this, as it knows
+// the types of native memory
+import Nawa.Set;
+import Ast;
+import Walk;
+import Classes;
+import Native;
+import Target;
+
+// The text after "export:" of a function that has it, or null
+function exportMark(f as FunctionDecl) as String?
+    for one in f.attributes do
+        if one.startsWith("export:") then
+            return one["export:".length..<one.length];
+        end
+    end
+    return null;
+end
+
+// Words C and C++ keep, the names the header uses, and functions of the C
+// library that the program or its runtime would otherwise call in its place
+function takenNames() as Set of String
+    var all = ("auto break case char const continue default do double else enum extern float for goto if "
+        + "inline int long register restrict return short signed sizeof static struct switch typedef union "
+        + "unsigned void volatile while alignas alignof and and_eq asm atomic_cancel atomic_commit "
+        + "atomic_noexcept bitand bitor bool catch char8_t char16_t char32_t class compl concept consteval "
+        + "constexpr constinit const_cast co_await co_return co_yield decltype delete dynamic_cast explicit "
+        + "export false friend mutable namespace new noexcept not not_eq nullptr operator or or_eq private "
+        + "protected public reflexpr reinterpret_cast requires static_assert static_cast synchronized "
+        + "template this thread_local throw true try typeid typename using virtual wchar_t xor xor_eq "
+        + "NULL offsetof size_t ssize_t ptrdiff_t intptr_t uintptr_t int8_t int16_t int32_t int64_t "
+        + "uint8_t uint16_t uint32_t uint64_t "
+        + "main memcpy memmove memset memcmp strlen strcmp malloc calloc realloc free abort exit atexit "
+        + "read write open close lseek mmap munmap mprotect getenv setenv stat fstat poll fork execve pipe "
+        + "dup dup2 kill signal sigaction printf puts getrlimit setrlimit fmod fmodf pow powf floor ceil "
+        + "trunc round sqrt fabs sin cos tan log exp getcontext makecontext swapcontext").split(" ");
+    var made = new Set of String();
+    for one in all do
+        made.add(one);
+    end
+    return made;
+end
+
+// Can C use this as a name? ASCII letters, digits and "_", not a digit first
+function isCName(name as String) as Bool
+    if name.length == 0 then
+        return false;
+    end
+    for i in 0..<name.length do
+        var c = name[i].code();
+        var letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95;
+        if not letter and not (i > 0 and c >= 48 and c <= 57) then
+            return false;
+        end
+    end
+    return true;
+end
+
+// Why "name" cannot be a symbol, a record or a field of the header; "" when it can
+function cNameProblem(name as String, taken as Set of String) as String
+    if not isCName(name) then
+        return "is not a C name (ASCII letters, digits and '_')";
+    end
+    var low = name.toLower();
+    if name.startsWith("_") or low.startsWith("nawa") then
+        return "is kept for the runtime: it starts with 'nawa' or '_'";
+    end
+    if taken.contains(name) or name.startsWith("pthread_") then
+        return "is a name of C, C++ or the C library";
+    end
+    return "";
+end
+
+// What C calls the type of a scalar, or ""
+function cScalar(name as String) as String
+    return match name
+        case "#Int8" => "int8_t";
+        case "#Byte" => "uint8_t";
+        case "#Short" => "int16_t";
+        case "#Word" => "uint16_t";
+        case "#Int32" => "int32_t";
+        case "#UnsignedInteger32" => "uint32_t";
+        case "Int" => "int64_t";
+        case "#UnsignedInteger64" => "uint64_t";
+        case "Bool" => "bool";
+        case "#Float32" => "float";
+        case "Float" => "double";
+        case "#AnsiCharacter" => "char";
+        case "#WideCharacter" => "char16_t";
+        case "Char" => "char32_t";
+        else => "";
+    end;
+end
+
+// The C header of a library: types of the records its pointers reach, then the
+// prototypes
+class CHeader
+    private
+        var needed as Map of (String, TypeRef) = [:];   // "Pointer of X" -> X
+        var layouts as NativeTypes;
+        var taken as Set of String = takenNames();
+        var seen as Set of String = new Set of String();
+        var forward as StringBuilder = new StringBuilder();
+        var records as StringBuilder = new StringBuilder();
+        var functions as StringBuilder = new StringBuilder();
+    end
+
+    public
+        property names as Set of String = new Set of String();   // The records written
+
+        function CHeader(needed as Map of (String, TypeRef), layouts as NativeTypes) as Self
+            self.needed = needed;
+            self.layouts = layouts;
+        end
+
+        function typeOf(t as TypeRef) as String throws CheckError
+            if t.name == "RawPointer" then
+                return "void *";
+            end
+            if t.name.startsWith("Pointer of ") then
+                var item = self.needed[t.name];
+                if item == null then
+                    throw new CheckError("no C type for ${t.name}");
+                end
+                var inner = self.typeOf(item);
+                if inner.endsWith("*") then
+                    return inner + "*";
+                end
+                return inner + " *";
+            end
+            var scalar = cScalar(t.name);
+            if scalar != "" then
+                return scalar;
+            end
+            self.record_(t.name);
+            return t.name;
+        end
+
+        // "typedef struct" and the checks that C lays it out as NAWA does. A
+        // record held by value comes first
+        function record_(name as String) as Void throws CheckError
+            if self.seen.contains(name) then
+                return;
+            end
+            self.seen.add(name);
+            var c = self.layouts.recordNamed(name);
+            if c == null then
+                throw new CheckError("no C type for ${name}");
+            end
+            var wrong = cNameProblem(name, self.taken);
+            if wrong != "" then
+                throw new CheckError("native record '${name}' is in an exported signature, and '${name}' ${wrong}: rename it");
+            end
+            self.names.add(name);
+            self.forward.add("typedef struct ${name} ${name};\n");
+            var fields = new StringBuilder();
+            var checks = new StringBuilder();
+            for f in c.fields do
+                var bad = cNameProblem(f.name, self.taken);
+                if bad != "" then
+                    throw new CheckError("field '${f.name}' of native record '${name}' ${bad}: rename it");
+                end
+                var written = self.typeOf(f.kind);
+                var space = " ";
+                if written.endsWith("*") then
+                    space = "";
+                end
+                fields.add("    ${written}${space}${f.name};\n");
+                checks.add("NAWA_CHECK(offsetof(${name}, ${f.name}) == ${self.layouts.offset(name, f.name)});\n");
+            end
+            var layout = self.layouts.layout(name);
+            self.records.add("struct ${name} {\n${fields.toString()}};\n"
+                + "NAWA_CHECK(sizeof(${name}) == ${layout.size});\n"
+                + "NAWA_CHECK(NAWA_ALIGNOF(${name}) == ${layout.align});\n"
+                + checks.toString() + "\n");
+        end
+
+        function prototype(f as FunctionDecl, symbol as String) as Void throws CheckError
+            var returns = "void";
+            var notes as Array of String = [];
+            if f.returns[0].name != "Void" then
+                returns = self.typeOf(f.returns[0]);
+                if returns.endsWith("*") then
+                    var may = "never NULL";
+                    if f.returns[0].nullable then
+                        may = "may be NULL";
+                    end
+                    notes.add("result: ${may}; see the library for how long it lives and who frees it");
+                end
+            end
+            var params as Array of String = [];
+            var used = new Set of String();
+            for i in 0..<f.params.length do
+                var written = self.typeOf(f.params[i].kind);
+                var name = f.params[i].name;
+                if cNameProblem(name, self.taken) != "" or used.contains(name) or self.names.contains(name) then
+                    name = "argument${i}";
+                end
+                used.add(name);
+                if written.endsWith("*") then
+                    var may = "must not be NULL";
+                    if f.params[i].kind.nullable then
+                        may = "may be NULL";
+                    end
+                    notes.add("${name}: ${may}");
+                    params.add("${written}${name}");
+                else
+                    params.add("${written} ${name}");
+                end
+            end
+            var list = "void";
+            if params.length > 0 then
+                list = params.joinText(", ");
+            end
+            var space = " ";
+            if returns.endsWith("*") then
+                space = "";
+            end
+            var about = "";
+            if notes.length > 0 then
+                about = "/* ${notes.joinText("; ")} */\n";
+            end
+            self.functions.add("${about}${returns}${space}${symbol}(${list});\n");
+        end
+
+        function text(library as String) as String
+            var guard = "NAWA_LIBRARY_${library.toUpper()}_H";
+            return "/* The C interface of the NAWA library '${library}'. Generated: do not edit.\n"
+                + " *\n"
+                + " * EXPERIMENTAL. A fatal NAWA error (index out of bounds, overflow, failed\n"
+                + " * assert, memory limit, stack overflow and the like) ENDS THE WHOLE HOST\n"
+                + " * PROCESS. No error is turned into a return value.\n"
+                + " *\n"
+                + " * - Call ${library}_init() first. The thread that calls it owns the library:\n"
+                + " *   every other call must come from that thread, one at a time. A call from\n"
+                + " *   another thread, before init, after shutdown or from inside another call\n"
+                + " *   ends the process.\n"
+                + " * - One NAWA library per process. It stays loaded until the process ends:\n"
+                + " *   unloading and a second init are not supported, and shutdown does not\n"
+                + " *   give all memory back.\n"
+                + " * - Memory the library allocated is freed by a function of the library,\n"
+                + " *   never by free(). Memory of the host stays the host's.\n"
+                + " * - No C++ exception or longjmp may pass through a call of the library.\n"
+                + " */\n"
+                + "#ifndef ${guard}\n#define ${guard}\n\n"
+                + "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n"
+                + "#ifndef __cplusplus\n#include <uchar.h>\n#endif\n\n"
+                + "#ifndef NAWA_CHECK\n"
+                + "#ifdef __cplusplus\n"
+                + "#define NAWA_CHECK(x) static_assert(x, \"layout differs from NAWA\")\n"
+                + "#define NAWA_ALIGNOF(t) alignof(t)\n"
+                + "#else\n"
+                + "#define NAWA_CHECK(x) _Static_assert(x, \"layout differs from NAWA\")\n"
+                + "#define NAWA_ALIGNOF(t) _Alignof(t)\n"
+                + "#endif\n#endif\n\n"
+                + "#ifndef NAWA_LIBRARY_RESULTS\n#define NAWA_LIBRARY_RESULTS\n"
+                + "/* What init and shutdown give back */\n"
+                + "#define NAWA_OK 0\n"
+                + "#define NAWA_ALREADY_INITIALIZED 1\n"
+                + "#define NAWA_NOT_INITIALIZED (-1)\n"
+                + "#define NAWA_WRONG_THREAD (-2)\n"
+                + "#define NAWA_REENTRANT (-3)\n"
+                + "#define NAWA_SHUT_DOWN (-4)\n"
+                + "#define NAWA_NO_STACK (-5) /* too little stack left on this thread */\n"
+                + "#endif\n\n"
+                + "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
+                + self.forward.toString() + "\n" + self.records.toString()
+                + "int32_t ${library}_init(void);\n"
+                + "int32_t ${library}_shutdown(void);\n\n"
+                + self.functions.toString()
+                + "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n";
+        end
+    end
+end

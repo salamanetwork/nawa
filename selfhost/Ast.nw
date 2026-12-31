@@ -838,9 +838,24 @@ record ExtensionDecl(target as TypeRef, methods as Array of ExtensionMethod, lin
     end
 end
 
+// A function of a library that C may call (Export.nw). "adapter" is the NAWA
+// function the wrapper calls: it takes numbers and addresses only. "codes" says
+// what C passes, the result first (as for external functions), and "required"
+// which of them may not be NULL ("1") 
+record ExportDecl(symbol as String, adapter as String, codes as String, required as String,
+                  name as String, line as Int)
+end
+
 // Everything that one file declares
 class ProgramTree
     public
+        property exports as Array of ExportDecl = [];
+        property header as String = "";       // The C header of the exports
+
+        function addExport(one as ExportDecl)
+            self.exports.add(one);
+        end
+
         property nativeLine as Int = 0;       // Where native types are first used
         property imports as Array of String = [];
         property consts as Array of FieldDecl = [];
