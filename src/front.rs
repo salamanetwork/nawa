@@ -122,3 +122,25 @@ pub fn ir(file: &str, with_source: bool) -> Result<String, String> {
     }
     made.map_err(|e| format!("the front end wrote no IR: {e}"))
 }
+
+/// A library's LLVM IR and C header. Mistakes are reported as in "compile"
+pub fn library(file: &str, name: &str, abi: &str, with_source: bool) -> Result<(String, String), String> {
+    let (front, library) = installed()?;
+    let folder = private_folder()?;
+    let (ir, header) = (folder.join("library.ll"), folder.join("library.h"));
+    let mut command = Command::new(&front);
+    command.arg("lib").arg(&library).arg(file).arg(&ir).arg(&header).arg(name).arg(abi);
+    if !with_source {
+        command.arg("no-source");
+    }
+    let done = command.stdin(Stdio::null()).status();
+    let made = fs::read_to_string(&ir).and_then(|ir| Ok((ir, fs::read_to_string(&header)?)));
+    let _ = fs::remove_dir_all(&folder);
+    let done = done.map_err(|e| format!("cannot run {}: {e}", front.display()))?;
+    match done.code() {
+        Some(0) => {}
+        Some(code) => process::exit(code),
+        None => return Err("the front end stopped unexpectedly".into()),
+    }
+    made.map_err(|e| format!("the front end wrote no library: {e}"))
+}

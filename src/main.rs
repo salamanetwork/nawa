@@ -86,9 +86,14 @@ fn build(
     let mut libraries = Vec::new();
     let mut only_ir = false;
     let mut with_source = true;
+    let mut wanted = Library::default();
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match option.as_str() {
+            "--emit-object" => wanted.object = true,
+            "--shared" => wanted.shared = true,
+            "--emit-header" => wanted.header = Some(options.next().ok_or("'--emit-header' needs a file name")?.clone()),
+            "--library-name" => wanted.name = Some(options.next().ok_or("'--library-name' needs a name")?.clone()),
             "-o" => output = Some(options.next().ok_or("'-o' needs a name")?.clone()),
             "--emit-llvm" => only_ir = true,
             "--no-source" => with_source = false,
@@ -98,6 +103,18 @@ fn build(
             "--link" => libraries.push(options.next().ok_or("'--link' needs a library")?.clone()),
             other => return Err(format!("unknown option '{other}'")),
         }
+    }
+    if wanted.object || wanted.shared || wanted.header.is_some() {
+        if only_ir {
+            return Err("'--emit-llvm' is for a program: it cannot be used with the library options".into());
+        }
+        if !nawa_front {
+            return Err("libraries are built by the front end written in Nawa, not the legacy one".into());
+        }
+        return build_library(path, output, libraries, with_source, wanted);
+    }
+    if wanted.name.is_some() {
+        return Err("'--library-name' goes with '--emit-object', '--emit-header' or '--shared'".into());
     }
     let ir = if nawa_front {
         front::ir(path, with_source)?
@@ -120,6 +137,79 @@ fn build(
     } else {
         llvm::link::program_with(&ir, Path::new(&output), &libraries)
     }
+}
+
+// What "build" was asked for when it makes a library
+#[derive(Default)]
+struct Library {
+    object: bool,
+    shared: bool,
+    header: Option<String>,
+    name: Option<String>,
+}
+
+// "nawa build lib.nw --emit-object / --emit-header / --shared": nothing else is
+// made, and no program
+fn build_library(
+    path: &str,
+    output: Option<String>,
+    libraries: Vec<String>,
+    with_source: bool,
+    wanted: Library,
+) -> Result<(), String> {
+    if wanted.object && wanted.shared {
+        return Err("'--emit-object' and '--shared' make different things: ask for one".into());
+    }
+    if !wanted.shared && !libraries.is_empty() {
+        return Err("'--link' goes with '--shared' here: an object or a header links nothing, the host does".into());
+    }
+    if !wanted.object && !wanted.shared && output.is_some() {
+        return Err("'-o' names an object or a shared library; the header's name follows '--emit-header'".into());
+    }
+    let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = wanted.name.clone().unwrap_or(stem.clone());
+    let letters = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !letters || !name.starts_with(|c: char| c.is_ascii_alphabetic()) || name.to_lowercase().starts_with("nawa") {
+        return Err(format!(
+            "'{name}' cannot name a library (ASCII letters, digits and '_', a letter first, not 'nawa'): \
+             give one with --library-name"
+        ));
+    }
+    let binary = output.or_else(|| {
+        if wanted.object {
+            Some(format!("{stem}{}", if cfg!(windows) { ".obj" } else { ".o" }))
+        } else if wanted.shared {
+            Some(if cfg!(windows) { format!("{name}.dll") } else { format!("lib{name}.so") })
+        } else {
+            None
+        }
+    });
+    // Never write over the program, or one result over the other
+    let same = |a: &str, b: &str| {
+        a == b || fs::canonicalize(a).ok().is_some_and(|a| Some(a) == fs::canonicalize(b).ok())
+    };
+    for one in binary.iter().chain(wanted.header.iter()) {
+        if same(one, path) {
+            return Err(format!("'{one}' is the source file; choose another name"));
+        }
+    }
+    if let (Some(a), Some(b)) = (&binary, &wanted.header) {
+        if same(a, b) {
+            return Err(format!("'{a}' is named for both the header and the library"));
+        }
+    }
+    let (ir, header) = front::library(path, &name, llvm::link::ABI, with_source)?;
+    if let Some(binary) = &binary {
+        if wanted.shared {
+            llvm::link::shared(&ir, Path::new(binary), &libraries)?;
+        } else {
+            llvm::link::object(&ir, Path::new(binary))?;
+        }
+    }
+    if let Some(to) = &wanted.header {
+        fs::write(to, header).map_err(|e| format!("{to}: {e}"))?;
+    }
+    Ok(())
 }
 
 // The IR as the legacy front end writes it
@@ -387,6 +477,8 @@ const USAGE: &str = "usage: nawa [repl]
        nawa ir <file.nw>
        nawa tokens <file.nw>
        nawa build <file.nw> [-o name] [--emit-llvm] [--no-source] [--check-memory] [--link <library>]
+       nawa build <lib.nw> [--emit-object | --shared] [-o name] [--emit-header <file.h>]
+                  [--library-name <name>] [--no-source] [--check-memory]   (a library for C)
        nawa link <file.ll> -o name    (IR from the compiler written in Nawa)
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version

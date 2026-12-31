@@ -5,6 +5,8 @@
 //   nawac program.nw                            makes "program"
 //   nawac program.nw -o name                    makes "name"
 //   nawac --fast program.nw                     builds sooner, runs slower
+//   nawac lib.nw --emit-object -o lib.o         a library for C; also
+//         [--emit-header lib.h] [--shared] [--library-name name]
 //
 // "--fast" tells clang not to optimise (-O0). Most of the time of a build is
 // clang optimising, so this is for trying a program while writing it.
@@ -20,6 +22,7 @@ import Nawa.Path;
 import Nawa.Process;
 import Nawa.Directory;
 import Compile;
+import Export;
 
 // "program.nw" makes "program", or "program.exe" on Windows
 function outputFor(file as String) as String
@@ -116,15 +119,220 @@ function buildIn(folder as String, file as String, output as String, level as St
     return link(home, ir, output, level, libraries);
 end
 
+// What a library build was asked for (as "nawa build" takes it)
+class LibraryOptions
+    public
+        property object as Bool = false;
+        property shared as Bool = false;
+        property header as String = "";
+        property name as String = "";
+
+        function LibraryOptions() as Self
+        end
+
+        function library() as Bool
+            return self.object or self.shared or self.header != "";
+        end
+end
+end
+
+function onWindows() as Bool
+    return Env.get("OS") == "Windows_NT";
+end
+
+function fileStem(file as String) as String
+    var parts = file.replace("\\", "/").split("/");
+    var name = parts[parts.length - 1];
+    if name.endsWith(".nw") then
+        name = name[0..<(name.length - 3)];
+    end
+    return name;
+end
+
+function isLibraryName(name as String) as Bool
+    if not isCName(name) or name.toLower().startsWith("nawa") then
+        return false;
+    end
+    return name[0] != '_' and not (name[0].code() >= 48 and name[0].code() <= 57);
+end
+
+function runClang(args as Array of String) as String
+    var clang = Env.get("NAWA_CLANG") ?? "clang";
+    var ran = Process.run(clang, args);
+    if ran == null then
+        return "cannot run '${clang}'. Install LLVM 23.1, or set NAWA_CLANG to clang's path";
+    end
+    if ran.code != 0 then
+        return "clang failed with code ${ran.code}:\n" + ran.errors.trim();
+    end
+    return "";
+end
+
+// The object or shared library of "ir", as src/llvm/link.rs makes them
+function linkLibrary(home as String, folder as String, ir as String, output as String,
+                     level as String, wanted as LibraryOptions, libraries as Array of String) as String
+    var source = Path.join(folder, "program.ll");
+    if not File.write(source, ir) then
+        return "cannot write ${source}";
+    end
+    if wanted.object then
+        var args = ["-c", level, "-Wno-override-module"];
+        if not onWindows() then
+            args.add("-fPIC");
+        end
+        args.add(source);
+        args.add("-o");
+        args.add(output);
+        return runClang(args);
+    end
+    var symbols as Array of String = [];
+    for line in ir.split("\n") do
+        if not line.startsWith("; nawa-export: ") then
+            break;
+        end
+        symbols.add(line["; nawa-export: ".length..<line.length]);
+    end
+    var list = Path.join(folder, "exports.map");
+    var text = "{\n  global:\n";
+    if onWindows() then
+        list = Path.join(folder, "exports.def");
+        text = "EXPORTS\n";
+        for one in symbols do
+            text += one + "\n";
+        end
+    else
+        for one in symbols do
+            text += "    ${one};\n";
+        end
+        text += "  local: *;\n};\n";
+    end
+    if not File.write(list, text) then
+        return "cannot write ${list}";
+    end
+    var args = ["-shared", level, "-Wno-override-module", source, Path.join(home, runtimeName()), "-o", output];
+    if onWindows() then
+        var imports = output;
+        if imports.endsWith(".dll") then
+            imports = imports[0..<(imports.length - 4)];
+        end
+        for one in ["/DEF:${list}", "/IMPLIB:${imports}.lib"] do
+            args.add("-Xlinker");
+            args.add(one);
+        end
+    else
+        for one in ["-fPIC", "-Wl,--version-script=${list}", "-Wl,--exclude-libs,ALL", "-Wl,-z,nodelete",
+                    "-Wl,-z,defs"] do
+            args.add(one);
+        end
+    end
+    for one in libraries do
+        if one.contains("/") or one.contains("\\") or one.contains(".") then
+            args.add(one);
+        else
+            args.add("-l" + one);
+        end
+    end
+    var skip = false;
+    var lines = File.lines(Path.join(home, "clang.args")) ?? [];
+    for i in 0..<lines.length do
+        // The program's stack size is not a library's
+        if skip then
+            skip = false;
+        else if i + 1 < lines.length and lines[i + 1].startsWith("/STACK:") then
+            skip = true;
+        else
+            args.add(lines[i]);
+        end
+    end
+    return runClang(args);
+end
+
+function makeLibrary(file as String, output as String, level as String, wanted as LibraryOptions,
+                     libraries as Array of String) as String
+    if wanted.object and wanted.shared then
+        return "'--emit-object' and '--shared' make different things: ask for one";
+    end
+    if not wanted.shared and libraries.length > 0 then
+        return "'--link' goes with '--shared' here: an object or a header links nothing, the host does";
+    end
+    if not wanted.object and not wanted.shared and output != "" then
+        return "'-o' names an object or a shared library; the header's name follows '--emit-header'";
+    end
+    var name = wanted.name;
+    if name == "" then
+        name = fileStem(file);
+    end
+    if not isLibraryName(name) then
+        return "'${name}' cannot name a library (ASCII letters, digits and '_', a letter first, not 'nawa'): "
+            + "give one with --library-name";
+    end
+    var binary = output;
+    if binary == "" and wanted.object then
+        binary = fileStem(file) + ".o";
+        if onWindows() then
+            binary = fileStem(file) + ".obj";
+        end
+    else if binary == "" and wanted.shared then
+        binary = "lib${name}.so";
+        if onWindows() then
+            binary = "${name}.dll";
+        end
+    end
+    if binary == file or wanted.header == file then
+        return "the output would be the source file; choose another name";
+    end
+    if binary != "" and binary == wanted.header then
+        return "'${binary}' is named for both the header and the library";
+    end
+    var home = homeFolder();
+    var abi = File.read(Path.join(home, "runtime.abi"));
+    if abi == null then
+        return "nothing is set up in '${home}' for libraries: run 'nawa setup' again";
+    end
+    var made = compileLibrary(Path.join(home, "library"), file, name, abi.trim());
+    if made.mistake != "" then
+        return made.mistake;
+    end
+    if binary != "" then
+        var folder = workFolder(binary);
+        if not Directory.create(folder) then
+            return "cannot make ${folder}";
+        end
+        var wrong = linkLibrary(home, folder, made.ir, binary, level, wanted, libraries);
+        removeWork(folder);
+        if wrong != "" then
+            return wrong;
+        end
+    end
+    if wanted.header != "" and not File.write(wanted.header, made.header) then
+        return "cannot write ${wanted.header}";
+    end
+    return "";
+end
+
 function main(all as Array of String) as Void
     var level = "-O2";
     var args as Array of String = [];
     var libraries as Array of String = [];
     var linking = false;
+    var wanted = new LibraryOptions();
+    var takes = "";     // "--emit-header" or "--library-name", waiting for its word
     for one in all do
         if linking then
             libraries.add(one);
             linking = false;
+        else if takes == "--emit-header" then
+            wanted.header = one;
+            takes = "";
+        else if takes == "--library-name" then
+            wanted.name = one;
+            takes = "";
+        else if one == "--emit-object" then
+            wanted.object = true;
+        else if one == "--shared" then
+            wanted.shared = true;
+        else if one == "--emit-header" or one == "--library-name" then
+            takes = one;
         else if one == "--link" then
             linking = true;
         else if one == "--fast" then
@@ -135,6 +343,29 @@ function main(all as Array of String) as Void
     end
     if linking then
         Console.error("'--link' needs a library");
+        Env.exit(2);
+    end
+    if takes != "" then
+        Console.error("'${takes}' needs a name");
+        Env.exit(2);
+    end
+    if wanted.library() then
+        var output = "";
+        if args.length == 3 and args[1] == "-o" then
+            output = args[2];
+        else if args.length != 1 then
+            Console.error("usage: nawac <lib.nw> --emit-object|--shared|--emit-header file.h [-o name]");
+            Env.exit(2);
+        end
+        var wrong = makeLibrary(args[0], output, level, wanted, libraries);
+        if wrong != "" then
+            Console.error(wrong);
+            Env.exit(1);
+        end
+        return;
+    end
+    if wanted.name != "" then
+        Console.error("'--library-name' goes with '--emit-object', '--emit-header' or '--shared'");
         Env.exit(2);
     end
     var output = "";
