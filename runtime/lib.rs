@@ -1112,7 +1112,7 @@ pub extern "C" fn nawa_rt_owned_make(count: i64, format: i64, line: i64) -> i64 
         heap::collect_now();
         check_memory();
     }
-    let (start, bytes) = made.range();
+    let (start, bytes) = made.storage();
     native::owned_made(start, bytes);
     Box::into_raw(Box::new(made)) as usize as i64
 }
@@ -1121,7 +1121,7 @@ pub extern "C" fn nawa_rt_owned_make(count: i64, format: i64, line: i64) -> i64 
 pub extern "C" fn nawa_rt_owned_free(handle: i64) {
     if handle != 0 {
         let block = unsafe { Box::from_raw(handle as usize as *mut owned::Block) };
-        native::owned_gone(block.range().0);
+        native::owned_gone(block.storage().0);
     }
 }
 
@@ -1138,12 +1138,12 @@ pub extern "C" fn nawa_rt_owned_back(handle: i64, mutable: i64, line: i64) {
 // Where the items are, for a call of C (the compiler allows no other use)
 #[no_mangle]
 pub extern "C" fn nawa_rt_owned_address(handle: i64, line: i64) -> i64 {
-    block(handle, line).range().0 as i64
+    block(handle, line).storage().0 as i64
 }
 
 #[no_mangle]
 pub extern "C" fn nawa_rt_checked_owned_address(handle: i64, line: i64) -> i64 {
-    checked(handle, line, |b| Ok(b.range().0)) as i64
+    checked(handle, line, |b| Ok(b.storage().0)) as i64
 }
 
 #[no_mangle]
@@ -1182,7 +1182,7 @@ pub extern "C" fn nawa_rt_checked_owned_make(count: i64, format: i64, line: i64)
         heap::collect_now();
         check_memory();
     }
-    let (start, bytes) = made.range();
+    let (start, bytes) = made.storage();
     native::owned_made(start, bytes);
     table().add(made)
 }

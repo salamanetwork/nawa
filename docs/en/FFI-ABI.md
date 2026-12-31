@@ -86,5 +86,11 @@ types; it is not correct on every ABI and must not be relied on.
 
 `AnsiCharacter` is passed as C `char` is on the two targets (signed on both; do not assume it of other
 platforms: declare `signed char` or `unsigned char`, that is `Int8` or `Byte`, when it matters).
-`Char` and `WideCharacter` from C are validated. `ForeignSlice` through `FFI.slice`; `view.pointer()` of a
+"As C `char`" holds for the tested builds: Clang with its default options for x86-64 Linux and for x86-64
+Windows (MSVC). An option such as `-funsigned-char` or `/J` changes C, not NAWA.
+`Char` and `WideCharacter` from C are validated: a `WideCharacter` is one character, so a surrogate from C
+is fatal. It does not hold UTF-16 code units; declare those as `Word`.
+The layout and value tests compare with C on both systems. The test of the extension attributes against
+Clang's asks for less on Windows, where Clang writes few of them.
+`ForeignSlice` through `FFI.slice`; `view.pointer()` of a
 `MutableView` as an `external` argument.

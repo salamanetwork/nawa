@@ -179,7 +179,7 @@ pub fn owned_gone(start: usize) {
 static OWNED_HELD: Mutex<(VecDeque<(usize, Vec<u64>)>, usize)> = Mutex::new((VecDeque::new(), 0));
 
 pub fn owned_hold(storage: Vec<u64>, line: i64) {
-    let (start, bytes) = (storage.as_ptr() as usize, storage.len() * 8);
+    let (start, bytes) = (storage.as_ptr() as usize, storage.capacity() * 8);
     if !TRACKING.load(Ordering::Relaxed) || !checking() || bytes == 0 {
         return;
     }
@@ -191,7 +191,7 @@ pub fn owned_hold(storage: Vec<u64>, line: i64) {
     held.1 += bytes;
     while held.1 > KEPT {
         let Some((oldest, storage)) = held.0.pop_front() else { break };
-        held.1 -= storage.len() * 8;
+        held.1 -= storage.capacity() * 8;
         ranges.blocks.remove(&oldest);
     }
 }
@@ -228,47 +228,56 @@ pub fn next_known(start: usize) -> usize {
     [live, owned, freed].into_iter().flatten().min().unwrap_or(usize::MAX)
 }
 
-/// Before the runtime reads "bytes" at "start" for Nawa.FFI: inside memory NAWA
-/// knows the whole range must be inside one block; elsewhere it must not run
-/// into any
+/// Before the runtime reads "bytes" at "start" for Nawa.FFI: inside a block of
+/// Memory.allocate the whole range must be inside it; an owned buffer is never
+/// read this way; elsewhere the range must not run into memory NAWA knows
 pub fn readable(start: usize, bytes: usize, line: i64) {
-    if bytes == 0 {
-        return;
-    }
-    let Some(end) = start.checked_add(bytes) else {
-        fail(line, "this range runs past the end of memory");
-    };
-    match known(start) {
-        Known::Live(at, size) | Known::Owned(at, size) => {
-            if end > at + size {
-                fail(line, &format!("{bytes} bytes at this address run past the end of their block"));
-            }
-        }
-        Known::Freed(at) => fail(line, &format!("use after free: this memory was freed at {}", crate::place(at))),
-        Known::Unknown => {
-            if end > next_known(start) {
-                fail(line, "this range runs from foreign memory into memory of NAWA");
-            }
-        }
+    if let Some(what) = unreadable(start, bytes) {
+        fail(line, &what);
     }
 }
 
-// A range given as foreign must not touch memory NAWA knows: that memory has
-// its own slices, with their checks, and only its owner may free it
-fn foreign(start: usize, bytes: usize, line: i64) {
+fn unreadable(start: usize, bytes: usize) -> Option<String> {
     if bytes == 0 {
-        return;
+        return None;
     }
-    let what = match known(start) {
+    let Some(end) = start.checked_add(bytes) else {
+        return Some("this range runs past the end of memory".to_string());
+    };
+    match known(start) {
+        Known::Live(at, size) => (end > at + size)
+            .then(|| format!("{bytes} bytes at this address run past the end of their block")),
+        // C is given the address of a buffer for one call only: a pointer to
+        // one that comes back later is not a way to read it
+        Known::Owned(..) => Some(OWNED_READ.to_string()),
+        Known::Freed(at) => Some(format!("use after free: this memory was freed at {}", crate::place(at))),
+        Known::Unknown => (end > next_known(start))
+            .then(|| "this range runs from foreign memory into memory of NAWA".to_string()),
+    }
+}
+
+const OWNED_READ: &str = "this is the memory of an owned buffer: C has its address for one call only";
+
+// A range given as foreign must not touch memory NAWA knows: that memory has
+// its own slices, with their checks, and only its owner may free it. A range
+// of no bytes touches nothing, but it may not start inside such memory: its
+// pointer would be a pointer to it. One past the end of a block is outside
+fn refused(start: usize, bytes: usize) -> Option<String> {
+    Some(match known(start) {
         Known::Live(..) => "this is memory of Memory.allocate: use its Slice, not FFI.slice".to_string(),
         Known::Owned(..) => "this is the memory of an owned buffer: it cannot be a foreign slice".to_string(),
         Known::Freed(at) => format!("use after free: this memory was freed at {}", crate::place(at)),
         Known::Unknown if start.checked_add(bytes).map_or(true, |end| end > next_known(start)) => {
             "this foreign range runs into memory of NAWA".to_string()
         }
-        Known::Unknown => return,
-    };
-    fail(line, &what);
+        Known::Unknown => return None,
+    })
+}
+
+fn foreign(start: usize, bytes: usize, line: i64) {
+    if let Some(what) = refused(start, bytes) {
+        fail(line, &what);
+    }
 }
 
 /// "FFI.slice of T(pointer, length)". What can be checked: the arithmetic, the
@@ -291,6 +300,17 @@ pub extern "C" fn nawa_rt_native_foreign_slice(address: i64, count: i64, size: i
         fail(line, &format!("this address is not a multiple of {align}, as the type needs"));
     }
     foreign(start, bytes, line);
+}
+
+// "f.pointer()" and "f.at(i)", always: the address becomes an ordinary
+// pointer, which could be given to Memory.free. NAWA may have taken it for
+// itself since the slice was made. (Arithmetic on that pointer afterwards is
+// the program's business: a pointer does not carry where it came from)
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_foreign_pointer(address: i64, line: i64) {
+    if let Some(what) = refused(address as u64 as usize, 0) {
+        fail(line, &format!("the address of this ForeignSlice is not foreign memory any more: {what}"));
+    }
 }
 
 // Before a foreign read or write, when checking: NAWA may have taken the
@@ -362,3 +382,7 @@ pub extern "C" fn nawa_rt_native_scalar(value: u32, line: i64) {
 pub extern "C" fn nawa_rt_native_null(line: i64) {
     fail(line, "a null address where a Pointer is expected");
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;

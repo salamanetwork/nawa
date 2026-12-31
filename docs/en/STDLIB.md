@@ -55,6 +55,7 @@ refuses a program that uses it. See [Systems](SYSTEMS.md#6-text-both-ways).
 | `FFI.cString(text)` | `Slice of Byte`, UTF-8 and a 0 | allocated: `Memory.free` | `FfiError` for a U+0000 | yes |
 | `FFI.utf16CString(text)` | `Slice of Word`, UTF-16 and a 0 | allocated: `Memory.free` | `FfiError` for a U+0000 | yes |
 | `FFI.textFromUtf8(data)` | all of a `Slice of Byte` to a new `String` | `data` stays yours | `FfiError`: not UTF-8 | yes |
+| `FFI.textFromForeignUtf8(f)` | all of a `ForeignSlice of Byte` to a new `String`, U+0000 kept | copied; frees nothing | `FfiError`: not UTF-8 | yes |
 | `FFI.textFromCString(p, limit)` | a `Pointer of Byte`, at most `limit` bytes with the 0 | copied; frees nothing | `FfiError`: no 0, not UTF-8, negative limit | yes |
 | `FFI.textFromUtf16CString(p, limit)` | the same for `Pointer of Word`; `limit` counts code units | copied; frees nothing | `FfiError`: no 0, a lone surrogate, negative limit | yes |
 | `FFI.slice of T(p, length)` | a `Pointer of T` and a count to a `ForeignSlice of T` | never owns; C's memory must outlive it | a bad length or alignment, or NAWA's own memory, is fatal | yes |

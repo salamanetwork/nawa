@@ -56,10 +56,12 @@ impl Block {
         Ok(Block { count: items, width, signed, single, words, readers: 0, writer: false })
     }
 
-    /// Where the items are and how many bytes they take
+    /// Where the storage is and all of it that belongs to this buffer: the
+    /// items and the padding up to a whole word. "Memory.used" counts the items
+    /// alone, the same on the VM and in a built program
     #[allow(dead_code)] // For a built program
-    pub fn range(&self) -> (usize, usize) {
-        (self.words.as_ptr() as usize, self.count * self.width)
+    pub fn storage(&self) -> (usize, usize) {
+        (self.words.as_ptr() as usize, self.words.capacity() * 8)
     }
 
     /// A borrow begins. The compiler has proved that it may; this is the check

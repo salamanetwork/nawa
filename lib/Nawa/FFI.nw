@@ -68,6 +68,17 @@ class FFI
             return text;
         end
 
+        // All of "data", memory that C owns, which must be UTF-8. The length
+        // is the one the slice has: a U+0000 is a character like any other. The
+        // bytes are copied; nothing is freed
+        static unsafe function textFromForeignUtf8(data as ForeignSlice of Byte) as String throws FfiError
+            var text = FFI.readUtf8(data.pointer().address, data.length);
+            if text == null then
+                throw new FfiError("these bytes are not UTF-8");
+            end
+            return text;
+        end
+
         // The C string at "data": up to its 0, which must be among the first
         // "limit" bytes
         static unsafe function textFromCString(data as Pointer of Byte, limit as Int) as String throws FfiError

@@ -151,6 +151,16 @@ fn native_types() {
         if source.file_stem().is_some_and(|s| s == "ffi") {
             extensions_agree(&built, name);
         }
+        // "pointer()" and "at()" of a ForeignSlice look at the address again,
+        // checked or not. NAWA can only be given an address of C by the
+        // allocator, which no test can count on: see that the call is there
+        if source.file_stem().is_some_and(|s| s == "empty") {
+            let ir = built.scratch.join("empty.ll");
+            let out = built.nawa(&["build", name, "--emit-llvm", "-o", ir.to_str().unwrap()]);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            let ir = std::fs::read_to_string(&ir).unwrap();
+            assert!(ir.contains("call void @nawa_rt_native_foreign_pointer("), "{name}");
+        }
         // The VM has no native memory, and says so
         let on_vm = built.nawa(&[name]);
         assert!(!on_vm.status.success() && text(&on_vm.stderr).contains("use 'nawa build'"), "{name}");

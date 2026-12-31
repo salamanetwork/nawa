@@ -194,7 +194,8 @@ var back = FFI.textFromCString(name.pointer(), name.length);
 ```
 
 - A conversion that is refused (bad UTF-8 or UTF-16, a U+0000 in a C string, no terminator within the
-  limit) throws `FfiError`. A wrong address is not catchable: it stops the program.
+  limit) throws `FfiError`. A wrong address is not catchable: it stops the program. The memory of an owned
+  buffer is a wrong address: C has it for one call only.
 - UTF-16 is held in `Word` code units. `WideCharacter` is one character, so it cannot hold a surrogate.
 
 ## 7. Memory that C owns
@@ -227,7 +228,11 @@ end
 
 - A foreign slice never owns: it has no release, and `Memory.free(f)` does not compile.
 - Refused when it is made: a negative length, a size that overflows, a wrong alignment, and a range that
-  touches memory of `Memory.allocate` or of an `OwnedBuffer`.
+  touches memory of `Memory.allocate` or of an `OwnedBuffer`, or an empty range that starts in it.
+- `f.pointer()` and `f.at(i)` refuse an address that NAWA has taken since. What is and is not guaranteed is
+  in [Memory model](MEMORY-MODEL.md#memory-that-c-owns).
+- UTF-8 of an explicit length: `FFI.textFromForeignUtf8(f)` on a `ForeignSlice of Byte` copies all of it,
+  U+0000 included, into a `String`, and frees nothing.
 - **The length and the lifetime are your word.** NAWA cannot know how large C's memory is or when C frees
   it. A wrong length or a use after C freed it is undefined behaviour.
 - `NULL` is not accepted: `pointer` is a `Pointer of T`, so test a `Pointer? of T` first.
@@ -249,7 +254,9 @@ end
 
 `view.pointer()` is written only as a direct argument of an `external` function, on a `MutableView`,
 inside `unsafe`. It cannot be stored, returned, captured, given to a NAWA function or a task, or passed to
-a function that returns a pointer. The borrow lasts until the call returns. What NAWA cannot check is what
+a function that returns a pointer. The borrow lasts until the call returns. The same view may be written
+twice in one call: the two addresses overlap, so the C function must say that it allows it (`restrict`
+forbids it). Two mutable borrows of one buffer are still refused. What NAWA cannot check is what
 **you** promise about the C function: it does not keep the address, free it, go past the length, or use it
 later or from another thread.
 

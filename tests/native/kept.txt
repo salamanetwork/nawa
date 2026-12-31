@@ -36,3 +36,25 @@ function main()
         var mine = FFI.slice of Int32(kept_address(), 4);
     end
 end
+---
+// for one call only
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function keep(data as Pointer of Int32);
+external function kept_address() as Pointer of Byte;
+function main()
+    var numbers = owned Buffer of Int32(4);
+    borrow mut numbers as view
+        unsafe
+            keep(view.pointer());
+        end
+    end
+    unsafe
+        try
+            echo! FFI.textFromCString(kept_address(), 4);
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end

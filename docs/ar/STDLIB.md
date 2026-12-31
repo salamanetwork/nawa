@@ -51,6 +51,7 @@
 | `FFI.cString(text)` | `Slice of Byte`، ‏UTF-8 ثم 0 | محجوزة: `Memory.free` | `FfiError` مع U+0000 | نعم |
 | `FFI.utf16CString(text)` | `Slice of Word`، ‏UTF-16 ثم 0 | محجوزة: `Memory.free` | `FfiError` مع U+0000 | نعم |
 | `FFI.textFromUtf8(data)` | كل `Slice of Byte` إلى `String` جديد | `data` تبقى لك | `FfiError`: ليست UTF-8 | نعم |
+| `FFI.textFromForeignUtf8(f)` | كل `ForeignSlice of Byte` إلى `String` جديد، مع إبقاء U+0000 | تنسخ ولا تحرر | `FfiError`: ليست UTF-8 | نعم |
 | `FFI.textFromCString(p, limit)` | `Pointer of Byte`، على الأكثر `limit` بايت ضمنها الـ 0 | تنسخ ولا تحرر | `FfiError`: لا 0، أو ليست UTF-8، أو حد سالب | نعم |
 | `FFI.textFromUtf16CString(p, limit)` | مثلها لـ `Pointer of Word`؛ الحد بوحدات الترميز | تنسخ ولا تحرر | `FfiError`: لا 0، أو surrogate منفرد، أو حد سالب | نعم |
 | `FFI.slice of T(p, length)` | من `Pointer of T` وعدد إلى `ForeignSlice of T` | لا تملك؛ ذاكرة C يجب أن تعيش أطول منها | طول أو محاذاة خاطئة، أو ذاكرة NAWA نفسها: قاتل | نعم |

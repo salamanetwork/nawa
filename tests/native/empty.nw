@@ -1,0 +1,37 @@
+// Ranges of no elements, and explicit-length UTF-8 that C owns
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+
+external function c_bytes(count as Pointer of Int) as Pointer of Byte;
+external function c_end(data as Pointer of Byte, count as Int) as Pointer of Byte;
+
+function main()
+    unsafe
+        var count = Memory.allocate of Int(1);
+        defer Memory.free(count);
+        var data = c_bytes(count.pointer());
+        var all = FFI.slice of Byte(data, count[0]);
+        try
+            var text = FFI.textFromForeignUtf8(all);
+            echo! "${text.length} ${text == "a\0é"}";
+            echo! FFI.textFromForeignUtf8(all[0..<0]).length;
+            echo! FFI.textFromForeignUtf8(all[count[0]..<count[0]]).length;
+            echo! FFI.textFromForeignUtf8(FFI.slice of Byte(data, 0)).length;
+            echo! FFI.textFromForeignUtf8(all[2..<3]);   // half a character
+        catch e as FfiError
+            echo! e.message;
+        end
+        // The pointers of empty slices, at the start and one past the end
+        echo! all[0..<0].pointer() == data;
+        echo! all[count[0]..<count[0]].pointer() == c_end(data, count[0]);
+        echo! FFI.slice of Byte(c_end(data, count[0]), 0).length;
+
+        // Empty memory of NAWA stays as it was
+        var none = Memory.allocate of Byte(0);
+        echo! none.length;
+        Memory.free(none);
+    end
+    var buffer = owned Buffer of Byte(0);
+    echo! buffer.length;
+end

@@ -751,8 +751,11 @@ class NativeWriter
                 + "            ${self.native("badSlice")}(from, to, self.length);\n        end\n"
                 + "        return ${make}(self.address + from * ${layout.size}, to - from);\n    end\n"
                 + "    function at(at as Int) as ${pointer}\n${inside}"
+                + "        ${self.native("foreignPointer")}(${place});\n"
                 + "        return ${makePointer}(${place});\n    end\n"
-                + "    function pointer() as ${pointer}\n        return ${makePointer}(self.address);\n    end\n"
+                + "    function pointer() as ${pointer}\n"
+                + "        ${self.native("foreignPointer")}(self.address);\n"
+                + "        return ${makePointer}(self.address);\n    end\n"
                 + "    unsafe function fill(value as ${written})\n${whole}"
                 + "        for at in 0..<self.length do\n            nwStore${number}(${place}, value);\n        end\n    end\n"
                 + "    unsafe function copyTo(other as ${owned})\n"
@@ -794,6 +797,7 @@ class NativeWriter
             end
             all.add("foreignSlice(address as Int, length as Int, size as Int, align as Int) as Void");
             all.add("foreignCheck(address as Int, bytes as Int) as Void");
+            all.add("foreignPointer(address as Int) as Void");
             all.add("strictCheck(address as Int, bytes as Int) as Void");
             all.add("rawcopy(to as Int, from as Int, bytes as Int) as Void");
             all.add("allocate(count as Int, size as Int, align as Int) as Int");

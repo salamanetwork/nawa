@@ -136,7 +136,29 @@ reported error does not prove a program safe.**
 ## Memory that C owns
 
 It is reached through a `ForeignSlice of T` ([Systems](SYSTEMS.md#7-memory-that-c-owns)), a type of its own,
-never through a list of trusted addresses. NAWA refuses a foreign range that touches its own blocks: live
-ones, freed ones still held by `--check-memory`, and owned buffers. With `--check-memory` this is checked at
-every access too. Its bounds are what the program said; its lifetime is not checked. Ordinary pointers are
-checked as strictly as before.
+never through a list of trusted addresses. Ordinary pointers are checked as strictly as before. Its bounds
+are what the program said; its lifetime is not checked.
+
+**Guaranteed**, in ordinary and in `--check-memory` builds:
+
+- A foreign range is refused when it touches a block of `Memory.allocate` or the storage of an owned buffer:
+  from inside, over the start, or covering it. The storage is whole words, so the padding after the last
+  item is protected too.
+- A range of no elements is refused when it **starts** inside such memory, its first byte included, also for
+  a block of no elements. One past the end of a block is outside it.
+- `f.pointer()` and `f.at(i)` look at the address again, so an address that NAWA has taken since the slice
+  was made is refused. This is what keeps `Memory.free(f.pointer())` from freeing a NAWA block.
+- `--check-memory` adds the freed blocks it still holds (the last 16 MB) to the refused memory, and looks
+  again at every access through a foreign slice.
+
+**Not guaranteed:**
+
+- A pointer does not remember that it came from a foreign slice. Arithmetic on it (`offset`, `Memory.cast`)
+  can reach NAWA memory; in an ordinary build nothing stops that.
+- A range that was accepted is not watched in an ordinary build: if C frees it and NAWA is given the same
+  address, `f[i]` reads NAWA memory. A freed address that NAWA no longer holds is not recognized.
+
+**Logical and physical size.** `Memory.used` and `Memory.limit` count what the program asked for: items
+times their size, for `Memory.allocate` and for owned buffers, the same on the VM and in a built program.
+Padding to a whole word, the tables of the checker and the blocks held by `--check-memory` are not counted,
+so the process uses more than `Memory.used` says. Bounds of a buffer go by its item count.

@@ -108,3 +108,17 @@ function main()
         Memory.free(f.pointer());
     end
 end
+---
+// use after free
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var p = b.pointer();
+        Memory.free(b);
+        var f = FFI.slice of Int32(p, 0);
+    end
+end

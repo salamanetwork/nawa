@@ -83,5 +83,9 @@
 ## 8. ما أضافته المرحلة 1
 
 يُمرر `AnsiCharacter` كما يُمرر `char` في C على الهدفين (موقّع على كليهما؛ لا تفترض ذلك لمنصات أخرى: عرّف `signed char`
-أو `unsigned char`، أي `Int8` أو `Byte`، عندما يهم). ويُفحص `Char` و `WideCharacter` القادمان من C. و `ForeignSlice`
+أو `unsigned char`، أي `Int8` أو `Byte`، عندما يهم). وعبارة «مثل `char` في C» تخص البناء المُختبَر: Clang
+بخياراته الافتراضية لـ x86-64 على Linux وعلى Windows (MSVC). خيار مثل `-funsigned-char` أو `/J` يغير C لا NAWA.
+ويُفحص `Char` و `WideCharacter` القادمان من C: الـ `WideCharacter` حرف واحد، فالـ surrogate القادم من C خطأ قاتل.
+هو لا يحمل وحدات UTF-16؛ صرّح عنها بـ `Word`. واختبارات الـ layout والقيم تقارن مع C على النظامين، أما اختبار
+extension attributes مقابل Clang فيطلب أقل على Windows لأن Clang يكتب القليل منها هناك. و `ForeignSlice`
 عبر `FFI.slice`؛ و `view.pointer()` من `MutableView` كمعامل `external`.

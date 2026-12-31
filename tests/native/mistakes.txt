@@ -694,3 +694,97 @@ function main()
         echo! l[0] == 'a';
     end
 end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var f = FFI.slice of Int32(b.pointer(), 0);
+        Memory.free(f.pointer());
+    end
+end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(0);
+        var f = FFI.slice of Int32(b.pointer(), 0);
+        Memory.free(f.pointer());
+    end
+end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function llabs(x as Int) as Pointer of Int32;
+function main()
+    unsafe
+        var b = Memory.allocate of Int32(4);
+        var f = FFI.slice of Int32(b.at(3), 0);
+    end
+end
+---
+// this is memory of Memory.allocate
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+function main()
+    unsafe
+        var b = Memory.allocate of Byte(4);
+        try
+            var f = FFI.slice of Byte(b.pointer(), 4);
+            echo! FFI.textFromForeignUtf8(f);
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end
+---
+// memory limit
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    Memory.limit(1000000);
+    var big = owned Buffer of Int(500000);
+    echo! big.length;
+end
+---
+// memory limit
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+function main()
+    unsafe
+        Memory.limit(1000000);
+        var big = Memory.allocate of Byte(2000000);
+        echo! big.length;
+    end
+end
+---
+// memory limit
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+import Nawa.FFI;
+function main()
+    var text = "a".repeat(600000);
+    unsafe
+        Memory.limit(1000000);
+        try
+            var made = FFI.cString(text);
+            echo! made.length;
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end

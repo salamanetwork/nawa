@@ -76,8 +76,9 @@ unsafe fn find_zero(address: i64, limit: i64, width: usize, line: i64) -> i64 {
     };
     // How many units may be looked at before memory NAWA knows ends or begins
     let room = match native::known(start) {
-        native::Known::Live(at, size) | native::Known::Owned(at, size) => (at + size - start) / width,
-        native::Known::Freed(_) => {
+        native::Known::Live(at, size) => (at + size - start) / width,
+        // Refused, with the words of "readable"
+        native::Known::Owned(..) | native::Known::Freed(_) => {
             native::readable(start, width, line);
             0
         }

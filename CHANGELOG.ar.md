@@ -6,6 +6,13 @@
 
 ## غير منشور
 
+### FFI Phase 1: الإقفال
+- إصلاح: كان يمكن إنشاء `ForeignSlice` بلا عناصر على كتلة `Memory.allocate`، ومؤشرها يحرر الكتلة. يُرفض هذا
+  المدى الآن، و `f.pointer()` و `f.at(i)` يفحصان العنوان من جديد.
+- إصلاح: كان حشو owned buffer يُعتبر ذاكرة أجنبية، وكانت تحويلات النصوص في `Nawa.FFI` تقرأ owned buffer عبر مؤشر
+  احتفظ به C. كلاهما يُرفض.
+- ‏`FFI.textFromForeignUtf8`: ‏`String` من `ForeignSlice of Byte`، ومعها U+0000.
+
 ### ‏FFI المرحلة 1
 - ‏`Nawa.FFI`: تحويلات UTF-8 و UTF-16 في الاتجاهين، و `FfiError`، و `FFI.slice of T` تعطي `ForeignSlice of T`
   لذاكرة يملكها C ([‏Systems](docs/ar/SYSTEMS.md)).

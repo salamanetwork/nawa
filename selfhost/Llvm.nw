@@ -70,6 +70,7 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_native_tracking()",
         "declare void @nawa_rt_native_foreign_slice(i64, i64, i64, i64, i64)",
         "declare void @nawa_rt_native_foreign_check(i64, i64, i64)",
+        "declare void @nawa_rt_native_foreign_pointer(i64, i64)",
         "declare i64 @nawa_rt_ffi_utf8_length(ptr)",
         "declare i64 @nawa_rt_ffi_utf16_length(ptr)",
         "declare void @nawa_rt_ffi_write_utf8(ptr, i64)",
@@ -2138,6 +2139,9 @@ class LlvmFunction
                 case "foreignSlice" then
                     self.tracksForeign();
                     self.line("call void @nawa_rt_native_foreign_slice(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${v[3]}, i64 ${self.at})");
+                case "foreignPointer" then
+                    self.tracksForeign();
+                    self.line("call void @nawa_rt_native_foreign_pointer(i64 ${v[0]}, i64 ${self.at})");
                 case "foreignCheck" then
                     if Env.get("NAWA_CHECK_MEMORY") != null then
                         self.line("call void @nawa_rt_native_foreign_check(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");

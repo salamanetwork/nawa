@@ -6,6 +6,13 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### FFI Phase 1: closure
+- Fixed: a `ForeignSlice` of no elements could be made on a block of `Memory.allocate`, and its pointer
+  freed the block. Such a range is refused, and `f.pointer()` and `f.at(i)` check the address again.
+- Fixed: the padding of an owned buffer was taken for foreign memory, and the text conversions of
+  `Nawa.FFI` read an owned buffer through a pointer C had kept. Both are refused.
+- `FFI.textFromForeignUtf8`: a `String` from a `ForeignSlice of Byte`, U+0000 included.
+
 ### FFI Phase 1
 - `Nawa.FFI`: UTF-8 and UTF-16 conversions both ways, `FfiError`, and `FFI.slice of T` giving a
   `ForeignSlice of T` for memory that C owns ([Systems](docs/en/SYSTEMS.md)).
