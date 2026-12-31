@@ -75,3 +75,28 @@ loading at run time, freestanding, own linker or back end, NIR version 6, reborr
 | 5 | Lending: `MutableView` only, as a direct `external` argument |
 | 6 | Accepting unknown addresses in checked mode: **rejected** |
 | 7 | NIR version 5 kept; no target-dependent C types; no symbol renaming |
+
+## 7. Measured (31 December 2026)
+
+Linux x86-64, 2 CPUs (Intel Xeon 2.10 GHz), clang 18.1.3. Median of 9 runs (3 for whole checked programs),
+lowest and highest in brackets. Repeat with `python3 bench/ffi/run.py`.
+
+| Case | Ordinary | `--check-memory` |
+| --- | --- | --- |
+| 200,000 × 100 bytes to C (`cString` and free) | 23 ms (23-28) | 204 ms (200-211) |
+| 200,000 × 100 bytes from C | 42 ms (40-48) | 43 ms (41-97) |
+| 200 × 1 MB to C | 25 ms (25-26) | 41 ms (38-46) |
+| 200 × 1 MB from C | 94 ms (93-95) | 95 ms (92-96) |
+| 200 million reads by `ForeignSlice` index | 0.78 s (0.75-0.88) | 15.0 s (15.0-15.0) |
+| the same by `p.offset(i).read()` | 1.43 s (1.27-4.38) | refused |
+| 100 million calls of a C function | 0.158 s | 0.159 s |
+| 10 million calls given `view.pointer()` | 0.083 s (0.079-0.089) | 0.228 s |
+| the same calls with manual memory | 0.045 s (0.042-0.046) | 0.046 s |
+
+Against the compiler before this work (`f1b6a55`), programs without FFI: `fib`, `loop`, `primes` and `float`
+run in the same time, and their files are about 41 KB larger (0.7%), more than the plan wanted. A loop that
+makes and reads `OwnedBuffer` items went from 0.36 s to 0.20 s with the word storage.
+
+Limits: one shared machine; times are of whole processes except the text rows, which are timed inside with a
+1 ms clock; peak memory stayed at the floor the method can see (about 16 MB) except checked text (45 MB);
+allocations were not counted; Windows was not measured; where the added size comes from was not examined.
