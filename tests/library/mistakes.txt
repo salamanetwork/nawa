@@ -1,0 +1,118 @@
+// needs at least one '@export'
+function g()
+end
+---
+// a library has no 'main'
+@export
+function f()
+end
+function main()
+end
+---
+// 'Env.exit' would end the host program
+import Nawa.Env;
+function quit()
+    Env.exit(1);
+end
+@export
+function f()
+    quit();
+end
+---
+// cannot take String
+@export
+function f(a as String)
+end
+---
+// cannot give String
+@export
+function f() as String
+    return "a";
+end
+---
+// cannot take Array
+@export
+function f(a as Array of Int)
+end
+---
+// cannot take Int?
+@export
+function f(a as Int?)
+end
+---
+// cannot have 'of'
+@export
+function f of T(a as T) as T
+    return a;
+end
+---
+// cannot have defaults
+@export
+function f(a as Int = 1)
+end
+---
+// cannot say 'throws'
+@export
+function f(a as Int) throws Error
+end
+---
+// have the symbol 'f'
+@export
+function f()
+end
+@export("f")
+function g()
+end
+---
+// is also an external function
+external function host(n as Int) as Int;
+@export("host")
+function f(n as Int) as Int
+    unsafe
+        return host(n);
+    end
+end
+---
+// is a name of C
+@export
+function memcpy()
+end
+---
+// is a name of C
+@export
+function delete()
+end
+---
+// is kept for the runtime
+@export("nawa_x")
+function f()
+end
+---
+// is not a C name
+@export("a b")
+function f()
+end
+---
+// 'wrong_init'
+@export("wrong_init")
+function f()
+end
+---
+// '@export' takes a text
+@export(3)
+function f()
+end
+---
+// top-level function
+@export
+class C
+end
+---
+// expected 'var', 'function' or 'end'
+class C
+    public
+        @export
+        function g()
+        end
+    end
+end

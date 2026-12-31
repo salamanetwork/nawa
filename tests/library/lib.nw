@@ -1,0 +1,292 @@
+// The library of tests/library.rs: what "@export" gives C. host.c calls it
+import Nawa.FFI;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+native record Point(x as Int32, y as Int32, weight as Float);
+native record Chain(head as Byte, next as Pointer? of Chain, value as Int);
+
+// Calls of the host, to try what a library does not allow: entering it again
+external function host_again(what as Int) as Int;
+
+class TooSmall inherits Error
+    public
+        function TooSmall() as Self
+            super("too small");
+        end
+    end
+end
+
+class State
+    private
+        static var starts as Int = 0;
+        static var finished as Int = 0;
+        static var kept as Array of String = [];
+    end
+
+    public
+        static function start()
+            State.starts += 1;
+        end
+
+        static function started() as Int
+            return State.starts;
+        end
+
+        static function finish()
+            State.finished += 1;
+        end
+
+        static function done() as Int
+            return State.finished;
+        end
+
+        static function keep(one as String)
+            State.kept.add(one);
+        end
+
+        static function held() as Int
+            var total = 0;
+            for one in State.kept do
+                total += one.length;
+            end
+            return total;
+        end
+    end
+end
+
+// Top-level statements run once, at "lib_init"
+State.start();
+State.keep("made at init");
+unsafe
+    if host_again(0) != 0 then
+        Console.writeLine("the host was wrong during init");
+    end
+end
+
+@export
+function starts() as Int
+    return State.started();
+end
+
+@export
+function echo_int8(v as Int8) as Int8
+    return v;
+end
+
+@export
+function echo_byte(v as Byte) as Byte
+    return v;
+end
+
+@export
+function echo_short(v as Short) as Short
+    return v;
+end
+
+@export
+function echo_word(v as Word) as Word
+    return v;
+end
+
+@export
+function echo_int32(v as Int32) as Int32
+    return v;
+end
+
+@export
+function echo_uint32(v as UnsignedInteger32) as UnsignedInteger32
+    return v;
+end
+
+@export
+function echo_int64(v as Int) as Int
+    return v;
+end
+
+@export
+function echo_uint64(v as UnsignedInteger64) as UnsignedInteger64
+    return v;
+end
+
+@export
+function echo_bool(v as Bool) as Bool
+    return v;
+end
+
+@export
+function echo_float(v as Float32) as Float32
+    return v;
+end
+
+@export
+function echo_double(v as Float) as Float
+    return v;
+end
+
+@export
+function echo_ansi(v as AnsiCharacter) as AnsiCharacter
+    return v;
+end
+
+@export
+function echo_wide(v as WideCharacter) as WideCharacter
+    return v;
+end
+
+@export
+function echo_char(v as Char) as Char
+    return v;
+end
+
+// What the narrow ones are inside NAWA
+@export
+function narrow_sum(a as Int8, b as Byte, c as Short, d as Word, e as UnsignedInteger32) as Int
+    var total as Int = 0;
+    total += a;
+    total += b;
+    total += c;
+    total += d;
+    total += e;
+    return total;
+end
+
+@export
+unsafe function echo_address(v as RawPointer) as RawPointer
+    return v;
+end
+
+@export
+unsafe function same_point(p as Pointer? of Point) as Pointer? of Point
+    return p;
+end
+
+@export("shift_point")
+unsafe function shift(p as Pointer of Point, by as Int32)
+    var was = p.read();
+    p.write(new Point(was.x + by, was.y + by, was.weight * 2.0));
+end
+
+@export
+unsafe function chain_total(first as Pointer of Chain) as Int
+    var total = 0;
+    var at as Pointer? of Chain = first;
+    while at != null do
+        var one = at.read();
+        total += one.value;
+        at = one.next;
+    end
+    return total;
+end
+
+// A buffer of the host, seen with its length
+@export
+unsafe function foreign_total(data as Pointer of Int32, count as Int) as Int
+    var all = FFI.slice of Int32(data, count);
+    var total = 0;
+    for i in 0..<all.length do
+        total += all[i];
+    end
+    return total;
+end
+
+// NAWA's manual memory: made here, and freed here, never by free()
+@export
+unsafe function make_numbers(count as Int) as Pointer of Int
+    var block = Memory.allocate of Int(count);
+    for i in 0..<count do
+        block[i] = i * i;
+    end
+    return block.pointer();
+end
+
+@export
+unsafe function free_numbers(first as Pointer of Int)
+    first.release();
+end
+
+// Objects live for the call; what statics hold lives on
+@export
+function churn(n as Int) as Int
+    var all as Array of String = [];
+    for i in 0..<n do
+        all.add("item ${i}");
+    end
+    return all[n - 1].length + State.held();
+end
+
+@export
+function remember(n as Int) as Int
+    State.keep("x".repeat(n));
+    return State.held();
+end
+
+function later(n as Int)
+    Scheduler.pause();
+    State.finish();
+end
+
+// The tasks end before the call returns
+@export
+function start_tasks(n as Int) as Int
+    for i in 0..<n do
+        spawn later(i);
+    end
+    return State.done();
+end
+
+@export
+function tasks_done() as Int
+    return State.done();
+end
+
+@export
+unsafe function call_host(what as Int) as Int
+    return host_again(what);
+end
+
+// An error that a program can recover from is caught inside, and is a result
+function check(n as Int) as Int throws TooSmall
+    if n < 10 then
+        throw new TooSmall();
+    end
+    return n;
+end
+
+@export
+function checked_value(n as Int) as Int
+    try
+        return check(n);
+    catch e as TooSmall
+        return -1;
+    end
+end
+
+// Fatal errors: they end the host process
+@export
+function element(index as Int) as Int
+    var three = [1, 2, 3];
+    return three[index];
+end
+
+@export
+function add32(a as Int32, b as Int32) as Int32
+    return a + b;
+end
+
+function down(n as Int) as Int
+    if n == 0 then
+        return 0;
+    end
+    return down(n - 1) + 1;
+end
+
+@export
+function deep(n as Int) as Int
+    return down(n);
+end
+
+@export
+function say(n as Int)
+    Console.writeLine("said ${n}");
+end
