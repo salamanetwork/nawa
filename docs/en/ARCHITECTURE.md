@@ -102,3 +102,9 @@ and `nawac.nw` are the same compiler producing native programs.
 - **REPL:** [design](REPL-DESIGN.md). **Test runner:** `nawa test`, one fresh state per block.
 - **Distribution:** `tools/dist.py` ([Getting started](GETTING-STARTED.md)).
 - **Back ends:** [Back end](BACKEND.md). **Semantics both must share:** [Semantics](SEMANTICS.md).
+
+## The FFI library
+
+`lib/Nawa/FFI.nw` is NAWA code; `runtime/ffi.rs` does only what needs raw bytes. `selfhost/Pointers.nw`
+writes the `ForeignSlice` records, and `selfhost/Owned.nw` turns an allowed `view.pointer()` into the
+address of the buffer and refuses every other use.

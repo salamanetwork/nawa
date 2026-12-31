@@ -6,7 +6,17 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
-### FFI Phase 1: design only
+### FFI Phase 1
+- `Nawa.FFI`: UTF-8 and UTF-16 conversions both ways, `FfiError`, and `FFI.slice of T` giving a
+  `ForeignSlice of T` for memory that C owns ([Systems](docs/en/SYSTEMS.md)).
+- `view.pointer()` of a `MutableView` as a direct argument of an `external` function. `OwnedBuffer`
+  storage is now aligned for every item type.
+- Fixed: a C `char` argument or result is sign-extended; a `Char` from C or native memory is validated;
+  clearer messages for a duplicate `external` and a missing `import Nawa.Types.*`.
+- Compatibility: a program that relied on an invalid `Char`, or on `AnsiCharacter` arriving in C as
+  0 to 255, behaves differently.
+
+### FFI Phase 1: design
 - Audit, RFC for C strings and buffers, initial C ABI specification and plan
   ([RFC](docs/en/FFI-RFC.md)). Proposed; no behaviour changed. Known defects are listed in
   [Systems](docs/en/SYSTEMS.md).

@@ -19,7 +19,7 @@
 | [العقود على دوال الـ buffers](CONTRACTS-RFC.md) | مقترح، غير معتمد | لا يوجد |
 | [استثناء ربط للـ runtime](RUNTIME-EXCEPTION-RFC.md) | مقترح، غير معتمد | لا شيء |
 | [الاقتراح الأول للاثنين](OWNERSHIP-NEXT.md) | مستبدَل | لا يوجد |
-| [‏FFI المرحلة 1](FFI-RFC.md) و [‏C ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md) | مقترح، ينتظر المراجعة | لا يوجد |
+| [‏FFI المرحلة 1](FFI-RFC.md) و [‏C ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md) | منفذ (1.0 إلى 1.3)، بانتظار المراجعة | `tests/native` |
 | [المصفوفات](ARRAYS.md) | منفذ جزئيًا | 4e469d6 |
 | [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | git history |
 | [المعاملات](PARAMETER-SYSTEM.md) | منفذ (‏`take`/`borrow` في الملكية) | git history |

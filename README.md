@@ -41,7 +41,7 @@ language and compiler design. Libraries for web, AI, embedded and similar areas 
 | Rectangular and nested arrays | Implemented; compact storage in native builds only |
 | Garbage-collected memory | Implemented |
 | `OwnedBuffer`, `move`, `View`, `MutableView`, `borrow` | Implemented, with [temporary restrictions](docs/en/OWNERSHIP.md) |
-| Pointers, slices, manual memory, `unsafe`, C calls (FFI) | Implemented for native builds on x86-64 |
+| Pointers, slices, manual memory, `unsafe`, C calls and `Nawa.FFI` | Implemented for native builds on x86-64 |
 | Self-hosted front end and bootstrap through a NIR module | Implemented |
 | Function extensions | Experimental |
 | Moves along branches and loops, reassigning an owned buffer | Implemented |

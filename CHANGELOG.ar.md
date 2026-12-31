@@ -6,7 +6,15 @@
 
 ## غير منشور
 
-### ‏FFI المرحلة 1: تصميم فقط
+### ‏FFI المرحلة 1
+- ‏`Nawa.FFI`: تحويلات UTF-8 و UTF-16 في الاتجاهين، و `FfiError`، و `FFI.slice of T` تعطي `ForeignSlice of T`
+  لذاكرة يملكها C ([‏Systems](docs/ar/SYSTEMS.md)).
+- ‏`view.pointer()` لـ `MutableView` كـ argument مباشر لدالة `external`. تخزين `OwnedBuffer` صار محاذى لكل نوع.
+- إصلاح: معامل أو ناتج C `char` يُمد بالإشارة؛ و `Char` من C أو من ذاكرة native يُفحص؛ ورسائل أوضح لـ
+  `external` المكرر ولغياب `import Nawa.Types.*`.
+- التوافق: برنامج كان يعتمد على `Char` غير صالح، أو على وصول `AnsiCharacter` إلى C من 0 إلى 255، يختلف سلوكه.
+
+### ‏FFI المرحلة 1: التصميم
 - فحص، و RFC لنصوص C والـ buffers، ومواصفة C ABI أولية، وخطة ([‏RFC](docs/ar/FFI-RFC.md)). مقترح؛ لم يتغير أي سلوك. العيوب المعروفة مذكورة في [‏Systems](docs/ar/SYSTEMS.md).
 
 ### البنية التحتية للمصدر ورسائل الأخطاء الدقيقة

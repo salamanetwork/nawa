@@ -86,9 +86,9 @@ text. Later: a more compact position table, and an RFC on debug information in N
 
 ## Later phases
 
-- **FFI and freestanding:** C imports and linking exist. Missing: C strings and buffers, export,
-  object files, callbacks, structs by value, freestanding. Phase 1 (C strings, buffers, ownership) is
-  in design review: [RFC](FFI-RFC.md), [ABI](FFI-ABI.md), [plan](FFI-PLAN.md). Not implemented.
+- **FFI and freestanding:** C imports, linking, strings, foreign slices and buffers lent to C exist
+  ([RFC](FFI-RFC.md), [ABI](FFI-ABI.md), [plan](FFI-PLAN.md)); Phase 1 awaits review. Missing: export,
+  callbacks, structs by value, run-time loading, freestanding.
 - **Standard library:** today Core, IO, Math, File, Text, Decimal, Set, Types, Memory, Result,
   Process, Path, Directory, Env, Time, Random, Json, Event, Tasks. Missing: collections, numerics,
   networking, HTTP, security, data, system.

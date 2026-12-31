@@ -2,8 +2,8 @@
 
 [English](FFI-RFC.md) | [العربية](../ar/FFI-RFC.md)
 
-**Status: conditionally approved (31 December 2026), being implemented.** The audit table describes
-the compiler at commit `814f71b`, before this work. What is implemented is described in
+**Status: conditionally approved, Phases 1.0 to 1.3 implemented (31 December 2026), awaiting review.** The audit
+table describes the compiler at commit `814f71b`, before this work. What works now is described in
 [Systems](SYSTEMS.md). Companions:
 [C ABI](FFI-ABI.md) and [implementation and test plan](FFI-PLAN.md).
 

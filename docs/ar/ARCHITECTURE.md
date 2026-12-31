@@ -99,3 +99,8 @@ flowchart LR
 - **REPL:** [التصميم](REPL-DESIGN.md). **مشغّل الاختبارات:** ‏`nawa test`، حالة جديدة لكل بلوك.
 - **التوزيع:** ‏`tools/dist.py` ([البداية](GETTING-STARTED.md)).
 - **الـ back ends:** [Backend](BACKEND.md). **ما يجب أن يتطابقا فيه:** [السلوك](SEMANTICS.md).
+
+## مكتبة الـ FFI
+
+‏`lib/Nawa/FFI.nw` كود NAWA؛ و `runtime/ffi.rs` يعمل فقط ما يحتاج bytes خام. ‏`selfhost/Pointers.nw` يكتب records
+‏`ForeignSlice`، و `selfhost/Owned.nw` يحوّل `view.pointer()` المسموح إلى عنوان الـ buffer ويرفض أي استعمال آخر.

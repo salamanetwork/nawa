@@ -108,7 +108,7 @@ Statements outside any function make up `main`; a program then must not declare 
 | User | `class`, `record`, `struct`, `interface`, `enum` |
 | Functions | `function(A, B) as R` |
 | Special | `Any`, `T?`, `Void` |
-| Memory | `OwnedBuffer of T`, `View of T`, `MutableView of T`; `Pointer`, `RawPointer`, `Slice` (native only) |
+| Memory | `OwnedBuffer of T`, `View of T`, `MutableView of T`; `Pointer`, `RawPointer`, `Slice`, `ForeignSlice`; `Nawa.FFI` (native only) |
 
 - **Static and strong:** every variable has one type, known at compile time.
 - **No implicit conversions.** `Int` is not turned into `Float`. Write `Float(x)`, `Int(x)`,

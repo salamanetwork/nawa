@@ -2,7 +2,7 @@
 
 [English](../en/FFI-PLAN.md) | [العربية](FFI-PLAN.md)
 
-**معتمد بشروط (31 ديسمبر 2026).** التصميم: [‏FFI RFC](FFI-RFC.md) و [‏C ABI](FFI-ABI.md).
+**معتمد بشروط؛ المراحل 1.0 إلى 1.3 منفذة (31 ديسمبر 2026).** التصميم: [‏FFI RFC](FFI-RFC.md) و [‏C ABI](FFI-ABI.md).
 
 ## 1. المراحل
 

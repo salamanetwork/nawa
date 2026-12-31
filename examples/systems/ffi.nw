@@ -1,0 +1,48 @@
+// Calling the C library: text both ways, and a buffer lent to C.
+// Memory that C owns is read with FFI.slice: see tests/native/foreign.nw.
+// Build and run:  nawa build examples/systems/ffi.nw -o ffi && ./ffi
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+
+external function strlen(text as Pointer of Byte) as Int;
+external function strchr(text as Pointer of Byte, wanted as Int32) as Pointer? of Byte;
+external function memset(data as Pointer of Byte, value as Int32, count as Int);
+
+// NAWA's text to C: allocate a C string, pass it, free it
+unsafe function lengthInC(text as String) as Int throws FfiError
+    var made = FFI.cString(text);
+    defer Memory.free(made);
+    return strlen(made.pointer());
+end
+
+// A pointer that C gives back, read with a limit
+unsafe function after(text as String, mark as Int32) as String throws FfiError
+    var made = FFI.cString(text);
+    defer Memory.free(made);
+    var found = strchr(made.pointer(), mark);
+    if found == null then
+        return "";
+    end
+    return FFI.textFromCString(found, made.length);
+end
+
+function main()
+    unsafe
+        try
+            echo! lengthInC("héllo");              // bytes, not characters
+            echo! after("name=Nawa", 61);          // 61 is '='
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+
+    // C fills a buffer that NAWA owns, for the length of one call
+    var buffer = owned Buffer of Byte(4);
+    borrow mut buffer as view
+        unsafe
+            memset(view.pointer(), 7, view.length);
+        end
+        echo! "${view[0]} ${view[3]}";
+    end
+end

@@ -61,6 +61,8 @@ pub fn write_library(folder: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+const FOR_BUILT_ONLY: &str = "Nawa.FFI";
+
 /// The module a line of the standard library is in
 pub fn library_name(line: usize) -> Option<&'static str> {
     (line / STRIDE).checked_sub(LIBRARY).and_then(|n| crate::sources::MODULES.get(n)).copied()
@@ -189,7 +191,8 @@ pub fn load_session(
 ) -> Result<Program, String> {
     let mut program = Program::default();
     // A session may use the whole standard library without asking
-    program.imports = STANDARD.iter().map(|(name, _)| name.to_string()).collect();
+    // Not Nawa.FFI: it is for built programs, and the REPL runs on the VM
+    program.imports = STANDARD.iter().map(|(name, _)| name.to_string()).filter(|n| n != FOR_BUILT_ONLY).collect();
     let mut parts = Vec::new();
     for input in inputs {
         let number = files.len();
@@ -283,6 +286,10 @@ fn add_library(program: &mut Program) -> Result<bool, (usize, String)> {
     let imports = std::mem::take(&mut program.imports);
     if let Some(other) = imports.iter().find(|i| !STANDARD.iter().any(|(n, _)| n == i)) {
         return Err((1, format!("unknown module '{other}'")));
+    }
+    // This front end does not read it: it has no native memory
+    if imports.iter().any(|i| i == FOR_BUILT_ONLY) {
+        return Err((1, format!("'{FOR_BUILT_ONLY}' is for built programs: use 'nawa build'")));
     }
     // Names the program declares itself; a newer module must not take one of them
     let own: Vec<String> = program.classes.iter().map(|c| c.name.clone())

@@ -351,3 +351,25 @@ Diagnostics:
 - an end-to-end test of unbalanced borrow counters.
 
 Reborrowing and non-lexical lifetimes are not approved for implementation.
+
+## Lending a buffer to C
+
+`view.pointer()` gives the address of the items for one call of an `external` function:
+
+```
+external function fill(data as Pointer of Byte, count as Int);
+
+function main()
+    var buffer = owned Buffer of Byte(16);
+    borrow mut buffer as view
+        unsafe
+            fill(view.pointer(), view.length);
+        end
+    end
+end
+```
+
+Only a `MutableView`, only as a direct argument, only inside `unsafe`. The owner stays borrowed, so it
+cannot be moved, released or replaced during the call; the arguments are worked out inside the borrow. A
+function that returns a pointer cannot be given it, and neither can a task. The same view may be given
+twice in one call, so the C function must allow overlap. See [Systems](SYSTEMS.md#8-lending-an-ownedbuffer-to-c).

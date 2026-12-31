@@ -29,7 +29,7 @@ IR names no target: clang builds for the machine it runs on.
 | `Int` | `int64_t` | 8 | `i64` | |
 | `UnsignedInteger64` | `uint64_t`, `size_t` | 8 | `i64` | |
 | `Bool` | `bool` | 1 | `i1` | zero |
-| `AnsiCharacter` | `char` | 1 | `i8` | zero (**defect**: should be sign) |
+| `AnsiCharacter` | `char` | 1 | `i8` | sign |
 | `WideCharacter` | `char16_t`, Windows `wchar_t` | 2 | `i16` | zero |
 | `Char` | `char32_t`, Linux `wchar_t` | 4 | `i32` | |
 | `Float32` | `float` | 4 | `float` | IEEE 754 |
@@ -40,7 +40,7 @@ IR names no target: clang builds for the machine it runs on.
 - **C `long`** is 8 bytes on Linux and 4 on Windows, and has no NAWA type: use a C wrapper with fixed
   widths. The same holds for any other platform-dependent type.
 - `Bool` in native memory must hold 0 or 1.
-- `Char` must be a Unicode scalar value. Not checked today (defect).
+- `Char` must be a Unicode scalar value. One from C or native memory is checked, and a wrong one is fatal.
 
 ## 3. Records, pointers, null
 
@@ -79,7 +79,7 @@ no plan to emulate C calls on the VM. `OwnedBuffer` works on both, but lending i
 Not supported. Declaring one with fixed parameters is accepted today and may work for some argument
 types; it is not correct on every ABI and must not be relied on.
 
-## 8. Approved changes
+## 8. Added in Phase 1
 
 `AnsiCharacter` is passed as C `char` is on the two targets (signed on both; do not assume it of other
 platforms: declare `signed char` or `unsigned char`, that is `Int8` or `Byte`, when it matters).

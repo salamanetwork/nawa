@@ -32,6 +32,7 @@ libraries are used with `external function` and `--link` ([Systems](SYSTEMS.md))
 | `Nawa.Text` | `StringBuilder` |
 | `Nawa.Json` | `Json.parse`, `write`, `pretty`, `Serializable` |
 | `Nawa.Event` | `Event of T` |
+| `Nawa.FFI` | text to and from C, `FFI.slice`, `FfiError` (built programs) |
 | `Nawa.Types.*` | sized types (`Byte`, `Int32`, `Float32`, ...) |
 
 Without an import: `Console.writeLine` / `readLine` / `error`, `Memory.collect` / `used` / `owned` /
@@ -41,3 +42,36 @@ Without an import: `Console.writeLine` / `readLine` / `error`, `Memory.collect` 
 throw. Examples are in the [guide](GUIDE.md#18-standard-library).
 
 For every signature, read the sources in `lib/Nawa`; a generated reference does not exist yet.
+
+## Nawa.FFI
+
+For built programs. `Byte` and `Word` need `import Nawa.Types.*;`. Same on Linux and Windows. The VM
+refuses a program that uses it. See [Systems](SYSTEMS.md#6-text-both-ways).
+
+| Function | Parameters and result | Ownership and lifetime | Errors | `unsafe` |
+| --- | --- | --- | --- | --- |
+| `FFI.utf8Length(text)` | `String` to the number of UTF-8 bytes, no terminator | nothing allocated | none | no |
+| `FFI.utf8(text)` | `Slice of Byte`, no terminator; U+0000 is kept | allocated: `Memory.free` | out of memory is fatal | yes |
+| `FFI.cString(text)` | `Slice of Byte`, UTF-8 and a 0 | allocated: `Memory.free` | `FfiError` for a U+0000 | yes |
+| `FFI.utf16CString(text)` | `Slice of Word`, UTF-16 and a 0 | allocated: `Memory.free` | `FfiError` for a U+0000 | yes |
+| `FFI.textFromUtf8(data)` | all of a `Slice of Byte` to a new `String` | `data` stays yours | `FfiError`: not UTF-8 | yes |
+| `FFI.textFromCString(p, limit)` | a `Pointer of Byte`, at most `limit` bytes with the 0 | copied; frees nothing | `FfiError`: no 0, not UTF-8, negative limit | yes |
+| `FFI.textFromUtf16CString(p, limit)` | the same for `Pointer of Word`; `limit` counts code units | copied; frees nothing | `FfiError`: no 0, a lone surrogate, negative limit | yes |
+| `FFI.slice of T(p, length)` | a `Pointer of T` and a count to a `ForeignSlice of T` | never owns; C's memory must outlive it | a bad length or alignment, or NAWA's own memory, is fatal | yes |
+
+- `FfiError` inherits `Error`. It reports refused conversions only.
+- A wrong address or a wrong length is undefined behaviour in ordinary builds.
+- `ForeignSlice` operations are listed in [Systems](SYSTEMS.md#7-memory-that-c-owns).
+
+```
+import Nawa.FFI;
+external function strlen(text as Pointer of Byte) as Int;
+
+unsafe function lengthInC(text as String) as Int throws FfiError
+    var made = FFI.cString(text);
+    defer Memory.free(made);
+    return strlen(made.pointer());
+end
+```
+
+A complete program: `examples/systems/ffi.nw`.

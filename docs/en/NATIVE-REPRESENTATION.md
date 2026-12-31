@@ -84,3 +84,9 @@ A loop of 20 million rounds of `at`, slicing and `offset`, Linux x86-64:
 
 Sizes, alignment and the address and slice types are in `selfhost/Target.nw`; the only target is
 x86-64. `Llvm.nw` still writes `i64` for an address, and `selfhost/Pointers.nw` computes it as `Int`.
+
+## Foreign slices and lent buffers
+
+A `ForeignSlice of T` is the same two words as a `Slice of T` (address and length); only its type differs.
+NIR is unchanged (version 5). The items of an `OwnedBuffer` are held in 64-bit words, so their address is
+aligned for every item type; an empty buffer has an aligned address that is not null.

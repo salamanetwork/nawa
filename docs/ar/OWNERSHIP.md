@@ -299,3 +299,25 @@ runtime، وتحسين أفضل يستفيد من الملكية، ووضع فح
 - اختبار من البداية للنهاية لعدادات استعارة غير متوازنة.
 
 ‏Reborrowing و non-lexical lifetimes غير معتمدين للتنفيذ.
+
+## إعارة buffer لـ C
+
+`view.pointer()` تعطي عنوان العناصر لنداء واحد لدالة `external`:
+
+```
+external function fill(data as Pointer of Byte, count as Int);
+
+function main()
+    var buffer = owned Buffer of Byte(16);
+    borrow mut buffer as view
+        unsafe
+            fill(view.pointer(), view.length);
+        end
+    end
+end
+```
+
+على `MutableView` فقط، وكـ argument مباشر فقط، وداخل `unsafe` فقط. المالك يظل مستعارًا، فلا يُنقل ولا يُحرر ولا
+يُستبدل أثناء النداء؛ والمعاملات تُحسب داخل الاستعارة. دالة ترجع مؤشرًا لا تُعطى العنوان، ولا task. ويمكن
+إعطاء نفس الـ view مرتين في نداء واحد، فيجب أن تقبل دالة C التداخل. انظر
+[Systems](SYSTEMS.md#8-إعارة-ownedbuffer-لـ-c).

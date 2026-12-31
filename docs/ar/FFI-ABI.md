@@ -29,7 +29,7 @@
 | `Int` | `int64_t` | 8 | `i64` | |
 | `UnsignedInteger64` | `uint64_t` و `size_t` | 8 | `i64` | |
 | `Bool` | `bool` | 1 | `i1` | بالأصفار |
-| `AnsiCharacter` | `char` | 1 | `i8` | بالأصفار (**عيب**: يجب بالإشارة) |
+| `AnsiCharacter` | `char` | 1 | `i8` | بالإشارة |
 | `WideCharacter` | `char16_t` و `wchar_t` في Windows | 2 | `i16` | بالأصفار |
 | `Char` | `char32_t` و `wchar_t` في Linux | 4 | `i32` | |
 | `Float32` | `float` | 4 | `float` | IEEE 754 |
@@ -40,7 +40,7 @@
 - **‏`long` في C** ‏8 bytes على Linux و 4 على Windows، وليس له نوع NAWA: استعمل دالة C مغلِّفة بأحجام ثابتة. وكذلك
   أي نوع آخر يختلف بالمنصة.
 - ‏`Bool` في ذاكرة native يجب أن يحمل 0 أو 1.
-- ‏`Char` يجب أن يكون Unicode scalar value. لا يُفحص اليوم (عيب).
+- ‏`Char` يجب أن يكون Unicode scalar value. القادم من C أو من ذاكرة native يُفحص، والخاطئ قاتل.
 
 ## 3. الـ records والمؤشرات و null
 
@@ -77,7 +77,7 @@
 غير مدعومة. تعريف إحداها بمعاملات ثابتة مقبول اليوم وقد يعمل لبعض أنواع المعاملات؛ وليس صحيحًا على كل ABI ولا يجوز
 الاعتماد عليه.
 
-## 8. التغييرات المعتمدة
+## 8. ما أضافته المرحلة 1
 
 يُمرر `AnsiCharacter` كما يُمرر `char` في C على الهدفين (موقّع على كليهما؛ لا تفترض ذلك لمنصات أخرى: عرّف `signed char`
 أو `unsigned char`، أي `Int8` أو `Byte`، عندما يهم). ويُفحص `Char` و `WideCharacter` القادمان من C. و `ForeignSlice`

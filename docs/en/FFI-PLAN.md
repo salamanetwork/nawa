@@ -2,7 +2,7 @@
 
 [English](FFI-PLAN.md) | [العربية](../ar/FFI-PLAN.md)
 
-**Approved with conditions (31 December 2026).** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
+**Approved with conditions; Phases 1.0 to 1.3 implemented (31 December 2026).** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
 
 ## 1. Phases
 

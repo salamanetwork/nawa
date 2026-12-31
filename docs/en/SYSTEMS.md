@@ -182,10 +182,80 @@ nawa build app.nw --link m            # a library by name: -lm
 - C buffers its own printing, so the order of `printf` and `echo!` may differ.
 - A wrong `external` signature is undefined behaviour: the compiler cannot check it.
 
-## 6. Known defects
+## 6. Text, both ways
 
-Found by the FFI audit, not yet fixed ([details](FFI-RFC.md)):
+`import Nawa.FFI;` gives explicit conversions. Nothing is converted or allocated by itself. The full list is
+in [Standard library](STDLIB.md#nawaffi).
 
-- `--check-memory` rejects reading memory that C owns.
-- An `AnsiCharacter` argument is not sign-extended: C sees 233 instead of -23 for the byte 0xE9.
-- A `Char` from C or native memory is not validated.
+```
+var name = FFI.cString("Nawa");           // UTF-8 and a 0; allocated: free it
+defer Memory.free(name);
+var back = FFI.textFromCString(name.pointer(), name.length);
+```
+
+- A conversion that is refused (bad UTF-8 or UTF-16, a U+0000 in a C string, no terminator within the
+  limit) throws `FfiError`. A wrong address is not catchable: it stops the program.
+- UTF-16 is held in `Word` code units. `WideCharacter` is one character, so it cannot hold a surrogate.
+
+## 7. Memory that C owns
+
+`FFI.slice of T(pointer, length)` gives a `ForeignSlice of T`:
+
+```
+external function c_numbers(count as Pointer of Int) as Pointer of Int32;
+external function c_free(data as Pointer of Int32);
+
+unsafe function show()
+    var count = Memory.allocate of Int(1);
+    defer Memory.free(count);
+    var data = c_numbers(count.pointer());
+    defer c_free(data);                              // C gave it: C frees it
+    var numbers = FFI.slice of Int32(data, count[0]); // a ForeignSlice of Int32
+    for i in 0..<numbers.length do
+        echo! numbers[i];
+    end
+end
+```
+
+| Operation | What it does |
+| --- | --- |
+| `f[i]`, `f[i] = v` | bounds-checked; needs `unsafe` |
+| `f[a..<b]`, `f.slice(a, b)` | a part, still foreign |
+| `f.length`, `f.at(i)`, `f.pointer()` | the length; a `Pointer of T` |
+| `f.fill(v)` | fills it; `unsafe` |
+| `f.copyTo(s)`, `f.copyFrom(s)` | to and from a `Slice of T` of NAWA; `unsafe` |
+
+- A foreign slice never owns: it has no release, and `Memory.free(f)` does not compile.
+- Refused when it is made: a negative length, a size that overflows, a wrong alignment, and a range that
+  touches memory of `Memory.allocate` or of an `OwnedBuffer`.
+- **The length and the lifetime are your word.** NAWA cannot know how large C's memory is or when C frees
+  it. A wrong length or a use after C freed it is undefined behaviour.
+- `NULL` is not accepted: `pointer` is a `Pointer of T`, so test a `Pointer? of T` first.
+
+## 8. Lending an OwnedBuffer to C
+
+```
+external function fill(data as Pointer of Byte, count as Int);
+
+function main()
+    var buffer = owned Buffer of Byte(16);
+    borrow mut buffer as view
+        unsafe
+            fill(view.pointer(), view.length);
+        end
+    end
+end
+```
+
+`view.pointer()` is written only as a direct argument of an `external` function, on a `MutableView`,
+inside `unsafe`. It cannot be stored, returned, captured, given to a NAWA function or a task, or passed to
+a function that returns a pointer. The borrow lasts until the call returns. What NAWA cannot check is what
+**you** promise about the C function: it does not keep the address, free it, go past the length, or use it
+later or from another thread.
+
+## 9. Limits
+
+- x86-64 Linux and Windows, built programs only.
+- Not yet: structs by value, callbacks, varargs, export from NAWA to C, run-time loading.
+- `--check-memory` checks NAWA's memory. It does not make C safe: a foreign range is checked only against
+  what NAWA knows, and `p.read()` through a pointer into C's memory is refused; use `FFI.slice`.

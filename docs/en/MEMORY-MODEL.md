@@ -132,3 +132,11 @@ errors and is not a proof of memory safety.
 
 It does not see memory allocated, freed or written by C, and an old freed block may be reused. **No
 reported error does not prove a program safe.**
+
+## Memory that C owns
+
+It is reached through a `ForeignSlice of T` ([Systems](SYSTEMS.md#7-memory-that-c-owns)), a type of its own,
+never through a list of trusted addresses. NAWA refuses a foreign range that touches its own blocks: live
+ones, freed ones still held by `--check-memory`, and owned buffers. With `--check-memory` this is checked at
+every access too. Its bounds are what the program said; its lifetime is not checked. Ordinary pointers are
+checked as strictly as before.

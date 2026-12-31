@@ -101,7 +101,7 @@ protected ref spawn take type unsafe
 | المستخدم | `class` و `record` و `struct` و `interface` و `enum` |
 | دوال | `function(A, B) as R` |
 | خاصة | `Any` و `T?` و `Void` |
-| الذاكرة | `OwnedBuffer of T` و `View of T` و `MutableView of T`، و `Pointer` و `RawPointer` و `Slice` (‏native فقط) |
+| الذاكرة | `OwnedBuffer of T` و `View of T` و `MutableView of T`، و `Pointer` و `RawPointer` و `Slice` و `ForeignSlice` و `Nawa.FFI` (‏native فقط) |
 
 - **ثابتة وقوية:** لكل متغير نوع واحد معروف وقت الترجمة.
 - **لا تحويل ضمنيًا.** ‏`Int` لا يتحول إلى `Float`. اكتب `Float(x)` أو `Int(x)` أو `String(x)` أو `Decimal(x)`. الاستثناءات: `Int` يعمل مع `Decimal` في الحساب، والقيمة تصلح حيث يُنتظر نوع أوسع (`T` في `T?` أو `Any`، و class في أبيها أو واجهتها).

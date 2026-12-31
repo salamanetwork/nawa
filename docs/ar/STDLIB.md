@@ -30,6 +30,7 @@
 | `Nawa.Text` | `StringBuilder` |
 | `Nawa.Json` | `Json.parse` و `write` و `pretty` و `Serializable` |
 | `Nawa.Event` | `Event of T` |
+| `Nawa.FFI` | النصوص من وإلى C، و `FFI.slice`، و `FfiError` (للبرامج المبنية) |
 | `Nawa.Types.*` | الأنواع المحددة الحجم (`Byte` و `Int32` و `Float32` ...) |
 
 بلا import: ‏`Console.writeLine` / `readLine` / `error`، و `Memory.collect` / `used` / `owned` / `limit`، ودوال النصوص والمصفوفات، و `Set of T`، و `Result of T`، و `Channel` و `spawn` و `Scheduler`.
@@ -37,3 +38,36 @@
 ‏`Decimal` نوع مبني. دوال الملفات تبلغ عن الفشل بـ `null` أو `false` ولا ترمي. الأمثلة في [الدليل](GUIDE.md#18-المكتبة-القياسية).
 
 لكل التواقيع اقرأ المصادر في `lib/Nawa`: لا يوجد مرجع مولّد بعد.
+
+## Nawa.FFI
+
+للبرامج المبنية. ‏`Byte` و `Word` يحتاجان `import Nawa.Types.*;`. السلوك واحد على Linux و Windows. الـ VM يرفض
+البرنامج الذي يستعملها. انظر [Systems](SYSTEMS.md#6-النصوص-في-الاتجاهين).
+
+| الدالة | المعاملات والناتج | الملكية والعمر | الأخطاء | `unsafe` |
+| --- | --- | --- | --- | --- |
+| `FFI.utf8Length(text)` | من `String` إلى عدد bytes في UTF-8 بلا terminator | لا حجز | لا شيء | لا |
+| `FFI.utf8(text)` | `Slice of Byte` بلا terminator؛ U+0000 تبقى | محجوزة: `Memory.free` | نفاد الذاكرة قاتل | نعم |
+| `FFI.cString(text)` | `Slice of Byte`، ‏UTF-8 ثم 0 | محجوزة: `Memory.free` | `FfiError` مع U+0000 | نعم |
+| `FFI.utf16CString(text)` | `Slice of Word`، ‏UTF-16 ثم 0 | محجوزة: `Memory.free` | `FfiError` مع U+0000 | نعم |
+| `FFI.textFromUtf8(data)` | كل `Slice of Byte` إلى `String` جديد | `data` تبقى لك | `FfiError`: ليست UTF-8 | نعم |
+| `FFI.textFromCString(p, limit)` | `Pointer of Byte`، على الأكثر `limit` بايت ضمنها الـ 0 | تنسخ ولا تحرر | `FfiError`: لا 0، أو ليست UTF-8، أو حد سالب | نعم |
+| `FFI.textFromUtf16CString(p, limit)` | مثلها لـ `Pointer of Word`؛ الحد بوحدات الترميز | تنسخ ولا تحرر | `FfiError`: لا 0، أو surrogate منفرد، أو حد سالب | نعم |
+| `FFI.slice of T(p, length)` | من `Pointer of T` وعدد إلى `ForeignSlice of T` | لا تملك؛ ذاكرة C يجب أن تعيش أطول منها | طول أو محاذاة خاطئة، أو ذاكرة NAWA نفسها: قاتل | نعم |
+
+- `FfiError` ترث `Error`، وتبلغ عن التحويلات المرفوضة فقط.
+- عنوان أو طول خاطئ سلوك غير معرف في البناء العادي.
+- عمليات `ForeignSlice` في [Systems](SYSTEMS.md#7-ذاكرة-يملكها-c).
+
+```
+import Nawa.FFI;
+external function strlen(text as Pointer of Byte) as Int;
+
+unsafe function lengthInC(text as String) as Int throws FfiError
+    var made = FFI.cString(text);
+    defer Memory.free(made);
+    return strlen(made.pointer());
+end
+```
+
+برنامج كامل: `examples/systems/ffi.nw`.
