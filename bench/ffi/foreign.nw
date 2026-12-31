@@ -1,0 +1,28 @@
+// A sum over C's memory. Argument: "slice" (FFI.slice) or "pointer" (offset and read)
+import Nawa.IO;
+import Nawa.FFI;
+
+external function c_numbers(n as Int) as Pointer of Int;
+
+function main(args as Array of String)
+    unsafe
+        var n = 1000000;
+        var data = c_numbers(n);
+        var values = FFI.slice of Int(data, n);
+        var sum = 0;
+        if args[0] == "slice" then
+            for round in 0..<200 do
+                for i in 0..<n do
+                    sum += values[i];
+                end
+            end
+        else
+            for round in 0..<200 do
+                for i in 0..<n do
+                    sum += data.offset(i).read();
+                end
+            end
+        end
+        echo! sum;
+    end
+end

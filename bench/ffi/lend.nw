@@ -1,0 +1,26 @@
+// Ten million calls that get the address of an owned buffer: "lend" or
+// "raw" (the same call with manual memory)
+import Nawa.IO;
+
+external function c_touch(data as Pointer of Int);
+
+function main(args as Array of String)
+    var buffer = owned Buffer of Int(8);
+    unsafe
+        var block = Memory.allocate of Int(8);
+        if args[0] == "lend" then
+            borrow mut buffer as view
+                for i in 0..<10000000 do
+                    c_touch(view.pointer());
+                end
+                echo! view[0];
+            end
+        else
+            for i in 0..<10000000 do
+                c_touch(block.pointer());
+            end
+            echo! block[0];
+        end
+        Memory.free(block);
+    end
+end

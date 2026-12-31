@@ -1,0 +1,17 @@
+// Making, filling and reading owned buffers. No FFI: it runs before and after
+import Nawa.IO;
+import Nawa.Types.*;
+
+function main()
+    var total = 0;
+    for round in 0..<2000 do
+        var buffer = owned Buffer of Int32(10000);
+        for i in 0..<buffer.length do
+            buffer[i] = i;
+        end
+        for i in 0..<buffer.length do
+            total += buffer[i];
+        end
+    end
+    echo! total;
+end

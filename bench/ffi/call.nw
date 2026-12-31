@@ -1,0 +1,14 @@
+// A hundred million calls of a C function that does almost nothing
+import Nawa.IO;
+
+external function c_one(x as Int) as Int;
+
+function main()
+    unsafe
+        var x = 0;
+        for i in 0..<100000000 do
+            x = c_one(x);
+        end
+        echo! x;
+    end
+end

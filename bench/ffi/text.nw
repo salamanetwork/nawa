@@ -1,0 +1,31 @@
+// UTF-8 both ways. Arguments: bytes of one text, how many times. Each way is
+// timed as a whole loop
+import Nawa.IO;
+import Nawa.Time;
+import Nawa.FFI;
+
+function main(args as Array of String)
+    var size = Int(args[0]) ?? 100;
+    var rounds = Int(args[1]) ?? 1000;
+    var text = "a".repeat(size);
+    unsafe
+        try
+            var started = Time.now();
+            for i in 0..<rounds do
+                var made = FFI.cString(text);
+                Memory.free(made);
+            end
+            var out = Time.now() - started;
+            var kept = FFI.cString(text);
+            defer Memory.free(kept);
+            var length = 0;
+            started = Time.now();
+            for i in 0..<rounds do
+                length += FFI.textFromCString(kept.pointer(), kept.length).length;
+            end
+            echo! "to C: ${out} ms, from C: ${Time.now() - started} ms (${length} characters)";
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end
