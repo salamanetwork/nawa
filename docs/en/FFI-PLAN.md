@@ -2,8 +2,8 @@
 
 [English](FFI-PLAN.md) | [العربية](../ar/FFI-PLAN.md)
 
-**Implementation complete (1.0 to 1.3 and the corrective closure, 31 December 2026), pending final independent
-closure review.** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
+**Implementation complete (1.0 to 1.3 and the corrective closure, 31 December 2026), accepted and closed
+(31 December 2026).** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
 
 ## 1. Phases
 

@@ -2,7 +2,8 @@
 
 [English](EXPORTS-PLAN.md) | [العربية](../ar/EXPORTS-PLAN.md)
 
-**Proposed; starts only after the [design](EXPORTS-RFC.md) is approved.**
+**The [design](EXPORTS-RFC.md) is approved (31 December 2026). Steps 2.0 to 2.5 run in order, then an
+independent review.**
 
 ## 1. Steps
 

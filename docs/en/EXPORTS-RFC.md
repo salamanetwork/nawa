@@ -2,9 +2,8 @@
 
 [English](EXPORTS-RFC.md) | [العربية](../ar/EXPORTS-RFC.md)
 
-**Status: Proposed, not approved, nothing implemented.** Every command, attribute and function below is a
-proposal. The work is split in [the plan](EXPORTS-PLAN.md). Baseline: a C program calls NAWA. C++, Rust and
-Python are later users of the same C ABI, not part of this design.
+**Status: approved (31 December 2026), being implemented in the steps of [the plan](EXPORTS-PLAN.md).**
+Until a step is marked done there, what it describes is not available. The decisions are in section 8.
 
 ## 1. What exists today
 
@@ -187,11 +186,18 @@ similar.
 - Licensing is unchanged: MIT OR Apache-2.0. The pending runtime linking exception matters more once
   others ship libraries with the runtime inside ([RFC](RUNTIME-EXCEPTION-RFC.md)).
 
-## 8. Decisions for the owner
+## 8. Decisions
 
-1. Export syntax: `@export` (recommended), `export`, or a build list.
-2. Fatal errors end the host (recommended), or unwinding first as its own milestone.
-3. One owner thread, no reentrancy, no unloading, no `init` after `shutdown`.
-4. `init`/`shutdown` named after the library; `shutdown` without freeing the heap.
-5. Refuse `main` together with exports, and `Env.exit` in libraries.
-6. First delivery: object file, header and separate runtime library; shared libraries second.
+Taken at the architectural review that authorized Phase 2. Where the text above says "recommended" or
+"needs approval", this section settles it.
+
+1. Syntax: `@export` and `@export("c_name")`. Only marked top-level functions are visible.
+2. Fatal errors end the host process. Accepted for this experimental ABI, **not as the final answer**: the
+   header and the documents must say it plainly, and no fatal error becomes `0` or `NULL`. No
+   `setjmp`/`longjmp`. Recovery is a [milestone of its own](ROADMAP.md), not part of Phase 2.
+3. Explicit `init` and `shutdown`. One owner thread and one NAWA library per process. No reentrancy, no
+   second `init`, no unloading.
+4. Unsupported signatures are refused; so are `main` together with exports and `Env.exit` in a library.
+5. Object file and header first, then `.so` and DLL. One merged static library stays deferred.
+6. NIR stays at version 5. A library linked with a runtime it was not made for must fail to link; the NIR
+   version alone does not say that.
