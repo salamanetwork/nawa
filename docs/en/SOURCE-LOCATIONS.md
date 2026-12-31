@@ -57,7 +57,8 @@ shifted on screen while the reported column is right.
 ## What keeps a position
 
 - **Tokens:** start and end. After `Lexer.keep()`, `Lexer.pieces` lists every stretch of the text in
-  order: tokens, spaces, new lines, comments and the byte order mark, with nothing left out.
+  order: tokens, spaces, new lines, comments and the byte order mark, with nothing left out. Documentation comments are marked `doc`
+  (`///`) and `docblock` (`/**`); see [Documentation comments](DOCUMENTATION-COMMENTS.md).
 - **Expressions:** start, end and *focus* (the operator, the `(` of a call, the `[` of an index, the
   name after a dot), kept beside the tree by the expression's number.
 - **Statements and declarations:** their line, as before. **Type names have no span of their own**, so a

@@ -26,7 +26,7 @@ for weight, name in [("normal", "Regular"), ("bold", "Bold")]:
               f'unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }}\n')
 
 # The documents of the book, in reading order
-CHAPTERS = ["GETTING-STARTED", "GUIDE", "NAWA-STYLE-GUIDE", "SEMANTICS", "SOURCE-LOCATIONS", "OWNERSHIP", "SYSTEMS", "FFI-ABI", "EXPORTS-RFC", "ARCHITECTURE",
+CHAPTERS = ["GETTING-STARTED", "GUIDE", "NAWA-STYLE-GUIDE", "SEMANTICS", "SOURCE-LOCATIONS", "DOCUMENTATION-COMMENTS", "OWNERSHIP", "SYSTEMS", "FFI-ABI", "EXPORTS-RFC", "ARCHITECTURE",
             "STDLIB", "CLI"]
 
 EDITIONS = {

@@ -6,6 +6,12 @@
 
 ## غير منشور
 
+### تعليقات التوثيق وبياناتها
+- يوثّق `///` و `/** */` التعريف الذي يليهما ([القواعد](docs/ar/DOCUMENTATION-COMMENTS.md)). ويبقيان تعليقين، فلا
+  تتغير البرامج.
+- يكتب `nawa selfhost/docs.nw file.nw` توثيق الملف بصيغة JSON، الإصدار 1
+  ([الصيغة](docs/ar/DOCUMENTATION-METADATA.md)).
+
 ### التوثيق والنشر
 - صار التوثيق العربي كله بالفصحى، ويُطبع الكتاب العربي بخط Noto Naskh Arabic.
 - [سياسة للنشر](docs/ar/PUBLISHING.md).

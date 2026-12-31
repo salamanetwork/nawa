@@ -6,6 +6,12 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Documentation comments and metadata
+- `///` and `/** */` document the declaration that follows ([rules](docs/en/DOCUMENTATION-COMMENTS.md)). They
+  remain comments: programs are unchanged.
+- `nawa selfhost/docs.nw file.nw` writes the documentation of a file as JSON, version 1
+  ([format](docs/en/DOCUMENTATION-METADATA.md)).
+
 ### Documentation and publishing
 - The Arabic documents are in Modern Standard Arabic; the Arabic book is set in Noto Naskh Arabic.
 - A [publishing policy](docs/en/PUBLISHING.md).

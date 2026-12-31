@@ -41,7 +41,8 @@ Without an import: `Console.writeLine` / `readLine` / `error`, `Memory.collect` 
 `Decimal` is a built-in type. File functions report failure by returning `null` or `false`; they do not
 throw. Examples are in the [guide](GUIDE.md#18-standard-library).
 
-For every signature, read the sources in `lib/Nawa`; a generated reference does not exist yet.
+For every signature, read the sources in `lib/Nawa`; a generated reference does not exist yet. New library
+declarations are documented with `///` as the [documentation comments](DOCUMENTATION-COMMENTS.md) say.
 
 ## Nawa.FFI
 

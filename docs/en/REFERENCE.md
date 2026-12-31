@@ -9,7 +9,9 @@ behaviour that both back ends must share is in [Semantics](SEMANTICS.md).
 ## 1. Source text
 
 - Files are UTF-8 and end in `.nw`.
-- Comments: `// to the end of the line` and `/* block */`.
+- Comments: `// to the end of the line` and `/* block */`; block comments do not nest.
+- `/// line` and `/** block */` are [documentation comments](DOCUMENTATION-COMMENTS.md). They are comments:
+  they change nothing in a program.
 - A statement ends with `;` or with the end of its line ([optional semicolons](OPTIONAL-SEMICOLONS.md)).
 - Long constructs go over several lines as the [style guide](NAWA-STYLE-GUIDE.md) shows; no continuation symbol exists.
 - Blocks end with `end`.

@@ -13,6 +13,7 @@ stable API is promised**: the compiler is source code in `selfhost/`, and its cl
 | Tokens with ranges | `Lexer` and `Token` (`line`, `column`, `to`) |
 | Every character (for a formatter) | `Lexer.keep()` then `Lexer.pieces` |
 | Byte offsets, UTF-16 columns | `SourceMap` in `selfhost/Source.nw`; throws `PositionError` for a place not in the text |
+| Declarations and their documentation | `nawa selfhost/docs.nw file.nw` ([JSON, version 1](DOCUMENTATION-METADATA.md)) |
 | Is this input complete? | `nawa-front more <file>`: exit 3 (in code), 4 (in a string or comment) |
 
 `selfhost/positions.nw` is a small example that prints the token and piece ranges of a file. It is a test
@@ -27,5 +28,5 @@ driver, not a command of `nawa`.
 
 ## Missing for a language server (not designed here)
 
-Ranges for type names and declarations, more than one mistake per run, a machine-readable report format,
+Ranges for type names (declaration headers are in the documentation metadata), more than one mistake per run, a machine-readable report format,
 checking a buffer that is not on disk (the REPL's session mode is the nearest), and incremental parsing.

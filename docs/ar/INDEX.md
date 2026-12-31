@@ -14,6 +14,7 @@
 - [الدليل](GUIDE.md): جولة بالأمثلة
 - [المرجع](REFERENCE.md): القواعد
 - [السلوك](SEMANTICS.md): ما يتطابق فيه الـ back ends
+- [تعليقات التوثيق](DOCUMENTATION-COMMENTS.md) · [بيانات التوثيق](DOCUMENTATION-METADATA.md)
 - [مواقع المصدر ورسائل الأخطاء](SOURCE-LOCATIONS.md) · [ربط الأدوات](TOOLING-INTEGRATION.md)
 - [المكتبة القياسية](STDLIB.md)
 - [المصفوفات](ARRAYS.md) · [المتغيرات](VARIABLE-SYSTEM.md) · [المعاملات](PARAMETER-SYSTEM.md) ·

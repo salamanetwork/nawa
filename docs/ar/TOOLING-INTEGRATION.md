@@ -13,6 +13,7 @@
 | الـ tokens ومداها | `Lexer` و `Token` (`line` و `column` و `to`) |
 | كل حرف (لأداة تنسيق) | `Lexer.keep()` ثم `Lexer.pieces` |
 | byte offsets وأعمدة UTF-16 | `SourceMap` في `selfhost/Source.nw`؛ يرمي `PositionError` لموضع ليس في النص |
+| التعريفات وتوثيقها | `nawa selfhost/docs.nw file.nw` ([JSON، الإصدار 1](DOCUMENTATION-METADATA.md)) |
 | هل المدخل مكتمل؟ | `nawa-front more <file>`: رمز الخروج 3 (في كود) أو 4 (في نص أو تعليق) |
 
 `selfhost/positions.nw` مثال صغير يطبع مدى الـ tokens وأجزاء ملف. وهو أداة للاختبارات، لا أمر من أوامر

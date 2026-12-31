@@ -14,6 +14,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Guide](GUIDE.md): a tour by example
 - [Reference](REFERENCE.md): the rules
 - [Semantics](SEMANTICS.md): behaviour both back ends share
+- [Documentation comments](DOCUMENTATION-COMMENTS.md) · [Documentation metadata](DOCUMENTATION-METADATA.md)
 - [Source locations and diagnostics](SOURCE-LOCATIONS.md) · [Tooling integration](TOOLING-INTEGRATION.md)
 - [Standard library](STDLIB.md)
 - [Arrays](ARRAYS.md) · [Variables](VARIABLE-SYSTEM.md) · [Parameters](PARAMETER-SYSTEM.md) ·

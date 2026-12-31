@@ -97,6 +97,8 @@ flowchart LR
 
 - **التشخيص:** ‏`src/diagnostics.rs` مشترك بين الـ VM والـ runtime فتتطابق الأخطاء.
 - **REPL:** [التصميم](REPL-DESIGN.md). **مشغّل الاختبارات:** ‏`nawa test`، حالة جديدة لكل بلوك.
+- **بيانات التوثيق:** ‏`selfhost/DocComments.nw` فوق `Lexer.keep()` و `Parser.note()`، وليست جزءًا من الترجمة
+  ([الصيغة](DOCUMENTATION-METADATA.md)).
 - **التوزيع:** ‏`tools/dist.py` ([البداية](GETTING-STARTED.md)).
 - **الـ back ends:** [Backend](BACKEND.md). **ما يجب أن يتطابقا فيه:** [السلوك](SEMANTICS.md).
 

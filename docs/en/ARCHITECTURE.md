@@ -100,6 +100,8 @@ and `nawac.nw` are the same compiler producing native programs.
 
 - **Diagnostics:** `src/diagnostics.rs`, shared by the VM and the runtime so errors look the same.
 - **REPL:** [design](REPL-DESIGN.md). **Test runner:** `nawa test`, one fresh state per block.
+- **Documentation metadata:** `selfhost/DocComments.nw` over `Lexer.keep()` and `Parser.note()`; not part
+  of compilation ([format](DOCUMENTATION-METADATA.md)).
 - **Distribution:** `tools/dist.py` ([Getting started](GETTING-STARTED.md)).
 - **Back ends:** [Back end](BACKEND.md). **Semantics both must share:** [Semantics](SEMANTICS.md).
 

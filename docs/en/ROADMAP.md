@@ -84,6 +84,12 @@ machine-readable report format.
 **Review closure** (done): validated limits of places, `SourceMap` boundaries, a way to type `:cancel` as
 text. Later: a more compact position table, and an RFC on debug information in NIR (version 5 until then).
 
+## Documentation comments and metadata (NDCM): done
+
+`///` and `/** */`, attachment rules, tags and a versioned JSON extraction command
+([comments](DOCUMENTATION-COMMENTS.md), [metadata](DOCUMENTATION-METADATA.md)). Source level only: no runtime
+reflection, NIR unchanged (5). Awaits the independent review.
+
 ## Later phases
 
 - **FFI and freestanding:** C imports, linking, strings, foreign slices and buffers lent to C exist

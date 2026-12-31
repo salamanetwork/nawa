@@ -80,6 +80,8 @@ end
 - `defer`, `assert`, `throw`, `return`, `catch`: the keyword, then break inside the expression.
 - Ownership and manual memory: keep the words below together; break inside the parentheses after them.
 - Comments may stand between continued lines. Wrap a long comment into several comment lines.
+- Document declarations with `///` ([documentation comments](DOCUMENTATION-COMMENTS.md)); keep `//` for notes
+  about the code inside.
 - Never change a string to fit. A long string may be built with `+`, but only if you accept that it is built when the program runs; a `"""` string keeps its line breaks as part of its value.
 
 ## Long names and other unbreakable words
