@@ -36,6 +36,12 @@ mod context;
 mod green;
 mod native;
 mod ffi;
+mod library;
+
+// A library made by "nawa build" names this, and so links only with the runtime
+// it was made for. build.rs works the name out from the runtime's sources
+#[export_name = concat!("nawa_rt_abi_", env!("NAWA_RT_ABI"))]
+pub static ABI: u8 = 1;
 
 // What diagnostics.rs expects to find
 mod loader {
@@ -247,7 +253,10 @@ pub fn check_memory() {
 pub extern "C" fn nawa_rt_stack(
     depth: *mut i64, ids: *mut i32, lines: *mut i64, at: *mut i64, floor: *mut usize,
 ) {
-    unsafe { *floor = floor_of(script_stack(), SPARE) };
+    // A library runs on a thread of the host, whose stack it asked about
+    unsafe {
+        *floor = if library::is_library() { library::floor() } else { floor_of(script_stack(), SPARE) };
+    }
     FLOOR.store(floor, Ordering::Relaxed);
     AT.store(at, Ordering::Relaxed);
     DEPTH.store(depth, Ordering::Relaxed);
@@ -1308,8 +1317,10 @@ pub extern "C" fn nawa_rt_word(function: *const heap::Header, at: i64) -> u64 {
 #[no_mangle]
 pub extern "C" fn nawa_rt_args() -> *mut heap::Header {
     let array = heap::new_items(heap::ARRAY, vec![heap::Kind::Reference]);
+    // The words of the command are the host's, not a library's
+    let words = if library::is_library() { usize::MAX } else { 1 };
     heap::pinned(array, || {
-        for argument in std::env::args_os().skip(1) {
+        for argument in std::env::args_os().skip(words) {
             let argument = owned(&*argument.to_string_lossy());
             heap::push(array, value(argument as u64, 1));
         }

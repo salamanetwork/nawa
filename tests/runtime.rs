@@ -11,6 +11,7 @@ fn the_tests_of_the_runtime_pass() {
     let made = Command::new(rustc)
         .args(["--edition", "2021", "--test", "--crate-name", "nawart_tests", "runtime/lib.rs", "-o"])
         .arg(&program)
+        .env("NAWA_RT_ABI", "test")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
         .output()
         .expect("cannot run rustc");
@@ -18,5 +19,6 @@ fn the_tests_of_the_runtime_pass() {
     let ran = Command::new(&program).output().unwrap();
     let _ = std::fs::remove_file(&program);
     let said = String::from_utf8_lossy(&ran.stdout);
-    assert!(ran.status.success() && said.contains("foreign_ranges_and_what_nawa_knows ... ok"), "{said}");
+    assert!(ran.status.success() && said.contains("foreign_ranges_and_what_nawa_knows ... ok")
+        && said.contains("the_states_of_a_library ... ok"), "{said}");
 }

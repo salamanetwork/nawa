@@ -140,7 +140,26 @@ function ir(library as String, file as String, out as String, withSource as Bool
     end
 end
 
+// "lib <library> <file> <out.ll> <out.h> <name> <abi> [no-source]": the file as a
+// library that C may call, and its header
+function libraryIr(args as Array of String) as Void
+    var made = compileLibrary(args[1], args[2], args[5], args[6], args.length == 7);
+    if made.mistake != "" then
+        stop(made.mistake);
+    end
+    if not File.write(args[3], made.ir) then
+        stop("cannot write ${args[3]}");
+    end
+    if not File.write(args[4], made.header) then
+        stop("cannot write ${args[4]}");
+    end
+end
+
 function main(args as Array of String) as Void
+    if (args.length == 7 or args.length == 8) and args[0] == "lib" then
+        libraryIr(args);
+        return;
+    end
     if (args.length == 4 or args.length == 5) and args[0] == "ir" then
         ir(args[1], args[2], args[3], args.length == 4);
         return;

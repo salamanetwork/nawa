@@ -12,6 +12,9 @@ import Report;
 // with the line of code
 record Compiled(ir as String, mistake as String);
 
+// A library: the IR, and the C header of its exports
+record CompiledLibrary(ir as String, header as String, mistake as String);
+
 // "library" is the folder of the standard library's files
 function compileToIr(library as String, file as String, withSource as Bool = true) as Compiled
     var loader = new Loader(library);
@@ -44,5 +47,39 @@ function compileToIr(library as String, file as String, withSource as Bool = tru
         return new Compiled("", report(file, loader.paths, e.message));
     catch e as NotYet
         return new Compiled("", report(file, loader.paths, e.message));
+    end
+end
+
+// "name" is the library's; "abi" says which runtime the code is for
+function compileLibrary(library as String, file as String, name as String, abi as String,
+                        withSource as Bool = true) as CompiledLibrary
+    var loader = new Loader(library);
+    loader.libraryName = name;
+    try
+        var program = loader.load(file);
+        var mistake = prepare(program);
+        if mistake != "" then
+            return new CompiledLibrary("", "", report(file, loader.paths, mistake));
+        end
+        var sources as Array of String = [];
+        for path in loader.paths do
+            if withSource then
+                sources.add(File.read(path) ?? "");
+            else
+                sources.add("");
+            end
+        end
+        var shapes as Array of Shape = [];
+        var codes = lowerCodes(program, true, shapes);
+        var into = new LlvmLibrary(name, abi, program.exports);
+        var ir = llvmModule(codes, shapes, loader.paths, sources, into);
+        if into.refused != "" then
+            return new CompiledLibrary("", "", report(file, loader.paths, into.refused));
+        end
+        return new CompiledLibrary(ir, program.header, "");
+    catch e as LoadError
+        return new CompiledLibrary("", "", report(file, loader.paths, e.message));
+    catch e as NotYet
+        return new CompiledLibrary("", "", report(file, loader.paths, e.message));
     end
 end

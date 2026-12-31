@@ -19,6 +19,12 @@ const LLVM_DEPTH = 10000;
 function llvmDeclarations() as String
     var all = [
         "declare void @nawa_rt_start()",
+        "declare i32 @nawa_rt_library_begin()",
+        "declare void @nawa_rt_library_ready()",
+        "declare i32 @nawa_rt_library_shutdown()",
+        "declare void @nawa_rt_library_enter(ptr, i64)",
+        "declare void @nawa_rt_library_leave()",
+        "declare void @nawa_rt_library_null(ptr, i64, i64)",
         "declare void @nawa_rt_stack(ptr, ptr, ptr, ptr, ptr)",
         "declare ptr @llvm.stacksave.p0()",
         "declare void @nawa_rt_print_error(ptr)",
@@ -609,6 +615,7 @@ end
 // turns out to be needed
 class LlvmWorld
     public
+        property library as LlvmLibrary? = null;     // When C calls what is built
         property codes as Array of Code = [];
         property shapes as Array of Shape = [];
         property texts as LlvmTexts = new LlvmTexts();
@@ -2240,6 +2247,10 @@ class LlvmFunction
                 case "Scheduler.pause" then
                     self.line("call void @nawa_rt_task_pause(i64 ${self.at})");
                 case "Env.exit" then
+                    var into = self.world.library;
+                    if into != null then
+                        into.refuse("line ${self.at}: 'Env.exit' would end the host program: a library cannot have it");
+                    end
                     self.line("call void @nawa_rt_env_exit(i64 ${v[0]}, i64 ${self.at})");
                 case "Time.sleep" then
                     self.line("call void @nawa_rt_time_sleep(i64 ${v[0]}, i64 ${self.at})");
@@ -3171,12 +3182,35 @@ class LlvmFunction
     end
 end
 
+// What the module is built as when C calls it: the library's name, the runtime
+// it is made for, and what it exports
+class LlvmLibrary
+    public
+        property name as String = "";
+        property abi as String = "";
+        property exports as Array of ExportDecl = [];
+        property refused as String = "";     // Why it cannot be a library
+
+        function LlvmLibrary(name as String, abi as String, exports as Array of ExportDecl) as Self
+            self.name = name;
+            self.abi = abi;
+            self.exports = exports;
+        end
+
+        function refuse(why as String)
+            if self.refused == "" then
+                self.refused = why;
+            end
+        end
+    end
+end
+
 // The whole program. The last of "codes" is the script, where it starts;
 // "shapes" are the classes. "paths" and "sources" are the files it came from,
 // so that an error of the built program can show its line. Only what can be
 // reached from the script is written
 function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as Array of String,
-                    sources as Array of String) as String throws NotYet
+                    sources as Array of String, library as LlvmLibrary? = null) as String throws NotYet
     var unboxed as Map of (String, Int) = [:];
     for shape in shapes do
         if shape.unboxed > 0 then
@@ -3192,6 +3226,19 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
 
     var written = new Set of Int();
     world.want(entry);
+    // What C calls is reached from outside
+    var called as Array of Int = [];
+    if library != null then
+        world.library = library;
+        for one in library.exports do
+            for i in 0..<codes.length do
+                if codes[i].name == one.adapter then
+                    called.add(i);
+                    world.want(i);
+                end
+            end
+        end
+    end
     while world.waiting.length > 0 do
         while world.waiting.length > 0 do
             var index = world.takeWanted();
@@ -3263,7 +3310,19 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
     end
     out.add("@nawa_roots = internal global ptr ${oldest}\n");
 
-    out.add("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
+    if library == null then
+        out.add("\ndefine i32 @main() {\n  call void @nawa_rt_start()\n");
+    else
+        out.add("@nawa_rt_abi_${library.abi} = external global i8, align 1\n");
+        out.add("\ndefine i32 @${library.name}_init() {\n"
+            + "  %state = call i32 @nawa_rt_library_begin()\n"
+            + "  %go = icmp eq i32 %state, 100\n"
+            + "  br i1 %go, label %start, label %refused\n"
+            + "refused:\n  ret i32 %state\n"
+            + "start:\n"
+            // A link with another runtime fails on this name
+            + "  %abi = load volatile i8, ptr @nawa_rt_abi_${library.abi}\n");
+    end
     for i in 0..<paths.length do
         var path = texts.bytes(paths[i]);
         var source = texts.bytes(sources[i]);
@@ -3317,9 +3376,120 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
     out.add("  %failed = icmp ne ptr %error, null\n");
     out.add("  br i1 %failed, label %thrown, label %done\n");
     out.add("thrown:\n  call void @nawa_rt_uncaught(ptr %error)\n  unreachable\n");
-    out.add("done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_finish()\n  ret i32 0\n}\n\n");
+    if library == null then
+        out.add("done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_finish()\n  ret i32 0\n}\n\n");
+    else
+        out.add("done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_library_ready()\n  ret i32 0\n}\n\n");
+        out.add("define i32 @${library.name}_shutdown() {\n"
+            + "  %result = call i32 @nawa_rt_library_shutdown()\n  ret i32 %result\n}\n\n");
+        for i in 0..<library.exports.length do
+            out.add(llvmExport(library.exports[i], called[i], entry, texts));
+        end
+        return llvmExportNames(library) + out.toString() + llvmDefined(texts);
+    end
     for one in texts.defined do
         out.add(one + "\n");
     end
     return out.toString();
+end
+
+function llvmDefined(texts as LlvmTexts) as String
+    var made = new StringBuilder();
+    for one in texts.defined do
+        made.add(one + "\n");
+    end
+    return made.toString();
+end
+
+// Comments at the top of the IR: the symbols a shared library shows
+// (src/llvm/link.rs and nawac.nw read them)
+function llvmExportNames(library as LlvmLibrary) as String
+    var made = new StringBuilder();
+    made.add("; nawa-export: ${library.name}_init\n; nawa-export: ${library.name}_shutdown\n");
+    for one in library.exports do
+        made.add("; nawa-export: ${one.symbol}\n");
+    end
+    return made.toString();
+end
+
+// The C function of one export: checks who calls, turns C's values into those
+// of NAWA, calls the adapter (number "function"), ends the tasks, and turns the
+// result back
+function llvmExport(one as ExportDecl, function_ as Int, entry as Int, texts as LlvmTexts) as String
+    var params as Array of String = [];
+    var given as Array of String = [];
+    var body = new StringBuilder();
+    var at = one.line;
+    var shown = texts.bytes(one.symbol);
+    body.add("  call void @nawa_rt_library_enter(ptr ${shown}, i64 ${byteLength(one.symbol)})\n");
+    body.add("  store i64 1, ptr @nawa_depth\n  store i32 ${entry}, ptr @nawa_ids\n");
+    body.add("  store i64 ${at}, ptr @nawa_at\n");
+    for i in 1..<one.codes.length do
+        var code = one.codes[i];
+        var cell = cellOfC(code);
+        var held = heldOfC(code);
+        var k = i - 1;
+        params.add("${cell}${extensionOfC(code)} %a${k}");
+        var value = "%a${k}";
+        if code == 'p' then
+            value = "%v${k}";
+            body.add("  ${value} = ptrtoint ptr %a${k} to i64\n");
+            if one.required[k] == '1' then
+                body.add("  %null${k} = icmp eq i64 ${value}, 0\n"
+                    + "  br i1 %null${k}, label %refused${k}, label %there${k}\n"
+                    + "refused${k}:\n"
+                    + "  call void @nawa_rt_library_null(ptr ${shown}, i64 ${byteLength(one.symbol)}, i64 ${k + 1})\n"
+                    + "  unreachable\n"
+                    + "there${k}:\n");
+            end
+        else if held != cell then
+            var change = match code
+                case 'f' => "fpext";
+                case 'a', 's', 'i' => "sext";
+                else => "zext";
+            end;
+            value = "%v${k}";
+            body.add("  ${value} = ${change} ${cell} %a${k} to ${held}\n");
+        end
+        // A Char is a Unicode character, whatever C says
+        if code == 'h' or code == 'r' then
+            body.add("  call void @nawa_rt_native_scalar(i32 ${value}, i64 ${at})\n");
+        end
+        given.add("${held} ${value}");
+    end
+    var code = one.codes[0];
+    var held = "void";
+    if code != 'v' then
+        held = heldOfC(code);
+    end
+    var call = "call ${held} @nawa_f${function_}(${commas(given)})";
+    if code == 'v' then
+        body.add("  ${call}\n");
+    else
+        body.add("  %result = ${call}\n");
+    end
+    body.add("  %error = load ptr, ptr @nawa_error\n"
+        + "  %failed = icmp ne ptr %error, null\n"
+        + "  br i1 %failed, label %thrown, label %done\n"
+        + "thrown:\n  call void @nawa_rt_uncaught(ptr %error)\n  unreachable\n"
+        + "done:\n  call void @nawa_rt_tasks_finish()\n  call void @nawa_rt_library_leave()\n");
+    var cell = cellOfC(code);
+    var how = extensionOfC(code).trim();
+    if how != "" then
+        how = how + " ";
+    end
+    if code == 'v' then
+        body.add("  ret void\n");
+    else if code == 'p' then
+        body.add("  %given = inttoptr i64 %result to ptr\n  ret ptr %given\n");
+    else if held == cell then
+        body.add("  ret ${cell} %result\n");
+    else
+        var change = "trunc";
+        if code == 'f' then
+            change = "fptrunc";
+        end
+        body.add("  %given = ${change} ${held} %result to ${cell}\n  ret ${cell} %given\n");
+    end
+    return "define ${how}${cell} @${one.symbol}(${commas(params)}) {\nstart:\n${body.toString()}}\n\n";
 end
