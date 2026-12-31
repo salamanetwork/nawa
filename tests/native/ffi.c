@@ -44,3 +44,18 @@ int32_t *c_find(int32_t *values, int64_t count, int32_t wanted) {
 }
 
 int32_t c_given(const int32_t *maybe) { return maybe ? *maybe : -1; }
+
+/* C's plain "char" and the narrow types, at their edges. What C itself passes
+ * ("reference") is what NAWA must pass: nothing here assumes char is signed */
+int32_t c_char_value(char c) { return c; }
+int32_t (*volatile char_value)(char) = c_char_value;
+int32_t c_char_reference(int32_t code) { return char_value((char)code); }
+char c_char_back(int32_t code) { return (char)code; }
+int32_t c_wide_int8(int8_t v) { return v; }
+int32_t c_wide_byte(uint8_t v) { return v; }
+int32_t c_wide_short(int16_t v) { return v; }
+int32_t c_wide_word(uint16_t v) { return v; }
+int8_t c_narrow_int8(int32_t v) { return (int8_t)v; }
+uint8_t c_narrow_byte(int32_t v) { return (uint8_t)v; }
+int16_t c_narrow_short(int32_t v) { return (int16_t)v; }
+uint16_t c_narrow_word(int32_t v) { return (uint16_t)v; }

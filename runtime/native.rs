@@ -136,7 +136,8 @@ pub extern "C" fn nawa_rt_native_check(address: i64, bytes: i64, line: i64) {
     if let Some(at) = freed_at {
         fail(line, &format!("use after free: this memory was freed at {}", crate::place(at)));
     }
-    fail(line, &format!("{bytes} bytes at this address are not inside allocated memory"));
+    fail(line, &format!(
+        "{bytes} bytes at this address are not inside allocated memory (memory that C owns is read through FFI.slice)"));
 }
 
 /// Called when the program ends well: what was allocated and never freed
@@ -185,6 +186,15 @@ pub extern "C" fn nawa_rt_native_slice(from: i64, to: i64, length: i64, line: i6
 pub extern "C" fn nawa_rt_native_aligned(address: i64, align: i64, line: i64) {
     if address % align != 0 {
         fail(line, &format!("this address is not a multiple of {align}, as the type needs"));
+    }
+}
+
+// A Char that came from C or from native memory must be a Unicode character:
+// safe code may hold no other
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_scalar(value: u32, line: i64) {
+    if char::from_u32(value).is_none() {
+        fail(line, &format!("0x{value:X} is not a Unicode character (a UTF-16 code unit is a 'Word')"));
     }
 }
 

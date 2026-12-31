@@ -39,6 +39,53 @@ impl Built {
     }
 }
 
+// How a narrow argument or result is widened is part of the C ABI of a platform.
+// Where clang, for this machine, says "signext" or "zeroext", NAWA says the same
+fn extensions_agree(built: &Built, source: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let in_c = built.scratch.join("ffi-c.ll");
+    let made = Command::new(clang()).args(["-S", "-emit-llvm", "-O0", "tests/native/ffi.c", "-o"]).arg(&in_c)
+        .current_dir(root).output().unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let in_nawa = built.scratch.join("ffi-nawa.ll");
+    let made = built.nawa(&["build", source, "--emit-llvm", "-o", in_nawa.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let c = widenings(&std::fs::read_to_string(in_c).unwrap(), "define ");
+    let nawa = widenings(&std::fs::read_to_string(in_nawa).unwrap(), "declare ");
+    let mut compared = 0;
+    for (name, said) in &nawa {
+        let Some(wanted) = c.get(name) else { continue };
+        assert_eq!(said.len(), wanted.len(), "{name}");
+        for (at, (mine, theirs)) in said.iter().zip(wanted).enumerate() {
+            if !theirs.is_empty() {
+                assert_eq!(mine, theirs, "{name}: position {at} (0 is the result)");
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared >= 10, "only {compared} extensions compared");
+}
+
+// For each function: the extension of its result, then of each parameter
+fn widenings(ir: &str, start: &str) -> std::collections::HashMap<String, Vec<&'static str>> {
+    let extension = |part: &str| match () {
+        _ if part.contains("signext") => "signext",
+        _ if part.contains("zeroext") => "zeroext",
+        _ => "",
+    };
+    ir.lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix(start)?;
+            let (before, after) = line.split_once('@')?;
+            let (name, rest) = after.split_once('(')?;
+            let mut found = vec![extension(before)];
+            let params = rest.split_once(')')?.0;
+            found.extend(params.split(',').filter(|p| !p.trim().is_empty()).map(extension));
+            Some((name.trim_matches('"').to_string(), found))
+        })
+        .collect()
+}
+
 #[test]
 fn native_types() {
     if Command::new(clang()).arg("--version").output().is_err() {
@@ -89,6 +136,9 @@ fn native_types() {
         let ran = Command::new(&program).current_dir(&built.scratch).output().unwrap();
         let wanted = std::fs::read_to_string(source.with_extension("expected")).unwrap();
         assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}: {}", text(&ran.stderr));
+        if source.file_stem().is_some_and(|s| s == "ffi") {
+            extensions_agree(&built, name);
+        }
         // The VM has no native memory, and says so
         let on_vm = built.nawa(&[name]);
         assert!(!on_vm.status.success() && text(&on_vm.stderr).contains("use 'nawa build'"), "{name}");

@@ -262,10 +262,12 @@ class NativeWriter
         var uses as NativeUses;
         var layouts as NativeTypes;
         var elements as Array of TypeRef = [];
+
         var standIns as Map of (String, String) = [:];     // Real -> stand-in
     end
 
     public
+        property at as Int = 0;    // The line of the external being written
         property names as Map of (String, String) = [:];   // Stand-in -> real
         property calls as Array of String = [];            // The C functions, as natives
         property makers as Map of (String, String) = [:];   // Type -> what makes its value
@@ -491,6 +493,15 @@ class NativeWriter
             end;
         end
 
+        // A sized name that was not renamed was not imported
+        function unimported(t as TypeRef) as Void throws CheckError
+            var sized = ["Byte", "Int8", "Short", "Word", "Int32", "UnsignedInteger32",
+                         "UnsignedInteger64", "Float32", "AnsiCharacter", "WideCharacter"];
+            if sized.contains(t.name) and not self.uses.own.contains(t.name) then
+                throw new CheckError("unknown type '${t.name}'; write: import Nawa.Types.*;");
+            end
+        end
+
         // An "external function" becomes an unsafe function of the same name,
         // which hands addresses over to C and makes pointers of what comes back
         function external(f as FunctionDecl) as Void throws CheckError
@@ -502,6 +513,7 @@ class NativeWriter
             if f.returns.length > 0 and f.returns[0].name != "Void" then
                 codes = self.cCode(f.returns[0]);
                 if codes == "" then
+                    self.unimported(f.returns[0]);
                     throw new CheckError("external function '${f.name}' cannot give ${writtenNative(f.returns[0])} back: "
                         + "C gives numbers, Bool, pointers and RawPointer");
                 end
@@ -520,6 +532,7 @@ class NativeWriter
                 var t = f.params[i].kind;
                 var code = self.cCode(t);
                 if code == "" then
+                    self.unimported(t);
                     throw new CheckError("external function '${f.name}' cannot take ${writtenNative(t)}: "
                         + "C takes numbers, Bool, pointers and RawPointer "
                         + "(for a slice pass its .pointer() and .length)");
@@ -569,8 +582,10 @@ class NativeWriter
         function write() as Void throws CheckError
             self.complete();
             for f in self.uses.externals do
+                self.at = f.line;
                 self.external(f);
             end
+            self.at = 0;
             for name in self.uses.order do
                 var t = self.uses.needed[name] ?? self.uses.bare("");
                 var me = self.stand(name);
@@ -744,8 +759,19 @@ function nativePointers(program as ProgramTree) as String
         return "";
     end
     program.nativeLine = uses.used;
+    // Said here, where the lines are still the program's own
+    var declared = new Set of String();
+    for f in own do
+        declared.add(f.name);
+    end
+    for f in uses.externals do
+        if declared.contains(f.name) then
+            return "line ${f.line}: '${f.name}' is defined twice";
+        end
+        declared.add(f.name);
+    end
+    var writer = new NativeWriter(uses, new NativeTypes(program));
     try
-        var writer = new NativeWriter(uses, new NativeTypes(program));
         writer.write();
         var tokens = new Lexer(writer.text.toString(), NATIVE_FILE * NATIVE_STRIDE + 1).tokenize();
         var made = new Parser(tokens).file();
@@ -766,7 +792,11 @@ function nativePointers(program as ProgramTree) as String
             program.addFunctions(f);
         end
     catch e as CheckError
-        return "line ${uses.used}: ${e.message}";
+        var line = uses.used;
+        if writer.at != 0 then
+            line = writer.at;
+        end
+        return "line ${line}: ${e.message}";
     catch e as ParseError
         return "internal error in the code for pointers: ${e.message}";
     catch e as LexError

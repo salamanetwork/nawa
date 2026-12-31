@@ -370,3 +370,39 @@ function main()
         no_such_function();
     end
 end
+---
+// 'abs' is defined twice
+import Nawa.Types.*;
+external function abs(v as Int32) as Int32;
+external function abs(v as Int) as Int;
+function main()
+end
+---
+// wrong.nw:4:1: error: unknown type 'Int32'; write: import Nawa.Types.*;
+import Nawa.IO;
+
+external function abs(v as Int32) as Int32;
+function main()
+end
+---
+// 0x110000 is not a Unicode character
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var n = Memory.allocate of UnsignedInteger32(1, UnsignedInteger32(1114112));
+        var c = Memory.cast of Char(n.pointer().raw());
+        echo! c.read();
+    end
+end
+---
+// 0xD800 is not a Unicode character
+import Nawa.IO;
+import Nawa.Types.*;
+function main()
+    unsafe
+        var n = Memory.allocate of Word(1, Word(55296));
+        var c = Memory.cast of WideCharacter(n.pointer().raw());
+        echo! c.read();
+    end
+end

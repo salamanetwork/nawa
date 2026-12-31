@@ -22,6 +22,19 @@ external function c_fill(items as Pointer of Item, count as Int);
 external function c_find(values as Pointer of Int32, count as Int, wanted as Int32) as Pointer? of Int32;
 external function c_given(maybe as Pointer? of Int32) as Int32;
 
+// The edges of the narrow types
+external function c_char_value(c as AnsiCharacter) as Int32;
+external function c_char_reference(code as Int32) as Int32;
+external function c_char_back(code as Int32) as AnsiCharacter;
+external function c_wide_int8(v as Int8) as Int32;
+external function c_wide_byte(v as Byte) as Int32;
+external function c_wide_short(v as Short) as Int32;
+external function c_wide_word(v as Word) as Int32;
+external function c_narrow_int8(v as Int32) as Int8;
+external function c_narrow_byte(v as Int32) as Byte;
+external function c_narrow_short(v as Int32) as Short;
+external function c_narrow_word(v as Int32) as Word;
+
 // The C library itself
 external function abs(v as Int32) as Int32;
 
@@ -42,5 +55,12 @@ function main()
         var missing = c_find(values.pointer(), values.length, 77);
         echo! "${c_given(found)} ${c_given(missing)} ${missing == null} ${abs(-42)}";
         Memory.free(values);
+        for code in [0, 127, 128, 233, 255] do
+            var c as AnsiCharacter = Char.from(code) ?? '?';
+            var back = c_char_back(code);
+            echo! "${code} ${c_char_value(c) == c_char_reference(code)} ${back.code()} ${c_wide_byte(c_narrow_byte(code))}";
+        end
+        echo! "${c_wide_int8(c_narrow_int8(128))} ${c_wide_int8(-1)} ${c_wide_byte(255)}";
+        echo! "${c_wide_short(c_narrow_short(32768))} ${c_wide_short(-1)} ${c_wide_word(c_narrow_word(65535))}";
     end
 end
