@@ -2,7 +2,8 @@
 
 [English](FFI-PLAN.md) | [العربية](../ar/FFI-PLAN.md)
 
-**Approved with conditions; Phases 1.0 to 1.3 implemented (31 December 2026).** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
+**Implementation complete (1.0 to 1.3 and the corrective closure, 31 December 2026), pending final independent
+closure review.** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
 
 ## 1. Phases
 
@@ -97,6 +98,31 @@ Against the compiler before this work (`f1b6a55`), programs without FFI: `fib`, 
 run in the same time, and their files are about 41 KB larger (0.7%), more than the plan wanted. A loop that
 makes and reads `OwnedBuffer` items went from 0.36 s to 0.20 s with the word storage.
 
+**Where the size comes from** (measured after the closure on a program that prints one line: 5,792,816 to
+5,838,984 bytes). The added code is in the runtime: the range maps behind foreign-slice checks, new code for
+owned storage, and the `Nawa.FFI` text functions. It is in every program because NAWA does not ask the
+linker to drop unused sections: with `-Wl,--gc-sections` given to Clang by hand, the old and the new program
+are 4,591,168 and 4,588,520 bytes. That option is not turned on here; it changes every program and needs its
+own tests.
+
+**Programs without FFI** never call the function that turns range tracking on (no such call in their IR).
+Allocations, counted with a `malloc` shim on 10,000 rounds of one 13-byte owned buffer and one 13-byte
+`Memory.allocate`:
+
+| Build | Allocations | Bytes asked for |
+| --- | --- | --- |
+| before FFI (`f1b6a55`), ordinary | 40,037 | 1,245,844 |
+| now, ordinary | 40,037 | 1,275,844 (whole words: 3 per buffer) |
+| now, one foreign slice made each round | 40,040 | 1,276,327 |
+| before FFI, `--check-memory` | 241,432 | 8,004,260 |
+| now, `--check-memory` | 241,432 | 8,034,260 |
+| now, `--check-memory` with the foreign slice | 242,891 | 9,628,519 |
+
+These are requests, not resident memory, and only one buffer was alive at a time.
+
+**Later, performance:** make checked `ForeignSlice` indexing cheaper (no unsafe global cache, no skipped
+check), and drop unused sections when linking.
+
 Limits: one shared machine; times are of whole processes except the text rows, which are timed inside with a
 1 ms clock; peak memory stayed at the floor the method can see (about 16 MB) except checked text (45 MB);
-allocations were not counted; Windows was not measured; where the added size comes from was not examined.
+Windows was not measured. The times were taken before the closure.
