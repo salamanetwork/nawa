@@ -6,6 +6,11 @@
 
 ## غير منشور
 
+### تقارير ودراسات (لم يُنفَّذ منها شيء)
+- [أعمال المترجم والـ runtime التي كشفتها Regex](docs/ar/CRW-REPORT.md)، ومقترحان
+  [للـ encapsulation](docs/ar/ENCAPSULATION-RFC.md) و [للثبات](docs/ar/IMMUTABILITY-RFC.md)، و
+  [خارطة NUCA](docs/ar/NUCA-ROADMAP.md).
+
 ### إصلاحات
 - البرامج المبنية: كان `assert 0 == x` ينجح إذا كانت `x` تساوي null.
 - ‏`a ?? b` عندما تحتمل `b` القيمة null وليست متغيرًا (نداء أو عنصر أو `match`): كانت النتيجة تفقد احتمال

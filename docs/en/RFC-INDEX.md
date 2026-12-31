@@ -39,6 +39,9 @@ Testing, Limitations, Open questions, Commits.
 | [REPL design](REPL-DESIGN.md) | Implemented | git history |
 | [Source locations](SOURCE-LOCATIONS-RFC.md) | Implemented (columns at run time not included) | e24fc35, 38a6ce7 |
 | [Back end](BACKEND.md) | Approved, not started | |
+| [Encapsulation](ENCAPSULATION-RFC.md) | Proposed | |
+| [Immutability](IMMUTABILITY-RFC.md) | Proposed | |
+| [NUCA roadmap](NUCA-ROADMAP.md) | Proposed (registered only) | |
 | [Semantics](SEMANTICS.md) | Binding reference | |
 | [Roadmap](ROADMAP.md) | Approved | |
 

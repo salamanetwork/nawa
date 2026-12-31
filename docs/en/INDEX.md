@@ -50,4 +50,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Formatter specification (proposed)](FORMATTER-SPEC.md)
 - [Licensing](LICENSING.md)
 - [Documentation and publishing policy](PUBLISHING.md)
+- [Compiler and runtime work found by Regex](CRW-REPORT.md)
+- Studies: [encapsulation](ENCAPSULATION-RFC.md) · [immutability](IMMUTABILITY-RFC.md) ·
+  [NUCA roadmap](NUCA-ROADMAP.md)
 - [Runtime linking exception (proposal)](RUNTIME-EXCEPTION-RFC.md)

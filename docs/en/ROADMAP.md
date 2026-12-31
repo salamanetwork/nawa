@@ -90,6 +90,11 @@ text. Later: a more compact position table, and an RFC on debug information in N
 ([comments](DOCUMENTATION-COMMENTS.md), [metadata](DOCUMENTATION-METADATA.md)). Source level only: no runtime
 reflection, NIR unchanged (5). Awaits the independent review.
 
+## NUCA (long term, registered only)
+
+[The unified computing architecture](NUCA-ROADMAP.md): concurrency, parallelism and beyond, in gated steps.
+Studies awaiting decisions: [encapsulation](ENCAPSULATION-RFC.md), [immutability](IMMUTABILITY-RFC.md).
+
 ## Later phases
 
 - **FFI and freestanding:** C imports, linking, strings, foreign slices and buffers lent to C exist

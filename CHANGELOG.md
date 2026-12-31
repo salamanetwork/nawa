@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Reports and studies (nothing implemented)
+- [Compiler and runtime work found by Regex](docs/en/CRW-REPORT.md); proposals for
+  [encapsulation](docs/en/ENCAPSULATION-RFC.md) and [immutability](docs/en/IMMUTABILITY-RFC.md); the
+  [NUCA roadmap](docs/en/NUCA-ROADMAP.md).
+
 ### Fixed
 - Built programs: `assert 0 == x` passed when `x` was null.
 - `a ?? b` with a `b` that may be null and is not a variable (a call, an element, a `match`): the result
