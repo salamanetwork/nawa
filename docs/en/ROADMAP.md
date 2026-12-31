@@ -72,7 +72,10 @@ not started. Old numbers stay as they are.
 A separate, narrow milestone: long lines in any construct, with the existing syntax. See the
 [style guide](NAWA-STYLE-GUIDE.md) and the [formatter specification](FORMATTER-SPEC.md).
 
-## Source infrastructure and precise diagnostics
+## Source infrastructure and precise diagnostics: done, functionally accepted
+
+Accepted by independent review on 31 December 2026, with the review closure below (checkpoints
+`c4b41ef` and `bec0ecb`).
 
 Ranges for tokens and expressions, provenance, precise reports and a faithful REPL; no new language
 features. See [Source locations](SOURCE-LOCATIONS.md). Not included: columns in NIR, type-name spans, a
