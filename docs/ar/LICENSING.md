@@ -48,6 +48,11 @@ toolchain نفسها: `rust-COPYRIGHT-library.html`.
 - على Windows يحتوي `nawa.exe` و `nawa-front.exe` على Microsoft C runtime بشروط Microsoft لإعادة توزيعه. أما البرنامج المبني
   بـ `nawa build` فلا يحتويه، ويحتاج Visual C++ runtime على الجهاز الذي يعمل عليه.
 
+## الخطوط
+
+يُطبع الكتاب العربي بخط Noto Naskh Arabic، وهو محفوظ دون تعديل في [`docs/ar/fonts/`](fonts/README.md)
+برخصة SIL Open Font License 1.1 مع [نص رخصته](fonts/OFL.txt). وليست الخطوط جزءًا من المترجم ولا من أي شيء يبنيه.
+
 ## المساهمات
 
 المساهمة المقدمة عمدًا لضمها للمشروع تكون تحت `MIT OR Apache-2.0`، وتُوثَّق بـ

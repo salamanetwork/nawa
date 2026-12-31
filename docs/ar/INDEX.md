@@ -48,4 +48,5 @@
 - [دليل أسلوب NAWA](NAWA-STYLE-GUIDE.md) (السطور الطويلة؛ 125 حرفًا افتراضيًا)
 - [مواصفة الـ formatter (مقترحة)](FORMATTER-SPEC.md)
 - [الترخيص](LICENSING.md)
+- [سياسة التوثيق والنشر](PUBLISHING.md)
 - [استثناء ربط للـ runtime (مقترح)](RUNTIME-EXCEPTION-RFC.md)

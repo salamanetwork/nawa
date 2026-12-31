@@ -54,6 +54,12 @@ Limits of this file:
   for redistributing it. A program built by `nawa build` does not contain it: it needs the Visual C++
   runtime on the machine where it runs.
 
+## Fonts
+
+The Arabic book is set in Noto Naskh Arabic, kept unmodified in [`docs/ar/fonts/`](../ar/fonts/README.md)
+under the SIL Open Font License 1.1 with its [license text](../ar/fonts/OFL.txt). The fonts are not part of
+the compiler or of anything it builds.
+
 ## Contributions
 
 A contribution intentionally submitted for inclusion is offered under `MIT OR Apache-2.0`, and is

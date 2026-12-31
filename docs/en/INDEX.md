@@ -48,4 +48,5 @@ English is the canonical version; every page has a complete Arabic companion.
 - [NAWA style guide](NAWA-STYLE-GUIDE.md) (long lines; default 125 characters)
 - [Formatter specification (proposed)](FORMATTER-SPEC.md)
 - [Licensing](LICENSING.md)
+- [Documentation and publishing policy](PUBLISHING.md)
 - [Runtime linking exception (proposal)](RUNTIME-EXCEPTION-RFC.md)

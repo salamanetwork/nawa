@@ -2,7 +2,7 @@
 
 [English](README.md) | [العربية](README.ar.md)
 
-برنامج صغير مكتوب بـ Nawa بيفحص ملفات إعدادات شبكة، ويطلّع تقرير JSON. هو **التطبيق المرجعي** لاختبار اللغة.
+برنامج صغير مكتوب بـ Nawa يفحص ملفات إعدادات الشبكة، وينتج تقرير JSON. وهو **التطبيق المرجعي** لاختبار اللغة.
 
 ```text
 nawa examples/netaudit/netaudit.nw <file.conf> [more files]
@@ -18,22 +18,22 @@ interface NAME 192.168.1.1 255.255.255.0
 # comment
 ```
 
-## اللي بيكتشفه
+## ما يكتشفه
 
 | kind | المعنى |
 |---|---|
-| `address` و `mask` | عنوان أو mask غلط |
+| `address` و `mask` | عنوان أو mask خاطئ |
 | `network-address` و `broadcast-address` | العنوان هو عنوان الشبكة نفسها أو الـ broadcast |
-| `duplicate-address` | نفس العنوان في مكانين |
-| `overlap` | interface-ين على نفس الجهاز في نفس الشبكة |
+| `duplicate-address` | العنوان نفسه في موضعين |
+| `overlap` | اثنتان من الـ interfaces على الجهاز نفسه في الشبكة نفسها |
 | `duplicate-device` و `duplicate-interface` | اسم متكرر |
-| `syntax` | سطر مش مفهوم |
+| `syntax` | سطر غير مفهوم |
 
-الـ exit code: ‏0 سليم، 1 فيه مشاكل، 2 البرنامج ما قدرش يشتغل.
+الـ exit code: ‏0 سليم، 1 توجد مشكلات، 2 تعذّر تشغيل البرنامج.
 
-ده شكل ملفات مبسّط، مش صيغة إعدادات Cisco أو غيرها.
+هذه صيغة ملفات مبسطة، وليست صيغة إعدادات Cisco أو غيرها.
 
-## اللي كشفه عن اللغة
+## ما كشفه عن اللغة
 
-- `var s as Set of String = [];` مرفوض (لازم `new Set of String()`)، ورسالة الخطأ بتشاور على سطر الـ `class` وبتتكلم عن `Array`.
-- حساب الـ subnet اتعمل بالقسمة والباقي.
+- `var s as Set of String = [];` مرفوضة (يجب `new Set of String()`)، ورسالة الخطأ تشير إلى سطر الـ `class` وتتحدث عن `Array`.
+- حُسب الـ subnet بالقسمة والباقي.

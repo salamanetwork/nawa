@@ -9,7 +9,7 @@
 | Rust المستخدم محليًا | rustc 1.100.1 (20ddd0171 2026-11-25) |
 | clang المستخدم محليًا | Ubuntu clang version 18.1.3 (1ubuntu1) |
 
-الـ CI بيستخدم LLVM 23، والجهاز اللي اتقاس عليه محليًا LLVM 18.
+يستخدم الـ CI ‏LLVM 23، أما الجهاز الذي أُجري عليه القياس محليًا فعليه LLVM 18.
 
 ## البناء من الأول
 
@@ -21,7 +21,7 @@ nawa setup                    # مرة واحدة
 nawa build selfhost/nawac.nw -o nawac
 ```
 
-الإصدار `v0.5.0` فيه crash معروف: recursion عميق جوه `spawn` بدوال كبيرة. اتصلّح بعده.
+في الإصدار `v0.5.0` crash معروف: recursion عميق داخل `spawn` بدوال كبيرة. وقد أُصلح بعده.
 
 ## أنواع الاختبارات
 
@@ -33,6 +33,6 @@ nawa build selfhost/nawac.nw -o nawac
 | أخطاء الترجمة | `tests/mistakes.txt` |
 | مقارنة المترجمين والـ bootstrap | `tests/selfhost.rs` |
 
-## قيود لسه موجودة
+## قيود ما زالت موجودة
 
 قائمة القيود في [AI Handoff](AI-HANDOFF.md) قسم 5، وفي [فصل 4](4-usage-future.md).

@@ -6,6 +6,10 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Documentation and publishing
+- The Arabic documents are in Modern Standard Arabic; the Arabic book is set in Noto Naskh Arabic.
+- A [publishing policy](docs/en/PUBLISHING.md).
+
 ### FFI Phase 2: review closure
 - Fixed: the C header could declare one parameter name twice, or hide a record with a parameter or a
   field. Such parameters are now written `argumentN`.

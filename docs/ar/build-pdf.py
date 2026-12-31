@@ -3,8 +3,10 @@
 # from the current documents, so the book says what the documents say. Each
 # edition ends with the older story chapters, as history.
 # Needs: Python "markdown", Google Chrome, and "mmdc" (mermaid) for the drawings.
+# Arabic text is set in Noto Naskh Arabic from docs/ar/fonts (SIL Open Font
+# License), so every machine gives the same pages. The rules: docs/*/PUBLISHING.md
 # Run: python3 docs/ar/build-pdf.py
-import os, pathlib, re, subprocess, tempfile, shutil, markdown
+import json, os, pathlib, re, subprocess, tempfile, shutil, markdown
 
 docs = pathlib.Path(__file__).resolve().parent.parent
 root = docs.parent
@@ -12,6 +14,16 @@ online = "https://github.com/salamanetwork/nawa/blob/main/"
 work = pathlib.Path(tempfile.mkdtemp())
 chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
 drawings = 0
+
+FONTS = docs / "ar" / "fonts"
+FACES = ""
+for weight, name in [("normal", "Regular"), ("bold", "Bold")]:
+    font = FONTS / f"NotoNaskhArabic-{name}.ttf"
+    if not font.exists():
+        raise SystemExit(f"missing font: {font}")
+    # Arabic letters only: Latin text keeps the fonts listed after this one
+    FACES += (f'@font-face {{ font-family: "Nawa Naskh"; font-weight: {weight}; src: url("{font.as_uri()}"); '
+              f'unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }}\n')
 
 # The documents of the book, in reading order
 CHAPTERS = ["GETTING-STARTED", "GUIDE", "NAWA-STYLE-GUIDE", "SEMANTICS", "SOURCE-LOCATIONS", "OWNERSHIP", "SYSTEMS", "FFI-ABI", "EXPORTS-RFC", "ARCHITECTURE",
@@ -27,7 +39,7 @@ EDITIONS = {
 }
 
 
-def draw(match):
+def draw(match, language):
     """A mermaid block becomes an SVG drawing, written straight into the page"""
     global drawings
     drawings += 1
@@ -35,8 +47,19 @@ def draw(match):
     source.write_text(match.group(1), encoding="utf-8")
     config = work / "puppeteer.json"
     config.write_text('{"args": ["--no-sandbox"]}')
-    subprocess.run(["mmdc", "-i", source, "-o", picture, "-p", config, "-b", "white"],
-                   check=True, capture_output=True)
+    command = ["mmdc", "-i", source, "-o", picture, "-p", config, "-b", "white"]
+    # The labels are measured with the fonts they are printed in: "fontFamily"
+    # is used while measuring, a style sheet alone only after it
+    family = '"DejaVu Sans", "Nawa Naskh", sans-serif'
+    settings = work / "mermaid.json"
+    settings.write_text(json.dumps({"fontFamily": family, "themeVariables": {"fontFamily": family}}),
+                        encoding="utf-8")
+    command += ["-c", settings]
+    if language == "ar":
+        css = work / "drawing.css"
+        css.write_text(FACES, encoding="utf-8")
+        command += ["--cssFile", css]
+    subprocess.run(command, check=True, capture_output=True)
     svg = picture.read_text(encoding="utf-8")
     # mmdc gives every drawing the same id; the styles would mix
     svg = svg.replace("my-svg", f"drawing-{drawings}")
@@ -75,7 +98,7 @@ def build(language):
         if re.match(r"\d-", path.name):
             title = edition["history"] + title
             text = re.sub(r"^# .*$", "# " + title, text, count=1, flags=re.M)
-        text = re.sub(r"```mermaid\n(.*?)```", draw, text, flags=re.S)
+        text = re.sub(r"```mermaid\n(.*?)```", lambda found: draw(found, language), text, flags=re.S)
         text = re.sub(r"(?<!!)\[((?:[^\[\]]|\[[^\]]*\])+)\]\(([^)\s]+)\)", link(path), text)
         # "nawa fragment" and the like are for the documentation check only
         text = re.sub(r"(?m)^(\s*```[a-z]+) .*$", r"\1", text)
@@ -88,12 +111,12 @@ def build(language):
     start, direction = edition["start"], edition["dir"]
     style = f"""
 @page {{ size: A4; margin: 16mm 14mm; @bottom-center {{ content: counter(page); font-size: 9pt; }} }}
-body {{ font-family: "Noto Naskh Arabic", "Segoe UI", "DejaVu Sans", sans-serif; font-size: 11pt; line-height: 1.7; }}
+{FACES}body {{ font-family: "Nawa Naskh", "DejaVu Sans", sans-serif; font-size: 11pt; line-height: 1.7; }}
 section, .cover {{ break-before: page; }} .cover {{ break-before: auto; }}
 h1 {{ border-bottom: 2px solid #1d4e89; color: #1d4e89; font-size: 20pt; }}
 h2 {{ color: #1d4e89; font-size: 14pt; }} h3 {{ font-size: 12pt; }}
 h1, h2, h3 {{ break-after: avoid; }}
-pre, code {{ direction: ltr; font-family: "DejaVu Sans Mono", Consolas, monospace; }}
+pre, code {{ direction: ltr; font-family: "DejaVu Sans Mono", Consolas, "Nawa Naskh", monospace; }}
 code {{ unicode-bidi: isolate; font-size: 9pt; background: #f2f4f7; padding: 0 2px; }}
 pre {{ text-align: left; background: #f2f4f7; padding: 8px 10px; border-radius: 4px; white-space: pre-wrap;
       font-size: 9pt; line-height: 1.45; break-inside: avoid; }}
@@ -102,7 +125,8 @@ table {{ border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 10pt;
 th, td {{ border: 1px solid #c5ccd6; padding: 3px 8px; text-align: {start}; vertical-align: top; }}
 th {{ background: #e3ebf5; }} tr {{ break-inside: avoid; }}
 blockquote {{ border-{start}: 4px solid #1d4e89; margin: 0; padding: 0 12px; }}
-.drawing {{ text-align: center; break-inside: avoid; }}
+.drawing {{ text-align: center; break-inside: avoid; direction: ltr; }}
+.drawing foreignObject p {{ unicode-bidi: plaintext; margin: 0; }}
 .drawing svg {{ max-width: 90% !important; max-height: 190mm; height: auto; }}
 a {{ color: #1d4e89; text-decoration: none; }}
 """
