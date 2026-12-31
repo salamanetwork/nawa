@@ -22,6 +22,7 @@ Testing, Limitations, Open questions, Commits.
 | [Contracts on functions with buffers](CONTRACTS-RFC.md) | Proposed, not approved | none |
 | [Runtime linking exception](RUNTIME-EXCEPTION-RFC.md) | Proposed, not adopted | none |
 | [First proposal on both](OWNERSHIP-NEXT.md) | Superseded | none |
+| [FFI Phase 1](FFI-RFC.md), [C ABI](FFI-ABI.md), [plan](FFI-PLAN.md) | Proposed, awaiting review | none |
 | [Arrays](ARRAYS.md) | Partially implemented | 4e469d6 |
 | [Variables](VARIABLE-SYSTEM.md) | Implemented | git history |
 | [Parameters](PARAMETER-SYSTEM.md) | Implemented (`take`/`borrow` under Ownership) | git history |

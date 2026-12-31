@@ -181,3 +181,11 @@ nawa build app.nw --link m            # a library by name: -lm
   exporting NAWA to C.
 - C buffers its own printing, so the order of `printf` and `echo!` may differ.
 - A wrong `external` signature is undefined behaviour: the compiler cannot check it.
+
+## 6. Known defects
+
+Found by the FFI audit, not yet fixed ([details](FFI-RFC.md)):
+
+- `--check-memory` rejects reading memory that C owns.
+- An `AnsiCharacter` argument is not sign-extended: C sees 233 instead of -23 for the byte 0xE9.
+- A `Char` from C or native memory is not validated.

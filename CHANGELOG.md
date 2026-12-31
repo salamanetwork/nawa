@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### FFI Phase 1: design only
+- Audit, RFC for C strings and buffers, initial C ABI specification and plan
+  ([RFC](docs/en/FFI-RFC.md)). Proposed; no behaviour changed. Known defects are listed in
+  [Systems](docs/en/SYSTEMS.md).
+
 ### Source infrastructure and precise diagnostics
 - Reports underline the expression that is wrong, over several lines when it has several, with `note:`
   lines for an unclosed bracket, an earlier move and a macro's copy

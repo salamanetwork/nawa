@@ -175,3 +175,11 @@ nawa build app.nw --link m            # مكتبة بالاسم: -lm
 - غير مدعوم: `String` و Slice مباشرة، و struct بالقيمة، و callbacks، و varargs، وتحميل وقت التشغيل، و export من Nawa إلى C.
 - C له buffer خاص للطباعة: قد يختلف ترتيب `printf` و `echo!`.
 - `nawac` يقبل `--link` أيضًا. فحص الذاكرة معه بالمتغير `NAWA_CHECK_MEMORY=1`.
+
+## 6. عيوب معروفة
+
+كشفها فحص الـ FFI ولم تُصلح بعد ([التفاصيل](FFI-RFC.md)):
+
+- ‏`--check-memory` يرفض قراءة ذاكرة يملكها C.
+- معامل `AnsiCharacter` لا يُمد بالإشارة: يرى C ‏233 بدل -23 للبايت 0xE9.
+- ‏`Char` القادم من C أو من ذاكرة native لا يُفحص.

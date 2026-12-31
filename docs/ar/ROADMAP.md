@@ -83,7 +83,7 @@
 
 ## المرحلة 4: ‏FFI و Freestanding
 
-موجود: استيراد دوال C، وربط مكتبات ثابتة ومشتركة وملفات object. باقي: CString و buffers، و export، و object files، و callbacks، و struct بالقيمة، و Freestanding.
+موجود: استيراد دوال C، وربط مكتبات ثابتة ومشتركة وملفات object. باقي: CString و buffers، و export، و object files، و callbacks، و struct بالقيمة، و Freestanding. المرحلة 1 (نصوص C والـ buffers والملكية) في مراجعة التصميم: [‏RFC](FFI-RFC.md) و [‏ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md). غير منفذة.
 
 ## المرحلة 5: المكتبة القياسية
 
@@ -100,6 +100,10 @@ Package manager، و LSP و formatter و linter و debugger، ثم الويب و
 ## المكتبات المستهدفة
 
 بجانب الموجود: Collections و Numerics (vectors و matrices و tensors وإحصاء، ثم sparse) و Encoding و Xml و Csv و Compression و Net (TCP و UDP و DNS) و Http و Security (بتطبيقات مدققة) و Data و System و Test و Concurrent و Logging و Diagnostics و Embedded. لا تُعاد تسمية الموجود ولا تُكرر.
+
+## مشكلات توافق معروفة
+
+- حرف U+000D الخام داخل نص حرفي تحذفه واجهة NAWA وتبقيه الواجهة القديمة، فيختلف النص. فرق في المعنى لا في العرض. يُقرر وحده، ولا يتغير ضمن عمل آخر.
 
 ## الوثائق
 

@@ -87,7 +87,8 @@ text. Later: a more compact position table, and an RFC on debug information in N
 ## Later phases
 
 - **FFI and freestanding:** C imports and linking exist. Missing: C strings and buffers, export,
-  object files, callbacks, structs by value, freestanding.
+  object files, callbacks, structs by value, freestanding. Phase 1 (C strings, buffers, ownership) is
+  in design review: [RFC](FFI-RFC.md), [ABI](FFI-ABI.md), [plan](FFI-PLAN.md). Not implemented.
 - **Standard library:** today Core, IO, Math, File, Text, Decimal, Set, Types, Memory, Result,
   Process, Path, Directory, Env, Time, Random, Json, Event, Tasks. Missing: collections, numerics,
   networking, HTTP, security, data, system.
@@ -96,8 +97,14 @@ text. Later: a more compact position table, and an RFC on debug information in N
 - **Ecosystem:** package manager, LSP, formatter, linter, debugger, then web, scientific computing,
   AI, MCP, embedded and IoT.
 
+## Known compatibility issues
+
+- A raw U+000D inside a string literal is removed by the front end written in NAWA and kept by the
+  legacy front end, so the string differs. A difference of meaning, not of display. To be decided on
+  its own; not changed as part of other work.
+
 ## Documentation still missing
 
-A formal language specification, an ABI/FFI specification, runtime and GC internals, a full standard
+A formal language specification, the rest of the ABI specification ([first part](FFI-ABI.md)), runtime and GC internals, a full standard
 library reference with every signature, ADRs and a written compatibility policy. The license changes
 only by the owner's decision.

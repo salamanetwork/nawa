@@ -28,6 +28,7 @@
 - [العقود على دوال الـ buffers (اقتراح)](CONTRACTS-RFC.md)
 - [NAWA Systems](SYSTEMS.md): المؤشرات و Slice و `unsafe` و FFI
 - [التمثيل الـ native](NATIVE-REPRESENTATION.md)
+- [‏FFI المرحلة 1 (اقتراح)](FFI-RFC.md) · [‏C ABI](FFI-ABI.md) · [خطة FFI](FFI-PLAN.md)
 
 ## من الداخل
 
