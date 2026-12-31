@@ -188,8 +188,17 @@ function renameTypes(program as ProgramTree, more as Bool) as String
         return problem;
     end
     var renamer = new Renamer(own, aliases, more);
+    // Nawa.FFI writes "Byte" and "Word" for itself: a program that imports only
+    // it, or has a "Word" of its own, does not change what the library means
+    var none = new Set of String();
+    var noAliases as Map of (String, TypeRef) = [:];
+    var library = new Renamer(none, noAliases, true);
     for c in program.classes do
-        renamer.classDecl(c);
+        if c.name == "FFI" and c.line / 1000000 >= 4000 then
+            library.classDecl(c);
+        else
+            renamer.classDecl(c);
+        end
     end
     for f in program.functions do
         renamer.functionDecl(f);

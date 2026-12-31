@@ -1,0 +1,21 @@
+// Nawa.FFI without Nawa.Types, in a program with a "Word" of its own
+import Nawa.IO;
+import Nawa.FFI;
+
+record Word(text as String);
+
+function main()
+    var mine = new Word("Nawa");
+    unsafe
+        try
+            var narrow = FFI.cString(mine.text);
+            defer Memory.free(narrow);
+            echo! FFI.textFromCString(narrow.pointer(), narrow.length);
+            var wide = FFI.utf16CString(mine.text);
+            defer Memory.free(wide);
+            echo! "${wide.length} ${FFI.textFromUtf16CString(wide.pointer(), wide.length)}";
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end
