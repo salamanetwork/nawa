@@ -38,18 +38,23 @@ fn output(program: &Path, args: &[&Path]) -> String {
     text(&ran.stdout)
 }
 
+// The legacy front end has no attributes ('@deprecated'): these two fixtures of
+// documentation metadata are all that is left out of the comparisons for it
+fn uses_attributes(path: &Path) -> bool {
+    path.ends_with("tests/docs/forms.nw") || path.ends_with("tests/docs/edges.nw")
+}
+
 fn programs(at: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(at).unwrap() {
         let path = entry.unwrap().path();
         // Systems features are in the front end in Nawa only, so there is
         // nothing to compare with (tests/native.rs tests them)
-        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")
-                || path.ends_with("tests/docs") || path.ends_with("tests/nullable")) {
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")) {
             continue;
         }
         if path.is_dir() {
             programs(&path, found);
-        } else if path.extension().map_or(false, |e| e == "nw") {
+        } else if path.extension().map_or(false, |e| e == "nw") && !uses_attributes(&path) {
             found.push(path);
         }
     }
@@ -177,13 +182,12 @@ fn nawa_files(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
         let path = entry.unwrap().path();
         // Systems features are in the front end in Nawa only, so there is
         // nothing to compare with (tests/native.rs tests them)
-        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")
-                || path.ends_with("tests/docs") || path.ends_with("tests/nullable")) {
+        if path.is_dir() && (path.ends_with("native") || path.ends_with("library") || path.ends_with("clibrary") || path.ends_with("systems") || path.ends_with("newfront") || path.ends_with("faults") || path.ends_with("memory")) {
             continue;
         }
         if path.is_dir() {
             nawa_files(&path, found);
-        } else if path.extension().map_or(false, |e| e == "nw") {
+        } else if path.extension().map_or(false, |e| e == "nw") && !uses_attributes(&path) {
             found.push(path);
         }
     }

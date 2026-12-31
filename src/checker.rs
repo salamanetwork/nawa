@@ -3018,6 +3018,8 @@ impl<'a> Checker<'a> {
                     other @ Ty::Optional(_) => {
                         let result = Ty::Optional(value);
                         self.fits(&result, &other, "'??'")?;
+                        // The lowering must keep the null the right side may give
+                        self.mark(e, "nullable");
                         result
                     }
                     other => {

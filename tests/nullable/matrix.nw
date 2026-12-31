@@ -1,0 +1,118 @@
+// The regression matrix for nullable values: "??", "==", "!=" and "assert", with
+// calls, properties, elements, "match" and nesting, and how often each side runs
+import Nawa.IO;
+
+class Log
+    public
+        var said as String = "";
+        function clear() as Void
+            self.said = "";
+        end
+        function int(name as String, v as Int?) as Int?
+            self.said += name;
+            return v;
+        end
+    end
+end
+
+class Item
+    public
+        var n as Int = 0;
+        var next as Item? = null;
+        var flag as Boolean? = null;
+        var name as String? = null;
+        function same() as Item?
+            return self.next;
+        end
+    end
+end
+
+function main() as Void
+    var log = new Log();
+    var none as Int? = null;
+    var zero as Int? = 0;
+    var no as Boolean? = false;
+    var empty as String? = "";
+    var f as Float? = 0.0;
+    var c as Char? = null;
+    var item = new Item();
+    var some as Item? = new Item();
+    var gone as Item? = null;
+    var list as Array of Int? = [null, 0, 7];
+    var table as Map of (String, Int) = ["a": 0];
+
+    // Null is not zero, false, empty or any other value
+    echo! "${none == 0} ${none != 0} ${0 == none} ${0 != none}";
+    echo! "${zero == 0} ${zero == null} ${null == zero} ${null != zero}";
+    echo! "${no == false} ${no == null} ${null == no}";
+    echo! "${item.flag == false} ${item.flag == true} ${item.flag == null}";
+    echo! "${empty == ""} ${empty == null} ${item.name == ""} ${item.name == null}";
+    echo! "${f == 0.0} ${f == null} ${c == 'a'} ${c == null}";
+    echo! "${none == zero} ${none != zero} ${none == none} ${zero == zero}";
+
+    // Managed objects
+    echo! "${gone == null} ${null == gone} ${some != null} ${item.next == null}";
+    echo! "${item.same() == null} ${null == item.same()} ${item.next == gone}";
+
+    // Calls, properties, elements, maps, "match", nesting
+    echo! "${list[0] == null} ${list[1] == 0} ${table["b"] == null} ${table["a"] == 0}";
+    echo! (list[0] ?? list[1]) ?? -1;
+    echo! (list[0] ?? list[0]) == null;
+    echo! (table["b"] ?? table["c"]) == null;
+    echo! table["b"] ?? table["a"] ?? -1;
+    echo! (none ?? (none ?? (none ?? none))) == null;
+    echo! (none ?? (none ?? zero)) ?? -1;
+    echo! (gone ?? item.same()) == null;
+    echo! (gone ?? item.next) == null;
+    echo! (item.name ?? item.name) == null;
+    echo! (item.flag ?? no) ?? true;
+    var m = match 2
+        case 2 => none ?? list[0];
+        else => 4;
+    end;
+    echo! m == null;
+    echo! (none ?? match 1
+        case 1 => list[2];
+        else => null;
+    end) ?? -1;
+
+    // The left side runs once; the right side only when the left is null
+    echo! log.int("a", 1) ?? log.int("b", 2) ?? -1;
+    echo! " ${log.said}";
+    log.clear();
+    echo! log.int("c", null) ?? log.int("d", null) ?? log.int("e", 3) ?? -1;
+    echo! " ${log.said}";
+    log.clear();
+    echo! (log.int("f", null) ?? log.int("g", null)) == null;
+    echo! " ${log.said}";
+
+    // Both sides of a comparison run once, left first
+    log.clear();
+    echo! log.int("h", 1) == log.int("i", null);
+    echo! log.int("j", null) != log.int("k", null);
+    echo! null == log.int("l", 1);
+    echo! " ${log.said}";
+
+    // "and"/"or" stop early
+    log.clear();
+    echo! none == null or log.int("m", 1) == 1;
+    echo! none != null and log.int("n", 1) == 1;
+    echo! " ${log.said}.";
+
+    // "assert" agrees with "==" and runs each side once
+    log.clear();
+    assert none == null;
+    assert null == none;
+    assert zero == 0;
+    assert 0 == zero;
+    assert zero != null;
+    assert none != 0;
+    assert gone == null;
+    assert null == item.next;
+    assert list[0] == none;
+    assert table["b"] == null;
+    assert (none ?? list[0]) == null;
+    assert log.int("o", 2) == log.int("p", 2);
+    assert log.int("q", null) == null;
+    echo! " ${log.said}";
+end

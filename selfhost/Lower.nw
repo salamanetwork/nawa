@@ -2097,6 +2097,10 @@ class Lowering
                     end
                 end
             end
+            // The sides are handed back as written, so "assert" names left and right truly
+            if equality and left.kind == ExprKind.NullValue and right.kind != ExprKind.NullValue then
+                return [b, a];
+            end
             return [a, b];
         end
 

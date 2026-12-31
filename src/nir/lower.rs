@@ -1697,9 +1697,10 @@ impl<'a> Builder<'a> {
                 self.leave(Terminator::Rethrow(error, self.handler), done);
             }
             StmtKind::Assert(Expr::Binary(left, BinaryOp::Eq, right)) => {
-                let a = self.expression(left)?;
-                let b = self.expression(right)?;
-                let b = self.coerce(b, &self.type_of(a))?;
+                let (a, b) = self.operands(left, &BinaryOp::Eq, right)?;
+                if self.type_of(a) != self.type_of(b) {
+                    return None;
+                }
                 self.effect(Op::CheckEqual(a, b));
             }
             StmtKind::Assert(value) => {
@@ -2163,51 +2164,7 @@ impl<'a> Builder<'a> {
                 self.load(result)
             }
             Expr::Binary(left, op, right) => {
-                let equality = matches!(op, BinaryOp::Eq | BinaryOp::NotEq);
-                let (mut a, mut b) = if equality && **right == Expr::Null {
-                    let a = self.expression(left)?;
-                    let ty = self.type_of(a);
-                    let ty = if matches!(ty, Type::Opt(_)) { ty } else { Type::Opt(Box::new(ty)) };
-                    let a = self.coerce(a, &ty)?;
-                    (a, self.expression_as(right, &ty)?)
-                } else if equality && **left == Expr::Null {
-                    // "null == x" is "x == null"
-                    let b = self.expression(right)?;
-                    let ty = self.type_of(b);
-                    let ty = if matches!(ty, Type::Opt(_)) { ty } else { Type::Opt(Box::new(ty)) };
-                    let b = self.coerce(b, &ty)?;
-                    (b, self.expression_as(left, &ty)?)
-                } else {
-                    let a = self.expression(left)?;
-                    let b = self.expression(right)?;
-                    let (a, b) = if equality { self.widened(a, b)? } else { (a, b) };
-                    match (self.type_of(a), self.type_of(b)) {
-                        // What could be anything may be compared with anything
-                        (x, y) if equality && x != y && *plain(&x) == Type::Any => {
-                            (a, self.coerce(b, &x)?)
-                        }
-                        (x, y) if equality && x != y && *plain(&y) == Type::Any => {
-                            (self.coerce(a, &y)?, b)
-                        }
-                        // "==" may compare with what is null; nothing else may
-                        (Type::Opt(x), y) if equality && *x == y => {
-                            let ty = Type::Opt(x);
-                            (a, self.coerce(b, &ty)?)
-                        }
-                        (x, Type::Opt(y)) if equality && x == *y => {
-                            let ty = Type::Opt(y);
-                            (self.coerce(a, &ty)?, b)
-                        }
-                        (x, y) if equality && x == y => (a, b),
-                        (Type::Obj(_) | Type::Iface(_), Type::Obj(_) | Type::Iface(_))
-                            if equality =>
-                        {
-                            (self.coerce(a, &Type::Any)?, self.coerce(b, &Type::Any)?)
-                        }
-                        _ => (self.sure(a), self.sure(b)),
-                    }
-                };
-                (a, b) = self.widened(a, b)?;
+                let (a, b) = self.operands(left, op, right)?;
                 let ty = self.type_of(a);
                 if ty != self.type_of(b) {
                     return None;
@@ -2403,7 +2360,12 @@ impl<'a> Builder<'a> {
                 // The local's type is known once the right side is lowered
                 let result = self.f.local("??", Type::Void);
                 self.leave(Terminator::Branch(null, use_right, use_left), use_right);
-                let second = self.expression_as(right, &self.null_or(&inner, right))?;
+                // The checker noted when the right side may be null too
+                let wanted = match self.mark(e) {
+                    Some("nullable") => Type::Opt(inner.clone()),
+                    _ => (*inner).clone(),
+                };
+                let second = self.expression_as(right, &wanted)?;
                 let ty = self.type_of(second);
                 self.f.locals[result].1 = ty.clone();
                 self.effect(Op::Store(result, second));
@@ -2776,17 +2738,6 @@ impl<'a> Builder<'a> {
         Some(self.value(ty, Op::Index(whole, key)))
     }
 
-    // The type the right side of "??" has: "T", or "T?" when it may be null too
-    fn null_or(&self, inner: &Type, right: &Expr) -> Type {
-        let may = match right {
-            Expr::Null => true,
-            Expr::Name(name) => self.resolve(name)
-                .map_or(false, |l| matches!(self.f.locals[l].1, Type::Opt(_))),
-            _ => false,
-        };
-        if may { Type::Opt(Box::new(inner.clone())) } else { inner.clone() }
-    }
-
     fn give(&mut self, returns: Type, op: Op) -> Option<Reg> {
         if returns == Type::Void {
             self.effect(op);
@@ -2794,6 +2745,61 @@ impl<'a> Builder<'a> {
         } else {
             Some(self.value(returns, op))
         }
+    }
+
+    // Both sides of a binary operator, brought to one kind. Also used by
+    // "assert a == b", which must compare exactly as "==" does
+    fn operands(&mut self, left: &Expr, op: &BinaryOp, right: &Expr) -> Lowered<(Reg, Reg)> {
+        let equality = matches!(op, BinaryOp::Eq | BinaryOp::NotEq);
+        let (mut a, mut b) = if equality && *right == Expr::Null {
+            let a = self.expression(left)?;
+            let ty = self.type_of(a);
+            let ty = if matches!(ty, Type::Opt(_)) { ty } else { Type::Opt(Box::new(ty)) };
+            let a = self.coerce(a, &ty)?;
+            (a, self.expression_as(right, &ty)?)
+        } else if equality && *left == Expr::Null {
+            // "null == x" is "x == null"
+            let b = self.expression(right)?;
+            let ty = self.type_of(b);
+            let ty = if matches!(ty, Type::Opt(_)) { ty } else { Type::Opt(Box::new(ty)) };
+            let b = self.coerce(b, &ty)?;
+            (b, self.expression_as(left, &ty)?)
+        } else {
+            let a = self.expression(left)?;
+            let b = self.expression(right)?;
+            let (a, b) = if equality { self.widened(a, b)? } else { (a, b) };
+            match (self.type_of(a), self.type_of(b)) {
+                // What could be anything may be compared with anything
+                (x, y) if equality && x != y && *plain(&x) == Type::Any => {
+                    (a, self.coerce(b, &x)?)
+                }
+                (x, y) if equality && x != y && *plain(&y) == Type::Any => {
+                    (self.coerce(a, &y)?, b)
+                }
+                // "==" may compare with what is null; nothing else may
+                (Type::Opt(x), y) if equality && *x == y => {
+                    let ty = Type::Opt(x);
+                    (a, self.coerce(b, &ty)?)
+                }
+                (x, Type::Opt(y)) if equality && x == *y => {
+                    let ty = Type::Opt(y);
+                    (self.coerce(a, &ty)?, b)
+                }
+                (x, y) if equality && x == y => (a, b),
+                (Type::Obj(_) | Type::Iface(_), Type::Obj(_) | Type::Iface(_))
+                    if equality =>
+                {
+                    (self.coerce(a, &Type::Any)?, self.coerce(b, &Type::Any)?)
+                }
+                _ => (self.sure(a), self.sure(b)),
+            }
+        };
+        (a, b) = self.widened(a, b)?;
+        // Handed back as written, so "assert" names left and right truly
+        if equality && *left == Expr::Null && *right != Expr::Null {
+            return Some((b, a));
+        }
+        Some((a, b))
     }
 
     // In parameter order; evaluated as written, then any defaults
