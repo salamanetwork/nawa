@@ -293,22 +293,49 @@ impl Lexer {
     fn string(&mut self) -> Result<TokenKind, LexError> {
         let start = self.error("unterminated string");
         self.advance(); // opening quote
+        // The parser looks for code where "$" meets "{". One made by an escape
+        // ("\u{24}{") is text, so the two must not meet there: "plain" is the
+        // text as it is, and "text" writes that "$" as code giving it
         let mut text = String::new();
+        let mut plain = String::new();
+        let (mut code, mut hidden, mut dollar) = (false, false, false);
         loop {
-            match self.advance() {
-                Some('"') => return Ok(TokenKind::Str(text)),
-                Some('\\') => text.push(self.escape()?),
+            let c = match self.advance() {
+                Some('"') => break,
                 Some('\n') | None => return Err(start),
-                Some('$') if self.peek(0) == Some('{') => {
-                    self.advance();
-                    text.push_str("${");
-                    if !self.code_in_string(&mut text, false) {
-                        return Err(start);
-                    }
+                Some(c) => c,
+            };
+            let starts = c == '$' && self.peek(0) == Some('{');
+            let found = if c == '\\' { self.escape()? } else { c };
+            if dollar {
+                if found == '{' {
+                    text.push_str("${'$'}");
+                    hidden = true;
+                } else {
+                    text.push('$');
                 }
-                Some(c) => text.push(c),
+                dollar = false;
+            }
+            if starts {
+                self.advance();
+                text.push_str("${");
+                code = true;
+                if !self.code_in_string(&mut text, false) {
+                    return Err(start);
+                }
+            } else {
+                plain.push(found);
+                if found == '$' {
+                    dollar = true;
+                } else {
+                    text.push(found);
+                }
             }
         }
+        if dollar {
+            text.push('$');
+        }
+        Ok(if hidden && !code { TokenKind::RawStr(plain) } else { TokenKind::Str(text) })
     }
 
     // Finds the "}" that closes a "${". It counts "{" and "}" (depth) because the

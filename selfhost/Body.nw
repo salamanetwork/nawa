@@ -2521,7 +2521,7 @@ class Checker inherits Rules
                     end
                     return self.receivers[self.receivers.length - 1].ty;
                 case OrElse(left, right) then
-                    return self.orElseType(left, right);
+                    return self.orElseType(e, left, right);
                 case Binary(left, op, right) then
                     return self.binaryType(left, op, right);
                 case SelfRef then
@@ -2694,7 +2694,7 @@ class Checker inherits Rules
             return Ty.TOptional(made);
         end
 
-        function orElseType(left as Expr, right as Expr) as Ty throws CheckError
+        function orElseType(e as Expr, left as Expr, right as Expr) as Ty throws CheckError
             var found = self.typeOf(left);
             if found.tag() != "Optional" then
                 throw new CheckError("'??' needs a value that may be null, found ${found.show()}");
@@ -2716,6 +2716,9 @@ class Checker inherits Rules
             if other.tag() == "Optional" then
                 var made = Ty.TOptional(value);
                 self.fits(made, other, "'??'");
+                // The result may still be null: Lower.nw has to know, or it
+                // would take the right side for a value that surely is there
+                self.globals.narrow("nullable " + narrowKey(e), "??");
                 return made;
             end
             self.fits(value, other, "'??'");

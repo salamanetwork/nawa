@@ -400,6 +400,13 @@ class Lexer
             var unterminated = self.fail("unterminated string");
             self.advance(); // the opening quote
             var made = new StringBuilder();
+            // The parser looks for code where "$" meets "{". One made by an
+            // escape ("\u{24}{") is text, so the two must not meet there: "plain"
+            // is the text as it is, and "made" writes that "$" as code giving it
+            var plain = new StringBuilder();
+            var code = false;       // Is there "${...}" in this text?
+            var hidden = false;     // Was a "$" written that way?
+            var dollar = false;     // A "$" waiting to see what follows it
             while true do
                 var c = self.advance();
                 if c == null or c == '\n' then
@@ -408,18 +415,43 @@ class Lexer
                 if c == '"' then
                     break;
                 end
+                var starts = c == '$' and self.peek() == '{';
+                var found = c;
                 if c == '\\' then
-                    made.add(self.escape());
-                else if c == '$' and self.peek() == '{' then
+                    found = self.escape();
+                end
+                if dollar then
+                    if found == '{' then
+                        // (written in two parts: together they would be code here)
+                        made.add("$" + "{'$'}");
+                        hidden = true;
+                    else
+                        made.add('$');
+                    end
+                    dollar = false;
+                end
+                if starts then
                     self.advance();
                     made.add('$');
                     made.add('{');
+                    code = true;
                     if not self.codeInText(made) then
                         throw unterminated;
                     end
                 else
-                    made.add(c);
+                    plain.add(found);
+                    if found == '$' then
+                        dollar = true;
+                    else
+                        made.add(found);
+                    end
                 end
+            end
+            if dollar then
+                made.add('$');
+            end
+            if hidden and not code then
+                return TokenKind.RawText(plain.toString());
             end
             return TokenKind.Text(made.toString());
         end

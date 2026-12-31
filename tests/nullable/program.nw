@@ -1,0 +1,59 @@
+// Regressions found by writing Nawa.Regex: what may be null must stay so, and a
+// text made by escapes is never code
+import Nawa.IO;
+
+class Box
+    public
+        var v as Int? = null;
+        function get() as Int?
+            return self.v;
+        end
+    end
+end
+
+function find(a as String) as Int?
+    return a.indexOf("x") ?? a.indexOf("y");
+end
+
+function main() as Void
+    // "??" with a right side that may be null, not a variable
+    var a = "hello";
+    var both = a.indexOf("x") ?? a.indexOf("y");
+    echo! both == null;
+    echo! a.indexOf("x") ?? a.indexOf("y") ?? -5;
+    echo! find("hello") == null;
+    echo! find("xy") ?? -1;
+    var b = new Box();
+    var p as Int? = null;
+    echo! (p ?? b.v) == null;
+    echo! (p ?? b.get()) == null;
+    var holes as Array of Int? = [null];
+    echo! (p ?? holes[0]) == null;
+    var n = 3;
+    var picked = p ?? match n
+        case 3 => p;
+        else => 1;
+    end;
+    echo! picked == null;
+    var one = a.indexOf("x") ?? a.indexOf("l");
+    echo! one ?? -1;
+
+    // "assert" compares as "==" does
+    var box as Box? = null;
+    assert box == null;
+    assert null == p;
+    assert p == b.v;
+    var full as Box? = new Box();
+    assert full != null;
+    var text as String? = null;
+    assert text == null;
+
+    // "$" and "{" made by escapes are only text
+    var x = 5;
+    echo! "\u{24}{x}";
+    echo! "\u{24}\u{7b}x}";
+    echo! "$\u{7b}x}";
+    echo! "${x}\u{24}{x}$${x}\u{24}";
+    const C = "a\u{24}{";
+    echo! C.length;
+end
