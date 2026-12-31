@@ -77,7 +77,8 @@
 غير مدعومة. تعريف إحداها بمعاملات ثابتة مقبول اليوم وقد يعمل لبعض أنواع المعاملات؛ وليس صحيحًا على كل ABI ولا يجوز
 الاعتماد عليه.
 
-## 8. الإضافات المقترحة
+## 8. التغييرات المعتمدة
 
-‏`signext` لـ `AnsiCharacter`؛ فحص `Char`؛ و `FFI.slice`؛ و `view.pointer()` كمعامل `external`. ولا يُقترح تحذير لدوال
-C الـ variadic لأن المترجم لا يستطيع معرفتها.
+يُمرر `AnsiCharacter` كما يُمرر `char` في C على الهدفين (موقّع على كليهما؛ لا تفترض ذلك لمنصات أخرى: عرّف `signed char`
+أو `unsigned char`، أي `Int8` أو `Byte`، عندما يهم). ويُفحص `Char` و `WideCharacter` القادمان من C. و `ForeignSlice`
+عبر `FFI.slice`؛ و `view.pointer()` من `MutableView` كمعامل `external`.

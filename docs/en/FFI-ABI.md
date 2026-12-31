@@ -79,7 +79,9 @@ no plan to emulate C calls on the VM. `OwnedBuffer` works on both, but lending i
 Not supported. Declaring one with fixed parameters is accepted today and may work for some argument
 types; it is not correct on every ABI and must not be relied on.
 
-## 8. Proposed additions
+## 8. Approved changes
 
-`signext` for `AnsiCharacter`; validation of `Char`; `FFI.slice`; `view.pointer()` as an `external`
-argument; a warning is **not** proposed for variadic C functions, since the compiler cannot know one.
+`AnsiCharacter` is passed as C `char` is on the two targets (signed on both; do not assume it of other
+platforms: declare `signed char` or `unsigned char`, that is `Int8` or `Byte`, when it matters).
+`Char` and `WideCharacter` from C are validated. `ForeignSlice` through `FFI.slice`; `view.pointer()` of a
+`MutableView` as an `external` argument.

@@ -2,8 +2,8 @@
 
 [English](../en/FFI-RFC.md) | [العربية](FFI-RFC.md)
 
-**الحالة: مقترح، غير معتمد.** الأقسام الموصوفة بأنها *منفذة* تصف المترجم عند commit `814f71b`، وكل ما عدا ذلك
-اقتراح لا ينفذه أي كود. المرافقان: [‏C ABI](FFI-ABI.md) و [خطة التنفيذ والاختبار](FFI-PLAN.md).
+**الحالة: معتمد بشروط (31 ديسمبر 2026)، وقيد التنفيذ.** جدول الفحص يصف المترجم عند commit `814f71b` قبل هذا
+العمل. المنفذ موصوف في [‏Systems](SYSTEMS.md). المرافقان: [‏C ABI](FFI-ABI.md) و [خطة التنفيذ والاختبار](FFI-PLAN.md).
 
 ## 1. فحص الموجود
 
@@ -51,7 +51,7 @@
 
 ### التمثيل
 
-نص C هو `Slice of Byte` (أو `Slice of WideCharacter`) آخر عنصر فيه 0، في الذاكرة اليدوية. لا نوع جديدًا في
+نص C هو `Slice of Byte` (ولـ UTF-16 ‏`Slice of Word`) آخر عنصر فيه 0، في الذاكرة اليدوية. لا نوع جديدًا في
 المرحلة 1: الـ slice عنده أصلًا حدود و `Memory.free` و `--check-memory`.
 
 ```nawa fragment
@@ -69,7 +69,7 @@ end
 | `FFI.utf8Length(s)` | عدد bytes ‏`s` في UTF-8 | |
 | `FFI.utf8(s)` | `Slice of Byte` بلا terminator | |
 | `FFI.cString(s)` | `Slice of Byte` مع terminator | NUL داخل `s` |
-| `FFI.utf16CString(s)` | `Slice of WideCharacter` مع terminator | NUL داخل `s` |
+| `FFI.utf16CString(s)` | `Slice of Word` (وحدات ترميز) مع terminator | NUL داخل `s` |
 | `FFI.textFromUtf8(slice)` | `String` من الـ slice كله | UTF-8 غير صالح |
 | `FFI.textFromCString(p, limit)` | `String` حتى أول 0 | لا 0 خلال `limit` بايت؛ UTF-8 غير صالح |
 | `FFI.textFromUtf16CString(p, limit)` | `String` | لا 0 خلال `limit`؛ نصف surrogate |
@@ -118,33 +118,29 @@ end
 مدعوم لأنه لا يصل إلى allocator ‏NAWA. **من C إلى NAWA:** إما الاحتفاظ بالمؤشر واستدعاء دالة تحرير المكتبة في
 `defer`، أو النسخ إلى ذاكرة NAWA وتحرير الأصل فورًا. ويبقى `move` لـ `OwnedBuffer` إلى `external` مرفوضًا.
 
-### مؤشر وطول من الخارج
+### الذاكرة الأجنبية: نوع صريح
 
-```nawa fragment
-external function lib_data(length as Pointer of Int) as Pointer? of Byte;
-external function lib_free(data as Pointer of Byte);
+`FFI.slice of T(pointer, length)` (‏unsafe) تعطي **`ForeignSlice of T`**، نوعًا مستقلًا بنفس كلمتي الـ slice. المؤشرات
+والـ slices العادية تبقى بفحص `--check-memory` الصارم، ولا توجد قاعدة تمرر عنوانًا مجهولًا.
 
-unsafe
-    var length = Memory.allocate of Int(1);
-    defer Memory.free(length);
-    var data = lib_data(length.pointer());
-    if data != null then
-        defer lib_free(data);
-        var view = FFI.slice of Byte(data, length[0]);   // مقترح
-        var text = FFI.textFromUtf8(view);
-    end
-end
-```
+| العملية | السلوك |
+| --- | --- |
+| الإنشاء | طول سالب، أو فيض في الحجم أو العنوان، أو عدم محاذاة: خطأ. ومدى يلمس ذاكرة تعرفها NAWA (كتلة حية، أو محررة ما زالت محتجزة، أو owned buffer): خطأ |
+| `f[i]` و `f[i] = v` و `f.fill(v)` | مفحوصة الحدود؛ ومع `--check-memory` يجب أن يظل المدى لا يلمس ذاكرة NAWA |
+| `f[a..<b]` و `f.slice(a, b)` | مفحوصة الحدود، وتبقى أجنبية |
+| `f.copyTo(slice)` و `f.copyFrom(slice)` | جانب NAWA يُفحص بصرامة، والأجنبي كما سبق |
+| `f.pointer()` و `f.at(i)` | `Pointer of T` لإعادته إلى C؛ والقراءة خلاله تُفحص بصرامة |
+| التحرير | لا يوجد: `Memory.free(f)` لا يُترجم؛ وتحرير `f.pointer()` خطأ وقت التشغيل |
+| طول 0 | مسموح لأي عنوان غير null ومحاذى؛ ولا يُقرأ منه شيء |
 
-‏`FFI.slice of T(pointer, length)` هي عملية المترجم الجديدة الوحيدة. تحتاج `unsafe`، وتتأكد أن `length` غير سالب،
-وأن `length * size` لا يفيض، وأن العنوان محاذى، ثم تعطي `Slice` مفحوص الحدود. لا تستطيع التأكد أن الذاكرة بهذا
-الطول فعلًا. ولا تملك شيئًا: `Memory.free` لها خطأ وقت التشغيل. المؤشر null مع طول 0 يعالجه فحص `?` عند المستدعي؛
-‏NAWA لا تخترع له slice.
+الطول المعلن تأكيد من المبرمج. لا تستطيع NAWA معرفة الحجم أو العمر الحقيقي لذاكرة يملكها C، و `--check-memory` لا
+يجعل الكود الأجنبي آمنًا. وما يعيده C من داخل ذاكرة NAWA (كما يفعل `strchr`) يُستعمل عبر slice ‏NAWA الذي يغطيه أصلًا.
 
 ### إعارة OwnedBuffer لـ C
 
-المقترح: `view.pointer()` على `View` أو `MutableView`، **مكتوبًا مباشرة كمعامل لاستدعاء `external` فقط**، داخل
-`unsafe`.
+`view.pointer()` موجودة على **`MutableView` فقط** (ليس في NAWA ‏`const` يحمي `View`)، مكتوبة مباشرة كمعامل لاستدعاء
+`external`. لا يمكن تخزينها ولا إعادتها ولا التقاطها ولا إرسالها لـ task ولا تحويلها ولا تمريرها لدالة NAWA. ولا
+يُعار لدالة external تعيد مؤشرًا لأنها قد تسلم العنوان المعار. وتستمر الاستعارة طوال الاستدعاء كله.
 
 ```nawa fragment
 var data = owned Buffer of Byte(4096);
@@ -155,9 +151,8 @@ borrow mut data as view
 end
 ```
 
-بذلك لا يستطيع كود NAWA الآمن الاحتفاظ بالمؤشر بعد انتهاء الاستعارة. أما C فيستطيع، وهو سلوك غير معرف. ولا يمكن
-كشف تمرير `View` إلى معامل C قابل للتعديل لأن NAWA بلا `const`: كتابة C خلاله تكسر قواعد الاستعارة وهي خطأ
-المبرمج. والـ buffer بطول صفر يعطي مؤشرًا غير null لا تجوز قراءته.
+على C ألا يحتفظ بالمؤشر ولا يحرره ولا يستعمله لاحقًا، وألا يكتب خارج الـ buffer: التزامات لا يستطيع المترجم فحصها.
+والـ buffer بطول صفر يعطي مؤشرًا محاذى غير null لا يجوز استعماله.
 
 ### السعة والطول المهيأ
 
@@ -166,9 +161,8 @@ end
 
 ### ‏use after free و double free
 
-الحدود كما هي: يُكشفان مع `--check-memory` فقط، وما دامت الكتلة محتجزة. والذاكرة الأجنبية خارج الفحصين. التغيير
-المطلوب للعيب 2: يسمح وضع الفحص بالعناوين المجهولة، ويظل يكشف كتل NAWA المحررة وتجاوز نهايتها، بوضع bytes حراسة
-حول كل كتلة NAWA في هذا الوضع. الثمن: العنوان العشوائي البعيد عن أي كتلة لن يُبلَّغ عنه.
+لا يتغير شيء لذاكرة NAWA: يُكشف مع `--check-memory` ما دامت الكتلة محتجزة. وفي البرامج التي تستعمل foreign slices
+تُحتجز الـ owned buffers المحررة أيضًا. الذاكرة الأجنبية بلا تتبع عمر.
 
 ## 5. ما لا يستطيع المترجم حمايته
 

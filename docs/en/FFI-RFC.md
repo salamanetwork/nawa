@@ -2,8 +2,9 @@
 
 [English](FFI-RFC.md) | [العربية](../ar/FFI-RFC.md)
 
-**Status: Proposed, not approved.** Sections marked *Implemented* describe the compiler at commit
-`814f71b`. Everything else is a proposal; no code implements it. Companions:
+**Status: conditionally approved (31 December 2026), being implemented.** The audit table describes
+the compiler at commit `814f71b`, before this work. What is implemented is described in
+[Systems](SYSTEMS.md). Companions:
 [C ABI](FFI-ABI.md) and [implementation and test plan](FFI-PLAN.md).
 
 ## 1. Audit of what exists
@@ -54,7 +55,7 @@ Checked against the source and with small programs on Linux x86-64.
 
 ### Representation
 
-A C string is a `Slice of Byte` (or `Slice of WideCharacter`) whose last element is 0, in manual
+A C string is a `Slice of Byte` (or, for UTF-16, `Slice of Word`) whose last element is 0, in manual
 memory. No new type in Phase 1: the slice already has bounds, `Memory.free` and `--check-memory`.
 
 ```nawa fragment
@@ -72,7 +73,7 @@ end
 | `FFI.utf8Length(s)` | bytes of `s` in UTF-8 | |
 | `FFI.utf8(s)` | `Slice of Byte`, no terminator | |
 | `FFI.cString(s)` | `Slice of Byte` with terminator | a NUL inside `s` |
-| `FFI.utf16CString(s)` | `Slice of WideCharacter` with terminator | a NUL inside `s` |
+| `FFI.utf16CString(s)` | `Slice of Word` (code units) with terminator | a NUL inside `s` |
 | `FFI.textFromUtf8(slice)` | `String`, the whole slice | invalid UTF-8 |
 | `FFI.textFromCString(p, limit)` | `String` up to the first 0 | no 0 within `limit` bytes; invalid UTF-8 |
 | `FFI.textFromUtf16CString(p, limit)` | `String` | no 0 within `limit`; a lone surrogate |
@@ -125,34 +126,32 @@ giving C a block to free is not supported, because C has no access to NAWA's all
 either keep the pointer and call the library's free function in a `defer`, or copy into NAWA memory and
 free the original at once. `move` of an `OwnedBuffer` into an `external` stays refused.
 
-### Foreign pointer and length
+### Foreign memory: an explicit type
 
-```nawa fragment
-external function lib_data(length as Pointer of Int) as Pointer? of Byte;
-external function lib_free(data as Pointer of Byte);
+`FFI.slice of T(pointer, length)` (unsafe) gives a **`ForeignSlice of T`**, a type of its own with the
+same two words as a slice. Ordinary pointers and slices keep the strict checks of `--check-memory`;
+there is no rule that lets an unknown address through.
 
-unsafe
-    var length = Memory.allocate of Int(1);
-    defer Memory.free(length);
-    var data = lib_data(length.pointer());
-    if data != null then
-        defer lib_free(data);
-        var view = FFI.slice of Byte(data, length[0]);   // proposed
-        var text = FFI.textFromUtf8(view);
-    end
-end
-```
+| Operation | Behaviour |
+| --- | --- |
+| construction | negative length, size or address overflow, misalignment: error. A range that touches memory NAWA knows (a live block, a freed block still held, an owned buffer): error |
+| `f[i]`, `f[i] = v`, `f.fill(v)` | bounds checked; under `--check-memory` the range must still not touch NAWA memory |
+| `f[a..<b]`, `f.slice(a, b)` | bounds checked, stays foreign |
+| `f.copyTo(slice)`, `f.copyFrom(slice)` | the NAWA side is checked strictly, the foreign side as above |
+| `f.pointer()`, `f.at(i)` | a `Pointer of T` for passing back to C; reading through it is checked strictly |
+| release | there is none: `Memory.free(f)` does not compile; freeing `f.pointer()` is an error at run time |
+| length 0 | allowed for any non-null aligned address; nothing can be read |
 
-`FFI.slice of T(pointer, length)` is the one new compiler operation. It needs `unsafe`, checks that
-`length` is not negative, that `length * size` does not overflow and that the address is aligned, then
-gives a bounds-checked `Slice`. It cannot check that the memory really is that long. It owns nothing:
-`Memory.free` of it is an error at run time. A null pointer with length 0 is handled by the caller's
-`?` check; NAWA does not invent a slice for it.
+The declared length is the programmer's assertion. NAWA cannot know the real size or lifetime of
+memory C owns, and `--check-memory` does not make foreign code safe. Memory C gives back that lies
+inside NAWA memory (as `strchr` does) is used through the NAWA slice that already covers it.
 
 ### OwnedBuffer lent to C
 
-Proposed: `view.pointer()` on a `View` or `MutableView`, **only written directly as an argument of an
-`external` call**, inside `unsafe`.
+`view.pointer()` exists on a **`MutableView` only** (NAWA has no `const` to protect a `View`), written
+directly as an argument of an `external` call. It cannot be stored, returned, captured, sent to a
+task, converted or passed to a NAWA function. An external function that gives back a pointer cannot
+be lent to, since it could hand the lent address on. The borrow lasts through the whole call.
 
 ```nawa fragment
 var data = owned Buffer of Byte(4096);
@@ -163,10 +162,8 @@ borrow mut data as view
 end
 ```
 
-Safe NAWA code can then never keep the pointer past the borrow. C still can; that is undefined
-behaviour. A `View` passed as a mutable C parameter cannot be detected, since NAWA has no `const`: C
-writing through it breaks the borrow rules and is the programmer's error. A zero-length buffer gives a
-non-null pointer that must not be read.
+C must not keep, free or use the pointer later, and must not write outside the buffer: obligations the
+compiler cannot check. A zero-length buffer gives an aligned non-null pointer that must not be used.
 
 ### Capacity and initialized length
 
@@ -176,10 +173,8 @@ slicing does that.
 
 ### Use after free and double free
 
-Unchanged limits: found only with `--check-memory`, and only while the block is held. Foreign memory is
-outside both checks. Required change for defect 2: the checked mode must let unknown addresses pass,
-and keep finding freed NAWA blocks and overruns, by putting guard bytes around each NAWA block in that
-mode. The price: a wild address far from any block is no longer reported.
+For NAWA memory nothing changes: found with `--check-memory` while the block is held. Freed owned
+buffers are held too in programs that use foreign slices. Foreign memory has no lifetime tracking.
 
 ## 5. What the compiler cannot protect
 

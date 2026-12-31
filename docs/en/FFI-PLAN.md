@@ -2,7 +2,7 @@
 
 [English](FFI-PLAN.md) | [العربية](../ar/FFI-PLAN.md)
 
-**Proposed, not approved.** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
+**Approved with conditions (31 December 2026).** Design: [FFI RFC](FFI-RFC.md), [C ABI](FFI-ABI.md).
 
 ## 1. Phases
 
@@ -10,7 +10,7 @@ Each ends with tests on Linux and Windows and a review.
 
 | Phase | Content |
 | --- | --- |
-| 1.0 | Fix defects 1, 3, 5, 6; checked mode accepts foreign memory (defect 2) |
+| 1.0 | Fix defects 1, 3, 5, 6; foreign memory is read through explicit foreign access (defect 2) |
 | 1.1 | `Nawa.FFI` strings: lengths, `cString`, UTF-16, conversions back, `FfiError` |
 | 1.2 | `FFI.slice of T(pointer, length)` |
 | 1.3 | Aligned `OwnedBuffer` storage (defect 4), then `view.pointer()` for `external` arguments |
@@ -25,7 +25,7 @@ Each ends with tests on Linux and Windows and a review.
 | `selfhost/Llvm.nw` | `signext` for `char`; `Char` check; the new natives |
 | `selfhost/Loader.nw`, `src/loader.rs` | the library file list |
 | `selfhost/Report.nw`, `Checker.nw` | defects 5 and 6 |
-| `runtime/native.rs` | guard bytes, foreign addresses, foreign slices |
+| `runtime/native.rs` | ranges NAWA knows, foreign slices |
 | `runtime/lib.rs` | UTF-8 and UTF-16 conversion and validation |
 | `src/owned.rs` | aligned storage |
 | VM, NIR format, parser | no change |
@@ -56,7 +56,7 @@ Each row runs native with a small C fixture, also with `--check-memory` and `NAW
 ## 4. Benchmarks
 
 Median of 9 runs with the range, before and after: converting 100 bytes and 1 MB each way; a loop of
-`FFI.slice` indexing against `p.offset(i).read()`; a checked build with guard bytes (time and memory);
+`FFI.slice` indexing against `p.offset(i).read()`; a checked build (time and memory);
 size of a program that uses no FFI (must not grow measurably).
 
 ## 5. Deferred
@@ -64,15 +64,14 @@ size of a program that uses no FFI (must not grow measurably).
 Export, object files, static and shared libraries, callbacks, variadics, structs by value, C++ ABI,
 loading at run time, freestanding, own linker or back end, NIR version 6, reborrowing.
 
-## 6. Decisions for the owner
+## 6. Decisions of the review
 
-| # | Decision | Recommendation |
-| --- | --- | --- |
-| 1 | Fix the seven audit items before new features (item 7 stays documented) | yes, as Phase 1.0 |
-| 2 | C strings as slices, no `CString` type | yes |
-| 3 | `FfiError` rather than `null` for refused conversions | yes |
-| 4 | Add `FFI.slice of T` | yes |
-| 5 | `view.pointer()` only as an `external` argument | yes |
-| 6 | Checked mode: unknown addresses pass, guard bytes instead | yes, losing wild-pointer reports |
-| 7 | No target-dependent C types yet | yes |
-| 8 | Symbol renaming syntax | later |
+| # | Decision |
+| --- | --- |
+| 1 | Fix the audited defects: approved |
+| 2 | C strings as slices, no `CString` type: approved |
+| 3 | `FfiError` for refused conversions: approved |
+| 4 | `FFI.slice of T`: approved, with an explicit foreign type and no free right |
+| 5 | Lending: `MutableView` only, as a direct `external` argument |
+| 6 | Accepting unknown addresses in checked mode: **rejected** |
+| 7 | NIR version 5 kept; no target-dependent C types; no symbol renaming |
