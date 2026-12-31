@@ -61,8 +61,19 @@ function misplaced(one as String) as String
     return "'@deprecated' is written before a function";
 end
 
+// A declaration seen by a parser that was asked to "note()" them, for the
+// documentation tool (Docs.nw): what it is, where it stands, and the tokens of
+// its header ("first" to "last", attributes and modifiers included)
+record Declared(kind as String, name as String, owner as String, visibility as String,
+                first as Int, last as Int, params as Array of String);
+
 class Parser
     private
+        // Only the documentation tool notes declarations; nothing else pays
+        var noting as Bool = false;
+        var owner_ as String = "";          // The class, record ... we are inside
+        var visibility_ as String = "";
+        var began as Int = -1;              // First token of the declaration being read
         var tokens as Array of Token = [];  // Always ends with Eof
         var pos as Int = 0;                 // The next token to read
         var depth as Int = 0;               // How deep we are inside the code
@@ -80,6 +91,26 @@ class Parser
     end
 
     public
+        // What was declared, when "note()" was asked for
+        property declared as Array of Declared = [];
+
+        function note()
+            self.noting = true;
+        end
+
+        // A declaration whose header is the tokens from "first" to the last taken
+        function declares(kind as String, name as String, first as Int,
+                          params as Array of ParamDecl = [])
+            if self.noting and first >= 0 then
+                var names as Array of String = [];
+                for one in params do
+                    names.add(one.name);
+                end
+                self.declared.add(new Declared(kind, name, self.owner_, self.visibility_, first,
+                                               self.pos - 1, names));
+            end
+        end
+
         // "depth" is given when this parser reads the code inside a text, so
         // that the count goes on from the parser around it
         function Parser(tokens as Array of Token, depth as Int = 0) as Self
@@ -921,6 +952,8 @@ class Parser
         end
 
         function declaration(program as ProgramTree) throws ParseError, LexError
+            var first = self.pos;
+            self.began = first;
             if self.isSymbol("At") then
                 while self.isSymbol("At") do
                     self.attributes_.add(self.attribute());
@@ -975,6 +1008,7 @@ class Parser
                 self.advance(); // =
                 var kind = self.typeName();
                 self.semicolon();
+                self.declares("type", name, first);
                 program.addAliases(new AliasDecl(name, kind, line));
             else if self.isName("extend") and next == TokenKind.Keyword("function") then
                 // "extend function f(...)" (Extends.nw)
@@ -998,6 +1032,7 @@ class Parser
         // "external function name(a as Int32, b as RawPointer) as Int32;": a
         // function of a C library. Nothing is known of it, so it is unsafe
         function externalFunction() as FunctionDecl throws ParseError, LexError
+            var first = self.began;
             self.advance(); // external
             var made = self.signature();
             var plain = made.generics.length == 0 and made.errors.length == 0;
@@ -1008,6 +1043,7 @@ class Parser
                 throw self.fail("an external function has no 'of', 'throws' or default values");
             end
             self.semicolon();
+            self.declares("external function", made.name, first, made.params);
             made.isExternal = true;
             made.isUnsafe = true;
             return made;
@@ -1180,11 +1216,21 @@ class Parser
         end
 
         function wholeFunction() as FunctionDecl throws ParseError, LexError
+            var first = self.began;
+            self.began = -1;        // A local function is not documented
             var unsafe_ = self.isUnsafeFunction();
             if unsafe_ then
                 self.advance();
             end
             var made = self.signature();
+            var what = "function";
+            if self.owner_ != "" then
+                what = "method";
+                if made.name == self.owner_ then
+                    what = "constructor";
+                end
+            end
+            self.declares(what, made.name, first, made.params);
             for one in self.attributes_ do
                 made.addAttribute(one);
             end
@@ -1201,9 +1247,12 @@ class Parser
             if not self.isWord("function") then
                 throw self.fail("expected 'function'");
             end
+            var first = self.began;
+            self.began = -1;
             var made = self.signature();
             made.isNative = true;
             self.semicolon();
+            self.declares("native function", made.name, first, made.params);
             return made;
         end
 
@@ -1219,6 +1268,8 @@ class Parser
                     throw self.fail("expected the test's name in quotes");
             end
             self.advance();
+            self.declares("test", made.name, self.began);
+            self.began = -1;
             made.body = self.block();
             self.end_();
             made.returns = [namedType("Void")];
@@ -1229,6 +1280,7 @@ class Parser
         // const NAME as Type = value;    Without "as", the value must be a
         // literal, and the type is read from it
         function constantDeclaration(visible as Bool) as FieldDecl throws ParseError, LexError
+            var first = self.began;
             self.advance(); // const
             var name = self.name();
             var declared = self.optionalType();
@@ -1258,6 +1310,7 @@ class Parser
                 declared.add(namedType(found));
             end
             self.semicolon();
+            self.declares("constant", name, first);
             return new FieldDecl(name, declared[0], [value], visible, true);
         end
 
@@ -1272,11 +1325,16 @@ class Parser
             end
             var methods as Array of FunctionDecl = [];
             var bodies as Array of Bool = [];
+            self.declares("interface", name, self.began);
+            var outer = self.owner_;
+            self.owner_ = name;
             while not self.word("end") do
                 if not self.isWord("function") then
                     throw self.fail("expected 'function' or 'end'");
                 end
+                var first = self.pos;
                 var found = self.signature();
+                self.declares("method", found.name, first, found.params);
                 for one in found.params do
                     if one.fallback.length > 0 then
                         throw self.fail("an interface method cannot have default values");
@@ -1292,6 +1350,7 @@ class Parser
                 methods.add(found);
                 bodies.add(body);
             end
+            self.owner_ = outer;
             return new InterfaceDecl(name, parents, methods, bodies, line);
         end
 
@@ -1308,6 +1367,7 @@ class Parser
                 else
                     throw self.fail("a macro name ends with '!'");
             end
+            var header = self.began;
             self.expect("LParen", "'('");
             var params as Array of String = [];
             if not self.eat("RParen") then
@@ -1325,6 +1385,8 @@ class Parser
                 end
                 self.expect("RParen", "')'");
             end
+            self.declares("macro", name, header);
+            self.began = -1;
             var body = self.block();
             self.end_();
             return new MacroDecl(name, params, body, line);
@@ -1336,7 +1398,11 @@ class Parser
             self.advance(); // extend
             var target = self.typeName();
             var methods as Array of ExtensionMethod = [];
+            self.declares("extension", target.name, self.began);
+            var outer = self.owner_;
+            self.owner_ = target.name;
             while not self.word("end") do
+                self.began = self.pos;
                 var mutating = self.isName("mutating");
                 if mutating then
                     self.advance();
@@ -1350,6 +1416,7 @@ class Parser
                     throw self.fail("expected 'function' or 'end'");
                 end
             end
+            self.owner_ = outer;
             return new ExtensionDecl(target, methods, line);
         end
 
@@ -1371,7 +1438,11 @@ class Parser
             var base = self.typeName();
             var names as Array of String = [];
             var values as Array of Expr = [];
+            self.declares("enum", name, self.began);
+            var outer = self.owner_;
+            self.owner_ = name;
             while not self.word("end") do
+                var first = self.pos;
                 if not self.word("define") then
                     throw self.fail("expected 'define' or 'end'");
                 end
@@ -1381,7 +1452,9 @@ class Parser
                 end
                 values.add(self.expression());
                 self.semicolon();
+                self.declares("enum member", names[names.length - 1], first);
             end
+            self.owner_ = outer;
             program.addEnums(new EnumDecl(name, base, names, values, line));
         end
 
@@ -1396,7 +1469,12 @@ class Parser
             base.isOpen = true;
             base.isAbstract = true;
             var cases as Array of ClassDecl = [];
+            self.declares("enum", name, self.began);
+            var outer = self.owner_;
+            self.owner_ = name;
             while not self.word("end") do
+                var first = self.pos;
+                self.began = first;
                 if self.isWord("function") then
                     base.addMethods(new MethodDecl(self.wholeFunction(), true));
                     continue;
@@ -1422,6 +1500,7 @@ class Parser
                     self.expect("RParen", "')'");
                 end
                 self.semicolon();
+                self.declares("enum case", caseName.split(".")[1], first);
                 if base.cases.contains(caseName) then
                     throw self.fail("this case is written twice");
                 end
@@ -1431,6 +1510,7 @@ class Parser
                 made.parent = name;
                 cases.add(made);
             end
+            self.owner_ = outer;
             if cases.length == 0 then
                 throw self.fail("an enum needs at least one case");
             end
@@ -1460,9 +1540,14 @@ class Parser
             // "class Point(x as Int)": the fields and the constructor in one
             var primary as Array of ParamDecl = [];
             var written = self.isSymbol("LParen");
+            var first = self.began;
+            var outer = self.owner_;
+            self.owner_ = name;
             if written then
                 primary = self.fieldList();
             end
+            self.owner_ = outer;
+            self.began = first;
             var made = self.classRest(name, line);
             made.generics = generics;
             made.isOpen = isOpen;
@@ -1493,6 +1578,7 @@ class Parser
         function fieldParams(params as Array of ParamDecl) throws ParseError, LexError
             var defaults = false;
             while true do
+                var first = self.pos;
                 var name = self.name();
                 if not self.word("as") then
                     throw self.fail("expected 'as'");
@@ -1506,6 +1592,7 @@ class Parser
                     throw self.fail("parameters with defaults must come last");
                 end
                 defaults = defaults or fallback.length > 0;
+                self.declares("field", name, first);
                 params.add(new ParamDecl(name, kind, fallback, false, ""));
                 if not self.eat("Comma") then
                     break;
@@ -1534,7 +1621,11 @@ class Parser
                 var none as Array of Expr = [];
                 bare.add(new ParamDecl(one.name, one.kind, none, false, ""));
             end
+            // (a class without a name has nothing to document)
+            var noting = self.noting;
+            self.noting = false;
             var made = self.classRest(name, line);
+            self.noting = noting;
             if bare.length > 0 then
                 addRecordParts(made, bare);
             end
@@ -1555,6 +1646,13 @@ class Parser
             if self.word("implements") then
                 made.interfaces = self.qualifiedList();
             end
+            // (a class written inside an expression has no name to document)
+            var outer = self.owner_;
+            var shown = self.visibility_;
+            if self.began >= 0 then
+                self.declares("class", name, self.began);
+            end
+            self.owner_ = name;
             self.invariants(made);
             var stored as Array of String = [];     // Simple properties
             while true do
@@ -1575,6 +1673,12 @@ class Parser
                     var methods = made.methods.length;
                     var statics = made.statics.length;
                     var staticMethods = made.staticMethods.length;
+                    self.visibility_ = "private";
+                    if visible then
+                        self.visibility_ = "public";
+                    else if guarded then
+                        self.visibility_ = "protected";
+                    end
                     self.classMember(visible, made, stored);
                     // Everything this member added is protected
                     if guarded then
@@ -1594,6 +1698,8 @@ class Parser
                 end
             end
             self.end_();
+            self.owner_ = outer;
+            self.visibility_ = shown;
             // In the constructor "self.x" is the value itself, not the property
             var none as Array of Expr = [];
             for one in made.methods do
@@ -1616,6 +1722,8 @@ class Parser
 
         // One member: a const, a static, a method, a property or a field
         function classMember(visible as Bool, into as ClassDecl, stored as Array of String) throws ParseError, LexError
+            var first = self.pos;
+            self.began = first;
             var shared = self.word("static");
             if self.isWord("const") then
                 into.addStatics(self.constantDeclaration(visible));
@@ -1628,6 +1736,7 @@ class Parser
             if self.isName("abstract") and self.peek(1) == TokenKind.Keyword("function") then
                 self.advance();
                 var found = self.signature();
+                self.declares("method", found.name, first, found.params);
                 self.contracts(found);
                 self.semicolon();
                 into.addMethods(new MethodDecl(found, visible, true, false, true));
@@ -1654,6 +1763,7 @@ class Parser
                     fallback.add(self.expression());
                 end
                 self.semicolon();
+                self.declares("field", name, first);
                 into.addFields(new FieldDecl(name, kind, fallback, visible, false));
             else
                 throw self.fail("expected 'var', 'function' or 'end'");
@@ -1679,6 +1789,7 @@ class Parser
                 self.expect("Assign", "'=' (a static needs a value)");
                 var value = self.expression();
                 self.semicolon();
+                self.declares("static field", name, self.began);
                 into.addStatics(new FieldDecl(name, kind, [value], visible, false));
             end
         end
@@ -1702,6 +1813,8 @@ class Parser
                 fallback.add(self.expression());
             end
             var hidden = name + "#";
+            self.declares("property", name, self.began);
+            self.began = -1;
             var own = node(ExprKind.Member(node(ExprKind.SelfRef), hidden));
             var kept = new FieldDecl(hidden, kind, fallback, false, false);
             // "init": only the constructor gives it its value
@@ -1788,10 +1901,20 @@ class Parser
             var name = self.name();
             var unused as Array of String = [];
             var generics = self.genericNames(unused);
+            var first = self.began;
+            var what = "record";
+            if first >= 0 and self.tokens[first].kind == TokenKind.Ident("native") then
+                what = "native record";
+            else if first >= 0 and self.tokens[first].kind == TokenKind.Keyword("struct") then
+                what = "struct";
+            end
+            var outer = self.owner_;
+            self.owner_ = name;
             self.expect("LParen", "'('");
             var params as Array of ParamDecl = [];
             self.fieldParams(params);
             self.expect("RParen", "')'");
+            self.owner_ = outer;
             var interfaces as Array of String = [];
             if self.word("implements") then
                 interfaces = self.qualifiedList();
@@ -1799,15 +1922,20 @@ class Parser
             var made = recordClass(name, params, line);
             made.generics = generics;
             made.interfaces = interfaces;
-            if not self.eat("Semicolon") then
+            var semi = self.eat("Semicolon");
+            self.declares(what, name, first);
+            self.owner_ = name;
+            if not semi then
                 self.invariants(made);
                 while not self.word("end") do
                     if not self.startsFunction() then
                         throw self.fail("expected 'function' or 'end'");
                     end
+                    self.began = self.pos;
                     made.addMethods(new MethodDecl(self.wholeFunction(), true));
                 end
             end
+            self.owner_ = outer;
             return made;
         end
 

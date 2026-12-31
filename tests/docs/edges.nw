@@ -1,0 +1,92 @@
+import Nawa.IO;
+import Nawa.Types.*;
+
+@deprecated
+/// between attribute and function
+function a() end
+
+/// before attribute
+@unused
+/// second, orphaned
+function b() end
+
+/** Block.
+  * list:
+  */
+function c() end
+
+/**
+   - item
+   * other
+
+   ```
+   @notATag
+   ```
+   @param x: one
+     more.
+   @param x: twice
+   @param zz: nope
+   @param flags and pattern
+*/
+function d(x as Int, y as Int) end
+
+/** same line */ function e() end
+
+/// 😀 emoji
+/// مرحبا
+const S = "a"; /** trailing block */
+
+///
+/// after blank doc line
+///
+macro twice!(x as Expr)
+    x;
+end
+
+/// Extension
+extend String
+    /// Shout
+    function shout() as String
+        return self;
+    end
+end
+
+/// Native record
+native record N(v as Int32);
+
+/// External
+external function getpid() as Int32;
+
+/// Generic record
+record Box of T(value as T)
+    /// Gets
+    function get() as T
+        return self.value;
+    end
+end
+
+/// Type alias
+type Ints = Array of Int;
+
+interface I
+    /// default body
+    function g()
+    end
+end
+
+class K
+    /// orphan before section
+    public
+        var z as Int = 0; /// trailing field
+
+        function h()
+            var o = new class
+                public
+                    /// inside anonymous
+                    var q as Int = 0;
+                end
+            end;
+        end
+    end
+end
+/// at the very end

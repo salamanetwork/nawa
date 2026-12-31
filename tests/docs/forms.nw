@@ -1,0 +1,83 @@
+import Nawa.IO;
+
+/// @brief Adds two numbers.
+/// @param a: The first.
+/// @param b: الثاني.
+/// @return Their sum.
+/// @custom anything ${x}
+@deprecated("x")
+function add(a as Int, b as Int) as Int
+    return a + b; /// trailing
+end
+
+/** A point.
+ *
+ * More words.
+ */
+record Point(
+    /// The x
+    x as Int,
+    y as Int
+);
+
+//// decoration
+/**/
+/*** stars ***/
+/// detached
+
+function f()
+    var s = "/// not a doc";
+end
+
+/// stopped by a comment
+// ordinary
+const K = 1;
+
+/** Shape. */
+interface Shape
+    /// Area.
+    function area() as Float;
+end
+
+/// Colors
+enum Color as Int
+    /// red
+    define Red as 1;
+end
+
+enum Op
+    /// plus
+    define Add(a as Int);
+    define Nothing;
+end
+
+class C inherits Object implements Shape
+    public
+        /// A field
+        var v as Int = 0;
+        /// A property
+        property p as Int = 0;
+        /// Built
+        function C() as Self
+        end
+        /// Area
+        override function area() as Float
+            return 0.0;
+        end
+        static var count as Int = 0;
+        /// A const
+        const Z = 2;
+    end
+end
+
+/// A test
+test "t"
+    assert true;
+end
+
+extend String
+    /** Said loud. */
+    function loud() as String
+        return self + "!";
+    end
+end

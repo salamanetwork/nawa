@@ -1,0 +1,46 @@
+import Nawa.IO;
+
+/// @brief Adds two numbers.
+/// @param a: The first one.
+/// @requires a >= 1000 (said here only: a tag checks nothing)
+/// @effects None.
+function add(a as Int, b as Int) as Int
+    return a + b;
+end
+
+/** A counter. @deprecated not an attribute, so nothing warns */
+class Counter
+    public
+        /// How many so far
+        var count as Int = 0;
+
+        /**
+         * One more.
+         * @return The new count.
+         */
+        function next() as Int
+            self.count += 1;
+            return self.count;
+        end
+    end
+end
+
+/// الأشكال
+enum Shape
+    /// مربع
+    define Square(side as Int);
+    define Nothing;
+end
+
+function main() as Void
+    /// a doc on a statement documents nothing
+    var counter = new Counter();
+    counter.next();
+    echo! add(counter.next(), 3);
+    echo! "/** not a doc */ /// nor this";
+    var shape = Shape.Square(4);
+    echo! match shape
+        case Square(side) => side;
+        else => 0;
+    end;
+end

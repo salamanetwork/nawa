@@ -1,0 +1,563 @@
+// Documentation comments and their metadata (NDCM), for tools. Nothing here is
+// used when a program is run or built: the compiler skips every comment.
+//
+// The text is read by the ordinary Lexer (which keeps the comments when asked)
+// and the ordinary Parser (which notes the declarations when asked). This file
+// only puts the two together and writes the result as JSON. The rules are in
+// docs/en/DOCUMENTATION-COMMENTS.md and docs/en/DOCUMENTATION-METADATA.md
+import Nawa.Text;
+import Lexer;
+import Parser;
+import Source;
+import Token;
+
+// The version of the JSON this writes. A change that breaks a reader of it
+// makes this number go up
+const FORMAT_VERSION = 1;
+
+// A tag of a documentation comment: "@name text"
+class Tag
+    public
+        property name as String = "";
+        property text as String = "";
+        function Tag(name as String, text as String) as Self
+            self.name = name;
+            self.text = text;
+        end
+        function append(line as String)
+            self.text = self.text + "\n" + line;
+        end
+        function tidy()
+            self.text = self.text.trim();
+        end
+    end
+end
+
+// A comment or a run of "///" lines: pieces "first" to "last" of the text
+record DocBlock(style as String, first as Int, last as Int);
+
+// Reads one file. "validate" also asks for warnings about the tags
+function documentationOf(path as String, source as String, validate as Bool) as String
+        throws LexError, ParseError, PositionError
+    var lexer = new Lexer(source);
+    lexer.keep();
+    var parser = new Parser(lexer.tokenize());
+    parser.note();
+    parser.file();
+    return new Extractor(path, source, lexer.pieces, validate).write(parser.declared);
+end
+
+class Extractor
+    private
+        var path as String = "";
+        var source as String = "";
+        var pieces as Array of Piece = [];
+        var validate as Bool = false;
+        var map as SourceMap = new SourceMap("");
+        var tokenAt as Array of Int = [];   // The piece of each token
+        var lineAt as Array of Int = [];    // The line (from 1) each piece starts on
+        var used as Array of Bool = [];     // Is a doc piece part of a declaration's doc?
+        var warnings as Array of String = [];
+    end
+
+    public
+        function Extractor(path as String, source as String, pieces as Array of Piece,
+                           validate as Bool) as Self
+            self.path = path;
+            self.source = source;
+            self.pieces = pieces;
+            self.validate = validate;
+            self.map = new SourceMap(source);
+            var line = 1;
+            for i in 0..<pieces.length do
+                var piece = pieces[i];
+                self.lineAt.add(line);
+                self.used.add(false);
+                if piece.kind == "token" then
+                    self.tokenAt.add(i);
+                end
+                for at in piece.from..<piece.to do
+                    if source[at] == '\n' then
+                        line += 1;
+                    end
+                end
+            end
+        end
+
+        // The whole answer, declarations in the order they are written
+        function write(declared as Array of Declared) as String throws PositionError
+            var ordered = declared.copy();
+            // (a class is noted after the fields of its header)
+            for i in 1..<ordered.length do
+                var one = ordered[i];
+                var at = i;
+                while at > 0 and ordered[at - 1].first > one.first do
+                    ordered[at] = ordered[at - 1];
+                    at -= 1;
+                end
+                ordered[at] = one;
+            end
+            var seen as Map of (String, Int) = [:];
+            var entries as Array of String = [];
+            for one in ordered do
+                var qualified = one.name;
+                if one.owner != "" then
+                    qualified = one.owner + "." + one.name;
+                end
+                var id = one.kind + " " + qualified;
+                var times = (seen[id] ?? 0) + 1;
+                seen[id] = times;
+                if times > 1 then
+                    id = id + "#${times}";
+                end
+                entries.add(self.declaration(one, id, qualified));
+            end
+            var orphans = self.orphans();
+            var made = new StringBuilder();
+            made.add("{\"format\":\"nawa-doc-metadata\",\"version\":${FORMAT_VERSION},");
+            made.add("\"file\":${quoted(self.path)},\n\"declarations\":[\n");
+            made.add(entries.join(",\n"));
+            made.add("\n],\n\"orphans\":[${orphans.join(",")}]");
+            if self.validate then
+                made.add(",\n\"warnings\":[${self.warnings.join(",")}]");
+            end
+            made.add("}");
+            return made.toString();
+        end
+    end
+
+    private
+        // ---------------------------------------------------- attachment
+        // The documentation written just before the token "token": only spaces
+        // and at most one new line may be between them, and before it nothing
+        // but spaces on its own first line
+        function docBefore(token as Int) as DocBlock?
+            var at = self.tokenAt[token] - 1;
+            at = self.back(at);
+            if at < 0 then
+                return null;
+            end
+            var kind = self.pieces[at].kind;
+            if (kind != "doc" and kind != "docblock") or self.trailing(at) then
+                return null;
+            end
+            var first = at;
+            if kind == "doc" then
+                // More "///" lines above, with nothing between
+                while true do
+                    var above = self.back(first - 1);
+                    if above < 0 or self.pieces[above].kind != "doc" or self.trailing(above) then
+                        break;
+                    end
+                    first = above;
+                end
+                return new DocBlock("line", first, at);
+            end
+            return new DocBlock("block", at, at);
+        end
+
+        // From piece "at" backwards, over spaces and one new line. A second new
+        // line is a blank line: nothing above it belongs to what is below
+        function back(at as Int) as Int
+            var lines = 0;
+            while at >= 0 do
+                var kind = self.pieces[at].kind;
+                if kind == "newline" then
+                    lines += 1;
+                    if lines > 1 then
+                        return -1;
+                    end
+                else if kind != "space" then
+                    return at;
+                end
+                at -= 1;
+            end
+            return -1;
+        end
+
+        // Is there code before this piece on the same line?
+        function trailing(at as Int) as Bool
+            var before = at - 1;
+            while before >= 0 do
+                var kind = self.pieces[before].kind;
+                if kind == "newline" then
+                    return false;
+                end
+                if kind == "token" then
+                    return true;
+                end
+                before -= 1;
+            end
+            return false;
+        end
+
+        // The first token after the attributes "@name(...)" of a declaration
+        function afterAttributes(token as Int, last as Int) as Int
+            while token < last and self.text(token) == "@" do
+                token += 2;         // "@" and the name
+                if token <= last and self.text(token) == "(" then
+                    var depth = 0;
+                    while token <= last do
+                        var found = self.text(token);
+                        token += 1;
+                        if found == "(" then
+                            depth += 1;
+                        else if found == ")" then
+                            depth -= 1;
+                            if depth == 0 then
+                                break;
+                            end
+                        end
+                    end
+                end
+            end
+            return token;
+        end
+
+        function orphans() as Array of String throws PositionError
+            var made as Array of String = [];
+            for i in 0..<self.pieces.length do
+                var kind = self.pieces[i].kind;
+                if (kind == "doc" or kind == "docblock") and not self.used[i] then
+                    var reason = "detached";
+                    if self.trailing(i) then
+                        reason = "trailing";
+                    end
+                    var raw = self.slice(self.pieces[i].from, self.pieces[i].to).replace("\r", "");
+                    made.add("{\"reason\":\"${reason}\",\"raw\":${quoted(raw)},"
+                        + "\"range\":${self.range(self.pieces[i].from, self.pieces[i].to)}}");
+                end
+            end
+            return made;
+        end
+
+        // ---------------------------------------------------- one declaration
+        function declaration(one as Declared, id as String, qualified as String) as String
+                throws PositionError
+            var start = self.afterAttributes(one.first, one.last);
+            var doc = self.docBefore(one.first);
+            if doc == null and start != one.first and start <= one.last then
+                doc = self.docBefore(start);
+            end
+            var header = new StringBuilder();
+            for token in start..one.last do
+                var at = self.tokenAt[token];
+                if token > start and self.tokenAt[token - 1] != at - 1 then
+                    header.add(" ");
+                end
+                header.add(self.text(token));
+            end
+            var from = self.pieces[self.tokenAt[one.first]].from;
+            var to = self.pieces[self.tokenAt[one.last]].to;
+            var made = new StringBuilder();
+            made.add("{\"id\":${quoted(id)},\"kind\":${quoted(one.kind)},\"name\":${quoted(one.name)},");
+            made.add("\"qualifiedName\":${quoted(qualified)},\"owner\":${quoted(one.owner)},");
+            made.add("\"visibility\":${quoted(one.visibility)},\"signature\":${quoted(header.toString())},");
+            made.add("\"source\":${self.range(from, to)},\"doc\":");
+            if doc == null then
+                made.add("null}");
+            else
+                for i in doc.first..doc.last do
+                    self.used[i] = true;
+                end
+                made.add(self.document(doc, one, qualified));
+                made.add("}");
+            end
+            return made.toString();
+        end
+
+        // ---------------------------------------------------- the text of a doc
+        function document(doc as DocBlock, one as Declared, qualified as String) as String
+                throws PositionError
+            var from = self.pieces[doc.first].from;
+            var to = self.pieces[doc.last].to;
+            var raw = self.slice(from, to).replace("\r", "");
+            var lines as Array of String = [];
+            if doc.style == "line" then
+                for i in doc.first..doc.last do
+                    var piece = self.pieces[i];
+                    if piece.kind == "doc" then
+                        lines.add(trimRight(withoutSpace(self.slice(piece.from + 3, piece.to))));
+                    end
+                end
+            else
+                lines = blockLines(self.slice(from + 3, to - 2).replace("\r", ""));
+            end
+            var text = lines.join("\n");
+
+            // Prose first, then the tags; a line in a ``` block is never a tag
+            var prose as Array of String = [];
+            var tags as Array of Tag = [];
+            var fenced = false;
+            for line in lines do
+                var name = "";
+                if not fenced then
+                    name = tagName(line.trim());
+                end
+                if line.trim().startsWith("```") then
+                    fenced = not fenced;
+                end
+                if name != "" then
+                    var written = line.trim();
+                    tags.add(new Tag(name, written[(name.length + 1)..<written.length].trim()));
+                else if tags.length > 0 then
+                    tags[tags.length - 1].append(line);
+                else
+                    prose.add(line);
+                end
+            end
+
+            // The brief is @brief, or else the first paragraph
+            var all = prose.join("\n").trim();
+            var brief = "";
+            var detailed = all;
+            var returns = "";
+            var params as Array of Tag = [];
+            var described as Array of String = [];
+            for tag in tags do
+                tag.tidy();
+                if tag.name == "brief" and brief == "" then
+                    brief = tag.text;
+                end
+            end
+            if brief == "" and all != "" then
+                var blank = all.indexOf("\n\n");
+                if blank == null then
+                    brief = all;
+                    detailed = "";
+                else
+                    brief = all[0..<blank].trim();
+                    detailed = all[blank..<all.length].trim();
+                end
+            end
+            if detailed != "" then
+                described.add(detailed);
+            end
+            var written as Array of String = [];
+            for tag in tags do
+                written.add("{\"name\":${quoted(tag.name)},\"text\":${quoted(tag.text)}}");
+                if tag.name == "description" then
+                    described.add(tag.text);
+                else if tag.name == "return" then
+                    if returns != "" then
+                        self.warn(qualified, "a second @return");
+                        returns += "\n";
+                    end
+                    returns += tag.text;
+                else if tag.name == "param" then
+                    params.add(parameter(tag.text));
+                end
+            end
+            if self.validate and (one.kind == "function" or one.kind == "method"
+                    or one.kind == "constructor" or one.kind == "native function"
+                    or one.kind == "external function") then
+                self.check(one, qualified, params);
+            end
+
+            var listed as Array of String = [];
+            for param in params do
+                listed.add("{\"name\":${quoted(param.name)},\"description\":${quoted(param.text)}}");
+            end
+            return "{\"style\":\"${doc.style}\",\"raw\":${quoted(raw)},\"text\":${quoted(text)},"
+                + "\"brief\":${quoted(brief)},\"detailed\":${quoted(described.join("\n\n"))},"
+                + "\"params\":[${listed.join(",")}],\"returns\":${quoted(returns)},"
+                + "\"tags\":[${written.join(",")}],\"range\":${self.range(from, to)}}";
+        end
+
+        // ---------------------------------------------------- optional checks
+        function check(one as Declared, qualified as String, params as Array of Tag)
+            var seen = new Set of String();
+            for param in params do
+                if param.name == "" then
+                    continue;
+                end
+                if seen.contains(param.name) then
+                    self.warn(qualified, "@param ${param.name} is written twice");
+                end
+                seen.add(param.name);
+                if not one.params.contains(param.name) then
+                    self.warn(qualified, "@param ${param.name}: there is no such parameter");
+                end
+            end
+            for name in one.params do
+                if not seen.contains(name) then
+                    self.warn(qualified, "no '@param ${name}:'");
+                end
+            end
+        end
+
+        function warn(declaration as String, message as String)
+            if self.validate then
+                self.warnings.add("{\"declaration\":${quoted(declaration)},\"message\":${quoted(message)}}");
+            end
+        end
+
+        // ---------------------------------------------------- places
+        function slice(from as Int, to as Int) as String
+            return self.source[from..<to];
+        end
+
+        function text(token as Int) as String
+            var piece = self.pieces[self.tokenAt[token]];
+            return self.slice(piece.from, piece.to);
+        end
+
+        // A half-open range, as SourceMap counts: lines and columns from 1 (in
+        // characters and in UTF-16 units) and byte offsets from 0
+        function range(from as Int, to as Int) as String throws PositionError
+            return "{\"start\":${self.place(from)},\"end\":${self.place(to)}}";
+        end
+
+        function place(at as Int) as String throws PositionError
+            // The piece that holds "at" gives the line
+            var low = 0;
+            var high = self.pieces.length - 1;
+            while low < high do
+                var middle = (low + high + 1) / 2;
+                if self.pieces[middle].from <= at then
+                    low = middle;
+                else
+                    high = middle - 1;
+                end
+            end
+            var line = self.lineAt[low];
+            var start = self.pieces[low].from;
+            for i in start..<at do
+                if self.source[i] == '\n' then
+                    line += 1;
+                end
+            end
+            // "\r" has no column
+            var column = 1;
+            var i = at - 1;
+            while i >= 0 and self.source[i] != '\n' do
+                if self.source[i] != '\r' and self.source[i] != '\u{feff}' then
+                    column += 1;
+                end
+                i -= 1;
+            end
+            return "{\"line\":${line},\"column\":${column},\"utf16Column\":${self.map.utf16Column(line, column)},"
+                + "\"byte\":${self.map.byteOf(at)}}";
+        end
+    end
+end
+
+// ---------------------------------------------------- text helpers
+function trimLeft(line as String) as String
+    var at = 0;
+    while at < line.length and line[at].isWhitespace() do
+        at += 1;
+    end
+    return line[at..<line.length];
+end
+
+function trimRight(line as String) as String
+    var end_ = line.length;
+    while end_ > 0 and line[end_ - 1].isWhitespace() do
+        end_ -= 1;
+    end
+    return line[0..<end_];
+end
+
+// One space after "///" or after the "*" of a block is not part of the text
+function withoutSpace(line as String) as String
+    if line.startsWith(" ") then
+        return line[1..<line.length];
+    end
+    return line;
+end
+
+// The lines between "/**" and "*/". When every line after the first starts
+// with "*", that margin is removed; otherwise the common indentation is, so a
+// Markdown list written with "*" stays
+function blockLines(inside as String) as Array of String
+    var lines = inside.split("\n");
+    var starred = true;
+    var indent = -1;
+    for i in 1..<lines.length do
+        var line = trimLeft(lines[i]);
+        if line != "" then
+            starred = starred and line.startsWith("*");
+            var spaces = lines[i].length - line.length;
+            if indent < 0 or spaces < indent then
+                indent = spaces;
+            end
+        end
+    end
+    var made as Array of String = [];
+    for i in 0..<lines.length do
+        var line = lines[i];
+        if i == 0 then
+            line = withoutSpace(line);
+        else if starred then
+            line = trimLeft(line);
+            if line != "" then
+                line = withoutSpace(line[1..<line.length]);
+            end
+        else if line.trim() != "" then
+            line = line[indent..<line.length];
+        end
+        made.add(trimRight(line));
+    end
+    while made.length > 0 and made[0] == "" do
+        made.removeAt(0);
+    end
+    while made.length > 0 and made[made.length - 1] == "" do
+        made.removeAt(made.length - 1);
+    end
+    return made;
+end
+
+// "param" of "@param x", or "" when the line does not begin with a tag
+function tagName(line as String) as String
+    if not line.startsWith("@") then
+        return "";
+    end
+    var end_ = 1;
+    while end_ < line.length and line[end_].isLetter() do
+        end_ += 1;
+    end
+    if end_ < line.length and not line[end_].isWhitespace() then
+        return "";
+    end
+    return line[1..<end_];
+end
+
+// "@param name: Description." gives the name and the description. Without
+// "name:" the whole text is kept and no name is guessed
+function parameter(text as String) as Tag
+    var end_ = 0;
+    while end_ < text.length and (text[end_].isLetter() or text[end_] == '_'
+            or (end_ > 0 and text[end_].isDigit())) do
+        end_ += 1;
+    end
+    if end_ > 0 and end_ < text.length and text[end_] == ':' then
+        return new Tag(text[0..<end_], text[(end_ + 1)..<text.length].trim());
+    end
+    return new Tag("", text);
+end
+
+// A JSON string
+function quoted(text as String) as String
+    var made = new StringBuilder();
+    made.add("\"");
+    for c in text do
+        match c
+            case '"' then made.add("\\\"");
+            case '\\' then made.add("\\\\");
+            case '\n' then made.add("\\n");
+            case '\r' then made.add("\\r");
+            case '\t' then made.add("\\t");
+            else
+                if c.code() < 32 then
+                    made.add("\\u00");
+                    made.add("0123456789abcdef"[c.code() / 16]);
+                    made.add("0123456789abcdef"[c.code() % 16]);
+                else
+                    made.add(c);
+                end
+        end
+    end
+    made.add("\"");
+    return made.toString();
+end

@@ -1,0 +1,40 @@
+// The documentation comments of a file and what they document, as JSON:
+//
+//   nawa selfhost/docs.nw file.nw              the metadata
+//   nawa selfhost/docs.nw --validate file.nw   and warnings about the tags
+//
+// A developer command. Running and building programs never do any of this
+import Nawa.IO;
+import Nawa.File;
+import Nawa.Env;
+import DocComments;
+import Lexer;
+import Parser;
+import Source;
+
+function main(args as Array of String) as Void
+    var validate = args.length == 2 and args[0] == "--validate";
+    if args.length != 1 and not validate then
+        Console.error("usage: nawa selfhost/docs.nw [--validate] <file.nw>");
+        Env.exit(2);
+    end
+    var path = args[args.length - 1];
+    var source = File.read(path);
+    if source == null then
+        Console.error("cannot read ${path}");
+        Env.exit(1);
+    else
+        try
+            echo! documentationOf(path, source, validate);
+        catch e as LexError
+            Console.error("${path}:${e.line}:${e.column}: ${e.message}");
+            Env.exit(1);
+        catch e as ParseError
+            Console.error("${path}:${e.line}:${e.column}: ${e.message}");
+            Env.exit(1);
+        catch e as PositionError
+            Console.error("${path}: ${e.message}");
+            Env.exit(1);
+        end
+    end
+end

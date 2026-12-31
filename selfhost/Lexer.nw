@@ -4,7 +4,8 @@
 import Token;
 
 // A stretch of the text, for tools that must keep every character: "kind" is
-// "token", "space", "newline", "comment" or "mark" (the byte order mark); "from"
+// "token", "space", "newline", "comment", "doc" (a "///" line), "docblock"
+// (a "/**" comment) or "mark" (the byte order mark); "from"
 // and "to" are places among the characters of the text, "to" not included
 record Piece(kind as String, from as Int, to as Int);
 
@@ -144,13 +145,24 @@ class Lexer
                         self.pieces.add(new Piece(kind, from, self.pos));
                     end
                 else if c == '/' and self.peek(1) == '/' then
+                    // Exactly three slashes make a documentation line; "////" is
+                    // a decoration like any other comment
+                    var kind = "comment";
+                    if self.peek(2) == '/' and self.peek(3) != '/' then
+                        kind = "doc";
+                    end
                     while self.peek() != null and self.peek() != '\n' do
                         self.advance();
                     end
                     if self.keeping then
-                        self.pieces.add(new Piece("comment", from, self.pos));
+                        self.pieces.add(new Piece(kind, from, self.pos));
                     end
                 else if c == '/' and self.peek(1) == '*' then
+                    // "/**" opens a documentation block; "/**/" and "/***" do not
+                    var kind = "comment";
+                    if self.peek(2) == '*' and self.peek(3) != '*' and self.peek(3) != '/' then
+                        kind = "docblock";
+                    end
                     // Made now, while we stand at "/*", so the message shows where it opened.
                     var unterminated = self.fail("unterminated block comment");
                     self.skip(2);
@@ -161,7 +173,7 @@ class Lexer
                     end
                     self.skip(2);
                     if self.keeping then
-                        self.pieces.add(new Piece("comment", from, self.pos));
+                        self.pieces.add(new Piece(kind, from, self.pos));
                     end
                 else
                     return;
