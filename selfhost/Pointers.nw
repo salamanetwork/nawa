@@ -80,7 +80,8 @@ class NativeUses inherits Walker
         end
 
         function note()
-            if self.used == 0 then
+            // Not a line of the standard library: it is for the message of the VM
+            if self.used == 0 and self.line / NATIVE_STRIDE < 4000 then
                 self.used = self.line;
             end
         end
@@ -759,6 +760,9 @@ function nativePointers(program as ProgramTree) as String
         return "";
     end
     program.nativeLine = uses.used;
+    if uses.used == 0 then
+        program.nativeLine = 1;     // Only the library uses them (Nawa.FFI)
+    end
     // Said here, where the lines are still the program's own
     var declared = new Set of String();
     for f in own do

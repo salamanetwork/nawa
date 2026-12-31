@@ -54,6 +54,12 @@ impl Block {
         Ok(Block { count: items, width, signed, single, bytes, readers: 0, writer: false })
     }
 
+    /// Where the items are and how many bytes they take
+    #[allow(dead_code)] // For a built program
+    pub fn range(&self) -> (usize, usize) {
+        (self.bytes.as_ptr() as usize, self.bytes.len())
+    }
+
     /// A borrow begins. The compiler has proved that it may; this is the check
     /// of the compiler, under "--check-memory"
     pub fn lend(&mut self, mutable: bool) -> Result<(), String> {
@@ -185,24 +191,25 @@ impl Table {
     }
 
     /// Releases the buffer of "handle"; 0 is a holder that was moved away
-    pub fn release(&mut self, handle: i64, line: i64) -> Result<(), String> {
+    /// Gives back the storage of the items: a built program may hold it a while
+    pub fn release(&mut self, handle: i64, line: i64) -> Result<Vec<u8>, String> {
         if handle == 0 {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let at = self.place(handle).ok_or("this buffer was released already")?;
         if self.slots[at].block.as_ref().is_some_and(|b| b.writer || b.readers > 0) {
             return Err("this buffer is released while it is borrowed".into());
         }
-        self.remove(at, line);
-        Ok(())
+        Ok(self.remove(at, line))
     }
 
-    fn remove(&mut self, at: usize, line: i64) {
+    fn remove(&mut self, at: usize, line: i64) -> Vec<u8> {
         let slot = &mut self.slots[at];
-        slot.block = None;
+        let storage = slot.block.take().map_or_else(Vec::new, |mut b| std::mem::take(&mut b.bytes));
         slot.freed_at = line;
         slot.round = slot.round.wrapping_add(1) & 0x7FFF_FFFF;
         self.free.push(at);
+        storage
     }
 
     #[allow(dead_code)] // For the VM
@@ -224,7 +231,8 @@ impl Table {
 
 impl Drop for Block {
     fn drop(&mut self) {
-        crate::meter::gave_back(self.bytes.len());
+        // Not "bytes.len()": the storage may have been taken before
+        crate::meter::gave_back(self.count * self.width);
         LIVE.fetch_sub(1, Ordering::Relaxed);
     }
 }

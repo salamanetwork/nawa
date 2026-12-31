@@ -65,6 +65,15 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_native_aligned(i64, i64, i64)",
         "declare void @nawa_rt_native_null(i64)",
         "declare void @nawa_rt_native_scalar(i32, i64)",
+        "declare void @nawa_rt_native_tracking()",
+        "declare i64 @nawa_rt_ffi_utf8_length(ptr)",
+        "declare i64 @nawa_rt_ffi_utf16_length(ptr)",
+        "declare void @nawa_rt_ffi_write_utf8(ptr, i64)",
+        "declare void @nawa_rt_ffi_write_utf16(ptr, i64)",
+        "declare ptr @nawa_rt_ffi_read_utf8(i64, i64, i64)",
+        "declare ptr @nawa_rt_ffi_read_utf16(i64, i64, i64)",
+        "declare i64 @nawa_rt_ffi_find_zero8(i64, i64, i64)",
+        "declare i64 @nawa_rt_ffi_find_zero16(i64, i64, i64)",
         "declare void @nawa_rt_native_checking()",
         "declare void @nawa_rt_native_check(i64, i64, i64)",
         "declare void @nawa_rt_memory_limit(i64, i64)",
@@ -353,6 +362,13 @@ class LlvmTexts
     public
         property defined as Array of String = [];
         property starts as Array of String = [];     // Run by "main" before the program
+
+        // A call that "main" makes before the program, once
+        function start(line_ as String)
+            if not self.starts.contains(line_) then
+                self.starts.add(line_);
+            end
+        end
 
         // A "declare" of a C function, once
         function declare(line_ as String)
@@ -2118,6 +2134,37 @@ class LlvmFunction
             end
         end
 
+        // Owned buffers are listed from the start in a program that reads
+        // memory which may be C's (native.rs)
+        function tracksForeign()
+            var line_ = "call void @nawa_rt_native_tracking()";
+            self.world.texts.start(line_);
+        end
+
+        // The natives of Nawa.FFI (lib/Nawa/FFI.nw)
+        function textOfC(r as String, name as String, v as Array of String) throws NotYet
+            match name
+                case "FFI.utf8Length" then
+                    self.line("${r} = call i64 @nawa_rt_ffi_utf8_length(ptr ${v[0]})");
+                case "FFI.utf16Length" then
+                    self.line("${r} = call i64 @nawa_rt_ffi_utf16_length(ptr ${v[0]})");
+                case "FFI.writeUtf8" then
+                    self.line("call void @nawa_rt_ffi_write_utf8(ptr ${v[0]}, i64 ${v[1]})");
+                case "FFI.writeUtf16" then
+                    self.line("call void @nawa_rt_ffi_write_utf16(ptr ${v[0]}, i64 ${v[1]})");
+                case "FFI.readUtf8", "FFI.readUtf16" then
+                    self.tracksForeign();
+                    var width = name["FFI.readUtf".length..<name.length];
+                    self.line("${r} = call ptr @nawa_rt_ffi_read_utf${width}(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                case "FFI.findZero8", "FFI.findZero16" then
+                    self.tracksForeign();
+                    var width = name["FFI.findZero".length..<name.length];
+                    self.line("${r} = call i64 @nawa_rt_ffi_find_zero${width}(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
+                else
+                    throw new NotYet("llvm: ${name}");
+            end
+        end
+
         // What the program asks of the system, the memory and the scheduler.
         // False when "name" is none of these
         function outside(target as Int, name as String, args as Array of Int) as Bool throws NotYet
@@ -2128,6 +2175,10 @@ class LlvmFunction
             end
             if name.startsWith("native memory.") then
                 self.nativeMemory(r, name["native memory.".length..<name.length], v);
+                return true;
+            end
+            if name.startsWith("FFI.") then
+                self.textOfC(r, name, v);
                 return true;
             end
             var answered = llvmAnswered(name);

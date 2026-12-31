@@ -124,9 +124,12 @@ fn native_types() {
         // "ffi.nw" calls "ffi.c", which is compiled and linked with it
         let program = built.scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
         let mut words = vec!["build", name, "-o", program.to_str().unwrap()];
-        let object = built.scratch.join("ffi.o");
-        if source.file_stem().is_some_and(|s| s == "ffi") {
-            let made = Command::new(clang()).args(["-c", "-O2", "tests/native/ffi.c", "-o"]).arg(&object)
+        // "ffi.nw" calls "ffi.c": a program with a C file of its name (layout.c is
+        // a program of its own) has it compiled and linked with it
+        let c = source.with_extension("c");
+        let object = built.scratch.join(format!("{}.o", source.file_stem().unwrap().to_str().unwrap()));
+        if c.exists() && source.file_stem().is_some_and(|s| s != "layout") {
+            let made = Command::new(clang()).args(["-c", "-O2"]).arg(&c).arg("-o").arg(&object)
                 .current_dir(root).output().unwrap();
             assert!(made.status.success(), "{}", text(&made.stderr));
             words.extend(["--link", object.to_str().unwrap()]);
@@ -136,6 +139,11 @@ fn native_types() {
         let ran = Command::new(&program).current_dir(&built.scratch).output().unwrap();
         let wanted = std::fs::read_to_string(source.with_extension("expected")).unwrap();
         assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}: {}", text(&ran.stderr));
+        // What goes to C and back stays right when every allocation collects
+        if c.exists() {
+            let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
+            assert_eq!(text(&ran.stdout), wanted.replace('\r', ""), "{name}: {}", text(&ran.stderr));
+        }
         if source.file_stem().is_some_and(|s| s == "ffi") {
             extensions_agree(&built, name);
         }

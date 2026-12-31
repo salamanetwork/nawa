@@ -1,0 +1,104 @@
+// import Nawa.FFI;   (with Nawa.Types for Byte and Word)
+// Text to and from C, and FFI.slice of T for memory that C owns.
+// For built programs only (nawa build, nawac): the VM has no native memory.
+//
+// Every function that gives a Slice allocates it: free it with Memory.free.
+// Every function that reads one of C's strings copies it and frees nothing.
+
+// A conversion that was refused. A wrong address is not one of these: it cannot
+// be caught, and stops the program
+class FfiError inherits Error
+    public
+        function FfiError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+class FFI
+    private
+        // The bytes are written and read by the runtime, which checks them
+        static native function writeUtf8(text as String, address as Int) as Void;
+        static native function utf16Length(text as String) as Int;
+        static native function writeUtf16(text as String, address as Int) as Void;
+        static native function readUtf8(address as Int, length as Int) as String?;
+        static native function readUtf16(address as Int, units as Int) as String?;
+        // Where the first 0 is, or -1 when there is none within "limit"
+        static native function findZero8(address as Int, limit as Int) as Int;
+        static native function findZero16(address as Int, limit as Int) as Int;
+    end
+
+    public
+        // How many bytes "text" takes in UTF-8, without a terminator
+        static native function utf8Length(text as String) as Int;
+
+        // The UTF-8 bytes of "text", without a terminator. A U+0000 is kept
+        static unsafe function utf8(text as String) as Slice of Byte
+            var made = Memory.allocate of Byte(FFI.utf8Length(text));
+            FFI.writeUtf8(text, made.pointer().address);
+            return made;
+        end
+
+        // A C string: UTF-8 and one 0 after it
+        static unsafe function cString(text as String) as Slice of Byte throws FfiError
+            if text.contains("\0") then
+                throw new FfiError("a C string cannot hold U+0000: use FFI.utf8 and pass the length");
+            end
+            var made = Memory.allocate of Byte(FFI.utf8Length(text) + 1);
+            FFI.writeUtf8(text, made.pointer().address);
+            return made;
+        end
+
+        // UTF-16 code units and one 0 after them (for the "W" functions of Windows)
+        static unsafe function utf16CString(text as String) as Slice of Word throws FfiError
+            if text.contains("\0") then
+                throw new FfiError("a C string cannot hold U+0000");
+            end
+            var made = Memory.allocate of Word(FFI.utf16Length(text) + 1);
+            FFI.writeUtf16(text, made.pointer().address);
+            return made;
+        end
+
+        // All of "data", which must be UTF-8
+        static unsafe function textFromUtf8(data as Slice of Byte) as String throws FfiError
+            var text = FFI.readUtf8(data.pointer().address, data.length);
+            if text == null then
+                throw new FfiError("these bytes are not UTF-8");
+            end
+            return text;
+        end
+
+        // The C string at "data": up to its 0, which must be among the first
+        // "limit" bytes
+        static unsafe function textFromCString(data as Pointer of Byte, limit as Int) as String throws FfiError
+            if limit < 0 then
+                throw new FfiError("the limit of a C string cannot be negative: ${limit}");
+            end
+            var length = FFI.findZero8(data.address, limit);
+            if length < 0 then
+                throw new FfiError("no terminator within ${limit} bytes");
+            end
+            var text = FFI.readUtf8(data.address, length);
+            if text == null then
+                throw new FfiError("this C string is not UTF-8");
+            end
+            return text;
+        end
+
+        // The same for UTF-16; "limit" counts code units
+        static unsafe function textFromUtf16CString(data as Pointer of Word, limit as Int) as String throws FfiError
+            if limit < 0 then
+                throw new FfiError("the limit of a C string cannot be negative: ${limit}");
+            end
+            var units = FFI.findZero16(data.address, limit);
+            if units < 0 then
+                throw new FfiError("no terminator within ${limit} code units");
+            end
+            var text = FFI.readUtf16(data.address, units);
+            if text == null then
+                throw new FfiError("this C string is not UTF-16: a surrogate stands alone");
+            end
+            return text;
+        end
+    end
+end

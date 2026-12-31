@@ -82,7 +82,9 @@ function hasNative(owner as String, name as String) as Bool
         "Scheduler.start", "Scheduler.newNumber", "Scheduler.park", "Scheduler.wake",
         "Scheduler.pause", "File.read", "File.write", "File.append", "File.readBytes",
         "File.writeBytes", "File.exists", "File.delete", "Process.start", "Console.writeLine",
-        "Math.approxEqual"];
+        "Math.approxEqual",
+        "FFI.utf8Length", "FFI.utf16Length", "FFI.writeUtf8", "FFI.writeUtf16", "FFI.readUtf8",
+        "FFI.readUtf16", "FFI.findZero8", "FFI.findZero16"];
     if owner == "native memory" then
         return true;            // Only the code of Pointers.nw can name it
     end

@@ -26,7 +26,7 @@ pub const LIBRARY: usize = 4_000;
 // list is the module's number: its lines are counted from
 // (LIBRARY + number) * STRIDE, which is how an error knows its file
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 19] = [
+const STANDARD: [(&str, &str); 20] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -46,6 +46,7 @@ const STANDARD: [(&str, &str); 19] = [
     ("Nawa.Json", include_str!("../lib/Nawa/Json.nw")),
     ("Nawa.Event", include_str!("../lib/Nawa/Event.nw")),
     ("Nawa.Tasks", include_str!("../lib/Nawa/Tasks.nw")),
+    ("Nawa.FFI", include_str!("../lib/Nawa/FFI.nw")),
 ];
 
 /// Writes the files of the standard library into "folder", for a compiler that

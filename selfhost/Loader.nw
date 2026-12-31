@@ -45,7 +45,7 @@ const LIBRARY = 4000;   // File numbers from here on are the standard library
 // The position in this list is the module's number, as in loader.rs
 function standardModules() as Array of String
     return ["Core", "IO", "Math", "File", "Text", "Decimal", "Set", "Types", "Memory", "Result",
-            "Process", "Path", "Directory", "Env", "Time", "Random", "Json", "Event", "Tasks"];
+            "Process", "Path", "Directory", "Env", "Time", "Random", "Json", "Event", "Tasks", "FFI"];
 end
 
 // Added even without "import": built-in types or syntax need them
@@ -56,7 +56,7 @@ end
 // Modules added after version 0.3: a program's own type of the same name wins
 function newerModules() as Array of String
     return ["Process", "Text", "Decimal", "Set", "Memory", "Result", "Path", "Directory", "Env",
-            "Time", "Random", "Json", "Event", "Tasks"];
+            "Time", "Random", "Json", "Event", "Tasks", "FFI"];
 end
 
 class Loader

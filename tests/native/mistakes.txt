@@ -406,3 +406,18 @@ function main()
         echo! c.read();
     end
 end
+---
+// a C string without a terminator runs past the end of its memory
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+function main()
+    unsafe
+        try
+            var b = Memory.allocate of Byte(4, Byte(65));
+            echo! FFI.textFromCString(b.pointer(), 100);
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end

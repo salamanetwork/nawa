@@ -1,0 +1,13 @@
+hello مرحبا
+hi 😀
+ABC نص
+1000000 true
+600001 true
+0 0 1 true true
+5 5 6 true true
+10 10 6 true true
+7 7 5 true true
+3 3
+these bytes are not UTF-8
+a C string cannot hold U+0000: use FFI.utf8 and pass the length
+no terminator within 2 bytes

@@ -53,3 +53,19 @@ function main()
         end
     end
 end
+---
+// use after free: this memory was freed at
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+function main()
+    unsafe
+        try
+            var b = FFI.cString("abc");
+            Memory.free(b);
+            echo! FFI.textFromUtf8(b);
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+end

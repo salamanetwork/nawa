@@ -140,6 +140,119 @@ pub extern "C" fn nawa_rt_native_check(address: i64, bytes: i64, line: i64) {
         "{bytes} bytes at this address are not inside allocated memory (memory that C owns is read through FFI.slice)"));
 }
 
+// What NAWA knows of an address, asked before memory is read that may be C's.
+// "Unknown" is everything else: nothing can be checked there
+pub enum Known {
+    Unknown,
+    Live(usize, usize),  // A block of Memory.allocate: start, bytes
+    Owned(usize, usize), // The items of an owned buffer: start, bytes
+    Freed(i64),          // Held after free, under "--check-memory"
+}
+
+// Set by a program that reads foreign memory: owned buffers are listed too
+static TRACKING: AtomicBool = AtomicBool::new(false);
+static OWNED_RANGES: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
+
+fn owned_ranges() -> std::sync::MutexGuard<'static, BTreeMap<usize, usize>> {
+    OWNED_RANGES.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_native_tracking() {
+    TRACKING.store(true, Ordering::Relaxed);
+}
+
+pub fn owned_made(start: usize, bytes: usize) {
+    if TRACKING.load(Ordering::Relaxed) && bytes > 0 {
+        owned_ranges().insert(start, bytes);
+    }
+}
+
+pub fn owned_gone(start: usize) {
+    if TRACKING.load(Ordering::Relaxed) {
+        owned_ranges().remove(&start);
+    }
+}
+
+// Under "--check-memory" the items of a released buffer are held for a while,
+// as freed blocks are, so that reading them through foreign access is seen
+static OWNED_HELD: Mutex<(VecDeque<(usize, Vec<u8>)>, usize)> = Mutex::new((VecDeque::new(), 0));
+
+pub fn owned_hold(storage: Vec<u8>, line: i64) {
+    let (start, bytes) = (storage.as_ptr() as usize, storage.len());
+    if !TRACKING.load(Ordering::Relaxed) || !checking() || bytes == 0 {
+        return;
+    }
+    owned_ranges().remove(&start);
+    let mut held = OWNED_HELD.lock().unwrap_or_else(|broken| broken.into_inner());
+    let mut ranges = freed();
+    ranges.blocks.insert(start, (bytes, 0, line));
+    held.0.push_back((start, storage));
+    held.1 += bytes;
+    while held.1 > KEPT {
+        let Some((oldest, storage)) = held.0.pop_front() else { break };
+        held.1 -= storage.len();
+        ranges.blocks.remove(&oldest);
+    }
+}
+
+// The block of one table that holds "start"
+fn holding(map: &BTreeMap<usize, usize>, start: usize) -> Option<(usize, usize)> {
+    let (&at, &size) = map.range(..=start).next_back()?;
+    (start < at + size).then_some((at, size))
+}
+
+pub fn known(start: usize) -> Known {
+    if let Some((&at, block)) = blocks().range(..=start).next_back() {
+        if start < at + block.size {
+            return Known::Live(at, block.size);
+        }
+    }
+    if let Some((at, size)) = holding(&owned_ranges(), start) {
+        return Known::Owned(at, size);
+    }
+    if let Some((&at, &(size, _, line))) = freed().blocks.range(..=start).next_back() {
+        if start < at + size {
+            return Known::Freed(line);
+        }
+    }
+    Known::Unknown
+}
+
+// Where the next memory NAWA knows begins, after "start"
+pub fn next_known(start: usize) -> usize {
+    let after = (std::ops::Bound::Excluded(start), std::ops::Bound::Unbounded);
+    let live = blocks().range(after).next().map(|(&at, _)| at);
+    let owned = owned_ranges().range(after).next().map(|(&at, _)| at);
+    let freed = freed().blocks.range(after).next().map(|(&at, _)| at);
+    [live, owned, freed].into_iter().flatten().min().unwrap_or(usize::MAX)
+}
+
+/// Before the runtime reads "bytes" at "start" for Nawa.FFI: inside memory NAWA
+/// knows the whole range must be inside one block; elsewhere it must not run
+/// into any
+pub fn readable(start: usize, bytes: usize, line: i64) {
+    if bytes == 0 {
+        return;
+    }
+    let Some(end) = start.checked_add(bytes) else {
+        fail(line, "this range runs past the end of memory");
+    };
+    match known(start) {
+        Known::Live(at, size) | Known::Owned(at, size) => {
+            if end > at + size {
+                fail(line, &format!("{bytes} bytes at this address run past the end of their block"));
+            }
+        }
+        Known::Freed(at) => fail(line, &format!("use after free: this memory was freed at {}", crate::place(at))),
+        Known::Unknown => {
+            if end > next_known(start) {
+                fail(line, "this range runs from foreign memory into memory of NAWA");
+            }
+        }
+    }
+}
+
 /// Called when the program ends well: what was allocated and never freed
 pub fn report_leaks() {
     if !checking() {

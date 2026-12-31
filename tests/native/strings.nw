@@ -1,0 +1,82 @@
+// Nawa.FFI: text to C and back. "strlen" is the C library's own
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function strlen(s as Pointer of Byte) as Int;
+
+external function c_shout(text as Pointer of Byte, out as Pointer of Byte, capacity as Int) as Int;
+external function c_greeting() as Pointer of Byte;
+external function c_wide_greeting() as Pointer of Word;
+external function c_free(data as Pointer of Byte);
+
+// What C gives: copied, then given back to the library that made it
+unsafe function fromC() as Void throws FfiError
+    var made = c_greeting();
+    defer c_free(made);
+    echo! FFI.textFromCString(made, 64);
+    echo! FFI.textFromUtf16CString(c_wide_greeting(), 64);
+    var room = Memory.allocate of Byte(16);
+    defer Memory.free(room);
+    var text = FFI.cString("abc نص");
+    defer Memory.free(text);
+    var written = c_shout(text.pointer(), room.pointer(), room.length);
+    echo! FFI.textFromUtf8(room[0..<written]);
+end
+
+// A large text goes and comes whole
+unsafe function large() as Void throws FfiError
+    var text = "ab€".repeat(200000);
+    var c = FFI.cString(text);
+    defer Memory.free(c);
+    echo! "${strlen(c.pointer())} ${FFI.textFromCString(c.pointer(), c.length) == text}";
+    var w = FFI.utf16CString(text);
+    defer Memory.free(w);
+    echo! "${w.length} ${FFI.textFromUtf16CString(w.pointer(), w.length) == text}";
+end
+
+function main()
+    unsafe
+        try
+            fromC();
+            large();
+        catch e as FfiError
+            echo! e.message;
+        end
+    end
+    for text in ["", "ascii", "مرحبا", "a😀é"] do
+        unsafe
+            try
+                var c = FFI.cString(text);
+                var w = FFI.utf16CString(text);
+                defer Memory.free(c);
+                defer Memory.free(w);
+                echo! "${FFI.utf8Length(text)} ${strlen(c.pointer())} ${w.length} ${FFI.textFromCString(c.pointer(), c.length) == text} ${FFI.textFromUtf16CString(w.pointer(), w.length) == text}";
+            catch e as FfiError
+                echo! e.message;
+            end
+        end
+    end
+    unsafe
+        var all = FFI.utf8("a\0b");
+        try
+            echo! "${all.length} ${FFI.textFromUtf8(all).length}";
+            all[1] = Byte(255);
+            echo! FFI.textFromUtf8(all);
+        catch e as FfiError
+            echo! e.message;
+        end
+        try
+            var c = FFI.cString("a\0b");
+        catch e as FfiError
+            echo! e.message;
+        end
+        try
+            var c = FFI.cString("abc");
+            defer Memory.free(c);
+            echo! FFI.textFromCString(c.pointer(), 2);
+        catch e as FfiError
+            echo! e.message;
+        end
+        Memory.free(all);
+    end
+end

@@ -35,6 +35,7 @@ mod tasks;
 mod context;
 mod green;
 mod native;
+mod ffi;
 
 // What diagnostics.rs expects to find
 mod loader {
@@ -1111,13 +1112,16 @@ pub extern "C" fn nawa_rt_owned_make(count: i64, format: i64, line: i64) -> i64 
         heap::collect_now();
         check_memory();
     }
+    let (start, bytes) = made.range();
+    native::owned_made(start, bytes);
     Box::into_raw(Box::new(made)) as usize as i64
 }
 
 #[no_mangle]
 pub extern "C" fn nawa_rt_owned_free(handle: i64) {
     if handle != 0 {
-        drop(unsafe { Box::from_raw(handle as usize as *mut owned::Block) });
+        let block = unsafe { Box::from_raw(handle as usize as *mut owned::Block) };
+        native::owned_gone(block.range().0);
     }
 }
 
@@ -1167,6 +1171,8 @@ pub extern "C" fn nawa_rt_checked_owned_make(count: i64, format: i64, line: i64)
         heap::collect_now();
         check_memory();
     }
+    let (start, bytes) = made.range();
+    native::owned_made(start, bytes);
     table().add(made)
 }
 
@@ -1174,7 +1180,9 @@ pub extern "C" fn nawa_rt_checked_owned_make(count: i64, format: i64, line: i64)
 pub extern "C" fn nawa_rt_checked_owned_free(handle: i64, line: i64) {
     let site = users_line(line);
     let done = table().release(handle, site);
-    or_fail(done, line)
+    let storage = or_fail(done, line);
+    native::owned_gone(storage.as_ptr() as usize);
+    native::owned_hold(storage, site);
 }
 
 #[no_mangle]
