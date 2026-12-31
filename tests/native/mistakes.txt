@@ -385,7 +385,7 @@ external function abs(v as Int32) as Int32;
 function main()
 end
 ---
-// 0x110000 is not a Unicode character
+// is not a Unicode character
 import Nawa.IO;
 import Nawa.Types.*;
 function main()
@@ -521,5 +521,176 @@ external function llabs(x as Int) as Pointer of Int32;
 function main()
     unsafe
         var f = FFI.slice of Int32(llabs(4096));
+    end
+end
+---
+// 'pointer()' of a view is written only as an argument of an external function
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            var p = view.pointer();
+        end
+    end
+end
+---
+// 'pointer()' of a view is written only as an argument of an external function
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function mine(p as Pointer of Byte)
+end
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            mine(view.pointer());
+        end
+    end
+end
+---
+// 'pointer()' of a view is written only as an argument of an external function
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            puts(view.pointer().offset(1));
+        end
+    end
+end
+---
+// 'strchr' gives back a pointer, so it cannot be given the memory of a buffer
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            strchr(view.pointer(), 0);
+        end
+    end
+end
+---
+// a task cannot be given the memory of a buffer
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            var t = spawn puts(view.pointer());
+        end
+    end
+end
+---
+// unsafe
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+            puts(view.pointer());
+    end
+end
+---
+// a function value cannot use the owned buffer 'view'
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            var f = function() => puts(view.pointer());
+        end
+    end
+end
+---
+// only a 'MutableView' has 'pointer()'
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            puts(data.pointer());
+        end
+    end
+end
+---
+// only a 'MutableView' has 'pointer()'
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow data as view
+        unsafe
+            puts(view.pointer());
+        end
+    end
+end
+---
+// 'data' is already borrowed for writing
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            borrow mut data as other
+                puts(other.pointer());
+            end
+        end
+    end
+end
+---
+// cannot be moved while it is borrowed
+import Nawa.IO;
+import Nawa.Types.*;
+external function puts(s as Pointer of Byte) as Int32;
+external function strchr(s as Pointer of Byte, c as Int32) as Pointer of Byte;
+function main()
+    var data = owned Buffer of Byte(4);
+    borrow mut data as view
+        unsafe
+            var taken = move data;
+            puts(view.pointer());
+        end
+    end
+end
+---
+// is not a Unicode character
+import Nawa.IO;
+import Nawa.Types.*;
+external function memset(data as Pointer of Char, value as Int32, n as Int);
+function main()
+    var letters = owned Buffer of Char(1);
+    borrow mut letters as l
+        unsafe
+            memset(l.pointer(), 255, 4);
+        end
+        echo! l[0] == 'a';
     end
 end

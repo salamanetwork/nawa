@@ -1135,6 +1135,17 @@ pub extern "C" fn nawa_rt_owned_back(handle: i64, mutable: i64, line: i64) {
     or_fail(block(handle, line).back(mutable != 0), line)
 }
 
+// Where the items are, for a call of C (the compiler allows no other use)
+#[no_mangle]
+pub extern "C" fn nawa_rt_owned_address(handle: i64, line: i64) -> i64 {
+    block(handle, line).range().0 as i64
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_checked_owned_address(handle: i64, line: i64) -> i64 {
+    checked(handle, line, |b| Ok(b.range().0)) as i64
+}
+
 #[no_mangle]
 pub extern "C" fn nawa_rt_owned_moving(handle: i64, line: i64) {
     or_fail(block(handle, line).moving(), line)

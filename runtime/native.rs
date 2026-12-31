@@ -176,10 +176,10 @@ pub fn owned_gone(start: usize) {
 
 // Under "--check-memory" the items of a released buffer are held for a while,
 // as freed blocks are, so that reading them through foreign access is seen
-static OWNED_HELD: Mutex<(VecDeque<(usize, Vec<u8>)>, usize)> = Mutex::new((VecDeque::new(), 0));
+static OWNED_HELD: Mutex<(VecDeque<(usize, Vec<u64>)>, usize)> = Mutex::new((VecDeque::new(), 0));
 
-pub fn owned_hold(storage: Vec<u8>, line: i64) {
-    let (start, bytes) = (storage.as_ptr() as usize, storage.len());
+pub fn owned_hold(storage: Vec<u64>, line: i64) {
+    let (start, bytes) = (storage.as_ptr() as usize, storage.len() * 8);
     if !TRACKING.load(Ordering::Relaxed) || !checking() || bytes == 0 {
         return;
     }
@@ -191,7 +191,7 @@ pub fn owned_hold(storage: Vec<u8>, line: i64) {
     held.1 += bytes;
     while held.1 > KEPT {
         let Some((oldest, storage)) = held.0.pop_front() else { break };
-        held.1 -= storage.len();
+        held.1 -= storage.len() * 8;
         ranges.blocks.remove(&oldest);
     }
 }

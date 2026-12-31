@@ -1,0 +1,38 @@
+// this is the memory of an owned buffer: it cannot be a foreign slice
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function keep(data as Pointer of Int32);
+external function kept_address() as Pointer of Int32;
+function main()
+    var numbers = owned Buffer of Int32(4);
+    borrow mut numbers as view
+        unsafe
+            keep(view.pointer());
+        end
+    end
+    unsafe
+        var mine = FFI.slice of Int32(kept_address(), 4);
+    end
+end
+---
+// use after free: this memory was freed at
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.FFI;
+external function keep(data as Pointer of Int32);
+external function kept_address() as Pointer of Int32;
+function lend()
+    var numbers = owned Buffer of Int32(4);
+    borrow mut numbers as view
+        unsafe
+            keep(view.pointer());
+        end
+    end
+end
+function main()
+    lend();
+    unsafe
+        var mine = FFI.slice of Int32(kept_address(), 4);
+    end
+end

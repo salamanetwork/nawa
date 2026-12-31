@@ -283,6 +283,9 @@ class Ownership inherits Walker
         property cases as Set of String = new Set of String();  // Of enums with data
         property signatures as Map of (String, Signature) = [:];
         property elements as Array of String = [];    // Each one needs its class
+        property externals as Map of (String, Bool) = [:];   // Does it give back a pointer?
+        property methodNames as Set of String = new Set of String();   // Of every class
+        property lent as Array of String = [];        // Items C is given the address of
         property mistake as String = "";
 
         function Ownership() as Self
@@ -593,6 +596,67 @@ class Ownership inherits Walker
             return false;
         end
 
+        // ------------------------------------------------ "v.pointer()" to C
+        function external(name as String, givesPointer as Bool)
+            self.externals[name] = givesPointer;
+        end
+
+        // The owner's view in "v.pointer()"
+        function pointed(e as Expr) as Held?
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Member(object, name) then
+                            if name == "pointer" and args.length == 0 then
+                                return self.ownerOf(object);
+                            end
+                        else
+                    end
+                else
+            end
+            return null;
+        end
+
+        // The external function a call names, when it is one
+        function externalName(callee as Expr) as String?
+            match callee.kind
+                case Name(name) then
+                    if self.externals.has(name) and not self.local(name)
+                            and not self.methodNames.contains(name) then
+                        return name;
+                    end
+                else
+            end
+            return null;
+        end
+
+        // The address of a lent buffer, for the length of one call of C. It is
+        // written only here, so it cannot be stored, returned or kept
+        function lentToC(name as String, value as Expr, one as Held) as Expr
+            var outer = self.at;
+            if Notes.start(value.id) != 0 then
+                self.at = value.id;
+            end
+            self.use(one);
+            if one.view != "MutableView" then
+                self.wrong("C may write what it is given: only a 'MutableView' has 'pointer()'");
+            else if self.externals[name] ?? false then
+                self.wrong("'${name}' gives back a pointer, so it cannot be given the memory of a buffer");
+            end
+            self.at = outer;
+            if not self.lent.contains(one.element) then
+                self.lent.add(one.element);
+            end
+            var none as Array of TypeRef = [];
+            var noArgs as Array of Arg = [];
+            var element = new TypeRef(one.element, false, none, none);
+            var made = node(ExprKind.Generic("lent#", [element]));
+            var address = self.method(one.name, "nwAddress", noArgs);
+            var call = node(ExprKind.Call(made, [new Arg("", address)]));
+            Notes.copy(value.id, call.id);
+            return call;
+        end
+
         // ------------------------------------------------ "move x"
         function moved(e as Expr) as String?
             match e.kind
@@ -888,15 +952,44 @@ class Ownership inherits Walker
                         end
                         return e;
                     end
+                    var external = self.externalName(callee);
+                    if external != null then
+                        var made as Array of Arg = [];
+                        for a in args do
+                            var one = self.pointed(a.value);
+                            if one != null then
+                                made.add(new Arg(a.name, self.lentToC(external, a.value, one)));
+                            else
+                                made.add(new Arg(a.name, self.expr(a.value)));
+                            end
+                        end
+                        var call = node(ExprKind.Call(callee, made));
+                        Notes.copy(e.id, call.id);
+                        return call;
+                    end
                     match callee.kind
                         case Member(object, name) then
                             if self.ownerOf(object) != null then
-                                self.wrong("an owned buffer has no method '${name}'");
+                                if name == "pointer" then
+                                    self.wrong("'pointer()' of a view is written only as an argument of an external function");
+                                else
+                                    self.wrong("an owned buffer has no method '${name}'");
+                                end
                                 return e;
                             end
                         else
                     end
                 case Spawn(call) then
+                    match call.kind
+                        case Call(callee, args) then
+                            for a in args do
+                                if self.pointed(a.value) != null then
+                                    self.wrong("a task cannot be given the memory of a buffer");
+                                    return e;
+                                end
+                            end
+                        else
+                    end
                     if self.signatureGiven(call) != null then
                         self.wrong("a task takes, borrows and gives no buffers");
                         return e;
@@ -1539,13 +1632,17 @@ class Ownership inherits Walker
 end
 
 // The class of one kind of item, and what makes one
-function writtenOwned(element as String) as String
+function writtenOwned(element as String, lent as Bool) as String
     // Only under "--check-memory": an ordinary build has no call here
     var moving = "";
     if watched() then
         moving = "        nwMemory.moving(self.handle);\n";
     end
     var format = itemFormat(element);
+    var address = "";
+    if lent then
+        address = "    function nwAddress() as Int\n        return nwMemory.address(self.handle);\n    end\n";
+    end
     var kind = itemKind_(element);
     var width = format % 16;
     return "class nwOwned\n"
@@ -1560,6 +1657,7 @@ function writtenOwned(element as String) as String
         + "        return nwMemory.load${kind}(self.handle, index);\n    end\n"
         + "    function set(index as Int, value as nwT)\n"
         + "        nwMemory.store${kind}(self.handle, index, value);\n    end\n"
+        + address
         // The buffer goes to a new holder; this one has nothing left to release
         + "    function take() as nwOwned\n"
         + moving
@@ -1593,7 +1691,8 @@ function writtenOwnedMemory() as String
         + "    static native function free(handle as Int) as Void;\n"
         + "    static native function lend(handle as Int, mutable as Bool) as Void;\n"
         + "    static native function back(handle as Int, mutable as Bool) as Void;\n"
-        + "    static native function moving(handle as Int) as Void;\n";
+        + "    static native function moving(handle as Int) as Void;\n"
+        + "    static native function address(handle as Int) as Int;\n";
     var kinds = ["Int", "Long", "Float", "Bool", "Char"];
     var types = ["Int", "nwLong", "Float", "Bool", "Char"];
     for i in 0..<kinds.length do
@@ -1686,6 +1785,21 @@ function ownership(program as ProgramTree) as String
     end
     for f in program.functions do
         pass.sign(f);
+        if f.isExternal then
+            var pointer = false;
+            for t in f.returns do
+                pointer = pointer or t.name == "Pointer" or t.name == "RawPointer";
+            end
+            pass.external(f.name, pointer);
+        end
+    end
+    for c in program.classes do
+        for m in c.methods do
+            pass.methodNames.add(m.code.name);
+        end
+        for m in c.staticMethods do
+            pass.methodNames.add(m.code.name);
+        end
     end
     if pass.mistake != "" then
         return pass.mistake;
@@ -1726,7 +1840,7 @@ function ownership(program as ProgramTree) as String
         addWritten(program, writtenOwnedMemory(), "Int", line);
         for element in pass.elements do
             line += 100;
-            addWritten(program, writtenOwned(element), element, line);
+            addWritten(program, writtenOwned(element, pass.lent.contains(element)), element, line);
         end
     catch e as ParseError
         return "internal error in the code for owned buffers: ${e.message}";

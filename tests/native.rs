@@ -179,6 +179,23 @@ fn native_types() {
         let errors = text(&Command::new(&program).output().unwrap().stderr);
         assert!(errors.contains(said), "{case}\n{errors}");
     }
+    // A C library that keeps a lent address: what NAWA still knows of that
+    // memory keeps it from becoming a foreign slice
+    let keeper = built.scratch.join("kept.o");
+    let made = Command::new(clang()).args(["-c", "tests/native/kept.c", "-o"]).arg(&keeper)
+        .current_dir(root).output().unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let kept = include_str!("native/kept.txt").replace("\r\n", "\n");
+    for case in kept.split("---\n") {
+        let said = case.lines().next().unwrap().trim_start_matches("// ");
+        std::fs::write(&wrong, case).unwrap();
+        let program = built.scratch.join(format!("kept{}", std::env::consts::EXE_SUFFIX));
+        let out = built.nawa(&["build", wrong.to_str().unwrap(), "--check-memory",
+            "--link", keeper.to_str().unwrap(), "-o", program.to_str().unwrap()]);
+        assert!(out.status.success(), "{case}\n{}", text(&out.stderr));
+        let errors = text(&Command::new(&program).output().unwrap().stderr);
+        assert!(errors.contains(said), "{case}\n{errors}");
+    }
     // The programs above are clean: checking them changes nothing
     for name in ["tests/native/pointers", "tests/native/memory"] {
         let program = built.scratch.join(format!("clean{}", std::env::consts::EXE_SUFFIX));

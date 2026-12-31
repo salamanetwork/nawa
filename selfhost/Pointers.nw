@@ -57,6 +57,7 @@ class NativeUses inherits Walker
         property filled as Set of String = new Set of String();        // ... with a value
         property casts as Set of String = new Set of String();
         property foreigns as Set of String = new Set of String();   // Made by FFI.slice
+        property lents as Set of String = new Set of String();      // Of buffers lent to C
         property ffi as Bool = false;                  // Is Nawa.FFI imported?
         property mistake as String = "";
         property externals as Array of FunctionDecl = [];  // Written in C
@@ -153,6 +154,13 @@ class NativeUses inherits Walker
                         case Generic(name, types) then
                             if name == "FFI.slice" and not self.own.contains("FFI") then
                                 return self.foreign(e, types, args);
+                            end
+                            if name == "lent#" then
+                                // Written by Owned.nw: the address of a lent buffer
+                                self.note();
+                                var pointer = self.need("Pointer", types[0]);
+                                self.lents.add(pointer);
+                                return self.call("lent of ${pointer}", args);
                             end
                             if name == "Memory.allocate" or name == "Memory.cast" then
                                 return self.generic(e, name, types, args);
@@ -641,6 +649,12 @@ class NativeWriter
                 var number = self.element(t);
                 var written = self.type_(t);
                 var raw = self.stand("RawPointer");
+                if self.uses.lents.contains(name) then
+                    var made = "nwLent${self.names.length}";
+                    self.names[made] = "lent of ${name}";
+                    var make = self.maker(name);
+                    self.text.add("function ${made}(address as Int) as ${me}\n    return ${make}(address);\nend\n");
+                end
                 if name.startsWith("Pointer of ") then
                     self.text.add("record ${me}(address as Int)\n"
                         + "    unsafe function read() as ${written}\n        return nwLoad${number}(self.address);\n    end\n"

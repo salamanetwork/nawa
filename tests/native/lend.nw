@@ -1,0 +1,61 @@
+// An owned buffer lent to C: "view.pointer()" as an argument of an external
+import Nawa.IO;
+import Nawa.Types.*;
+
+external function c_fill32(data as Pointer of Int32, n as Int) as Int;
+external function c_fill(data as Pointer of Float, n as Int) as Int;
+external function c_bytes(data as Pointer of Byte, n as Int) as Int;
+external function c_copy(to as Pointer of Word, from as Pointer of Word, n as Int) as Int;
+external function c_address(data as Pointer of Int) as Int;
+external function c_chars(data as Pointer of Char, v as UnsignedInteger32);
+
+function fill(borrow mut out as MutableView of Float) as Int
+    unsafe
+        return c_fill(out.pointer(), out.length);
+    end
+end
+
+function main()
+    var numbers = owned Buffer of Int32(5);
+    var floats = owned Buffer of Float(3);
+    var bytes = owned Buffer of Byte(7);
+    var words = owned Buffer of Word(4);
+    var none = owned Buffer of Int(0);
+    var letters = owned Buffer of Char(1);
+    borrow mut numbers as n
+        unsafe
+            echo! c_fill32(n.pointer(), n.length);
+        end
+        echo! "${n[0]} ${n[4]}";
+        n[2] = 9;
+        echo! "${n[1]} ${n[2]} ${n[3]}";
+    end
+    echo! "${fill(borrow mut floats)} ${floats[2]}";
+    borrow mut bytes as b
+        unsafe
+            c_bytes(b.pointer(), b.length);
+        end
+        echo! "${b[0]} ${b[5]} ${b[6]}";
+    end
+    borrow mut words as w
+        w[0] = 65535;
+        w[1] = 7;
+        unsafe
+            c_copy(w.pointer(), w.pointer(), 2);
+        end
+        echo! "${w[0]} ${w[1]} ${w[2]}";
+    end
+    borrow mut none as z
+        unsafe
+            echo! c_address(z.pointer());
+        end
+    end
+    borrow mut letters as l
+        unsafe
+            c_chars(l.pointer(), 233);
+        end
+        echo! l[0];
+    end
+    numbers = owned Buffer of Int32(1);
+    echo! numbers[0];
+end

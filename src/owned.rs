@@ -23,7 +23,9 @@ pub struct Block {
     width: usize,
     signed: bool,
     single: bool,
-    bytes: Vec<u8>,
+    // The items, one after the other from the first byte. Held as words so
+    // that the address C is given is right for every type of item
+    words: Vec<u64>,
     // Borrows, counted only under "--check-memory"
     readers: u32,
     writer: bool,
@@ -43,21 +45,21 @@ impl Block {
             .checked_mul(width)
             .filter(|&size| size <= isize::MAX as usize)
             .ok_or_else(|| format!("a buffer of {count} items is too large"))?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
+        let mut words = Vec::new();
+        words
+            .try_reserve_exact(size.div_ceil(8))
             .map_err(|_| format!("out of memory: a buffer of {size} bytes"))?;
-        bytes.resize(size, 0);
+        words.resize(size.div_ceil(8), 0u64);
         crate::meter::took(size);
         LIVE.fetch_add(1, Ordering::Relaxed);
         let (signed, single) = (format & SIGNED != 0, format & SINGLE != 0);
-        Ok(Block { count: items, width, signed, single, bytes, readers: 0, writer: false })
+        Ok(Block { count: items, width, signed, single, words, readers: 0, writer: false })
     }
 
     /// Where the items are and how many bytes they take
     #[allow(dead_code)] // For a built program
     pub fn range(&self) -> (usize, usize) {
-        (self.bytes.as_ptr() as usize, self.bytes.len())
+        (self.words.as_ptr() as usize, self.count * self.width)
     }
 
     /// A borrow begins. The compiler has proved that it may; this is the check
@@ -108,10 +110,11 @@ impl Block {
     /// The item as 64 bits, with its sign carried up if it has one
     pub fn load(&self, index: i64) -> Result<u64, String> {
         let at = self.place(index)?;
-        let mut word = [0u8; 8];
-        word[..self.width].copy_from_slice(&self.bytes[at..at + self.width]);
-        let found = u64::from_le_bytes(word);
+        // An item starts at a multiple of its width, so it is inside one word.
+        // The first byte of a word is its lowest one (little-endian machines,
+        // as every machine NAWA builds for)
         let spare = 64 - 8 * self.width as u32;
+        let found = (self.words[at / 8] >> (8 * (at % 8))) & (u64::MAX >> spare);
         Ok(if self.signed { (((found << spare) as i64) >> spare) as u64 } else { found })
     }
 
@@ -130,7 +133,10 @@ impl Block {
     pub fn store(&mut self, index: i64, bits: u64) -> Result<(), String> {
         let at = self.place(index)?;
         let width = self.width;
-        self.bytes[at..at + width].copy_from_slice(&bits.to_le_bytes()[..width]);
+        let shift = 8 * (at % 8);
+        let mask = (u64::MAX >> (64 - 8 * width)) << shift;
+        let word = &mut self.words[at / 8];
+        *word = (*word & !mask) | ((bits << shift) & mask);
         Ok(())
     }
 }
@@ -192,7 +198,7 @@ impl Table {
 
     /// Releases the buffer of "handle"; 0 is a holder that was moved away
     /// Gives back the storage of the items: a built program may hold it a while
-    pub fn release(&mut self, handle: i64, line: i64) -> Result<Vec<u8>, String> {
+    pub fn release(&mut self, handle: i64, line: i64) -> Result<Vec<u64>, String> {
         if handle == 0 {
             return Ok(Vec::new());
         }
@@ -203,9 +209,9 @@ impl Table {
         Ok(self.remove(at, line))
     }
 
-    fn remove(&mut self, at: usize, line: i64) -> Vec<u8> {
+    fn remove(&mut self, at: usize, line: i64) -> Vec<u64> {
         let slot = &mut self.slots[at];
-        let storage = slot.block.take().map_or_else(Vec::new, |mut b| std::mem::take(&mut b.bytes));
+        let storage = slot.block.take().map_or_else(Vec::new, |mut b| std::mem::take(&mut b.words));
         slot.freed_at = line;
         slot.round = slot.round.wrapping_add(1) & 0x7FFF_FFFF;
         self.free.push(at);
@@ -231,7 +237,7 @@ impl Table {
 
 impl Drop for Block {
     fn drop(&mut self) {
-        // Not "bytes.len()": the storage may have been taken before
+        // Not "words.len()": the storage may have been taken before
         crate::meter::gave_back(self.count * self.width);
         LIVE.fetch_sub(1, Ordering::Relaxed);
     }

@@ -44,6 +44,8 @@ function llvmDeclarations() as String
         "declare void @nawa_rt_owned_lend(i64, i64, i64)",
         "declare void @nawa_rt_owned_back(i64, i64, i64)",
         "declare void @nawa_rt_owned_moving(i64, i64)",
+        "declare i64 @nawa_rt_owned_address(i64, i64)",
+        "declare i64 @nawa_rt_checked_owned_address(i64, i64)",
         "declare i64 @nawa_rt_checked_owned_make(i64, i64, i64)",
         "declare void @nawa_rt_checked_owned_free(i64, i64)",
         "declare i64 @nawa_rt_checked_owned_load(i64, i64, i64)",
@@ -2262,6 +2264,8 @@ class LlvmFunction
                 case "owned memory.loadChar" then
                     var found = self.temporary("call i64 @${self.ownedCall()}load(i64 ${v[0]}, i64 ${v[1]}, i64 ${self.at})");
                     self.line("${r} = trunc i64 ${found} to i32");
+                    // C may have written the buffer: a Char is always a scalar
+                    self.line("call void @nawa_rt_native_scalar(i32 ${r}, i64 ${self.at})");
                 case "owned memory.storeInt", "owned memory.storeLong" then
                     self.line("call void @${self.ownedCall()}store(i64 ${v[0]}, i64 ${v[1]}, i64 ${v[2]}, i64 ${self.at})");
                 case "owned memory.storeFloat" then
@@ -2277,6 +2281,8 @@ class LlvmFunction
                     var mode = self.temporary("zext i1 ${v[1]} to i64");
                     var which = name[13..<name.length];     // "lend" or "back"
                     self.line("call void @${self.ownedCall()}${which}(i64 ${v[0]}, i64 ${mode}, i64 ${self.at})");
+                case "owned memory.address" then
+                    self.line("${r} = call i64 @${self.ownedCall()}address(i64 ${v[0]}, i64 ${self.at})");
                 case "owned memory.moving" then
                     self.line("call void @${self.ownedCall()}moving(i64 ${v[0]}, i64 ${self.at})");
                 case "Memory.used" then

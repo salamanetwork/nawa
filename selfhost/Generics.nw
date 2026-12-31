@@ -342,7 +342,7 @@ class Instances inherits Walker
                     var none as Array of TypeRef = [];
                     // "Memory.sizeOf of T", "FFI.slice of T" and the like are not
                     // functions (Native.nw, Pointers.nw)
-                    if isNativeQuestion(name) or name == "FFI.slice" then
+                    if isNativeQuestion(name) or name == "FFI.slice" or name == "lent#" then
                         return e;
                     end
                     if usesOpen(shownTypes(types), self.open_) then
