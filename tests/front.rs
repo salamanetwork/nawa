@@ -203,6 +203,26 @@ const UTIL: &str = "function twice(x as Int) as Int\n    return x * 2;\nend\n\
     function version() as String\n    return \"old\";\nend\n";
 
 // "nawa" never turns to the front end in Rust by itself
+// Only the presentation may differ: what is said, where, and everything that
+// is not part of a report must still be compared
+#[test]
+fn the_comparison_keeps_every_real_difference() {
+    let report = "p.nw:2:5: error: 'x' is not declared\n  |\n2 |     x;\n  |     ^\np.nw:1:1: note: here\n  |\n";
+    let other = "p.nw:2:9: error: 'x' is not declared\n  |\n2 |     x;\n  |         ~\n";
+    assert_eq!(what_is_said(report), what_is_said(other));
+    for different in [
+        "p.nw:3:5: error: 'x' is not declared\n",        // another line
+        "q.nw:2:5: error: 'x' is not declared\n",        // another file
+        "p.nw:2:5: error: 'y' is not declared\n",        // another message
+        "p.nw:2:5: warning: 'x' is not declared\n",      // another kind
+        "p.nw:2:5: error: 'x' is not declared\nmore\n",  // something more
+        "",                                              // success
+    ] {
+        assert_ne!(what_is_said(report), what_is_said(different), "{different}");
+    }
+    assert_ne!(what_is_said("| a\n"), what_is_said("| b\n"));
+}
+
 #[test]
 fn a_missing_front_end_is_said_and_not_replaced() {
     let nawa = Path::new(env!("CARGO_BIN_EXE_nawa"));

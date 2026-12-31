@@ -7,15 +7,18 @@
 // the expression, so columns, quoted lines and notes are left out here
 pub fn what_is_said(said: &str) -> String {
     let mut out = String::new();
-    let mut lines = said.lines().peekable();
-    while let Some(line) = lines.next() {
+    // Quoted lines are left out only under a report: a line of anything else
+    // that looks like one is kept
+    let mut quoting = false;
+    for line in said.lines() {
         let after = line.trim_start().trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
-        if after.starts_with('|') {
+        if quoting && after.starts_with('|') {
             continue;
         }
-        if line.contains(": note: ") {
+        if quoting && line.contains(": note: ") {
             continue;
         }
+        quoting = line.contains(": error: ") || line.contains(": warning: ");
         // "path:line:column: error: ..." without the column
         let without = line.split_once(": error: ").and_then(|(place, what)| {
             let (before, column) = place.rsplit_once(':')?;

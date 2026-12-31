@@ -44,7 +44,9 @@ fn written(file: &str, module: &str) -> Option<()> {
         return Some(());
     }
     let (_, _, why) = said(&made);
-    assert_eq!(what_is_said(&why), what_is_said(&said(&nawa(&[file])).2), "{file}");
+    let (status, printed, direct) = said(&nawa(&[file]));
+    assert!(status != Some(0) && printed.is_empty(), "{file}: {status:?} {printed}");
+    assert_eq!(what_is_said(&why), what_is_said(&direct), "{file}");
     None
 }
 

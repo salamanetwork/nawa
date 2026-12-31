@@ -1941,6 +1941,9 @@ fn nawac_makes_a_program_in_one_step() {
         std::fs::write(scratch.join("wrong.nw"), text).unwrap();
         let by_nawa = Command::new(nawa).arg("wrong.nw").current_dir(&scratch).output().unwrap();
         let by_nawac = run(&["--fast", "wrong.nw"]);
+        assert!(!by_nawa.status.success(), "{text}");
+        assert_eq!(by_nawac.status.code(), by_nawa.status.code(), "{text}");
+        assert_eq!(by_nawac.stdout, by_nawa.stdout, "{text}");
         assert_eq!(
             what_is_said(&String::from_utf8_lossy(&by_nawac.stderr).replace("\r\n", "\n")),
             what_is_said(&String::from_utf8_lossy(&by_nawa.stderr).replace("\r\n", "\n")),
