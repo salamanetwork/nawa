@@ -1,0 +1,103 @@
+// Tests of the limits of places and of SourceMap, built directly instead of from
+// large files:
+//
+//   nawa --legacy-front test selfhost/boundaries.nw
+import Nawa.IO;
+import Nawa.Text;
+import Token;
+import Lexer;
+import Source;
+
+// Lexing "text" from the line number "first": the mistake, or ""
+function lexed(text as String, first as Int) as String
+    try
+        new Lexer(text, first).tokenize();
+    catch e as LexError
+        return "${e.line}:${e.column}: ${e.message}";
+    end
+    return "";
+end
+
+// The index at a place, or -1 where there is none
+function at(map as SourceMap, line as Int, column as Int) as Int
+    try
+        return map.indexOf(line, column);
+    catch e as PositionError
+        return -1;
+    end
+    return -2;
+end
+
+test "places have limits and 0 is none"
+    assert placeOf(1, 1) == 1000001;
+    assert placeOf(1, LAST_COLUMN) == 1999999;
+    assert placeOf(1, LAST_COLUMN + 1) == 0;
+    assert placeOf(1, 0) == 0;
+    assert placeOf(0, 1) == 0;
+    // The largest line number of any file, generated text included
+    assert placeOf(4102 * 1000000 + 999999, LAST_COLUMN) == 4102999999999999;
+end
+
+test "a file's numbers do not run into the next file"
+    var file = 3 * 1000000;
+    assert lexed("a\nb", file + 999998) == "";
+    assert lexed("a\nb\nc", file + 999998) == "${file + 999998}:1: a file may have at most 999999 lines";
+    // The end of the file counts too
+    assert lexed("a\n", file + 999999) != "";
+    assert lexed("a", file + 999999) == "";
+    assert lexed("\"\"\"\n x\n \"\"\"", file + 999998) != "";
+end
+
+test "a position outside the text is refused"
+    var map = new SourceMap("ab\n\ncd");
+    assert at(map, 1, 1) == 0;
+    assert at(map, 1, 3) == 2;          // The end of line 1
+    assert at(map, 1, 4) == -1;         // Not the next line
+    assert at(map, 1, 0) == -1;
+    assert at(map, 1, -5) == -1;
+    assert at(map, 0, 1) == -1;
+    assert at(map, -1, 1) == -1;
+    assert at(map, 2, 1) == 3;          // An empty line
+    assert at(map, 2, 2) == -1;
+    assert at(map, 3, 3) == 6;          // The end of the file
+    assert at(map, 3, 4) == -1;
+    assert at(map, 4, 1) == -1;
+end
+
+test "empty texts and final new lines"
+    var empty = new SourceMap("");
+    assert at(empty, 1, 1) == 0;
+    assert at(empty, 1, 2) == -1;
+    assert at(empty, 2, 1) == -1;
+    var ended = new SourceMap("a\n");
+    assert at(ended, 2, 1) == 2;
+    assert at(ended, 2, 2) == -1;
+    var marked = new SourceMap("\u{feff}\u{feff}");
+    assert at(marked, 1, 1) == 2;
+    assert at(marked, 1, 2) == -1;
+end
+
+test "marks, returns, and characters of two UTF-16 units"
+    // Two marks at the start take no column; one later is a character
+    var map = new SourceMap("\u{feff}\u{feff}a\u{feff}b\r\n\u{feff}😀e\u{301}\tص\r\nx\ry");
+    try
+        assert map.byteOffset(1, 1) == 6;
+        assert map.byteOffset(1, 3) == 10;                 // "b"
+        assert map.utf16Column(1, 3) == 3;
+        assert map.byteOffset(1, 4) == 11;                 // Before "\r\n"
+        assert map.byteOffset(2, 1) == 13;                 // The mark of line 2
+        assert map.byteOffset(2, 2) == 16;                 // The emoji
+        assert map.utf16Column(2, 2) == 2;
+        assert map.utf16Column(2, 3) == 4;
+        assert map.byteOffset(2, 4) == 21;                 // The combining mark
+        assert map.byteOffset(2, 5) == 23;                 // The tab is one
+        assert map.byteOffset(2, 6) == 24;                 // Arabic, 2 bytes
+        assert map.utf16Column(2, 7) == 8;
+        // A "\r" alone is no column and does not start a line
+        assert map.byteOffset(3, 2) == 30;                 // "y", after "x\r"
+        assert map.byteOffset(3, 2, true) == 29;           // The end of "x"
+    catch e as PositionError
+        assert false;
+    end
+    assert at(map, 2, 8) == -1;
+end

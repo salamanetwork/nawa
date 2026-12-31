@@ -37,6 +37,17 @@ impl Tools {
     }
 }
 
+// The limits of places and SourceMap (selfhost/boundaries.nw), no clang needed
+#[test]
+fn places_and_the_source_map_keep_their_limits() {
+    let out = Command::new(env!("CARGO_BIN_EXE_nawa"))
+        .args(["--legacy-front", "test", "selfhost/boundaries.nw"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output().unwrap();
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(text(&out.stdout).contains("5 passed, 0 failed"), "{}", text(&out.stdout));
+}
+
 // The report: "p.nw:L:C: error: ..." and the lines it quotes with their marks
 fn check(tools: &Tools, source: &str, wanted: &str) {
     let said = tools.refused(source);
@@ -93,6 +104,23 @@ fn reports_point_at_what_is_wrong() {
           "p.nw:4:10: error: expected ']'\n  |\n4 |         2\n  |          ^\np.nw:2:13: note: this '[' is not closed\n");
     check(&t, "function main()\n    var a = max(\n        1,\n        2\n    ;\nend\n",
           "p.nw:2:16: note: this '(' is not closed\n");
+    // Inside other expressions
+    check(&t, "function main()\n    var n = String(Int(String(\n        3 * (4 + nothing))));\nend\n",
+          "p.nw:3:18: error: 'nothing' is not declared\n");
+    // A line too long for columns: the right line, without a column, never
+    // another line
+    let long = "a".repeat(1_000_100);
+    check(&t, &format!("function main()\n    var y = 1;\n    var x = \"{long}\"; var z = nothing;\nend\n"),
+          "p.nw:3:5: error: 'nothing' is not declared\n");
+    // Too many lines, or files, for the numbers of places
+    check(&t, &format!("function main()\n{}end\n", "\n".repeat(1_000_000)),
+          "p.nw:1:1: error: a file may have at most 999999 lines\n");
+    let mut many = String::new();
+    for i in 0..4000 {
+        many.push_str(&format!("import many.m{i};\n"));
+        t.write(&format!("many/m{i}.nw"), &format!("function f{i}()\nend\n"));
+    }
+    check(&t, &format!("{many}function main()\nend\n"), "error: a program may have at most 4000 source files\n");
     check(&t, "function main()\n    var s = \"\"\"\n    open\n", "error: unterminated multi-line string");
     check(&t, "function main()\nend\n/* open\n", "error: unterminated block comment");
     // A macro of the program: its own text is reported at the call, with its

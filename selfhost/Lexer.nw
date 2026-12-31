@@ -30,6 +30,8 @@ class Lexer
         var pos as Int = 0;         // of the next character
         var line as Int = 1;
         var column as Int = 1;
+        var firstLine as Int = 1;
+        var lastLine as Int = 999999;   // The last line this file's numbers hold
         var tokens as Array of Token = [];
         var keeping as Bool = false;    // Are "pieces" wanted?
     end
@@ -50,6 +52,8 @@ class Lexer
         function Lexer(source as String, firstLine as Int = 1) as Self
             self.source = source;
             self.line = firstLine;
+            self.firstLine = firstLine;
+            self.lastLine = firstLine / COLUMNS * COLUMNS + COLUMNS - 1;
             // The mark some Windows editors put first is not part of the text
             while self.peek() == '\u{feff}' do
                 self.pos += 1;
@@ -66,6 +70,10 @@ class Lexer
                 var column = self.column;
                 var from = self.pos;
                 var kind = self.next();
+                // One more line would read as a line of the next file
+                if self.line > self.lastLine then
+                    throw new LexError("a file may have at most 999999 lines", self.firstLine, 1);
+                end
                 self.tokens.add(new Token(kind, line, column, placeOf(self.line, self.column)));
                 if self.keeping and self.pos > from then
                     self.pieces.add(new Piece("token", from, self.pos));

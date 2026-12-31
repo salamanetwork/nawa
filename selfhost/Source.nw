@@ -4,7 +4,11 @@
 // See docs/en/SOURCE-LOCATIONS.md.
 //
 // The text is the file as it is on disk: the byte order mark and "\r" are part
-// of the offsets, though they are never part of a column.
+// of the offsets, though they are never part of a column. A position that is
+// not in the text is a PositionError, never a place on another line.
+//
+// Columns are those the compiler reports: it drops every "\r" and the marks at
+// the very start of the file. A U+FEFF anywhere else is a character.
 
 // The bytes of one character in UTF-8
 function utf8Length(c as Char) as Int
@@ -19,11 +23,31 @@ function utf8Length(c as Char) as Int
     return 4;
 end
 
+class PositionError inherits Error
+    public
+        function PositionError(message as String) as Self
+            super(message);
+        end
+    end
+end
+
 class SourceMap
     private
         var text as String = "";
         var starts as Array of Int = [];    // Of each line, in characters
         var offsets as Array of Int = [];   // Of each character, in bytes
+        var first as Int = 0;               // The first character of line 1
+
+        // Where line "line" starts, after the marks of the start of the file
+        function startOf(line as Int) as Int throws PositionError
+            if line < 1 or line > self.starts.length then
+                throw new PositionError("no line ${line}: the text has ${self.starts.length}");
+            end
+            if line == 1 then
+                return self.first;
+            end
+            return self.starts[line - 1];
+        end
     end
 
     public
@@ -41,46 +65,60 @@ class SourceMap
                 end
             end
             self.offsets.add(bytes);        // The end of the text
+            while self.first < text.length
+                    and (text[self.first] == '\u{feff}' or text[self.first] == '\r') do
+                self.first += 1;
+            end
         end
 
-        // The byte offset of the character at "index" among the characters
-        function byteOf(index as Int) as Int
+        // The byte offset of the character at "index"; the text's length is its end
+        function byteOf(index as Int) as Int throws PositionError
+            if index < 0 or index >= self.offsets.length then
+                throw new PositionError("no character ${index}");
+            end
             return self.offsets[index];
         end
 
-        // The index of the character at a line and a column, both from 1. A
-        // column just after the line's last character is allowed, and so is
-        // the line after a final new line
-        function indexOf(line as Int, column as Int) as Int
-            var at = self.starts[line - 1];
-            var left = column - 1;
-            // The mark at the very start and any "\r" take no column
-            if at < self.text.length and self.text[at] == '\u{feff}' then
-                at += 1;
+        // The index of the character at a line and a column, both from 1. The
+        // column just after a line's last character is its end, and after a
+        // final new line comes one more, empty line. "ending" asks for the end
+        // of a half-open range: just after the character before the column
+        function indexOf(line as Int, column as Int, ending as Bool = false) as Int throws PositionError
+            var at = self.startOf(line);
+            if column < 1 then
+                throw new PositionError("no column ${column}: columns start at 1");
             end
-            while left > 0 and at < self.text.length do
-                while self.text[at] == '\r' and at + 1 < self.text.length do
-                    at += 1;
+            var left = column - 1;
+            while left > 0 do
+                at = self.pastReturns(at);
+                if at >= self.text.length or self.text[at] == '\n' then
+                    throw new PositionError("line ${line} has no column ${column}");
                 end
                 at += 1;
                 left -= 1;
             end
+            if not ending then
+                var next = self.pastReturns(at);
+                if next < self.text.length and self.text[next] != '\n' then
+                    at = next;
+                end
+            end
             return at;
         end
 
-        function byteOffset(line as Int, column as Int) as Int
-            return self.byteOf(self.indexOf(line, column));
+        function byteOffset(line as Int, column as Int, ending as Bool = false) as Int throws PositionError
+            return self.byteOf(self.indexOf(line, column, ending));
         end
 
         // The same column counted in UTF-16 units, from 1, as editors that
         // follow the Language Server Protocol count it (they count from 0)
-        function utf16Column(line as Int, column as Int) as Int
+        function utf16Column(line as Int, column as Int) as Int throws PositionError
             var stop = self.indexOf(line, column);
             var units = 1;
-            var at = self.starts[line - 1];
+            var at = self.startOf(line);
             while at < stop do
                 var c = self.text[at];
-                if c != '\r' and c != '\u{feff}' then
+                if c != '\r' then
                     if c.code() >= 65536 then
                         units += 2;
                     else
@@ -90,6 +128,15 @@ class SourceMap
                 at += 1;
             end
             return units;
+        end
+    end
+
+    private
+        function pastReturns(at as Int) as Int
+            while at < self.text.length and self.text[at] == '\r' do
+                at += 1;
+            end
+            return at;
         end
     end
 end

@@ -47,6 +47,10 @@ impl Lexer {
         loop {
             self.skip_trivia()?;
             let (line, column) = (self.line, self.column);
+            // One more line would read as a line of the next file
+            if line % crate::sources::STRIDE == 0 {
+                return Err(self.error("a file may have at most 999999 lines"));
+            }
             let kind = match self.peek(0) {
                 None => TokenKind::Eof,
                 // The order matters: r"..." must be tested before words, or "r" would be read

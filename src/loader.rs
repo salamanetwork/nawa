@@ -226,6 +226,9 @@ fn import(
     let file = read(&name).map_err(|e| format!("cannot load module '{module}': {e}"))?;
     // Listed before it is read, so that a mistake in it can be shown
     let number = files.len();
+    if number >= LIBRARY {
+        return Err(format!("1:1: a program may have at most {LIBRARY} source files"));
+    }
     files.push(file);
     // Windows editors may start a file with a BOM (bytes that mark UTF-8); it is
     // not part of the code

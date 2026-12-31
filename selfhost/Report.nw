@@ -146,11 +146,11 @@ end
 // The line without what is not part of it: a "\r", and the byte order mark
 function shownLine(lines as Array of String, line as Int) as String
     var text = lines[line - 1];
-    if line == 1 and text.startsWith("\u{FEFF}") then
+    // As the compiler counts columns: without any "\r", and without the marks at
+    // the start of the file
+    text = text.replace("\r", "");
+    while line == 1 and text.startsWith("\u{FEFF}") do
         text = text[1..<text.length];
-    end
-    if text.endsWith("\r") then
-        text = text[0..<text.length - 1];
     end
     return text;
 end

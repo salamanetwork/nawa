@@ -161,7 +161,14 @@ class Notes
             return Notes.side().split[id];
         end
 
+        // A stretch is kept only whole: 0 is "no place" (see Token.nw)
         static function placeAt(id as Int, from as Int, to as Int, focus as Int)
+            if from == 0 or to == 0 then
+                return;
+            end
+            if focus == 0 then
+                focus = from;
+            end
             Notes.side().put(id, from, to, focus);
         end
 

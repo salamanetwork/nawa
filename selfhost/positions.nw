@@ -29,15 +29,23 @@ function main(args as Array of String) as Void
         lexer.tokenize();
         for token in new Lexer(text.replace("\r", "")).tokenize() do
             var from = map.byteOffset(token.line, token.column);
-            var to = map.byteOffset(token.to / COLUMNS, token.to % COLUMNS);
+            var to = map.byteOffset(token.to / COLUMNS, token.to % COLUMNS, true);
             var units = map.utf16Column(token.line, token.column);
             echo!("token ${token.line} ${token.column} ${units} ${from} ${to} ${token.kind.describe()}");
         end
+    catch e as PositionError
+        Console.error(e.message);
+        Env.exit(1);
     catch e as LexError
         Console.error("${e.line}:${e.column}: ${e.message}");
         Env.exit(1);
     end
-    for piece in lexer.pieces do
-        echo!("piece ${piece.kind} ${map.byteOf(piece.from)} ${map.byteOf(piece.to)}");
+    try
+        for piece in lexer.pieces do
+            echo!("piece ${piece.kind} ${map.byteOf(piece.from)} ${map.byteOf(piece.to)}");
+        end
+    catch e as PositionError
+        Console.error(e.message);
+        Env.exit(1);
     end
 end
