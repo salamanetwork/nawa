@@ -35,7 +35,9 @@ pub struct Shape {
 }
 
 // An object is a number (handle) into "objects". Freed places are reused. The
-// threshold doubles with what survives, so collecting stays a small part of the time
+// threshold doubles with what survives, so collecting stays a small part of the
+// time. Counting objects is not enough: a few big arrays are few objects and much
+// work to mark, so a collection also waits until enough new memory was taken
 pub struct Heap {
     pub shapes: Vec<Shape>, // One per class
     // For every map: where each key's pair is
@@ -45,6 +47,8 @@ pub struct Heap {
     objects: Vec<Option<(usize, Vec<Value>)>>, // Class index and fields
     free: Vec<usize>,                 // Empty places that can be reused
     threshold: usize,                 // Collect when this many are alive
+    scanned: usize,                   // Values the last collection looked at
+    resume: u64,                      // ... and not before this many bytes are held
 }
 
 impl Default for Heap {
@@ -55,7 +59,7 @@ impl Default for Heap {
 
 impl Heap {
     pub fn new() -> Self {
-        Heap { maps: Default::default(), holes: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64 }
+        Heap { maps: Default::default(), holes: Default::default(), shapes: Vec::new(), objects: Vec::new(), free: Vec::new(), threshold: 64, scanned: 0, resume: 0 }
     }
 
     pub fn live(&self) -> usize {
@@ -63,7 +67,10 @@ impl Heap {
     }
 
     pub fn is_full(&self) -> bool {
+        // Enough new objects, and enough new memory to be worth marking all
+        // that is kept again. The last part bounds the objects left as garbage
         self.live() >= self.threshold
+            && (crate::meter::used() >= self.resume || self.live() >= self.threshold + self.scanned / 4)
     }
 
     pub fn allocate(&mut self, class: usize, field_count: usize) -> usize {
@@ -306,12 +313,14 @@ impl Heap {
         // Mark: everything reachable from the roots (cycles are fine)
         let mut marked = vec![false; self.objects.len()];
         let mut pending: Vec<usize> = roots.filter_map(handle_of).collect();
+        let mut scanned = pending.len();
         while let Some(handle) = pending.pop() {
             if marked[handle] {
                 continue;
             }
             marked[handle] = true;
             if let Some((_, fields)) = &self.objects[handle] {
+                scanned += fields.len();
                 pending.extend(fields.iter().filter_map(handle_of));
             }
         }
@@ -325,6 +334,9 @@ impl Heap {
             }
         }
         self.threshold = (self.live() * 2).max(64);
+        // Half as many bytes as were just looked at (a value is 16 bytes or more)
+        self.scanned = scanned;
+        self.resume = crate::meter::used() + scanned as u64 * 8;
     }
 }
 
@@ -338,6 +350,22 @@ fn handle_of(value: &Value) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The next collection waits for new memory after a big one, but not for ever:
+    // enough new objects start it whatever their size
+    #[test]
+    fn a_big_array_does_not_stop_collecting() {
+        let mut heap = Heap::new();
+        let big = heap.allocate(ARRAY, 100_000);
+        let root = Value::Object(big);
+        heap.collect(std::iter::once(&root));
+        let mut made = 0;
+        while !heap.is_full() {
+            heap.allocate(ARRAY, 0);
+            made += 1;
+            assert!(made <= 64 + 100_000 / 4 + 1, "never full");
+        }
+    }
 
     #[test]
     fn frees_unreachable_objects_even_in_a_cycle() {

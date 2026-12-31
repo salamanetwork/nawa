@@ -11,6 +11,8 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 - `a ?? b` with a `b` that may be null and is not a variable (a call, an element, a `match`): the result
   lost its "may be null". Built programs saw a value where there was none; some programs did not build.
 - `assert x == null;` did not build ("not yet: this expression null").
+- On the VM, a program that kept a large array and made many small objects spent most of its time
+  collecting garbage (quadratic). Collections now also wait for new memory; peak memory may be higher.
 - A `${` made by escapes (`"\u{24}{x}"`) was read as code; it is text.
 
 ### Documentation comments and metadata
