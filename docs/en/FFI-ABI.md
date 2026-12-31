@@ -42,6 +42,9 @@ IR names no target: clang builds for the machine it runs on.
 - `Bool` in native memory must hold 0 or 1.
 - `Char` must be a Unicode scalar value. One from C or native memory is checked, and a wrong one is fatal.
 
+Narrow values are widened by the caller on Linux (System V). The Windows x64 convention does not ask for it,
+and clang marks few of them there; NAWA writes the same marks on both, which is harmless.
+
 ## 3. Records, pointers, null
 
 - A `native record` has C field order, natural alignment and tail padding; no packing, no explicit

@@ -40,7 +40,8 @@ impl Built {
 }
 
 // How a narrow argument or result is widened is part of the C ABI of a platform.
-// Where clang, for this machine, says "signext" or "zeroext", NAWA says the same
+// Where clang, for this machine, says "signext" or "zeroext", NAWA says the same.
+// The values themselves are compared with C's on every platform (ffi.nw)
 fn extensions_agree(built: &Built, source: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let in_c = built.scratch.join("ffi-c.ll");
@@ -63,7 +64,10 @@ fn extensions_agree(built: &Built, source: &str) {
             }
         }
     }
-    assert!(compared >= 10, "only {compared} extensions compared");
+    // The C convention of Windows does not ask a caller to widen, and clang says
+    // so for few positions there: what it does say must still agree
+    let least = if cfg!(windows) { 1 } else { 10 };
+    assert!(compared >= least, "only {compared} extensions compared");
 }
 
 // For each function: the extension of its result, then of each parameter
