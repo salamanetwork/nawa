@@ -78,6 +78,9 @@ Ranges for tokens and expressions, provenance, precise reports and a faithful RE
 features. See [Source locations](SOURCE-LOCATIONS.md). Not included: columns in NIR, type-name spans, a
 machine-readable report format.
 
+**Review closure** (done): validated limits of places, `SourceMap` boundaries, a way to type `:cancel` as
+text. Later: a more compact position table, and an RFC on debug information in NIR (version 5 until then).
+
 ## Later phases
 
 - **FFI and freestanding:** C imports and linking exist. Missing: C strings and buffers, export,

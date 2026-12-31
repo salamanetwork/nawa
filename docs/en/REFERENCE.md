@@ -224,4 +224,5 @@ A later input cannot redefine a name. "Assign once" (`let`) is not remembered be
 works inside functions only. See [REPL design](REPL-DESIGN.md).
 
 An empty line gives an unfinished input up, except inside an open `"""` string or `/*` comment, where it
-is part of the text. `:cancel` alone on a line drops an unfinished input.
+is part of the text. `:cancel` alone on a line drops an unfinished input; inside a string or comment write `::cancel` for a line
+that reads `:cancel`.

@@ -12,7 +12,7 @@ stable API is promised**: the compiler is source code in `selfhost/`, and its cl
 | Report that a file is wrong | run `nawa`; read `path:line:column: error: message` and the `note:` lines |
 | Tokens with ranges | `Lexer` and `Token` (`line`, `column`, `to`) |
 | Every character (for a formatter) | `Lexer.keep()` then `Lexer.pieces` |
-| Byte offsets, UTF-16 columns | `SourceMap` in `selfhost/Source.nw` |
+| Byte offsets, UTF-16 columns | `SourceMap` in `selfhost/Source.nw`; throws `PositionError` for a place not in the text |
 | Is this input complete? | `nawa-front more <file>`: exit 3 (in code), 4 (in a string or comment) |
 
 `selfhost/positions.nw` is a small example that prints the token and piece ranges of a file. It is a test

@@ -40,7 +40,9 @@ them.
 | Copy of a generic function or class | where the generic is written |
 | Made by the compiler | none: the statement it was made for |
 
-A position is used only when it lies in the file of the statement being checked.
+A position is used only when it lies in the file of the statement being checked. Its limits are validated
+(see [Source locations](SOURCE-LOCATIONS.md)): no place beyond column 999,999, errors beyond 999,999
+lines or 4,000 files.
 No position is ever made up.
 
 ## Diagnostics

@@ -14,6 +14,9 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 - REPL: multi-line strings and comments are kept as typed; `:cancel`; the end of the input reports what
   is missing; a comment alone runs nothing.
 - `selfhost/Source.nw` gives byte offsets and UTF-16 columns. NIR is unchanged.
+- Review closure: a line longer than 999,999 columns could be reported on a wrong line; now such places
+  have no column. More than 999,999 lines or 4,000 files is an error. `SourceMap` refuses positions outside
+  the text. In the REPL, `::cancel` inside a string is the text `:cancel`.
 
 ### Source readability and multiline validation
 - [Style guide](docs/en/NAWA-STYLE-GUIDE.md): 125 characters by default, not enforced by the compiler.
