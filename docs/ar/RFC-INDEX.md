@@ -20,6 +20,7 @@
 | [استثناء ربط للـ runtime](RUNTIME-EXCEPTION-RFC.md) | مقترح، غير معتمد | لا شيء |
 | [الاقتراح الأول للاثنين](OWNERSHIP-NEXT.md) | مستبدَل | لا يوجد |
 | [‏FFI المرحلة 1](FFI-RFC.md) و [‏C ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md) | اكتمل التنفيذ (1.0 إلى 1.3 والإقفال)، بانتظار مراجعة الإقفال المستقلة النهائية | `tests/native` |
+| [‏FFI المرحلة 2: الـ exports](EXPORTS-RFC.md) و [الخطة](EXPORTS-PLAN.md) | مقترح، غير معتمد | لا يوجد |
 | [المصفوفات](ARRAYS.md) | منفذ جزئيًا | 4e469d6 |
 | [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | git history |
 | [المعاملات](PARAMETER-SYSTEM.md) | منفذ (‏`take`/`borrow` في الملكية) | git history |

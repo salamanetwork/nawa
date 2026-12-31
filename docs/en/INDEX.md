@@ -28,7 +28,8 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Contracts on functions with buffers (proposal)](CONTRACTS-RFC.md)
 - [NAWA Systems](SYSTEMS.md): pointers, slices, `unsafe`, FFI
 - [Native representation](NATIVE-REPRESENTATION.md)
-- [FFI Phase 1 (proposal)](FFI-RFC.md) · [C ABI](FFI-ABI.md) · [FFI plan](FFI-PLAN.md)
+- [FFI Phase 1](FFI-RFC.md) · [C ABI](FFI-ABI.md) · [FFI plan](FFI-PLAN.md)
+- [FFI Phase 2: exports (proposal)](EXPORTS-RFC.md) · [plan](EXPORTS-PLAN.md)
 
 ## Inside
 

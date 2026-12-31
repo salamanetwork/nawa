@@ -83,7 +83,7 @@
 
 ## المرحلة 4: ‏FFI و Freestanding
 
-موجود: استيراد دوال C، وربط المكتبات وملفات object، ونصوص C في الاتجاهين، والـ foreign slices، وإعارة الـ buffers لـ C ([‏RFC](FFI-RFC.md) و [‏ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md))؛ المرحلة 1 اكتمل تنفيذها، بانتظار مراجعة الإقفال المستقلة النهائية. باقي: export، و object files، و callbacks، و struct بالقيمة، وتحميل وقت التشغيل، و Freestanding.
+موجود: استيراد دوال C، وربط المكتبات وملفات object، ونصوص C في الاتجاهين، والـ foreign slices، وإعارة الـ buffers لـ C ([‏RFC](FFI-RFC.md) و [‏ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md))؛ المرحلة 1 اكتمل تنفيذها، بانتظار مراجعة الإقفال المستقلة النهائية. ‏Export وملفات object [مقترحة](EXPORTS-RFC.md) وغير معتمدة. باقي: export، و object files، و callbacks، و struct بالقيمة، وتحميل وقت التشغيل، و Freestanding.
 
 ## المرحلة 5: المكتبة القياسية
 

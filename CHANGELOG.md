@@ -6,6 +6,9 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### FFI Phase 2: design
+- Exports and object files: a proposal and plan ([RFC](docs/en/EXPORTS-RFC.md)). Nothing is implemented.
+
 ### FFI Phase 1: closure
 - Fixed: a `ForeignSlice` of no elements could be made on a block of `Memory.allocate`, and its pointer
   freed the block. Such a range is refused, and `f.pointer()` and `f.at(i)` check the address again.

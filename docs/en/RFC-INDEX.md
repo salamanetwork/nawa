@@ -23,6 +23,7 @@ Testing, Limitations, Open questions, Commits.
 | [Runtime linking exception](RUNTIME-EXCEPTION-RFC.md) | Proposed, not adopted | none |
 | [First proposal on both](OWNERSHIP-NEXT.md) | Superseded | none |
 | [FFI Phase 1](FFI-RFC.md), [C ABI](FFI-ABI.md), [plan](FFI-PLAN.md) | Implementation complete (1.0 to 1.3 and closure), pending final independent closure review | `tests/native` |
+| [FFI Phase 2: exports](EXPORTS-RFC.md), [plan](EXPORTS-PLAN.md) | Proposed, not approved | none |
 | [Arrays](ARRAYS.md) | Partially implemented | 4e469d6 |
 | [Variables](VARIABLE-SYSTEM.md) | Implemented | git history |
 | [Parameters](PARAMETER-SYSTEM.md) | Implemented (`take`/`borrow` under Ownership) | git history |
