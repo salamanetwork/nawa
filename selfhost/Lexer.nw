@@ -199,7 +199,7 @@ class Lexer
                 return self.number();
             end
             if self.threeQuotes(0) then
-                return TokenKind.Text(self.textBlock(false));
+                return self.textBlock(false);
             end
             if c == '"' then
                 return self.text();
@@ -336,7 +336,7 @@ class Lexer
         function rawText() as TokenKind throws LexError
             self.advance(); // r
             if self.threeQuotes(0) then
-                return TokenKind.RawText(self.textBlock(true));
+                return self.textBlock(true);
             end
             self.advance(); // "
             var start = self.pos;
@@ -527,7 +527,7 @@ class Lexer
         // quotes, then remove that indent and read the escapes.
         // """ on a line of its own ... """: the spaces before the closing
         // quotes are taken off every line. "\r\n" counts as "\n"
-        function textBlock(raw as Bool) as String throws LexError
+        function textBlock(raw as Bool) as TokenKind throws LexError
             var unterminated = self.fail("unterminated multi-line string");
             self.skip(3);
             while self.peek() == ' ' or self.peek() == '\t' or self.peek() == '\r' do
@@ -555,10 +555,10 @@ class Lexer
                 lines.add(space + self.restOfLine(raw, unterminated));
             end
 
-            var joined = new StringBuilder();
+            var joined = new Joined();
             for i in 0..<lines.length do
                 if i > 0 then
-                    joined.add('\n');
+                    joined.add('\n', false);
                 end
                 var line = lines[i];
                 var rest = "";
@@ -569,12 +569,18 @@ class Lexer
                     throw new LexError(message, numbers[i], 1);
                 end
                 if raw then
-                    joined.add(rest);
+                    for c in rest do
+                        joined.add(c, false);
+                    end
                 else
-                    joined.add(unescape(rest, numbers[i]));
+                    joined.unescape(rest, numbers[i], indent.length);
                 end
             end
-            return joined.toString();
+            joined.finish();
+            if raw or joined.hidden and not joined.code then
+                return TokenKind.RawText(joined.plain.toString());
+            end
+            return TokenKind.Text(joined.made.toString());
         end
 
         // The line of a text block, without its end. Escapes are kept: they are
@@ -672,35 +678,113 @@ function digitOf(c as Char, base as Int) as Int?
     return value;
 end
 
-// The escapes of one line of a text block
-function unescape(text as String, line as Int) as String throws LexError
-    var made = new StringBuilder();
-    var i = 0;
-    while i < text.length do
-        var c = text[i];
-        if c == '\\' then
-            i += 1;
-            var wrong = new LexError("unknown escape sequence", line, 1);
-            if i >= text.length then
-                throw wrong;
-            end
-            var after = text[i];
-            match after
-                case 'e' then made.add('\e');
-                case '0' then made.add('\0');
-                case 'n' then made.add('\n');
-                case 'r' then made.add('\r');
-                case 't' then made.add('\t');
-                case '"', '\'', '\\' then made.add(after);
-                else
-                    throw wrong;
-            end
-        else
-            made.add(c);
+// The content of a text block as it is put together. The parser looks for code
+// where "$" meets "{": one made by an escape is text, so there the two are kept
+// apart ("made" writes that "$" as code giving it; "plain" is the text as it is)
+class Joined
+    public
+        var made as StringBuilder = new StringBuilder();
+        var plain as StringBuilder = new StringBuilder();
+        property code as Bool private set;      // Is there "${...}"?
+        property hidden as Bool private set;    // Was "$" or "{" an escape there?
+
+        function Joined() as Self
+            self.code = false;
+            self.hidden = false;
         end
-        i += 1;
+
+        // "escaped": the character was written as an escape
+        function add(c as Char, escaped as Bool) as Void
+            self.plain.add(c);
+            if self.dollar and c == '{' then
+                if self.escapedDollar or escaped then
+                    // (written in two parts: together they would be code here)
+                    self.made.add("$" + "{'$'}");
+                    self.hidden = true;
+                else
+                    self.made.add('$');
+                    self.code = true;
+                end
+            else if self.dollar then
+                self.made.add('$');
+            end
+            self.dollar = c == '$';
+            self.escapedDollar = escaped;
+            if not self.dollar then
+                self.made.add(c);
+            end
+        end
+
+        // The "$" the text ended with, if any
+        function finish() as Void
+            if self.dollar then
+                self.made.add('$');
+                self.dollar = false;
+            end
+        end
+
+        // The escapes of one line. "indent": the columns taken off before it
+        function unescape(text as String, line as Int, indent as Int) as Void throws LexError
+            var i = 0;
+            while i < text.length do
+                var c = text[i];
+                if c != '\\' then
+                    self.add(c, false);
+                    i += 1;
+                    continue;
+                end
+                var column = indent + i + 1;
+                var wrong = new LexError("unknown escape sequence", line, column);
+                i += 1;
+                if i >= text.length then
+                    throw wrong;
+                end
+                var after = text[i];
+                i += 1;
+                match after
+                    case 'e' then self.add('\e', true);
+                    case '0' then self.add('\0', true);
+                    case 'n' then self.add('\n', true);
+                    case 'r' then self.add('\r', true);
+                    case 't' then self.add('\t', true);
+                    case '"', '\'', '\\' then self.add(after, true);
+                    case 'u' then
+                        var form = new LexError("write the number as \\u{41}", line, column);
+                        if i >= text.length or text[i] != '{' then
+                            throw form;
+                        end
+                        i += 1;
+                        var value = 0;
+                        var count = 0;
+                        while i < text.length and text[i] != '}' do
+                            var digit = digitOf(text[i], 16);
+                            if digit == null or count >= 6 then
+                                throw form;
+                            end
+                            value = value * 16 + digit;
+                            count += 1;
+                            i += 1;
+                        end
+                        if i >= text.length then
+                            throw form;
+                        end
+                        i += 1;
+                        var found = Char.from(value);
+                        if count == 0 or found == null then
+                            throw new LexError("there is no character with this number", line, column);
+                        end
+                        self.add(found, true);
+                    else
+                        throw wrong;
+                end
+            end
+        end
     end
-    return made.toString();
+
+    private
+        var dollar as Bool = false;         // A "$" waiting to see what follows
+        var escapedDollar as Bool = false;
+    end
 end
 
 // The words the language keeps for itself (src/token.rs)

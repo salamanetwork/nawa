@@ -6,12 +6,19 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Text blocks
+- `\u{...}` works inside `"""` blocks. A `${` made by it is text, not code. Mistakes in escapes there now
+  give their column.
+
 ### Reports and studies (nothing implemented)
 - [Compiler and runtime work found by Regex](docs/en/CRW-REPORT.md); proposals for
   [encapsulation](docs/en/ENCAPSULATION-RFC.md) and [immutability](docs/en/IMMUTABILITY-RFC.md); the
   [NUCA roadmap](docs/en/NUCA-ROADMAP.md).
 
 ### Fixed
+- The legacy front end: `a ?? b` with a call on the right gave a wrong value in built programs, and
+  `assert x == null;` did not run.
+- A failing `assert null == x` named the two sides the wrong way round.
 - Built programs: `assert 0 == x` passed when `x` was null.
 - `a ?? b` with a `b` that may be null and is not a variable (a call, an element, a `match`): the result
   lost its "may be null". Built programs saw a value where there was none; some programs did not build.

@@ -1,0 +1,24 @@
+// "\u{...}" in text blocks: characters by number, and never code
+import Nawa.IO;
+
+function main() as Void
+    var x = 5;
+    var block = """
+        \u{41}\u{627}\u{1F600} \\u{41} \t|
+          \u{639}\u{631}\u{628}\u{64a} ${x}
+        \u{24}{x} \u{24}\u{7b}x} $\u{7b}x}
+        ${x}\u{24}{x}$${x}\u{24}
+        """;
+    echo! block;
+    echo! """
+        \u{24}{x}
+        """;
+    echo! r"""
+        \u{41} ${x}
+        """;
+    var plain = """
+        $
+        {x}\u{24}
+        """;
+    echo! plain;
+end

@@ -235,10 +235,7 @@ impl Lexer {
     fn raw(&mut self) -> Result<TokenKind, LexError> {
         self.advance(); // r
         if self.peek(1) == Some('"') && self.peek(2) == Some('"') {
-            let TokenKind::Str(text) = self.text_block(true)? else {
-                return Err(self.error("unterminated multi-line string"));
-            };
-            return Ok(TokenKind::RawStr(text));
+            return self.text_block(true);
         }
         self.advance(); // "
         let mut text = String::new();
@@ -465,10 +462,11 @@ impl Lexer {
             }
             lines.push((text, number));
         };
-        let mut result = String::new();
+        let mut joined = Joined::default();
+        let columns = indent.chars().count();
         for (i, (line, number)) in lines.iter().enumerate() {
             if i > 0 {
-                result.push('\n');
+                joined.add('\n', false);
             }
             let rest = match line.strip_prefix(&indent) {
                 Some(rest) => rest,
@@ -478,26 +476,15 @@ impl Lexer {
                     return Err(LexError { message: message.into(), line: *number, column: 1 });
                 }
             };
-            let mut chars = rest.chars();
-            while let Some(c) = chars.next() {
-                result.push(match c {
-                    '\\' if !raw => match chars.next() {
-                        Some('e') => '\u{1b}',
-                        Some('0') => '\0',
-                        Some('n') => '\n',
-                        Some('r') => '\r',
-                        Some('t') => '\t',
-                        Some(c @ ('"' | '\'' | '\\')) => c,
-                        _ => {
-                            let message = "unknown escape sequence".into();
-                            return Err(LexError { message, line: *number, column: 1 });
-                        }
-                    },
-                    c => c,
-                });
+            if raw {
+                rest.chars().for_each(|c| joined.add(c, false));
+            } else {
+                joined.unescape(rest).map_err(|(message, at)| {
+                    LexError { message: message.into(), line: *number, column: columns + at + 1 }
+                })?;
             }
         }
-        Ok(TokenKind::Str(result))
+        Ok(joined.finish(raw))
     }
 
     // 'a' or '\n': exactly one character between single quotes.
@@ -602,6 +589,89 @@ pub fn closing_brace(code: &str) -> Option<usize> {
 }
 
 // Small tests of the tricky cases. Run them with: cargo test
+// The content of a text block as it is put together. The parser looks for code
+// where "$" meets "{": one made by an escape is text, so there the two are kept
+// apart ("made" writes that "$" as code giving it; "plain" is the text as it is)
+#[derive(Default)]
+struct Joined {
+    made: String,
+    plain: String,
+    code: bool,
+    hidden: bool,
+    dollar: Option<bool>, // A "$" waiting to see what follows; true: an escape
+}
+
+impl Joined {
+    fn add(&mut self, c: char, escaped: bool) {
+        self.plain.push(c);
+        match self.dollar.take() {
+            Some(first) if c == '{' && (first || escaped) => {
+                self.made.push_str("${'$'}");
+                self.hidden = true;
+            }
+            Some(_) => {
+                self.made.push('$');
+                self.code |= c == '{';
+            }
+            None => {}
+        }
+        if c == '$' {
+            self.dollar = Some(escaped);
+        } else {
+            self.made.push(c);
+        }
+    }
+
+    // The escapes of one line. A mistake is given with the place of its "\"
+    fn unescape(&mut self, line: &str) -> Result<(), (&'static str, usize)> {
+        let mut chars = line.chars().enumerate();
+        while let Some((at, c)) = chars.next() {
+            if c != '\\' {
+                self.add(c, false);
+                continue;
+            }
+            let found = match chars.next().map(|(_, c)| c) {
+                Some('e') => '\u{1b}',
+                Some('0') => '\0',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some(c @ ('"' | '\'' | '\\')) => c,
+                Some('u') => {
+                    let form = ("write the number as \\u{41}", at);
+                    if chars.next().map(|(_, c)| c) != Some('{') {
+                        return Err(form);
+                    }
+                    let mut digits = String::new();
+                    loop {
+                        match chars.next() {
+                            Some((_, '}')) => break,
+                            Some((_, c)) if c.is_ascii_hexdigit() && digits.len() < 6 => digits.push(c),
+                            _ => return Err(form),
+                        }
+                    }
+                    u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+                        .ok_or(("there is no character with this number", at))?
+                }
+                _ => return Err(("unknown escape sequence", at)),
+            };
+            self.add(found, true);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, raw: bool) -> TokenKind {
+        if self.dollar.take().is_some() {
+            self.made.push('$');
+        }
+        if raw || self.hidden && !self.code {
+            TokenKind::RawStr(self.plain)
+        } else {
+            TokenKind::Str(self.made)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
