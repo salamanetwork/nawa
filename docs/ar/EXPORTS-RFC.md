@@ -36,10 +36,22 @@ end
 | المعاملات: الأرقام و `Bool` والحروف و `Pointer of T` و `Pointer? of T` و `RawPointer` (‏`T`: رقم أو مؤشر أو `native record`) | `String` و `Array` والكائنات والـ slices و `ForeignSlice` والـ buffers والـ tuples والـ records بالقيمة وقيم الدوال و `Int?` |
 | النتيجة: واحد من هذه، أو لا شيء | `throws` و `take` و `ref` و `borrow` والقيم الافتراضية و `params` |
 
-الرمز هو اسم الدالة، أو نص `@export("...")`. ويجب أن يكون اسم C (حروف ASCII وأرقام و `_`). المرفوض: ‏export
-بنفس الرمز مرتين؛ ورمز `external function`؛ و `<lib>_init` و `<lib>_shutdown`؛ والأسماء البادئة بـ `_` أو
-`nawa`؛ وكلمات C و C++ المحجوزة؛ وأشهر أسماء مكتبة C (`memcpy` و `malloc` و `exit` و ...). التعارض مع
-مكتبة أخرى عند الـ host يكتشفه الـ linker أو لا يُكتشف: أعط كل مكتبة prefix.
+الرمز هو اسم الدالة، أو نص `@export("...")`. ويجب أن يكون اسم C (حروف ASCII وأرقام و `_`). المرفوض:
+‏export بنفس الرمز مرتين؛ ورمز `external function`؛ و `<lib>_init` و `<lib>_shutdown`؛ والأسماء التالية.
+
+| المرفوض رمزًا أو اسمَ record أو حقلًا | السبب |
+| --- | --- |
+| ما يبدأ بـ `_` أو `nawa` | محجوز للـ runtime |
+| ما يحتوي `__` | محجوز في C++ |
+| كلمات C و C++ المحجوزة، وما تعرّفه ملفات الـ include في الـ header، و `linux` و `unix` | لن يُترجم الـ header |
+| ‏macros ملف `<stdint.h>` (‏`INT32_MAX` و `UINT64_C` و `SIZE_MAX` وغيرها) | لن يُترجم الـ header |
+| للرموز والـ records فقط: دوال مكتبة ISO C (‏`strcpy` و `printf` وغيرهما)، وكل اسم يستورده الـ runtime أو يعرّفه (‏`read` و `write` و `socket` وغيرها)، و `pthread_*` | ستُنادى بدل الدالة الحقيقية |
+| للحقول فقط: اسم record موجود في الـ header | لن يكون الـ header صالحًا في C++ |
+
+لا يُغيَّر اسم الرمز تلقائيًا أبدًا: اختر غيره بـ `@export("...")`. أما اسم **المعامل** فهو للتوضيح فقط، لذلك
+يُكتب الاسم الذي لا تقبله C (كلمة مرفوضة، أو اسم record في الـ header، أو ما ليس اسم C) على صورة `argumentN`،
+حيث `N` موضعه بدءًا من 0، مع إضافة `_` حتى لا يطابق معاملًا أو record آخر. التعارض مع مكتبة أخرى عند الـ host
+يكتشفه الـ linker أو لا يُكتشف: أعط كل مكتبة prefix.
 
 المكتبة فيها export واحد على الأقل، وبلا `main`، وبلا `Env.exit` يصل إليها أي كود فيها. ‏`@export` في
 `nawa build` العادي أو على الـ VM أو في الـ REPL أو في `nawa test` خطأ، ولا يُتجاهل. المكتبات يبنيها الـ
@@ -69,15 +81,17 @@ nawa build lib.nw --emit-header lib.h
 
 ```sh
 nawa setup runtime
-clang host.c lib.o runtime/libnawart.a $(cat runtime/clang.args) -o host        # Linux
+clang host.c lib.o runtime/libnawart.a $(cat runtime/host.args) -o host        # Linux
 ```
 
 ```powershell
-clang host.c lib.obj runtime\nawart.lib @(Get-Content runtime\clang.args) -o host.exe   # Windows
+clang host.c lib.obj runtime\nawart.lib @(Get-Content runtime\host.args) -o host.exe   # Windows
 ```
 
-`clang.args` فيه مكتبات النظام التي يحتاجها الـ runtime، ‏argument في كل سطر. ومكتبات `external function`
-يربطها الـ host أيضًا.
+يكتب `nawa setup` ملفَّي arguments، بواقع argument في كل سطر. **يستخدم الـ C host الملف `host.args`**، وفيه
+مكتبات النظام التي يحتاجها الـ runtime (وعلى Windows صيغة مكتبة C أيضًا). أما `clang.args` فلربط برنامج NAWA
+(‏`nawac`)، ويحدد كذلك stack ذلك البرنامج بـ 64 ‏MB على Windows، وهذا لا يخص الـ host. ومكتبات
+`external function` يربطها الـ host أيضًا.
 
 **يجب أن يكون الـ runtime هو runtime نفس الـ compiler الذي صنع الـ object.** يذكر الـ object رمزًا
 `nawa_rt_abi_<hash>`، والـ hash من مصادر الـ runtime والإصدار. مع أي runtime آخر يفشل الربط لأن الرمز غير
@@ -121,8 +135,9 @@ int32_t mylib_shutdown(void);
 تنتهي قبل أن ترجع. ولا تغيّر حد stack العملية ولا الـ signal handlers.
 
 **الـ stack.** تعمل NAWA على stack الـ thread الخاص بالـ host وتقرأ حدوده الحقيقية. تحتفظ بربع الـ stack
-الصغير (بحد أقصى 1 ‏MB) للـ runtime، وتبلّغ «stack overflow» عند السطر. يحتاج الـ thread نحو 96 ‏KB على
-الأقل؛ والـ recursion العميق يحتاج thread أكبر.
+الصغير (بحد أقصى 1 ‏MB) للـ runtime، وتبلّغ «stack overflow» عند السطر. في الإعداد المختبَر (‏x86-64 على
+Linux و Windows) احتاج الـ thread نحو 96 ‏KB من الـ stack؛ وهذه ملاحظة وليست ضمانًا. والـ recursion العميق
+يحتاج thread أكبر.
 
 **كل نداء** يفحص الحالة والـ thread، ويفحص NULL لكل مؤشر غير nullable ومدى `WideCharacter` و `Char`،
 ويشغّل الدالة، وينهي الـ tasks، ويفرغ output ‏NAWA، ثم يرجع. ‏task لا تنتهي تمنع النداء من الرجوع. ولا تعمل

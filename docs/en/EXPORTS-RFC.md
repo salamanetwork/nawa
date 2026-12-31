@@ -38,9 +38,22 @@ Only a function marked `@export` can be called from C. Every other function stay
 
 The symbol is the function's name, or the text of `@export("...")`. It must be a C name (ASCII letters,
 digits, `_`). Refused: two exports with one symbol; the symbol of an `external function`; `<lib>_init` and
-`<lib>_shutdown`; names starting `_` or `nawa`; C and C++ keywords; and common names of the C library
-(`memcpy`, `malloc`, `exit`, ...). A collision with another library of the host is found by the linker, or
-not at all: give each library a prefix.
+`<lib>_shutdown`; and the names below.
+
+| Refused as a symbol, record name or field | Why |
+| --- | --- |
+| starts with `_` or `nawa` | kept for the runtime |
+| has `__` | reserved in C++ |
+| a keyword of C or C++, a name the header's own includes define, `linux`, `unix` | the header would not compile |
+| a `<stdint.h>` macro (`INT32_MAX`, `UINT64_C`, `SIZE_MAX`, ...) | the header would not compile |
+| symbols and records only: a function of the ISO C library (`strcpy`, `printf`, ...), a name the runtime imports or defines (`read`, `write`, `socket`, ...), `pthread_*` | it would be called in place of the real one |
+| fields only: the name of a record of the header | the header would not be C++ |
+
+A symbol is never renamed for you: choose another with `@export("...")`. A **parameter** name is only
+documentation, so one that C cannot have (a refused word, the name of a record of the header, not a C name)
+is written as `argumentN`, `N` being its position from 0, with `_` added until no other parameter or record
+has that name. A collision with another library of the host is found by the linker, or not at all: give each
+library a prefix.
 
 A library has at least one export, no `main`, and no `Env.exit` that any of its code can reach. `@export`
 in an ordinary `nawa build`, on the VM, in the REPL or in `nawa test` is an error, not ignored. Libraries
@@ -70,15 +83,17 @@ options after `nawa setup`. Refused: `--emit-object` with `--shared`; `--link` w
 
 ```sh
 nawa setup runtime
-clang host.c lib.o runtime/libnawart.a $(cat runtime/clang.args) -o host        # Linux
+clang host.c lib.o runtime/libnawart.a $(cat runtime/host.args) -o host        # Linux
 ```
 
 ```powershell
-clang host.c lib.obj runtime\nawart.lib @(Get-Content runtime\clang.args) -o host.exe   # Windows
+clang host.c lib.obj runtime\nawart.lib @(Get-Content runtime\host.args) -o host.exe   # Windows
 ```
 
-`clang.args` holds the system libraries the runtime needs, one argument per line. Libraries named by
-`external function` are linked by the host too.
+`nawa setup` writes two argument files, one argument per line. **A C host uses `host.args`**: the system
+libraries the runtime needs (and, on Windows, its C library form). `clang.args` is for linking a NAWA
+program (`nawac`) and also sets that program's 64 MB stack on Windows, which is not a host's concern.
+Libraries named by `external function` are linked by the host too.
 
 **The runtime must be the one of the compiler that made the object.** The object names a symbol
 `nawa_rt_abi_<hash>`, where the hash comes from the runtime's sources and the version. With any other
@@ -122,8 +137,9 @@ owner change in one atomic step, so two threads that call `init` at once get one
 start are finished before it returns. It does not change the process's stack limit or signal handlers.
 
 **Stack.** NAWA runs on the host thread's own stack and reads its real bounds. It keeps a quarter of a small
-stack (at most 1 MB) for the runtime, and reports "stack overflow" at that line. A thread needs about 96 KB
-at least; deep recursion needs a larger thread.
+stack (at most 1 MB) for the runtime, and reports "stack overflow" at that line. In the tested configuration
+(x86-64 Linux, Windows) a thread needed about 96 KB of stack; that is an observation, not a guarantee.
+Deep recursion needs a larger thread.
 
 **Each call** checks the state and the thread, checks NULL for every non-null pointer and the range of
 `WideCharacter` and `Char`, runs the function, finishes its tasks, flushes NAWA's output and returns. A task

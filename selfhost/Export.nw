@@ -18,28 +18,107 @@ function exportMark(f as FunctionDecl) as String?
     return null;
 end
 
-// Words C and C++ keep, the names the header uses, and functions of the C
-// library that the program or its runtime would otherwise call in its place
-function takenNames() as Set of String
-    var all = ("auto break case char const continue default do double else enum extern float for goto if "
-        + "inline int long register restrict return short signed sizeof static struct switch typedef union "
+// Words that are never a name in the header: keywords of C and C++, and what
+// the header itself or a common header of C defines
+function cWords() as Set of String
+    return wordSet(cText());
+end
+
+function cText() as String
+    return ("auto break case char const continue default do double else enum extern float for goto if inline "
+        + "int long register restrict return short signed sizeof static struct switch typedef union "
         + "unsigned void volatile while alignas alignof and and_eq asm atomic_cancel atomic_commit "
         + "atomic_noexcept bitand bitor bool catch char8_t char16_t char32_t class compl concept consteval "
         + "constexpr constinit const_cast co_await co_return co_yield decltype delete dynamic_cast explicit "
         + "export false friend mutable namespace new noexcept not not_eq nullptr operator or or_eq private "
         + "protected public reflexpr reinterpret_cast requires static_assert static_cast synchronized "
         + "template this thread_local throw true try typeid typename using virtual wchar_t xor xor_eq "
-        + "NULL offsetof size_t ssize_t ptrdiff_t intptr_t uintptr_t int8_t int16_t int32_t int64_t "
-        + "uint8_t uint16_t uint32_t uint64_t "
-        + "main memcpy memmove memset memcmp strlen strcmp malloc calloc realloc free abort exit atexit "
-        + "read write open close lseek mmap munmap mprotect getenv setenv stat fstat poll fork execve pipe "
-        + "dup dup2 kill signal sigaction printf puts getrlimit setrlimit fmod fmodf pow powf floor ceil "
-        + "trunc round sqrt fabs sin cos tan log exp getcontext makecontext swapcontext").split(" ");
+        + "typeof typeof_unqual linux unix NULL EOF offsetof size_t ssize_t ptrdiff_t intptr_t uintptr_t "
+        + "intmax_t uintmax_t max_align_t mbstate_t int8_t int16_t int32_t int64_t uint8_t uint16_t "
+        + "uint32_t uint64_t int_least8_t int_least16_t int_least32_t int_least64_t uint_least8_t "
+        + "uint_least16_t uint_least32_t uint_least64_t int_fast8_t int_fast16_t int_fast32_t int_fast64_t "
+        + "uint_fast8_t uint_fast16_t uint_fast32_t uint_fast64_t errno stdin stdout stderr assert setjmp "
+        + "va_start va_end va_arg va_copy ");
+end
+
+// Names of functions that a symbol or a record must not take: those of the C
+// library, and everything the runtime imports or gives beside its own "nawa_"
+// names (tests/library.rs compares this with the runtime that was built). A
+// function with one of them would be called in place of the real one
+function libraryText() as String
+    return ("_exit abort abs accept4 acos acosh asctime asin asinh atan atan2 atanh atexit atof atoi atol "
+        + "atoll bcmp bind bsearch btowc c16rtomb c32rtomb calloc cbrt cbrtf ceil ceilf ceilf128 ceilf16 "
+        + "chdir chmod chown chroot clearerr clock clock_gettime clock_nanosleep close closedir connect "
+        + "copysign copysignf copysignf128 copysignf16 cos cosh ctime difftime dirfd div dl_iterate_phdr "
+        + "dlsym dup dup2 environ erf erfc execvp exit exp exp2 expm1 fabs fabsf fabsf128 fabsf16 fchmod "
+        + "fchmodat fchown fclose fcntl fdatasync fdim fdimf fdimf128 fdimf16 fdopendir feof ferror fflush "
+        + "fgetc fgetpos fgets fgetwc fgetws flock floor floorf floorf128 floorf16 fma fmaf fmaf128 fmaf16 "
+        + "fmax fmaxf fmaxf128 fmaxf16 fmaximum fmaximum_num fmaximum_numf fmaximum_numf128 fmaximum_numf16 "
+        + "fmaximumf fmaximumf128 fmaximumf16 fmin fminf fminf128 fminf16 fminimum fminimum_num "
+        + "fminimum_numf fminimum_numf128 fminimum_numf16 fminimumf fminimumf128 fminimumf16 fmod fmodf "
+        + "fmodf128 fmodf16 fopen fork fprintf fputc fputs fputwc fputws fread free freeaddrinfo freopen "
+        + "frexp fscanf fseek fsetpos fstat64 fstatat64 fsync ftell ftruncate64 futimens fwide fwprintf "
+        + "fwrite fwscanf gai_strerror getaddrinfo getauxval getc getchar getcontext getcwd getenv "
+        + "gethostname getpeername getpid getppid getpwuid_r getrlimit gets getsockname getsockopt getuid "
+        + "gmtime gnu_get_libc_version hypot ilogb imaxabs imaxdiv ioctl isalnum isalpha isblank iscntrl "
+        + "isdigit isgraph islower isprint ispunct isspace isupper isxdigit kill killpg labs lchown ldexp "
+        + "ldiv lgamma linkat listen llabs lldiv llrint llround localeconv localtime log log10 log1p log2 "
+        + "logb longjmp lrint lround lseek lseek64 lstat64 main makecontext malloc mblen mbrlen mbrtoc16 "
+        + "mbrtoc32 mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memchr memcmp memcpy memmove memset mkdir "
+        + "mkdirat mkfifo mktime mmap mmap64 modf mprotect munmap nan nearbyint nextafter nexttoward open "
+        + "open64 openat64 opendir pause perror pipe2 poll posix_memalign posix_spawn_file_actions_adddup2 "
+        + "posix_spawn_file_actions_destroy posix_spawn_file_actions_init posix_spawnattr_destroy "
+        + "posix_spawnattr_init posix_spawnattr_setflags posix_spawnattr_setpgroup "
+        + "posix_spawnattr_setsigdefault posix_spawnp pow pread64 preadv printf pthread_attr_destroy "
+        + "pthread_attr_getguardsize pthread_attr_getstack pthread_attr_init pthread_attr_setstacksize "
+        + "pthread_create pthread_detach pthread_getattr_np pthread_join pthread_key_create "
+        + "pthread_key_delete pthread_self pthread_setname_np pthread_setspecific putc putchar puts putwc "
+        + "putwchar pwrite64 pwritev qsort raise rand read readdir64 readlink readv realloc realpath recv "
+        + "recvfrom recvmsg remainder remove remquo rename renameat rewind rint rintf rintf128 rintf16 "
+        + "rmdir round roundeven roundevenf roundevenf128 roundevenf16 roundf roundf128 roundf16 "
+        + "rust_begin_unwind rust_eh_personality scalbln scalbn scanf sched_getaffinity sched_yield send "
+        + "sendfile64 sendmsg sendto setbuf setenv setgid setgroups setlocale setpgid setrlimit setsid "
+        + "setsockopt setuid setvbuf shutdown sigaction sigaddset sigaltstack sigemptyset signal sin sinh "
+        + "snprintf socket socketpair splice sprintf sqrt sqrtf sqrtf128 sqrtf16 srand sscanf stat64 strcat "
+        + "strchr strcmp strcoll strcpy strcspn strerror strftime strlen strncat strncmp strncpy strnlen "
+        + "strpbrk strrchr strspn strstr strtod strtof strtoimax strtok strtol strtold strtoll strtoul "
+        + "strtoull strtoumax strxfrm swapcontext swprintf swscanf symlink syscall sysconf system tan tanh "
+        + "tgamma time tmpfile tmpnam tolower toupper towctrans towlower towupper trunc truncf truncf128 "
+        + "truncf16 ungetc ungetwc unlink unlinkat unsetenv utimensat vfprintf vfscanf vfwprintf vfwscanf "
+        + "vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vswscanf vwprintf vwscanf waitid waitpid "
+        + "wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcsftime wcslen wcsncat wcsncmp wcsncpy "
+        + "wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok wcstol wcstombs wcsxfrm wctob "
+        + "wctomb wctrans wctype wmemchr wmemcmp wmemcpy wmemmove wmemset wprintf write writev wscanf ");
+end
+
+function wordSet(all as String) as Set of String
     var made = new Set of String();
-    for one in all do
-        made.add(one);
+    for one in all.split(" ") do
+        if one != "" then
+            made.add(one);
+        end
     end
     return made;
+end
+
+// Every name a symbol or a record cannot have
+function takenNames() as Set of String
+    return wordSet(cText() + " " + libraryText());
+end
+
+// A macro of <stdint.h>, which the header includes: INT32_MAX, UINT64_C, SIZE_MAX
+function isLimitMacro(name as String) as Bool
+    var limit = name.endsWith("_MAX") or name.endsWith("_MIN") or name.endsWith("_C")
+        or name.endsWith("_WIDTH");
+    if not limit then
+        return false;
+    end
+    for start in ["INT", "UINT", "SIZE_", "RSIZE_", "PTRDIFF_", "SIG_ATOMIC_", "WCHAR_", "WINT_"] do
+        if name.startsWith(start) then
+            return true;
+        end
+    end
+    return false;
 end
 
 // Can C use this as a name? ASCII letters, digits and "_", not a digit first
@@ -57,8 +136,10 @@ function isCName(name as String) as Bool
     return true;
 end
 
-// Why "name" cannot be a symbol, a record or a field of the header; "" when it can
-function cNameProblem(name as String, taken as Set of String) as String
+// Why "name" cannot be a parameter or a field of the header; "" when it can.
+// "words" are those it must not be: "cWords()", or "takenNames()" for a symbol
+// or a record
+function cNameProblem(name as String, words as Set of String) as String
     if not isCName(name) then
         return "is not a C name (ASCII letters, digits and '_')";
     end
@@ -66,7 +147,13 @@ function cNameProblem(name as String, taken as Set of String) as String
     if name.startsWith("_") or low.startsWith("nawa") then
         return "is kept for the runtime: it starts with 'nawa' or '_'";
     end
-    if taken.contains(name) or name.startsWith("pthread_") then
+    if name.contains("__") then
+        return "is reserved in C++: it has '__'";
+    end
+    if isLimitMacro(name) then
+        return "is a macro of <stdint.h>";
+    end
+    if words.contains(name) or name.startsWith("pthread_") then
         return "is a name of C, C++ or the C library";
     end
     return "";
@@ -100,6 +187,9 @@ class CHeader
         var needed as Map of (String, TypeRef) = [:];   // "Pointer of X" -> X
         var layouts as NativeTypes;
         var taken as Set of String = takenNames();
+        var words as Set of String = cWords();
+        var fieldNames as Set of String = new Set of String();
+        var fieldOf as Array of String = [];
         var seen as Set of String = new Set of String();
         var forward as StringBuilder = new StringBuilder();
         var records as StringBuilder = new StringBuilder();
@@ -157,7 +247,9 @@ class CHeader
             var fields = new StringBuilder();
             var checks = new StringBuilder();
             for f in c.fields do
-                var bad = cNameProblem(f.name, self.taken);
+                var bad = cNameProblem(f.name, self.words);
+                self.fieldNames.add(f.name);
+                self.fieldOf.add("${name}.${f.name}");
                 if bad != "" then
                     throw new CheckError("field '${f.name}' of native record '${name}' ${bad}: rename it");
                 end
@@ -190,14 +282,33 @@ class CHeader
                 end
             end
             var params as Array of String = [];
+            // Every type first: a parameter must not hide a record that a
+            // later parameter names
+            var types as Array of String = [];
+            for p in f.params do
+                types.add(self.typeOf(p.kind));
+            end
+            // Names that C can have stay; the others become "argumentN", with
+            // "_" added until no other parameter or record has it
             var used = new Set of String();
-            for i in 0..<f.params.length do
-                var written = self.typeOf(f.params[i].kind);
-                var name = f.params[i].name;
-                if cNameProblem(name, self.taken) != "" or used.contains(name) or self.names.contains(name) then
-                    name = "argument${i}";
+            var kept as Array of Bool = [];
+            for p in f.params do
+                var fine = cNameProblem(p.name, self.words) == "" and not self.names.contains(p.name);
+                if fine then
+                    used.add(p.name);
                 end
-                used.add(name);
+                kept.add(fine);
+            end
+            for i in 0..<f.params.length do
+                var written = types[i];
+                var name = f.params[i].name;
+                if not kept[i] then
+                    name = "argument${i}";
+                    while used.contains(name) or self.names.contains(name) do
+                        name += "_";
+                    end
+                    used.add(name);
+                end
                 if written.endsWith("*") then
                     var may = "must not be NULL";
                     if f.params[i].kind.nullable then
@@ -222,6 +333,18 @@ class CHeader
                 about = "/* ${notes.joinText("; ")} */\n";
             end
             self.functions.add("${about}${returns}${space}${symbol}(${list});\n");
+        end
+
+        // In C++ a field cannot have the name of a type its struct uses
+        function fieldProblem() as String
+            for one in self.fieldOf do
+                var parts = one.split(".");
+                if self.names.contains(parts[1]) then
+                    return "field '${parts[1]}' of native record '${parts[0]}' has the name of a record "
+                        + "of the header: rename it";
+                end
+            end
+            return "";
         end
 
         function text(library as String) as String

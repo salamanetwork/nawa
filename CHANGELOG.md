@@ -6,6 +6,14 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### FFI Phase 2: review closure
+- Fixed: the C header could declare one parameter name twice, or hide a record with a parameter or a
+  field. Such parameters are now written `argumentN`.
+- Fixed: symbols and names such as `INT32_MAX`, `SIZE_MAX`, `strcpy`, `read` or `a__b` were accepted and
+  gave a header that does not compile, or a function that replaced a real one. They are refused.
+- `nawa setup` also writes `host.args`, the arguments a C host links with.
+- The legacy front end says why it refuses `@export`.
+
 ### FFI Phase 2: libraries for C (experimental)
 - `@export` and `@export("c_name")`; `nawa build` with `--emit-object`, `--emit-header`, `--shared`,
   `--library-name`, and the same in `nawac` ([reference](docs/en/EXPORTS-RFC.md),

@@ -67,14 +67,26 @@ fn closing_arguments() -> Vec<String> {
     found
 }
 
+// What a C host of a library links with: no option about a program's own stack
+fn host_arguments() -> Vec<String> {
+    let mut found = closing_arguments();
+    if let Some(at) = found.iter().position(|a| a.starts_with("/STACK:")) {
+        found.drain(at - 1..=at);
+    }
+    found
+}
+
 /// Writes what a compiler outside this program needs to call clang itself
-/// (selfhost/nawac.nw): the runtime, and one closing argument on each line
+/// (selfhost/nawac.nw): the runtime, and one closing argument on each line.
+/// "host.args" is for a C host of a library: the system libraries only, without
+/// what concerns a NAWA program itself (its stack size on Windows)
 pub fn write_runtime(folder: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("cannot write in {}: {e}", folder.display());
     std::fs::create_dir_all(folder).map_err(fail)?;
     std::fs::write(folder.join(runtime_name()), RUNTIME).map_err(fail)?;
     std::fs::write(folder.join("runtime.abi"), ABI).map_err(fail)?;
-    std::fs::write(folder.join("clang.args"), closing_arguments().join("\n")).map_err(fail)
+    std::fs::write(folder.join("clang.args"), closing_arguments().join("\n")).map_err(fail)?;
+    std::fs::write(folder.join("host.args"), host_arguments().join("\n")).map_err(fail)
 }
 
 // Writes the IR and the runtime into a private folder and runs clang on them
@@ -114,13 +126,10 @@ pub fn shared(ir: &str, output: &Path, libraries: &[String]) -> Result<(), Strin
     let symbols = exports(ir);
     with_folder(|folder| {
         let mut first: Vec<String> = vec!["-shared".into()];
-        let mut closing = closing_arguments();
+        // The stack of a library's calls is the host thread's
+        let closing = host_arguments();
         if cfg!(windows) {
             let list = written(folder, "exports.def", &format!("EXPORTS\n{}\n", symbols.join("\n")))?;
-            // The stack of a library's calls is the host thread's
-            if let Some(at) = closing.iter().position(|a| a.starts_with("/STACK:")) {
-                closing.drain(at - 1..=at);
-            }
             for option in [format!("/DEF:{}", list.display()),
                            format!("/IMPLIB:{}", output.with_extension("lib").display())] {
                 first.extend(["-Xlinker".into(), option]);

@@ -633,6 +633,12 @@ class NativeWriter
                          library as String) as Void throws CheckError
             var header = new CHeader(self.uses.needed, self.layouts);
             var taken = takenNames();
+            for one in ["${library}_init", "${library}_shutdown"] do
+                var wrong = cNameProblem(one, taken);
+                if wrong != "" then
+                    throw new CheckError("'${one}' ${wrong}: give another --library-name");
+                end
+            end
             var symbols = new Set of String();
             symbols.add("${library}_init");
             symbols.add("${library}_shutdown");
@@ -737,6 +743,10 @@ class NativeWriter
                 if header.names.contains(name) then
                     throw new CheckError("'${name}' is both a symbol and a record of the header: rename one");
                 end
+            end
+            var clash = header.fieldProblem();
+            if clash != "" then
+                throw new CheckError(clash);
             end
             program.header = header.text(library);
         end

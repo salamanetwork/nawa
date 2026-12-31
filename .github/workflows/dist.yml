@@ -43,6 +43,8 @@ jobs:
             dist/nawa$exe build tests/memory/$name.nw -o "memory-$name$exe"
             "./memory-$name$exe" | diff --strip-trailing-cr tests/memory/$name.expected -
           done
+      - name: A library for C, built and called with the programs as distributed
+        run: python3 tools/dist_library.py dist
       - run: tar -czf nawa-linux-x64.tar.gz -C dist .
       - name: The licenses are inside the archive
         run: |
@@ -134,6 +136,8 @@ jobs:
             dist/nawa$exe build tests/memory/$name.nw -o "memory-$name$exe"
             "./memory-$name$exe" | diff --strip-trailing-cr tests/memory/$name.expected -
           done
+      - name: A library for C, built and called with the programs as distributed
+        run: python tools/dist_library.py dist
       - run: Compress-Archive -Path dist\* -DestinationPath nawa-windows-x64.zip
         shell: pwsh
       - name: The licenses are inside the archive

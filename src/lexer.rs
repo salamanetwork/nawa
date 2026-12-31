@@ -544,6 +544,13 @@ impl Lexer {
             (Some(']'), _, _) => (RBracket, 1),
             (Some('{'), _, _) => (LBrace, 1),
             (Some('}'), _, _) => (RBrace, 1),
+            // Libraries for C are the business of the front end written in
+            // NAWA alone: say so, rather than "unexpected character"
+            (Some('@'), Some('e'), Some('x')) => {
+                let why = "'@export' is not supported by the legacy front end: build a library with \
+                           the front end written in NAWA";
+                return Err(self.error(why.to_string()));
+            }
             _ => {
                 return Err(self.error(format!("unexpected character {:?}", a.unwrap_or(' '))))
             }

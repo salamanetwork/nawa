@@ -6,6 +6,14 @@
 
 ## غير منشور
 
+### ‏FFI المرحلة 2: إقفال المراجعة
+- إصلاح: كان الـ header قد يعلن اسم معامل مرتين، أو يخفي record باسم معامل أو حقل. تُكتب هذه المعاملات الآن
+  `argumentN`.
+- إصلاح: كانت رموز وأسماء مثل `INT32_MAX` و `SIZE_MAX` و `strcpy` و `read` و `a__b` تُقبل، فينتج header لا
+  يُترجم، أو دالة تحل محل دالة حقيقية. صارت مرفوضة.
+- يكتب `nawa setup` أيضًا `host.args`، وهي arguments التي يربط بها الـ C host.
+- يذكر الـ legacy front end سبب رفضه `@export`.
+
 ### ‏FFI المرحلة 2: مكتبات لـ C (تجريبية)
 - ‏`@export` و `@export("c_name")`؛ و `nawa build` مع `--emit-object` و `--emit-header` و `--shared` و
   `--library-name`، ومثلها في `nawac` ([المرجع](docs/ar/EXPORTS-RFC.md)، [مثال](examples/clibrary/README.ar.md)).

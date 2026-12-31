@@ -88,8 +88,9 @@ text. Later: a more compact position table, and an RFC on debug information in N
 
 - **FFI and freestanding:** C imports, linking, strings, foreign slices and buffers lent to C exist
   ([RFC](FFI-RFC.md), [ABI](FFI-ABI.md), [plan](FFI-PLAN.md)); **Phase 1 is accepted and closed** (checkpoint `f5f0471`, last
-  production code `965971b`). Phase 2, exports and libraries for C, is [implemented](EXPORTS-RFC.md) as
-  experimental, waiting for the independent review. Missing: callbacks, structs by value, run-time loading, freestanding.
+  production code `965971b`). Phase 2, exports and libraries for C, is [implemented](EXPORTS-RFC.md) and
+  **conditionally accepted** (checkpoint `84bc7db`, NIR 5) with an experimental ABI, not production-ready;
+  the review's closure corrections (header names, C++ host, packaged distribution) follow that checkpoint. Missing: callbacks, structs by value, run-time loading, freestanding.
 - **Recoverable library errors and runtime teardown** (future, not started): recovery from supported
   errors, unwinding with cleanup, errors returned across the C ABI, freeing the runtime, and a clear line
   between recoverable and unrecoverable failures.

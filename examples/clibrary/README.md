@@ -12,7 +12,7 @@ Run these in this folder. They need `nawa` (with `nawa-front`) and Clang 23.
 ```sh
 nawa setup runtime
 nawa build shapes.nw --emit-object -o shapes.o --emit-header shapes.h
-clang main.c shapes.o runtime/libnawart.a $(cat runtime/clang.args) -o host
+clang main.c shapes.o runtime/libnawart.a $(cat runtime/host.args) -o host
 ./host
 ```
 
@@ -29,7 +29,7 @@ clang main.c -L. -lshapes -Wl,-rpath,'$ORIGIN' -o host
 ```powershell
 nawa setup runtime
 nawa build shapes.nw --emit-object -o shapes.obj --emit-header shapes.h
-clang main.c shapes.obj runtime\nawart.lib @(Get-Content runtime\clang.args) -o host.exe
+clang main.c shapes.obj runtime\nawart.lib @(Get-Content runtime\host.args) -o host.exe
 .\host.exe
 ```
 

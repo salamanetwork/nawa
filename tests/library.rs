@@ -72,7 +72,7 @@ impl Built {
     /// object, then what "nawa setup" wrote
     fn host(&self, name: &str, files: &[&str]) -> String {
         let program = self.at(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let setup = std::fs::read_to_string(self.at("home/clang.args")).unwrap();
+        let setup = std::fs::read_to_string(self.at("home/host.args")).unwrap();
         let runtime = self.at(if cfg!(windows) { "home/nawart.lib" } else { "home/libnawart.a" });
         let mut words: Vec<&str> = files.to_vec();
         words.push(&runtime);
@@ -131,6 +131,7 @@ fn libraries_for_c() {
     let source = "tests/library/lib.nw";
 
     refusals(&built);
+    headers(&built);
 
     // The object and the header
     let object = built.at(if cfg!(windows) { "lib.obj" } else { "lib.o" });
@@ -157,6 +158,16 @@ fn libraries_for_c() {
     built.built(&["build", source, "--emit-header", &alone, "--library-name", "lib"]);
     assert_eq!(std::fs::read_to_string(&alone).unwrap(), std::fs::read_to_string(&header).unwrap());
     assert!(!root().join("lib.o").exists() && !root().join("lib").join("lib.o").exists());
+
+    // A C++ program calls the library too: the header's "extern C" must link
+    let cpp = built.at("cpp.o");
+    built.clang(&["-x", "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", "tests/library/host.cpp",
+                  "-o", &cpp]);
+    let again = built.at("again-static.o");
+    built.clang(&["-O1", "-c", "tests/library/again.c", "-o", &again]);
+    let program = built.host("cpp", &[&cpp, &again, &object]);
+    let (ok, said) = host(&program, &[], &[]);
+    assert!(ok && said.contains("c++ ok"), "{said}");
 
     checked_memory(&built, &host_object);
     other_runtime(&built, &host_object, &object);
@@ -215,7 +226,7 @@ fn other_runtime(built: &Built, host_object: &str, object: &str) {
         .env("NAWA_RT_ABI", "another")
         .current_dir(root());
     run(rustc);
-    let setup = std::fs::read_to_string(built.at("home/clang.args")).unwrap();
+    let setup = std::fs::read_to_string(built.at("home/host.args")).unwrap();
     let out = Command::new(clang())
         .args([host_object, object, &other])
         .args(setup.lines())
@@ -225,6 +236,33 @@ fn other_runtime(built: &Built, host_object: &str, object: &str) {
         .unwrap();
     let said = text(&out.stdout) + &text(&out.stderr);
     assert!(!out.status.success() && said.contains("nawa_rt_abi_"), "{said}");
+}
+
+// The names a shared library shows
+fn symbols(library: &str) -> Vec<String> {
+    let mut command;
+    if cfg!(windows) {
+        command = Command::new(llvm_tool("llvm-readobj"));
+        command.arg("--coff-exports");
+    } else {
+        command = Command::new(llvm_tool("llvm-nm"));
+        command.args(["-D", "--defined-only"]);
+    }
+    command.arg(library);
+    let listed = text(&run(command).stdout);
+    let mut shown: Vec<String> = listed
+        .lines()
+        .filter_map(|line| {
+            if cfg!(windows) {
+                line.trim().strip_prefix("Name: ").map(str::to_string)
+            } else {
+                line.split_whitespace().nth(2).map(str::to_string)
+            }
+        })
+        .filter(|name| !name.is_empty())
+        .collect();
+    shown.sort();
+    shown
 }
 
 // The shared library shows its exports, init and shutdown, and nothing else
@@ -249,29 +287,8 @@ fn shared(built: &Built, host_object: &str) {
         })
         .collect();
     wanted.sort();
-    let mut command;
-    if cfg!(windows) {
-        command = Command::new(llvm_tool("llvm-readobj"));
-        command.arg("--coff-exports");
-    } else {
-        command = Command::new(llvm_tool("llvm-nm"));
-        command.args(["-D", "--defined-only"]);
-    }
-    command.arg(&library);
-    let listed = text(&run(command).stdout);
-    let mut shown: Vec<String> = listed
-        .lines()
-        .filter_map(|line| {
-            if cfg!(windows) {
-                line.trim().strip_prefix("Name: ").map(str::to_string)
-            } else {
-                line.split_whitespace().nth(2).map(str::to_string)
-            }
-        })
-        .filter(|name| !name.is_empty())
-        .collect();
-    shown.sort();
-    assert_eq!(shown, wanted, "{listed}");
+    let shown = symbols(&library);
+    assert_eq!(shown, wanted);
 
     // A host that calls "host_again" itself cannot give it to the library, so
     // the values are tried with the small one linked into it: every mode that
@@ -319,6 +336,82 @@ fn by_nawac(built: &Built, header: &str) {
     let program = built.host("by-nawac", &[&built.at("host.o"), &object]);
     let (ok, said) = host(&program, &["values", "1000"], &[]);
     assert!(ok && said.contains("values ok"), "{said}");
+
+    let again = built.at(if cfg!(windows) { "again.obj" } else { "again.o" });
+    let folder = built.scratch.join("nawac-shared");
+    std::fs::create_dir_all(&folder).unwrap();
+    let library = folder.join(if cfg!(windows) { "lib.dll" } else { "liblib.so" }).display().to_string();
+    let mut command = Command::new(&nawac);
+    command
+        .args(["tests/library/lib.nw", "--shared", "-o", &library, "--library-name", "lib", "--link", &again])
+        .env("NAWA_HOME", built.at("home"))
+        .current_dir(root());
+    run(command);
+    assert_eq!(symbols(&library), symbols(&built.at(if cfg!(windows) { "lib.dll" } else { "liblib.so" })));
+    let program = folder.join(format!("shared{}", std::env::consts::EXE_SUFFIX)).display().to_string();
+    let link = if cfg!(windows) { folder.join("lib.lib").display().to_string() } else { library.clone() };
+    let search = format!("-Wl,-rpath,{}", folder.display());
+    let caller = built.at("shared.c");
+    let mut words = vec![caller.as_str(), link.as_str(), "-o", program.as_str()];
+    if !cfg!(windows) {
+        words.push(&search);
+    }
+    built.clang(&words);
+    let (ok, said) = host(&program, &[], &[]);
+    assert!(ok && said.contains("shared ok"), "{said}");
+}
+
+// Parameter names that C could not have are changed, deterministically, and the
+// header is then C and C++ on its own
+fn headers(built: &Built) {
+    let source = built.at("names.nw");
+    std::fs::write(&source, "import Nawa.FFI;\nimport Nawa.Types.*;\n\
+        native record Point(x as Int32);\n\
+        @export\nfunction first(argument1 as Int, int as Int)\nend\n\
+        @export\nunsafe function second(Point as Int, p as Pointer of Point)\nend\n\
+        @export\nfunction third(SIZE_MAX as Int, errno as Int, argument0 as Int)\nend\n").unwrap();
+    let header = built.at("names.h");
+    built.built(&["build", &source, "--emit-header", &header]);
+    let said = std::fs::read_to_string(&header).unwrap();
+    for line in [
+        "void first(int64_t argument1, int64_t argument1_);",
+        "void second(int64_t argument0, Point *p);",
+        "void third(int64_t argument0_, int64_t argument1, int64_t argument0);",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
+    }
+    for (language, standard) in [("c", "-std=c11"), ("c++", "-std=c++17")] {
+        built.clang(&["-x", language, standard, "-Wall", "-Wextra", "-Werror", "-fsyntax-only", &header]);
+    }
+    runtime_names_are_taken(built);
+}
+
+// Whatever the runtime imports or gives under a plain name cannot be the symbol
+// of an export: selfhost/Export.nw holds the list
+fn runtime_names_are_taken(built: &Built) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    built.built(&["setup", &built.at("names-home")]);
+    let mut command = Command::new(llvm_tool("llvm-nm"));
+    command.arg(built.at("names-home/libnawart.a"));
+    let listed = text(&run(command).stdout);
+    let table = std::fs::read_to_string(root().join("selfhost/Export.nw")).unwrap();
+    let taken: std::collections::HashSet<&str> = table.split([' ', '"']).collect();
+    let mut missing: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace().rev();
+            let (name, kind) = (parts.next()?, parts.next()?);
+            // Imported, or visible to the linker
+            let seen = kind == "U" || "TDBRW".contains(kind);
+            let plain = !name.starts_with('_') && !name.starts_with("nawa_") && !name.contains(['$', '.']);
+            (seen && plain && !taken.contains(name)).then_some(name)
+        })
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    assert!(missing.is_empty(), "add to 'libraryText' of selfhost/Export.nw: {missing:?}");
 }
 
 // What cannot be a library, and what only a library may have
@@ -342,6 +435,25 @@ fn refusals(built: &Built) {
         let out = built.nawa(&words);
         assert!(!out.status.success() && text(&out.stderr).contains("needs a library build"), "{words:?}");
     }
+    // The legacy front end says why, and the interactive session refuses too
+    let out = built.nawa(&["--legacy-front", &wrong]);
+    let report = text(&out.stderr);
+    assert!(!out.status.success() && report.contains("not supported by the legacy front end"), "{report}");
+    let mut repl = Command::new(env!("CARGO_BIN_EXE_nawa"))
+        .arg("repl")
+        .current_dir(root())
+        .env("NAWA_FRONT", &built.front)
+        .env("NAWA_LIBRARY", root().join("lib/Nawa"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    repl.stdin.take().unwrap().write_all(b"@export\nfunction f(a as Int) as Int\n    return a;\nend\n").unwrap();
+    let out = repl.wait_with_output().unwrap();
+    let report = text(&out.stdout) + &text(&out.stderr);
+    assert!(report.contains("needs a library build"), "{report}");
     let header = built.at("wrong.h");
     for (words, said) in [
         (vec!["--emit-object", "--shared"], "ask for one"),

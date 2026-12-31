@@ -116,3 +116,38 @@ class C
         end
     end
 end
+---
+// is a macro of <stdint.h>
+@export("INT32_MAX")
+function f()
+end
+---
+// field 'SIZE_MAX' of native record 'R'
+import Nawa.Types.*;
+native record R(SIZE_MAX as Int32);
+@export
+unsafe function f(p as Pointer of R)
+end
+---
+// has the name of a record
+import Nawa.Types.*;
+native record Point(x as Int32);
+native record R(Point as Int32, p as Pointer? of Point);
+@export
+unsafe function f(p as Pointer of R)
+end
+---
+// is reserved in C++
+@export("a__b")
+function f()
+end
+---
+// is a name of C
+@export
+function strcpy()
+end
+---
+// is a name of C
+@export
+function shutdown()
+end
