@@ -2735,19 +2735,29 @@ class M public operator compare(n as M) as Bool return true; end end end
 // 'f' is already a member of P
 class P public function f() as Int return 1; end end end
 extend P function f() as Int return 2; end end
+function main()
+end
 ---
 // 'a' is private in 'P'
 class P private var a as Int = 1; end end
 extend P function g() as Int return self.a; end end
+function main()
+end
 ---
 // an extension cannot change a field of P
 class P public var x as Int = 1; end end
 extend P function g() as Void self.x = 5; end end
+function main()
+end
 ---
 // an extension of a class cannot be 'mutating'
 class P public var x as Int = 1; end end
 extend P mutating function g() as Void return; end end
+function main()
+end
 ---
 // cannot extend I
 interface I function h() as Int; end
 extend I function g() as Int return 1; end end
+function main()
+end

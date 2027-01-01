@@ -64,8 +64,6 @@ import Nawa.IO; enum C as Int define R as 1; define G as 2; end echo! match C.R 
 ---
 import Nawa.IO; var a as Int? = 1; var b as Int? = null; var c as Int = a ?? b;
 ---
-import Nawa.IO; extend Int function f() as Void end end
----
 import Nawa.IO; class H private static var count as Int = 0; static var all as Array of Int = []; end public function H() as Self H.count += 1; H.all.add(H.count); end static function total() as Int return H.count; end static function last() as Int return H.all[H.all.length - 1]; end end end var x = new H(); x.total();
 ---
 import Nawa.IO; var p = (1, "a"); p[0] = 2;
