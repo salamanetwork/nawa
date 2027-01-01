@@ -28,7 +28,7 @@ one today. The four kinds of use have different safety needs and are designed se
 
 ## 3. Syntax
 
-```nawa
+```text
 // A C function pointer. "context" marks the void* that C hands back
 external function qsort_r(items as RawPointer, count as UnsignedInteger64, size as UnsignedInteger64,
     compare as external function(RawPointer, RawPointer, context) as Int32, data as context);
