@@ -1096,6 +1096,35 @@ ab
 - الدالة التي لا يستدعيها أحد لا تُفحص.
 - أما `function(a, b)` التي بلا اسم فتأخذ الأنواع من الموضع الذي يستقبلها، لا من الاستدعاء.
 
+### الـ callbacks مع الدوال العامة
+
+تأخذ الدالة العامة قيم دوال تستعمل أنواعها أسماء `of` الخاصة بها. و `function(a, b)` التي بلا اسم
+تُقرأ بعد بقية الـ arguments، فيجوز كتابتها قبل الـ argument الذي يحدد `T`.
+
+```nawa
+import Nawa.IO;
+
+function best of T(items as Array of T, better as function(T, T) as Bool) as T
+    var found = items[0];
+    for item in items do
+        if better(item, found) then
+            found = item;
+        end
+    end
+    return found;
+end
+
+echo! best([3, 9, 2], function(a, b) => a > b);
+```
+
+```text
+9
+```
+
+أما الدالة العامة التي تبني class عاماً أو تستدعي دالة عامة أخرى بالنوع `T` الخاص بها فتُنسخ لكل
+نوع، وتُكتب أنواعها صراحةً: `mergeSort of Int(items, less)`. وما لا تستطيعه قيم الدوال بعد مذكور في
+[Callbacks](CALLBACKS.md).
+
 ## 15. الأخطاء
 
 ترمي `throw` قيمة `Error` أو نوع يرث منه. والدالة التي قد يخرج منها خطأ يجب أن تُكتب `throws`.

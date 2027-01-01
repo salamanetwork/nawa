@@ -6,6 +6,12 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Function values (callbacks)
+- A function value may change a variable also when the same name is used elsewhere in the function.
+- A local name wins over a generic function of the same name.
+- An untyped lambda may be written before the argument that fixes a generic type.
+- What works and what does not: [Callbacks](docs/en/CALLBACKS.md).
+
 ### Library modules (review fixes)
 - `private` now holds in `Nawa.*` modules too, and a program's declaration no longer takes the place of a
   module's private one.

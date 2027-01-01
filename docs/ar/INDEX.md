@@ -53,6 +53,8 @@
 - [أعمال المترجم والـ runtime التي كشفتها Regex](CRW-REPORT.md)
 - [التعريفات الخاصة](VISIBILITY.md)
 - [عروض القراءة فقط](READ-ONLY.md)
+- [الـ callbacks (قيم الدوال)](CALLBACKS.md)
+- [رؤية الـ constructors (مقترح)](CONSTRUCTOR-VISIBILITY-RFC.md)
 - [التحقق على Regex](REGEX-VALIDATION.md)
 - دراسات: [الـ encapsulation](ENCAPSULATION-RFC.md) · [الثبات](IMMUTABILITY-RFC.md) ·
   [خارطة NUCA](NUCA-ROADMAP.md)

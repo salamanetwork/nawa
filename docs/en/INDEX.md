@@ -53,6 +53,8 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Compiler and runtime work found by Regex](CRW-REPORT.md)
 - [Private declarations](VISIBILITY.md)
 - [Read-only views](READ-ONLY.md)
+- [Callbacks (function values)](CALLBACKS.md)
+- [Constructor visibility (proposed)](CONSTRUCTOR-VISIBILITY-RFC.md)
 - [Validation against Regex](REGEX-VALIDATION.md)
 - Studies: [encapsulation](ENCAPSULATION-RFC.md) · [immutability](IMMUTABILITY-RFC.md) ·
   [NUCA roadmap](NUCA-ROADMAP.md)

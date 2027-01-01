@@ -1107,6 +1107,35 @@ ab
 - A function nobody calls is not checked.
 - A nameless `function(a, b)` takes its types from the place that receives it.
 
+### Callbacks with generic functions
+
+A generic function takes function values whose types use its `of` names. A nameless `function(a, b)`
+is read after the other arguments, so it may be written before the argument that says what `T` is.
+
+```nawa
+import Nawa.IO;
+
+function best of T(items as Array of T, better as function(T, T) as Bool) as T
+    var found = items[0];
+    for item in items do
+        if better(item, found) then
+            found = item;
+        end
+    end
+    return found;
+end
+
+echo! best([3, 9, 2], function(a, b) => a > b);
+```
+
+```text
+9
+```
+
+A generic function that builds a generic class or calls another generic function with its own `T`
+is copied for each type, and its types are written: `mergeSort of Int(items, less)`. What function
+values cannot do yet is listed in [Callbacks](CALLBACKS.md).
+
 ## 15. Errors
 
 `throw` raises an `Error` or a class that inherits from it. A function that can let an error out must

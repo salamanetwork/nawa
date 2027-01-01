@@ -44,6 +44,7 @@ Testing, Limitations, Open questions, Commits.
 | [Immutability](IMMUTABILITY-RFC.md) | Option A implemented: [Read-only views](READ-ONLY.md) | |
 | [NUCA roadmap](NUCA-ROADMAP.md) | Proposed (registered only) | |
 | [Semantics](SEMANTICS.md) | Binding reference | |
+| [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed, not approved | none |
 | [Roadmap](ROADMAP.md) | Approved | |
 
 ## Historical records (kept, not maintained)
