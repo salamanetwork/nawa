@@ -7,8 +7,6 @@ const B = -2.5;
 const C as Int = 1 + 1;
 type Id = Int;
 ---
-import Nawa.IO as io;
----
 const A = 1 + 1;
 ---
 function f() as Int
