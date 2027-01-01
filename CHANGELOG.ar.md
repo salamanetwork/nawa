@@ -6,6 +6,9 @@
 
 ## غير منشور
 
+### الرؤية
+- ‏`module function`: ‏constructor أو دالة ساكنة لا يستدعيها إلا ملفها.
+
 ### المجموعات
 - ‏`getOr` و `getOrNull` و `tryGet` و `removeAtOrNull` للمصفوفات؛ و `getOr` و `getOrNull` لـ
   `ReadOnlyArray`.

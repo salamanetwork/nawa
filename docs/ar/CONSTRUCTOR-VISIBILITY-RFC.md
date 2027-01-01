@@ -2,7 +2,8 @@
 
 [English](../en/CONSTRUCTOR-VISIBILITY-RFC.md) | [العربية](CONSTRUCTOR-VISIBILITY-RFC.md)
 
-الحالة: **مقترح، غير معتمد. لم يُنفَّذ منه شيء.**
+الحالة: **معتمد (يناير 2027) ومنفَّذ** في الـ front end المكتوب بـ NAWA، بالكلمة السياقية `module` (قسم
+"الصيغة المعتمدة"). والأقسام التي قبله تسجيل للنقاش.
 
 ## الدافع
 
@@ -52,3 +53,32 @@ native؛ في الموديولات الرسمية كما في المحلية.
 ## أسئلة مفتوحة
 
 هل تكفي دالة factory دون تقييد الـ constructors؟ وهل تحتاج records إليه أصلًا؟
+
+## الصيغة المعتمدة
+
+```nawa fragment
+class Match
+    public
+        property text as String;
+
+        module function Match(text as String) as Self
+            self.text = text;
+        end
+
+        static function find(text as String) as Match
+            return new Match(text);
+        end
+    end
+end
+```
+
+‏`module` قبل constructor أو دالة ساكنة، في جزء `public`: لا يستدعيها إلا الملف الذي يعلنها. و `module`
+كلمة في هذا الموضع فقط.
+
+- الملفات الأخرى لا تستدعيها بـ `new`، ولا باسمها، ولا قيمةَ دالة، ولا عبر `super`، ولا بوراثة class
+  يشغّلها ضمنياً. ونسخ الـ generics تطيع القاعدة نفسها.
+- ليست جزءاً مما يقدمه الملف، فيجوز أن تكون أنواع معاملاتها خاصة.
+- الـ class الذي له constructor كهذا لا يكون `Serializable`: فـ `fromJson` تصنعه لأي أحد.
+- الابن في الملف نفسه يستدعيه بـ `super`.
+- هي قاعدة عن كود المصدر، وليست حدّاً أمنياً.
+- غير مشمول: الـ records والـ primary constructors، إذ لا موضع لكتابة الكلمة، والـ instance methods.

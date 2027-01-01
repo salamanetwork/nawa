@@ -154,6 +154,10 @@ class Signatures
                 end
             end
             for m in c.methods do
+                // What is kept to the module is not offered to other files
+                if m.code.attributes.contains("module") then
+                    continue;
+                end
                 if m.visible or c.guarded.contains(m.code.name) then
                     var called = "public method '${c.name}.${m.code.name}'";
                     // A property is read and written by methods "get x", "set x"
@@ -165,6 +169,9 @@ class Signatures
                 end
             end
             for m in c.staticMethods do
+                if m.code.attributes.contains("module") then
+                    continue;
+                end
                 if m.visible or c.guarded.contains(m.code.name) then
                     self.signature(m.code, "public method '${c.name}.${m.code.name}'");
                 end

@@ -1,0 +1,7 @@
+// "module function": made through the file that declares the type
+import Nawa.IO;
+import moduleonly_maker;
+
+echo! Match.find("a").text;
+echo! new Whole().text;
+echo! boxed("b").item;

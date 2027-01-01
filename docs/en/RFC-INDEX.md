@@ -40,7 +40,7 @@ Testing, Limitations, Open questions, Commits.
 | [Source locations](SOURCE-LOCATIONS-RFC.md) | Implemented (columns at run time not included) | e24fc35, 38a6ce7 |
 | [Back end](BACKEND.md) | Approved, not started | |
 | [Encapsulation](ENCAPSULATION-RFC.md) | Option A implemented: [Private declarations](VISIBILITY.md) | |
-| [Construction kept to a module](CONSTRUCTOR-VISIBILITY-RFC.md) | Proposed, not approved | none |
+| [Construction kept to a module](CONSTRUCTOR-VISIBILITY-RFC.md) | Approved and implemented | `tests/newfront/moduleonly.nw` |
 | [Immutability](IMMUTABILITY-RFC.md) | Option A implemented: [Read-only views](READ-ONLY.md) | |
 | [NUCA roadmap](NUCA-ROADMAP.md) | Proposed (registered only) | |
 | [Semantics](SEMANTICS.md) | Binding reference | |

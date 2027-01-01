@@ -1809,10 +1809,34 @@ class Parser
             end
         end
 
+        function moduleMember(visible as Bool, into as ClassDecl, stored as Array of String) throws ParseError, LexError
+            if not visible then
+                throw self.fail("'module' is written in a 'public' part: a private member is already kept closer");
+            end
+            self.advance(); // module
+            var methods = into.methods.length;
+            var statics = into.staticMethods.length;
+            self.classMember(visible, into, stored);
+            if into.staticMethods.length > statics then
+                into.staticMethods[statics].code.addAttribute("module");
+            else if into.methods.length > methods and into.methods[methods].code.name == into.name then
+                into.methods[methods].code.addAttribute("module");
+            else
+                throw self.fail("'module' is for a constructor or a static function");
+            end
+        end
+
         // One member: a const, a static, a method, a property or a field
         function classMember(visible as Bool, into as ClassDecl, stored as Array of String) throws ParseError, LexError
             var first = self.pos;
             self.began = first;
+            // "module function": a constructor or static function that only
+            // the code of this file may call. "module" means this only here
+            if self.isName("module") and (self.peek(1) == TokenKind.Keyword("function")
+                    or self.peek(1) == TokenKind.Keyword("static")) then
+                self.moduleMember(visible, into, stored);
+                return;
+            end
             var shared = self.word("static");
             if self.isWord("const") then
                 into.addStatics(self.constantDeclaration(visible));

@@ -15,7 +15,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M2 callbacks in the language (6.6) | Method references, unwritten return types, `function throws` | `335a22a` and the commit after it |
 | M3 numbers and compiler corrections | Done. CI passed on Linux and Windows | `01f9d43`, `5a12721` |
 | M4 unified generics | First part done (see GENERICS-RFC.md) | `a7f9da8` |
-| M5 encapsulation and collections | Safe access done; the rest open | |
+| M5 encapsulation and collections | Safe access and `module function` done; the rest open | |
 | M6 module and type extensions | Not started | |
 | M7 operator overloading | Not started | |
 | M8 integration | Not started | |

@@ -32,6 +32,9 @@ function copyOfFunction(f as FunctionDecl) as FunctionDecl
     made.bounds = f.bounds;
     made.mayThrow = f.mayThrow;
     made.errors = f.errors;
+    for one in f.attributes do
+        made.addAttribute(one);
+    end
     new Fresh().functionDecl(made);
     return made;
 end

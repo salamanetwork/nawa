@@ -60,7 +60,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -111,6 +111,22 @@ fn the_new_front_behaves_as_nawa_does() {
         std::fs::write(scratch.join("wrong.nw"), case).unwrap();
         let (code, _, err) = run(&scratch, &["wrong.nw"], "");
         assert!(code != Some(0) && err.contains(said), "{case}\n{err}");
+    }
+
+    // "module function" seen from another file
+    let maker = include_str!("newfront/moduleonly_maker.nw");
+    std::fs::write(scratch.join("moduleonly_maker.nw"), maker).unwrap();
+    for (line, said) in [
+        ("echo! Match.raw(\"x\").text;", "'Match.raw' is for the module"),
+        ("var f = Match.raw;\necho! f(\"x\").text;", "'Match.raw' is for the module"),
+        ("echo! new Box of Int(1).item;", "the constructor of 'Box of Int' is for the module"),
+        ("class C inherits Match public function C() as Self super(\"x\", null); end end end\necho! 1;",
+         "the constructor of 'Match' is for the module"),
+    ] {
+        let text = format!("import Nawa.IO;\nimport moduleonly_maker;\n{line}\n");
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let (code, _, err) = run(&scratch, &["wrong.nw"], "");
+        assert!(code != Some(0) && err.contains(said), "{line}\n{err}");
     }
 
     // Programs that run, fail while running, and have "test" blocks

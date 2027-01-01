@@ -460,6 +460,12 @@ function writeSerial(program as ProgramTree) as String
         if c.parent != "" or parents.contains(c.name) or c.generics.length > 0 then
             return "${c.line}:1: '${c.name}': 'Serializable' is for a class or record with no parent, no children and no 'of'";
         end
+        // "fromJson" would make one for any file that has the text
+        for m in c.methods do
+            if m.code.attributes.contains("module") then
+                return "${c.line}:1: '${c.name}' cannot be Serializable: its constructor is for its module only";
+            end
+        end
         var defaults as Array of Expr = [];
         var w = new Writer(serial, enums);
         var problem = writeCode(c, w, defaults);

@@ -6,6 +6,9 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Visibility
+- `module function`: a constructor or static function that only its own file may call.
+
 ### Collections
 - `getOr`, `getOrNull`, `tryGet` and `removeAtOrNull` on arrays; `getOr` and `getOrNull` on
   `ReadOnlyArray`.

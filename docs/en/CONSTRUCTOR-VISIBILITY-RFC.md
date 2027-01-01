@@ -2,7 +2,8 @@
 
 [English](CONSTRUCTOR-VISIBILITY-RFC.md) | [العربية](../ar/CONSTRUCTOR-VISIBILITY-RFC.md)
 
-Status: **Proposed, not approved. Nothing here is implemented.**
+Status: **Approved (January 2027) and implemented** in the front end written in NAWA, as the
+contextual word `module` (section "The approved form"). The sections before it record the discussion.
 
 ## Motivation
 
@@ -52,3 +53,32 @@ the module on the VM and built; official modules as well as local ones.
 ## Open questions
 
 Is a factory method enough, without restricting constructors? Do records need it at all?
+
+## The approved form
+
+```nawa fragment
+class Match
+    public
+        property text as String;
+
+        module function Match(text as String) as Self
+            self.text = text;
+        end
+
+        static function find(text as String) as Match
+            return new Match(text);
+        end
+    end
+end
+```
+
+`module` before a constructor or a static function, in a `public` part: only the file that declares it may
+call it. `module` is a word only there.
+
+- Other files cannot call it with `new`, by name, as a function value, through `super`, or by inheriting a
+  class that would run it implicitly. Generic copies obey the same rule.
+- It is not part of what the file offers, so its parameters may have private types.
+- A class with such a constructor cannot be `Serializable`: `fromJson` would make one for anyone.
+- A child in the same file may call it with `super`.
+- It is a rule about source code, not a security boundary.
+- Not covered: records and primary constructors, which have no place to write the word, and instance methods.

@@ -1,0 +1,48 @@
+// Types that only this file may make (moduleonly.nw)
+private class Secret
+    public
+        property code as Int = 41;
+    end
+end
+
+open class Match
+    public
+        property text as String;
+
+        // A private type may be named: this is not offered to other files
+        module function Match(text as String, secret as Secret) as Self
+            self.text = "${text}#${secret.code}";
+        end
+
+        module static function raw(text as String) as Match
+            return new Match(text, new Secret());
+        end
+
+        static function find(text as String) as Match
+            return Match.raw(text);
+        end
+    end
+end
+
+// Inside the file a child may build the parent part
+class Whole inherits Match
+    public
+        function Whole() as Self
+            super("all", new Secret());
+        end
+    end
+end
+
+class Box of T
+    public
+        property item as T;
+
+        module function Box(item as T) as Self
+            self.item = item;
+        end
+    end
+end
+
+function boxed(text as String) as Box of String
+    return new Box of String(text);
+end

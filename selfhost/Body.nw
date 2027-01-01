@@ -757,6 +757,32 @@ class Checker inherits Rules
             return self.classNamed(info.def.parent);
         end
 
+        // A "module function" is called only from the file that wrote it. A line
+        // number carries its file
+        function ofThisModule(f as FunctionDecl, from_ as Int, what as String) as Void throws CheckError
+            if f.attributes.contains("module") and from_ / 1000000 != f.line / 1000000 then
+                throw new CheckError("${what} is for the module that declares it only");
+            end
+        end
+
+        // The constructor that making this class runs: its own, or the nearest
+        // one above it
+        function constructorRun(info as Info) as MethodDecl?
+            var current = info;
+            while true do
+                var found = current.constructor();
+                if found != null or current.def.parent == "" then
+                    return found;
+                end
+                var up = self.globals.classes[current.def.parent];
+                if up == null then
+                    return null;
+                end
+                current = up;
+            end
+            return null;
+        end
+
         // A child's constructor builds the parent part first, before touching "self"
         function superCall(body as Array of Stmt) as Void throws CheckError
             var missing = "this constructor must start with super(...)";
@@ -780,6 +806,10 @@ class Checker inherits Rules
             end
             self.line = body[0].line;
             var up = self.parent();
+            var run = self.constructorRun(up);
+            if run != null then
+                self.ofThisModule(run.code, self.line, "the constructor of '${run.code.name}'");
+            end
             // "self" is not ready while the arguments are computed
             var info = self.within;
             self.within = null;
@@ -3064,6 +3094,16 @@ class Checker inherits Rules
             if info.def.isAbstract then
                 throw new CheckError("'${owner}' is abstract: make one of its children");
             end
+            var run = self.constructorRun(info);
+            if run != null then
+                // A class with no constructor of its own asks from where it is
+                // declared: it may not open what its parent keeps closed
+                var from_ = self.line;
+                if info.constructor() == null then
+                    from_ = info.def.line;
+                end
+                self.ofThisModule(run.code, from_, "the constructor of '${run.code.name}'");
+            end
             var constructor = info.constructor();
             if constructor != null then
                 self.privateCheck(info.def, constructor.visible, owner);
@@ -3238,6 +3278,7 @@ class Checker inherits Rules
                         for m in def.staticMethods do
                             if m.code.name == name then
                                 self.privateCheck(def, m.visible, name);
+                                self.ofThisModule(m.code, self.line, "'${def.name}.${name}'");
                                 f = m.code;
                                 break;
                             end
