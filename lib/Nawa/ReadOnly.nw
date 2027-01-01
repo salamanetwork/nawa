@@ -1,0 +1,126 @@
+/// Read-only views of arrays, maps and sets. Needs "import Nawa.ReadOnly;".
+///
+/// A view has the reading operations and none that change anything. It copies
+/// nothing: it looks at the very collection it was made from, so whoever still
+/// holds that one can change it and the view shows the change. "copy()" gives
+/// a collection of its own, which may be changed. There is no way back from a
+/// view to the collection behind it.
+///
+/// The views are shallow: an object or array inside is handed out as it is.
+/// They are not frozen values and they make nothing safe between tasks.
+
+/// @brief An array that can be read through this view only.
+class ReadOnlyArray of T
+    private
+        var behind as Array of T;
+    end
+
+    public
+        function ReadOnlyArray(items as Array of T) as Self
+            self.behind = items;
+        end
+
+        /// @brief How many items there are now.
+        property length as Int
+            get
+                return self.behind.length;
+            end
+        end
+
+        /// @brief The item at "index", as "items[index]".
+        function get(index as Int) as T
+            return self.behind[index];
+        end
+
+        function contains(item as T) as Bool
+            return self.behind.contains(item);
+        end
+
+        /// @brief A new array with the same items, which may be changed.
+        function copy() as Array of T
+            return self.behind.copy();
+        end
+    end
+end
+
+/// @brief A map that can be read through this view only.
+class ReadOnlyMap of (K, V)
+    private
+        var behind as Map of (K, V);
+    end
+
+    public
+        function ReadOnlyMap(entries as Map of (K, V)) as Self
+            self.behind = entries;
+        end
+
+        property length as Int
+            get
+                return self.behind.length;
+            end
+        end
+
+        function has(key as K) as Bool
+            return self.behind.has(key);
+        end
+
+        /// @brief The value of "key", or null when there is none.
+        function get(key as K) as V?
+            return self.behind[key];
+        end
+
+        /// @brief The keys, in the order they were added: a new array.
+        function keys() as Array of K
+            return self.behind.keys();
+        end
+
+        /// @brief A new map with the same entries, which may be changed.
+        function copy() as Map of (K, V)
+            var made as Map of (K, V) = [:];
+            for key in self.behind.keys() do
+                var value = self.behind[key];
+                if value != null then
+                    made[key] = value;
+                end
+            end
+            return made;
+        end
+    end
+end
+
+/// @brief A set that can be read through this view only.
+class ReadOnlySet of T
+    private
+        var behind as Set of T;
+    end
+
+    public
+        function ReadOnlySet(values as Set of T) as Self
+            self.behind = values;
+        end
+
+        property length as Int
+            get
+                return self.behind.length;
+            end
+        end
+
+        function contains(item as T) as Bool
+            return self.behind.contains(item);
+        end
+
+        /// @brief The values, in the order they were added: a new array.
+        function items() as Array of T
+            return self.behind.items();
+        end
+
+        /// @brief A new set with the same values, which may be changed.
+        function copy() as Set of T
+            var made = new Set of T();
+            for item in self.behind.items() do
+                made.add(item);
+            end
+            return made;
+        end
+    end
+end

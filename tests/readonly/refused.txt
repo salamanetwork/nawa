@@ -1,0 +1,7 @@
+view[0] = 1;	cannot be indexed
+view.add(2);	no method 'add'
+var x as Array of Int = view;	expected Array of Int
+var x = view.behind;	'behind' is private
+view.behind = [2];	only the owner can change this
+for x in view do end	cannot loop over
+view.length = 0;	cannot be set

@@ -1,0 +1,106 @@
+// Read-only views: no copy on the way in, shallow, and independent after "copy()"
+import Nawa.IO;
+import Nawa.ReadOnly;
+
+class Box
+    public
+        var n as Int = 1;
+
+        function set_(n as Int) as Void
+            self.n = n;
+        end
+end
+end
+
+class Registry
+    private
+        var names as Array of String = [];
+        var ages as Map of (String, Int) = [:];
+    end
+
+    public
+        function add(name as String, age as Int) as Void
+            self.names.add(name);
+            self.ages[name] = age;
+        end
+
+        function names_() as ReadOnlyArray of String
+            return new ReadOnlyArray of String(self.names);
+        end
+
+        function ages_() as ReadOnlyMap of (String, Int)
+            return new ReadOnlyMap of (String, Int)(self.ages);
+        end
+end
+end
+
+function total(view as ReadOnlyArray of Int) as Int
+    requires view.length > 0
+    var sum = 0;
+    for i in 0..<view.length do
+        sum += view.get(i);
+    end
+    return sum;
+end
+
+function headOf of T(view as ReadOnlyArray of T) as T
+    return view.get(0);
+end
+
+function main() as Void
+    var numbers = [1, 2, 3];
+    var view = new ReadOnlyArray of Int(numbers);
+    echo! total(view);
+    // The owner still holds the array: the view shows what it does
+    numbers.add(4);
+    echo! view.length;
+    echo! total(view);
+    // A copy is its own
+    var mine = view.copy();
+    mine[0] = 100;
+    mine.add(5);
+    echo! "${view.get(0)} ${view.length} ${mine.length}";
+    echo! view.contains(4);
+    echo! headOf of Int(view);
+
+    var registry = new Registry();
+    registry.add("a", 1);
+    var names = registry.names_();
+    var ages = registry.ages_();
+    registry.add("b", 2);
+    echo! "${names.length} ${names.get(1)} ${ages.length} ${ages.has("b")} ${ages.get("b") ?? 0}";
+    echo! ages.get("zz") == null;
+    echo! ages.keys();
+    var other = ages.copy();
+    other["c"] = 3;
+    echo! "${ages.length} ${other.length}";
+
+    var set = new Set of Int();
+    set.add(7);
+    var seen = new ReadOnlySet of Int(set);
+    var apart = seen.copy();
+    apart.add(8);
+    set.add(9);
+    echo! "${seen.length} ${seen.contains(9)} ${seen.contains(8)} ${apart.length} ${seen.items()}";
+
+    // Nullable items, and views of views of objects
+    var maybe as Array of Int? = [null, 2];
+    var nulls = new ReadOnlyArray of Int?(maybe);
+    echo! nulls.get(0) == null;
+    var boxes = [new Box()];
+    var held = new ReadOnlyArray of Box(boxes);
+    held.get(0).set_(9);    // Shallow: the object itself is the same one
+    echo! boxes[0].n;
+    var nested = new ReadOnlyArray of (ReadOnlyArray of Int)([view]);
+    echo! nested.get(0).get(1);
+
+    // Through "Any" it is still a view: there is nothing else to get out of it
+    var anything as Any = view;
+    echo! anything is ReadOnlyArray of Int;
+
+    var later = function() as Int => view.get(view.length - 1);
+    numbers.add(11);
+    echo! later();
+    var task = spawn total(view);
+    echo! task.wait();
+end

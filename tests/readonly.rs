@@ -1,0 +1,72 @@
+// "import Nawa.ReadOnly;": views that read a collection and change nothing.
+// The legacy front end needs no other tool; the front end written in Nawa and
+// built programs need clang (NAWA_REQUIRE_CLANG makes its absence a failure).
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\r', "")
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn nawa(words: &[&str], front: Option<&Path>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nawa"));
+    match front {
+        Some(front) => command.env("NAWA_FRONT", front).args(words),
+        None => command.arg("--legacy-front").args(words),
+    };
+    command.current_dir(root()).env("NAWA_LIBRARY", root().join("lib/Nawa")).output().unwrap()
+}
+
+// The program gives the same words, and nothing changes a view
+fn check(front: Option<&Path>, folder: &Path) {
+    let wanted = std::fs::read_to_string(root().join("tests/readonly/views.expected")).unwrap().replace('\r', "");
+    let ran = nawa(&["tests/readonly/views.nw"], front);
+    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+    let refused = std::fs::read_to_string(root().join("tests/readonly/refused.txt")).unwrap().replace('\r', "");
+    for case in refused.lines() {
+        let (line, said) = case.split_once('\t').unwrap();
+        let file = folder.join("refused.nw");
+        std::fs::write(&file, format!("import Nawa.ReadOnly;\nfunction main() as Void\n    var view = new ReadOnlyArray of Int([1]);\n    {line}\nend\n")).unwrap();
+        let ran = nawa(&[file.to_str().unwrap()], front);
+        assert!(!ran.status.success() && text(&ran.stderr).contains(said), "{line}: {}", text(&ran.stderr));
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("nawa-readonly-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn a_view_reads_and_does_not_change_on_the_vm() {
+    let folder = scratch("vm");
+    check(None, &folder);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_view_is_the_same_built_and_in_the_new_front() {
+    let clang = std::env::var("NAWA_CLANG").unwrap_or_else(|_| "clang".into());
+    if Command::new(clang).arg("--version").output().is_err() {
+        assert!(std::env::var_os("NAWA_REQUIRE_CLANG").is_none(), "clang is required but is not there");
+        eprintln!("skipped: no clang");
+        return;
+    }
+    let folder = scratch("built");
+    let front = folder.join(if cfg!(windows) { "front.exe" } else { "front" });
+    let built = nawa(&["build", "selfhost/module.nw", "-o", front.to_str().unwrap()], None);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    check(Some(&front), &folder);
+    let program = folder.join(format!("views{}", std::env::consts::EXE_SUFFIX));
+    let built = nawa(&["build", "tests/readonly/views.nw", "-o", program.to_str().unwrap()], Some(&front));
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let wanted = std::fs::read_to_string(root().join("tests/readonly/views.expected")).unwrap().replace('\r', "");
+    let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
+    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+    let _ = std::fs::remove_dir_all(&folder);
+}

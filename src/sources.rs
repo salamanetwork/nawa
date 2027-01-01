@@ -5,12 +5,12 @@
 pub const STRIDE: usize = 1_000_000;
 
 /// The modules of the standard library, in the order the loader has them
-pub const MODULES: [&str; 20] = [
+pub const MODULES: [&str; 21] = [
     "Nawa.Core", "Nawa.IO", "Nawa.Math", "Nawa.File", "Nawa.Text", "Nawa.Decimal", "Nawa.Set",
     "Nawa.Types", "Nawa.Memory", "Nawa.Result", "Nawa.Process", "Nawa.Path", "Nawa.Directory",
     "Nawa.Env", "Nawa.Time", "Nawa.Random",
     "Nawa.Json",
-    "Nawa.Event", "Nawa.Tasks", "Nawa.FFI",
+    "Nawa.Event", "Nawa.Tasks", "Nawa.FFI", "Nawa.ReadOnly",
 ];
 
 // One file that was read; "path" is what error messages show

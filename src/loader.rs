@@ -26,7 +26,7 @@ pub const LIBRARY: usize = 4_000;
 // list is the module's number: its lines are counted from
 // (LIBRARY + number) * STRIDE, which is how an error knows its file
 // The standard library is inside the program, so there is one file to copy
-const STANDARD: [(&str, &str); 20] = [
+const STANDARD: [(&str, &str); 21] = [
     ("Nawa.Core", include_str!("../lib/Nawa/Core.nw")),
     ("Nawa.IO", include_str!("../lib/Nawa/IO.nw")),
     ("Nawa.Math", include_str!("../lib/Nawa/Math.nw")),
@@ -47,6 +47,7 @@ const STANDARD: [(&str, &str); 20] = [
     ("Nawa.Event", include_str!("../lib/Nawa/Event.nw")),
     ("Nawa.Tasks", include_str!("../lib/Nawa/Tasks.nw")),
     ("Nawa.FFI", include_str!("../lib/Nawa/FFI.nw")),
+    ("Nawa.ReadOnly", include_str!("../lib/Nawa/ReadOnly.nw")),
 ];
 
 /// Writes the files of the standard library into "folder", for a compiler that
@@ -72,9 +73,9 @@ pub fn library_name(line: usize) -> Option<&'static str> {
 // "Set", a function "now"). Those programs must keep working, so these modules
 // step aside instead of reporting "defined twice"
 // Modules added after 0.3: a program's own type of the same name wins
-const NEWER: [&str; 14] = [
+const NEWER: [&str; 15] = [
     "Nawa.Process", "Nawa.Text", "Nawa.Decimal", "Nawa.Set", "Nawa.Memory", "Nawa.Result", "Nawa.Path",
-    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event", "Nawa.Tasks",
+    "Nawa.Directory", "Nawa.Env", "Nawa.Time", "Nawa.Random", "Nawa.Json", "Nawa.Event", "Nawa.Tasks", "Nawa.ReadOnly",
 ];
 
 // "read" is a parameter, not File::open, so that tests and the REPL can give
