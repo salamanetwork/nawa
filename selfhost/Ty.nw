@@ -263,6 +263,34 @@ function substituteAll(items as Array of Ty, types as Map of (String, Ty)) as Ar
 end
 
 // Is there a generic name anywhere in this type?
+// "function(x) => ...": its parameter types come from where it is put
+function hasUntypedParameter(value as Expr) as Bool
+    match value.kind
+        case Lambda(params, returns, arrow, body, own, line) then
+            for p in params do
+                if p.kind.length == 0 then
+                    return true;
+                end
+            end
+            return false;
+        else
+            return false;
+    end
+end
+
+// Is each parameter of this function type fixed by what is known so far?
+function parametersKnown(t as Ty, types as Map of (String, Ty)) as Bool
+    if t.tag() != "Function" then
+        return true;
+    end
+    for p in substituteAll(t.parts(), types) do
+        if mentions(p) then
+            return false;
+        end
+    end
+    return true;
+end
+
 function mentions(t as Ty) as Bool
     match t
         case TParam(owner) then

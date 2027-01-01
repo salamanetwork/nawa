@@ -129,7 +129,14 @@ class Events of T
     end
 end
 
+// The function value is written before the argument that says what T is
+function both of (A, B, C)(second as function(B) as C, first as function(A) as B, value as A) as C
+    return second(first(value));
+end
+
 function main() as Void
+    echo! applyTo(function(x) => x + 1, 4);
+    echo! both(function(b) => "<${b}>", function(a) => a * 2, 21);
     echo! sortBy([3, 1, 2], function(a, b) => a < b);
     echo! sortBy(["b", "a"], function(a as String, b as String) as Bool => a < b);
     echo! mapTo([1, 2], function(x) => "n${x}");

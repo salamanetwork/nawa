@@ -1493,17 +1493,33 @@ impl<'a> Checker<'a> {
         let ordered = order_args(f, args)?;
         let mut params = Vec::new();
         let mut types = HashMap::new();
+        // A function value with unwritten parameter types needs T first, so it
+        // is read after the other arguments, wherever it is written
+        let mut later = Vec::new();
         for (param, given) in f.params.iter().zip(&ordered) {
             let ty = signature.resolve(&param.ty)?;
             let value = given
                 .ok_or_else(|| format!("missing argument '{}' for '{}'", param.name, f.name))?;
             if mentions(&ty) {
-                if *value != Expr::Null {
+                let untyped = matches!(value, Expr::Lambda(l) if l.params.iter().any(|p| p.ty.name.is_empty()));
+                if untyped {
+                    later.push((ty.clone(), value));
+                } else if *value != Expr::Null {
                     let found = self.argument_type(value, &ty, &types)?;
                     unify(&ty, &found, &mut types);
                 }
             }
             params.push((ty, value, &param.name));
+        }
+        // Of those, first one whose parameter types are all known by now
+        while !later.is_empty() {
+            let ready = later.iter().position(|(ty, _)| match ty {
+                Ty::Function(given, _) => given.iter().all(|p| !mentions(&substitute(p, &types))),
+                _ => true,
+            });
+            let (ty, value) = later.remove(ready.unwrap_or(0));
+            let found = self.argument_type(value, &ty, &types)?;
+            unify(&ty, &found, &mut types);
         }
         if let Some(name) = f.generics.iter().find(|g| !types.contains_key(*g)) {
             return Err(format!("cannot tell what '{name}' is in this call of '{}'", f.name));

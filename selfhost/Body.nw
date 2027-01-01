@@ -2104,6 +2104,9 @@ class Checker inherits Rules
             var params as Array of Ty = [];
             var values as Array of Expr = [];
             var types as Map of (String, Ty) = [:];
+            // A function value with unwritten parameter types needs T first, so
+            // it is read after the other arguments, wherever it is written
+            var later as Array of Int = [];
             for i in 0..<f.params.length do
                 var param = f.params[i];
                 var ty = signature.resolve(param.kind);
@@ -2111,12 +2114,29 @@ class Checker inherits Rules
                     throw new CheckError("missing argument '${param.name}' for '${f.name}'");
                 end
                 var value = ordered[i][0];
-                if mentions(ty) and not isNullValue(value) then
-                    var found = self.argumentType(value, ty, types);
-                    unify(ty, found, types);
+                if mentions(ty) then
+                    if hasUntypedParameter(value) then
+                        later.add(i);
+                    else if not isNullValue(value) then
+                        var found = self.argumentType(value, ty, types);
+                        unify(ty, found, types);
+                    end
                 end
                 params.add(ty);
                 values.add(value);
+            end
+            // Of those, first one whose parameter types are all known by now
+            while later.length > 0 do
+                var at = 0;
+                for n in 0..<later.length do
+                    if parametersKnown(params[later[n]], types) then
+                        at = n;
+                        break;
+                    end
+                end
+                var i = later.removeAt(at);
+                var found = self.argumentType(values[i], params[i], types);
+                unify(params[i], found, types);
             end
             for name in f.generics do
                 if not types.has(name) then
