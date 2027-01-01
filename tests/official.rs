@@ -93,10 +93,10 @@ fn a_library_module_keeps_its_private_names() {
     std::fs::write(folder.join("refused.nw"), "import through;\nfunction main() as Void end\n").unwrap();
     let ran = run(nawa(&front, &library, &folder), &["refused.nw"]);
     assert!(text(&ran.stderr).contains("'SECRET' is private to module 'Nawa.Event'"), "{}", text(&ran.stderr));
-    // The library has no "as" names
-    std::fs::write(folder.join("refused.nw"), "import Nawa.Event as e;\nfunction main() as Void end\n").unwrap();
+    // "as" gives a library module another name; its private names stay its own
+    std::fs::write(folder.join("refused.nw"), "import Nawa.IO;\nimport Nawa.Event as e;\nfunction main() as Void\n    echo! e.clamp(1);\nend\n").unwrap();
     let ran = run(nawa(&front, &library, &folder), &["refused.nw"]);
-    assert!(!ran.status.success() && text(&ran.stderr).contains("a standard module has no 'as'"), "{}", text(&ran.stderr));
+    assert!(!ran.status.success() && text(&ran.stderr).contains("'clamp' is private to module 'Nawa.Event'"), "{}", text(&ran.stderr));
 
     // A session reads the library by the same path
     let mut session = nawa(&front, &library, &folder);
