@@ -1,0 +1,38 @@
+// "with" before the accessors of a property, and a constructor without "as Self"
+import Nawa.IO;
+
+class Person
+    public
+        property a as String = "a" with private set;
+        property b as Int = 1 with public get and private set;
+        property c as Int = 2 with public get, private set;
+        property d as Int = 3
+            with private set,
+                 public get;
+        property e as Int with init;
+        property f as Int private set;
+
+        function Person(e as Int)
+            self.e = e;
+            self.f = 6;
+        end
+
+        function grow() as Void
+            self.a += "!";
+            self.b += 10;
+        end
+    end
+end
+
+class Empty
+    public
+        var n as Int = 7;
+        function Empty()
+        end
+    end
+end
+
+var p = new Person(5);
+p.grow();
+echo! "${p.a} ${p.b} ${p.c} ${p.d} ${p.e} ${p.f}";
+echo! new Empty().n;

@@ -2925,3 +2925,21 @@ function f of T as Iterable(x as T) end
 function main()
     f(1);
 end
+---
+// the set of the property is written twice
+class C
+    public
+        property a as Int with private set and private set;
+    end
+end
+function main()
+end
+---
+// only the set of a property can be narrowed
+class C
+    public
+        property a as Int with private get;
+    end
+end
+function main()
+end
