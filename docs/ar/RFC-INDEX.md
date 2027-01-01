@@ -37,7 +37,7 @@
 | [مواقع المصدر](SOURCE-LOCATIONS-RFC.md) | منفذ (أعمدة وقت التشغيل غير مشمولة) | e24fc35, 38a6ce7 |
 | [Backend](BACKEND.md) | معتمد، لم يبدأ | |
 | [الـ encapsulation](ENCAPSULATION-RFC.md) | نُفّذ الخيار A: [التعريفات الخاصة](VISIBILITY.md) | |
-| [الثبات](IMMUTABILITY-RFC.md) | مقترح | |
+| [الثبات](IMMUTABILITY-RFC.md) | نُفّذ الخيار A: [عروض القراءة فقط](READ-ONLY.md) | |
 | [خارطة NUCA](NUCA-ROADMAP.md) | مقترحة (مسجّلة فقط) | |
 | [السلوك](SEMANTICS.md) | مرجع ملزم | |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |

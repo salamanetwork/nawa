@@ -2,7 +2,8 @@
 
 [English](IMMUTABILITY-RFC.md) | [العربية](../ar/IMMUTABILITY-RFC.md)
 
-**Status: Proposed. Nothing here is implemented, and no syntax is decided.**
+**Status: option A is implemented as library types: [Read-only views](READ-ONLY.md). The rest is not. The text
+below is the study as it was written before.**
 
 ## What exists
 

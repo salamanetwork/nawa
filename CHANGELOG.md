@@ -6,6 +6,10 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Read-only views
+- `import Nawa.ReadOnly;`: `ReadOnlyArray`, `ReadOnlyMap`, `ReadOnlySet`, views without copying and without
+  changing operations ([rules](docs/en/READ-ONLY.md)).
+
 ### Private declarations
 - `private` before a function, class, interface, record, struct, enum, constant or type at the top of a file
   keeps its name in that file ([rules](docs/en/VISIBILITY.md)). A public signature may not mention a private

@@ -98,7 +98,12 @@ reflection, NIR unchanged (5). Awaits the independent review.
 ## Private declarations: done
 
 `private` at the top of a file, checked by the front end written in NAWA ([rules](VISIBILITY.md)). Awaits the
-independent review. Package visibility is deferred. Study still open: [immutability](IMMUTABILITY-RFC.md).
+independent review. Package visibility is deferred.
+
+## Read-only views: done
+
+`ReadOnlyArray`, `ReadOnlyMap` and `ReadOnlySet` in `Nawa.ReadOnly` ([views](READ-ONLY.md)). Awaits the
+independent review. Deep immutability is not started.
 
 ## Later phases
 

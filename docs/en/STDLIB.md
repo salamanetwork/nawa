@@ -33,6 +33,7 @@ libraries are used with `external function` and `--link` ([Systems](SYSTEMS.md))
 | `Nawa.Json` | `Json.parse`, `write`, `pretty`, `Serializable` |
 | `Nawa.Event` | `Event of T` |
 | `Nawa.FFI` | text to and from C, `FFI.slice`, `FfiError` (built programs) |
+| `Nawa.ReadOnly` | [read-only views](READ-ONLY.md) of arrays, maps and sets |
 | `Nawa.Types.*` | sized types (`Byte`, `Int32`, `Float32`, ...) |
 
 Without an import: `Console.writeLine` / `readLine` / `error`, `Memory.collect` / `used` / `owned` /

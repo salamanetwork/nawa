@@ -31,6 +31,7 @@
 | `Nawa.Json` | `Json.parse` و `write` و `pretty` و `Serializable` |
 | `Nawa.Event` | `Event of T` |
 | `Nawa.FFI` | النصوص من وإلى C، و `FFI.slice`، و `FfiError` (للبرامج المبنية) |
+| `Nawa.ReadOnly` | [عروض للقراءة فقط](READ-ONLY.md) للمصفوفات والـ maps والمجموعات |
 | `Nawa.Types.*` | الأنواع المحددة الحجم (`Byte` و `Int32` و `Float32` ...) |
 
 بلا import: ‏`Console.writeLine` / `readLine` / `error`، و `Memory.collect` / `used` / `owned` / `limit`، ودوال النصوص والمصفوفات، و `Set of T`، و `Result of T`، و `Channel` و `spawn` و `Scheduler`.

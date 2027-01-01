@@ -52,6 +52,7 @@
 - [سياسة التوثيق والنشر](PUBLISHING.md)
 - [أعمال المترجم والـ runtime التي كشفتها Regex](CRW-REPORT.md)
 - [التعريفات الخاصة](VISIBILITY.md)
+- [عروض القراءة فقط](READ-ONLY.md)
 - دراسات: [الـ encapsulation](ENCAPSULATION-RFC.md) · [الثبات](IMMUTABILITY-RFC.md) ·
   [خارطة NUCA](NUCA-ROADMAP.md)
 - [استثناء ربط للـ runtime (مقترح)](RUNTIME-EXCEPTION-RFC.md)

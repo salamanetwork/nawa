@@ -6,6 +6,10 @@
 
 ## غير منشور
 
+### عروض القراءة فقط
+- `import Nawa.ReadOnly;`: ‏`ReadOnlyArray` و `ReadOnlyMap` و `ReadOnlySet`، عروض بلا نسخ وبلا عمليات تغيير
+  ([القواعد](docs/ar/READ-ONLY.md)).
+
 ### التعريفات الخاصة
 - كلمة `private` قبل دالة أو class أو interface أو record أو struct أو enum أو ثابت أو type في المستوى الأعلى
   تبقي اسمه في ملفه ([القواعد](docs/ar/VISIBILITY.md)). ولا يجوز لتوقيع عام أن يذكر نوعًا خاصًّا. وترفض الواجهة
