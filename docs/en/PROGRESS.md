@@ -13,7 +13,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M1 `--module-path`, build identity, Stdlib handoff | Done. No release published | `4cb933b` |
 | M2 FFI Phase 3 | Done. CI passed on Linux and Windows | `1181897` |
 | M2 callbacks in the language (6.6) | Method references, unwritten return types, `function throws` | `335a22a` and the commit after it |
-| M3 numbers and compiler corrections | Not started | |
+| M3 numbers and compiler corrections | Done. CI pending | `01f9d43` and the commit after it |
 | M4 unified generics | Not started | |
 | M5 encapsulation and collections | Not started | |
 | M6 module and type extensions | Not started | |

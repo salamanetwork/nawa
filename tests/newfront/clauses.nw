@@ -1,0 +1,35 @@
+import Nawa.IO;
+
+// A contract clause may end with ";", with a body or without one
+interface Sized
+    function size() as Int
+        ensures result >= 0;
+
+    function grown(by as Int) as Int
+        requires by > 0;
+        ensures result > 0;
+end
+
+class Bag implements Sized
+    public
+        property items as Int = 2;
+
+        function size() as Int
+            return self.items;
+        end
+
+        function grown(by as Int) as Int
+            requires by > 0;
+            return self.items + by;
+        end
+    end
+end
+
+function half(a as Int) as Int
+    requires a > 0;
+    ensures result < a;
+    return a / 2;
+end
+
+var bag = new Bag();
+echo! "${bag.size()} ${bag.grown(3)} ${half(10)}";

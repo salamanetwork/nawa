@@ -317,7 +317,7 @@ class Lexer
                     // The part before the "e", to tell zero from too small
                     var whole = text;
                     text += power;
-                    if tooSmall(whole, Float(text)) then
+                    if tooSmall(whole, power, Float(text)) then
                         throw self.fail("this Float is too small to be told from 0");
                     end
                     if Float(text) == null then
@@ -912,9 +912,14 @@ function symbolName(text as String) as String?
     end;
 end
 
-// Are there digits other than 0, and yet the value became 0?
-function tooSmall(digits as String, value as Float?) as Bool
-    if value == null or value != 0.0 then
+// Are there digits other than 0, and yet the value is lost below 0? "Float(text)"
+// gives null for such a text, as it does for one that is too large: the sign of
+// the exponent tells which
+function tooSmall(digits as String, power as String, value as Float?) as Bool
+    if value != null and value != 0.0 then
+        return false;
+    end
+    if value == null and power.indexOf("-") == null then
         return false;
     end
     for c in digits do

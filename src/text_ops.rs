@@ -154,8 +154,24 @@ pub fn parse_unsigned(text: &str) -> Option<u64> {
     text.trim().parse().ok()
 }
 
+// "Float(s)" reads back everything that a Float is printed as, so that a Float
+// survives being written as text. Of the values that are not numbers, only the
+// three printed spellings are accepted
 pub fn parse_float(text: &str) -> Option<f64> {
-    text.trim().parse().ok().filter(|v: &f64| v.is_finite())
+    let text = text.trim();
+    match text {
+        "inf" => return Some(f64::INFINITY),
+        "-inf" => return Some(f64::NEG_INFINITY),
+        "NaN" => return Some(f64::NAN),
+        _ => {}
+    }
+    let value: f64 = text.parse().ok().filter(|v: &f64| v.is_finite())?;
+    // As with a literal: too small to be told from 0 is not 0
+    let digits = text.split(['e', 'E']).next().unwrap_or("");
+    if value == 0.0 && digits.chars().any(|c| matches!(c, '1'..='9')) {
+        return None;
+    }
+    Some(value)
 }
 
 /// The character where "part" starts

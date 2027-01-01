@@ -34,3 +34,14 @@ what was seen then; items marked "this milestone" have changed since.
 | 24 | `of` is reserved | Intentional | generic syntax | - |
 | 25 | Minimum signed integer literal | Confirmed defect | `-9223372036854775808` and UInt64 above Int64 max: `integer is too large` | M3 |
 
+
+## Changed since the table (M3)
+
+| # | now |
+| --- | --- |
+| 5 | `Math.checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv`, `checkedNeg`, `checkedToInt` give `Int?` |
+| 9 | Extraction is by narrowing: `if x is Int then` makes `x` an `Int` inside. There is no cast |
+| 11 | Exponent literals; `Float(text)` reads back everything a `Float` is printed as |
+| 13 | A `;` after a contract clause is accepted. `self.x` is still required |
+| 22 | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `isNaN`, `isInfinite`, `isFinite` |
+| 25 | The smallest `Int` is written as it is; numbers above the largest `Int` are `UnsignedInteger64` (front end written in Nawa) |

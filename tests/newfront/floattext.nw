@@ -1,0 +1,33 @@
+import Nawa.IO;
+import Nawa.Math;
+
+// A Float written as text and read back is the same Float
+function back(value as Float) as Bool
+    var read = Float("${value}");
+    if read == null then
+        return false;
+    end
+    if Math.isNaN(value) then
+        return Math.isNaN(read);
+    end
+    // 1 / -0.0 is -inf, which tells the two zeros apart
+    return read == value and 1.0 / read == 1.0 / value;
+end
+
+var big = 1e308;
+var infinite = big * 10.0;
+for value in [0.0, -0.0, 0.1, 1.0 / 3.0, 1e21, 1e-7, 1e300, 1.7976931348623157e308,
+    2.2250738585072014e-308, 5e-324, infinite, -infinite, infinite - infinite] do
+    echo! "${value} ${back(value)}";
+end
+
+// What is not a Float gives null
+for text in ["Infinity", "nan", "INF", "+inf", "1e400", "1e-400", "0.0e-400", "1_000.0",
+    "0x10", "", "abc", "+1.5", " 2.5 ", "1.", ".5"] do
+    var read = Float(text);
+    if read != null then
+        echo! "'${text}' ${read}";
+    else
+        echo! "'${text}' null";
+    end
+end

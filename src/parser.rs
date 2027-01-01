@@ -278,7 +278,7 @@ impl Parser {
             if function.params.iter().any(|p| p.default.is_some()) {
                 return Err(self.error("an interface method cannot have default values"));
             }
-            self.contracts(&mut function)?;
+            self.contracts(&mut function, false)?;
             let body = !self.eat(T::Semicolon);
             if body {
                 function.body = self.block()?;
@@ -667,7 +667,7 @@ impl Parser {
                 if self.word("abstract") && *self.peek(1) == T::Keyword(K::Function) {
                     self.advance();
                     let mut function = self.signature()?;
-                    self.contracts(&mut function)?;
+                    self.contracts(&mut function, false)?;
                     self.semicolon()?;
                     methods.push(Method {
                         function, public, open: true, overrides: false, abstract_: true,
@@ -790,7 +790,7 @@ impl Parser {
             };
             self.advance();
             let mut function = accessor(&kind, Vec::new(), Vec::new());
-            self.contracts(&mut function)?;
+            self.contracts(&mut function, true)?;
             function.body = self.block()?;
             self.end()?;
             let mut field = FieldWord { own: &own, used: false };
@@ -921,13 +921,13 @@ impl Parser {
 
     fn function(&mut self) -> Parsed<Function> {
         let mut function = self.signature()?;
-        self.contracts(&mut function)?;
+        self.contracts(&mut function, true)?;
         function.body = self.block()?;
         self.end()?;
         Ok(function)
     }
 
-    fn contracts(&mut self, function: &mut Function) -> Parsed<()> {
+    fn contracts(&mut self, function: &mut Function, has_body: bool) -> Parsed<()> {
         loop {
             let line = self.line();
             let requires = if self.keyword(K::Requires) {
@@ -938,6 +938,12 @@ impl Parser {
                 return Ok(());
             };
             function.contracts.push(Contract { requires, condition: self.expression()?, line });
+            // A clause may end with ";". Where there is no body, the last
+            // ";" is the one that ends the signature
+            let more = matches!(self.peek(1), T::Keyword(K::Requires | K::Ensures));
+            if has_body || more {
+                self.eat(T::Semicolon);
+            }
         }
     }
 
@@ -1143,7 +1149,7 @@ impl Parser {
         let line = self.line();
         let start = self.pos;
         let mut f = self.signature()?;
-        self.contracts(&mut f)?;
+        self.contracts(&mut f, true)?;
         if !f.generics.is_empty() || !f.contracts.is_empty() || f.throws
             || f.params.iter().any(|p| p.default.is_some() || p.rest)
         {

@@ -64,8 +64,9 @@ Numbers at the edges:
 - `-9223372036854775808` is the smallest `Int`.
 - A number above the largest `Int`, up to `18446744073709551615`, is an `UnsignedInteger64` (front end
   written in Nawa).
-- `Float(text)` gives `null` for `inf`, `nan` and text too large: those values can be printed, but not
-  read back.
+- `Float(text)` reads back everything a `Float` is printed as, including `inf`, `-inf`, `NaN` and `-0.0`.
+  Other spellings such as `Infinity` or `nan`, text too large, and text too small to be told from 0 give
+  `null`.
 
 ## 2. Operators
 

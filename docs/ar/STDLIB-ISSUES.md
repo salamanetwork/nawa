@@ -34,3 +34,14 @@
 | 24 | الكلمة `of` محجوزة | سلوك مقصود | generic syntax | - |
 | 25 | أصغر عدد سالب كحرفي | عيب مؤكد | `-9223372036854775808` and UInt64 above Int64 max: `integer is too large` | M3 |
 
+
+## ما تغيّر بعد الجدول (M3)
+
+| # | الآن |
+| --- | --- |
+| 5 | ‏`Math.checkedAdd` و `checkedSub` و `checkedMul` و `checkedDiv` و `checkedNeg` و `checkedToInt` تعطي `Int?` |
+| 9 | الاستخراج بالتضييق: `if x is Int then` تجعل `x` من نوع `Int` بالداخل. لا يوجد cast |
+| 11 | أرقام بالأس؛ و `Float(text)` تقرأ كل ما يُطبع به `Float` |
+| 13 | تُقبل `;` بعد جملة العقد. و `self.x` ما زالت مطلوبة |
+| 22 | ‏`sin` و `cos` و `tan` و `asin` و `acos` و `atan` و `atan2` و `isNaN` و `isInfinite` و `isFinite` |
+| 25 | أصغر `Int` يُكتب كما هو؛ والأرقام الأكبر من أكبر `Int` هي `UnsignedInteger64` (الـ front end المكتوب بـ Nawa) |

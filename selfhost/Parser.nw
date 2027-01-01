@@ -1216,7 +1216,7 @@ class Parser
         end
 
         // "requires x" and "ensures y", any number of them
-        function contracts(into as FunctionDecl) throws ParseError, LexError
+        function contracts(into as FunctionDecl, hasBody as Bool = true) throws ParseError, LexError
             while true do
                 var line = self.line();
                 var requiresIt = self.isWord("requires");
@@ -1224,6 +1224,13 @@ class Parser
                     break;
                 end
                 into.addContracts(new Contract(requiresIt, self.expression(), line));
+                // A clause may end with ";". Where there is no body, the last
+                // ";" is the one that ends the signature
+                var more = self.peek(1) == TokenKind.Keyword("requires")
+                    or self.peek(1) == TokenKind.Keyword("ensures");
+                if hasBody or more then
+                    self.eat("Semicolon");
+                end
             end
         end
 
@@ -1407,7 +1414,7 @@ class Parser
                         throw self.fail("an interface method cannot have default values");
                     end
                 end
-                self.contracts(found);
+                self.contracts(found, false);
                 // ";" means no body of its own
                 var body = not self.eat("Semicolon");
                 if body then
@@ -1804,7 +1811,7 @@ class Parser
                 self.advance();
                 var found = self.signature();
                 self.declares("method", found.name, first, found.params);
-                self.contracts(found);
+                self.contracts(found, false);
                 self.semicolon();
                 into.addMethods(new MethodDecl(found, visible, true, false, true));
                 return;
