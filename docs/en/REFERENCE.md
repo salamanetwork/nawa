@@ -140,7 +140,8 @@ Statements outside any function make up `main`; a program then must not declare 
 - **Run-time checks:** integer overflow, division by zero, shift counts, index bounds, ranges of
   sized types, and contracts. They stop the program and cannot be caught.
 - **Generics** are made into one copy per set of types. Constraints: `as Comparable`, `as Number`,
-  or a class or interface.
+  `as Iterable`, `as Stringifiable`,
+  or a class or interface; several are joined with `and`.
 
 ```nawa
 function main() as Void

@@ -617,6 +617,68 @@ end
 Sara 15
 ```
 
+### Several constructors
+
+A class may have more than one constructor. `as Self` may be left out. The first kind sets the
+fields itself; each extra one starts with `self(...)`, which makes the object with another
+constructor, and then goes on. So no constructor can leave a field without a value.
+
+- The constructor that fits the values is taken. Among several, the one needing the fewest
+  defaults, then the one whose parameter types are the values' own. A tie is an error.
+- `super(...)` calls the first kind only, a child does not inherit the extra ones, and a generic
+  class has one constructor.
+- The extra ones take their values plainly (no `ref`, `take`, `mut` or `borrow`).
+
+Accessors may also follow `with`: `with private set`, `with public get and private set`, or
+`with public get, private set` (either order). Only the `set` can be narrower than the property.
+
+Constraints may be joined with `and`, and classes and records check them too. `Iterable` (arrays,
+lists, strings) and `Stringifiable` (anything that has a value) are also constraints.
+
+```nawa
+import Nawa.IO;
+
+class Money
+    public
+        property amount as Int with private set;
+        property unit as String with public get and private set;
+
+        function Money(amount as Int, unit as String = "EGP")
+            self.amount = amount;
+            self.unit = unit;
+        end
+
+        function Money(text as String)
+            self(text.length);
+            self.amount *= 2;
+        end
+
+        function show() as String
+            return "${self.amount} ${self.unit}";
+        end
+    end
+end
+
+function biggest of T as Number and Comparable(a as T, b as T) as T
+    if a > b then
+        return a;
+    end
+    return b;
+end
+
+function main() as Void
+    echo! new Money(5).show();
+    echo! new Money("abc").show();
+    echo! biggest(3, 9);
+end
+```
+
+```text
+5 EGP
+6 EGP
+9
+```
+
 ### Primary constructors, static classes and anonymous classes
 
 ```nawa
@@ -987,6 +1049,34 @@ end
 
 ```text
 number 5
+```
+
+### Generic methods
+
+A method may have its own type parameters. Write them with `of`, or let the values say them.
+A generic method cannot be used as a value: write a function value.
+
+```nawa
+import Nawa.IO;
+
+class Maker
+    public
+        function wrap of T(value as T) as Array of T
+            return [value, value];
+        end
+    end
+end
+
+function main() as Void
+    var maker = new Maker();
+    echo! maker.wrap(1);
+    echo! maker.wrap of String("a");
+end
+```
+
+```text
+[1, 1]
+[a, a]
 ```
 
 ### Constraints on T

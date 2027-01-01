@@ -609,6 +609,68 @@ end
 Sara 15
 ```
 
+### أكثر من constructor
+
+يجوز أن يكون للـ class أكثر من constructor، ويجوز حذف `as Self`. النوع الأول يضبط الحقول بنفسه، وكل
+constructor إضافي يبدأ بـ `self(...)`، فيُنشئ الكائن بـ constructor آخر ثم يُكمل. وبذلك لا يستطيع أي
+constructor أن يترك حقلًا بلا قيمة.
+
+- يُختار الـ constructor الذي يناسب القيم. وعند تعدد المناسبين يُقدَّم الأقل احتياجًا إلى القيم
+  الافتراضية، ثم الذي تطابق أنواع معاملاته أنواع القيم. والتساوي خطأ.
+- `super(...)` يستدعي النوع الأول فقط، والـ class الابن لا يرث الإضافية، وللـ class العام (generic)
+  constructor واحد.
+- الإضافية تأخذ قيمها بشكل عادي (دون `ref` أو `take` أو `mut` أو `borrow`).
+
+ويجوز أن تأتي الـ accessors بعد `with`، مثل `with private set` أو `with public get and private set` أو
+`with public get, private set` (بأي ترتيب). ولا يُضيَّق عن مستوى الخاصية إلا `set`.
+
+ويجوز جمع القيود بـ `and`، وتُفحص قيود الـ classes والـ records أيضًا. و`Iterable` (المصفوفات والقوائم
+والنصوص) و`Stringifiable` (كل ما له قيمة) قيدان كذلك.
+
+```nawa
+import Nawa.IO;
+
+class Money
+    public
+        property amount as Int with private set;
+        property unit as String with public get and private set;
+
+        function Money(amount as Int, unit as String = "EGP")
+            self.amount = amount;
+            self.unit = unit;
+        end
+
+        function Money(text as String)
+            self(text.length);
+            self.amount *= 2;
+        end
+
+        function show() as String
+            return "${self.amount} ${self.unit}";
+        end
+    end
+end
+
+function biggest of T as Number and Comparable(a as T, b as T) as T
+    if a > b then
+        return a;
+    end
+    return b;
+end
+
+function main() as Void
+    echo! new Money(5).show();
+    echo! new Money("abc").show();
+    echo! biggest(3, 9);
+end
+```
+
+```text
+5 EGP
+6 EGP
+9
+```
+
 ### primary constructor و static class و class في مكانه
 
 ```nawa
@@ -977,6 +1039,34 @@ end
 
 ```text
 number 5
+```
+
+### الـ methods العامة (generic)
+
+يجوز أن يكون للـ method معاملات أنواع خاصة به. اكتبها بـ `of`، أو اترك القيم تحددها.
+ولا يُستعمل الـ method العام قيمةً: اكتب function value.
+
+```nawa
+import Nawa.IO;
+
+class Maker
+    public
+        function wrap of T(value as T) as Array of T
+            return [value, value];
+        end
+    end
+end
+
+function main() as Void
+    var maker = new Maker();
+    echo! maker.wrap(1);
+    echo! maker.wrap of String("a");
+end
+```
+
+```text
+[1, 1]
+[a, a]
 ```
 
 ### شروط على T

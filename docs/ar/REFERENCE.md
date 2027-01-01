@@ -126,7 +126,7 @@ protected ref spawn take type unsafe
 - **الاستنتاج:** ‏`var` و `const` و `let` و `auto` تأخذ النوع من القيمة، انظر [المتغيرات](VARIABLE-SYSTEM.md).
 - ‏**Unknown** ليس نوعًا ولا قيمة: علامة "لا قيمة بعد" وقت الترجمة.
 - **فحوص وقت التشغيل:** ‏overflow الأعداد الصحيحة، والقسمة على صفر، وعدد الـ shift، وحدود الـ index، ومدى الأنواع المحددة، والعقود. توقف البرنامج ولا تُمسك.
-- **Generics** تُصنع منها نسخة لكل مجموعة أنواع. القيود: `as Comparable` و `as Number` أو class أو interface.
+- **Generics** تُصنع منها نسخة لكل مجموعة أنواع. القيود: `as Comparable` و `as Number` و `as Iterable` و `as Stringifiable` أو class أو interface، وتُجمع بـ `and`.
 
 ```nawa
 function main() as Void
