@@ -2732,7 +2732,9 @@ impl<'a> Builder<'a> {
             Type::Array(item) => *item,
             Type::Str => Type::Char,
             Type::List => Type::Opt(Box::new(Type::Any)),
-            Type::Map(_, v) if !matches!(*v, Type::Opt(_)) => Type::Opt(v),
+            // A value that may be null is read as it is: there is no "T??"
+            Type::Map(_, v) if matches!(*v, Type::Opt(_)) => *v,
+            Type::Map(_, v) => Type::Opt(v),
             _ => return None,
         };
         Some(self.value(ty, Op::Index(whole, key)))

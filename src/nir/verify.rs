@@ -221,7 +221,8 @@ impl Types<'_> {
             }
             Type::Map(k, v) => {
                 self.want(key, &k)?;
-                Ok(Type::Opt(v))
+                // A value that may be null stays so: there is no "opt opt"
+                Ok(if matches!(*v, Type::Opt(_)) { *v } else { Type::Opt(v) })
             }
             other => Err(format!("{} cannot be indexed", self.show(&other))),
         }
@@ -475,11 +476,12 @@ fn check_inst(m: &Module, f: &Function, known: &Known, inst: &Inst) -> Result<()
         },
         Op::Index(w, k) => Some(t.element(*w, *k)?),
         Op::SetIndex(w, k, v) => {
-            let held = match t.element(*w, *k)? {
-                // A map holds "V", though reading it gives "opt V"
-                Type::Opt(inner) if matches!(t.of(*w)?, Type::Map(..)) => *inner,
-                _ if t.of(*w)? == &Type::Str => return Err("a str cannot be changed".into()),
-                other => other,
+            let element = t.element(*w, *k)?;
+            let held = match t.of(*w)? {
+                // A map holds "V", though reading it may give "opt V"
+                Type::Map(_, value) => (**value).clone(),
+                Type::Str => return Err("a str cannot be changed".into()),
+                _ => element,
             };
             t.want(*v, &held)?;
             None

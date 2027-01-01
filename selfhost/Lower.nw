@@ -1794,7 +1794,11 @@ class Lowering
                     var mapped = self.kindOf(whole);
                     if keyKind(mapped) != "" then
                         wanted = keyKind(mapped);
-                        item = "opt " + plainKind(valueKind(mapped));
+                        item = valueKind(mapped);
+                        // A value that may be null is read as it is
+                        if not item.startsWith("opt ") then
+                            item = "opt " + plainKind(item);
+                        end
                     end
                     if item == "" then
                         throw new NotYet("indexing a ${mapped}");
