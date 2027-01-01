@@ -1,0 +1,9 @@
+// A second stand-in: its private names are those of Event.nw too
+private const SECRET = 7;
+private function clamp(n as Int) as Int
+    return n * SECRET;
+end
+private class Secret end
+function pathed(n as Int) as Int
+    return clamp(n);
+end

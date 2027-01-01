@@ -3602,18 +3602,16 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         functions[f.name] = f;
     end
     var enums as Map of (String, EnumDecl) = [:];
+    // Those of the library too: its constants, value enums and interfaces are
+    // as much part of a module as its classes
     for listed in program.enums do
-        if listed.line < 4000000000 then
-            enums[listed.name] = listed;
-            known.add("${listed.name} as ${listed.base.name}");
-        end
+        enums[listed.name] = listed;
+        known.add("${listed.name} as ${listed.base.name}");
     end
     var interfaces as Map of (String, InterfaceDecl) = [:];
     for one in program.interfaces do
-        if one.line < 4000000000 then
-            interfaces[one.name] = one;
-            known.add(one.name + " as interface");
-        end
+        interfaces[one.name] = one;
+        known.add(one.name + " as interface");
     end
     var consts as Map of (String, FieldDecl) = [:];
     for one in program.consts do
@@ -3623,13 +3621,24 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
     var staticCalls as Map of (String, FunctionDecl) = [:];
     for one in program.classes do
         for field in one.statics do
-            if one.line < 4000000000 then
-                statics["${one.name}.${field.name}"] = field.kind;
-            end
+            statics["${one.name}.${field.name}"] = field.kind;
         end
         for m in one.staticMethods do
             staticCalls["${one.name}.${m.code.name}"] = m.code;
         end
+    end
+    // The classes whose static fields get their first values at the start:
+    // first those of the library that have any, then the program's
+    var starting as Array of ClassDecl = [];
+    if withLibrary then
+        for one in program.classes do
+            if one.line >= 4000000000 and one.statics.length > 0 and layouts[one.name] != null then
+                starting.add(one);
+            end
+        end
+    end
+    for one in own do
+        starting.add(one);
     end
     var codes as Array of Code = [];
     var extras as Array of Code = [];
@@ -3774,7 +3783,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
             shared(body).whole(one);
             codes.add(body);
             var start = new Code("script|${i}");
-            shared(start).script(own, [], [], body.name);
+            shared(start).script(starting, [], [], body.name);
             codes.add(start);
         end
     end
@@ -3787,7 +3796,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
                 main.add(f);
             end
         end
-        shared(script).script(own, program.statements, main);
+        shared(script).script(starting, program.statements, main);
     end
     // A copy may ask for another, which then waits its turn
     var done = 0;

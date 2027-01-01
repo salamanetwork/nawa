@@ -1,0 +1,41 @@
+// The program has its own SECRET, clamp and Secret: the library's stay its own
+import Nawa.IO;
+import Nawa.Event;
+import Nawa.Path;
+import helper;
+
+const SECRET = 1;
+
+function clamp(n as Int) as Int
+    return -n;
+end
+
+class Secret
+    public
+        function code() as Int
+            return 0;
+        end
+    end
+end
+
+class Mine implements Named
+    public
+        function name() as String
+            return "mine";
+        end
+    end
+end
+
+function main() as Void
+    echo! width();
+    echo! "${WIDTH} ${Color.Red} ${SECRET} ${clamp(5)} ${new Secret().code()}";
+    var s as Size = 9;
+    echo! s;
+    shout!(2);
+    var clamp = 7;
+    echo! clamp;
+    var a as Named = new Thing();
+    var b as Named = new Mine();
+    echo! "${a.name()} ${b.name()} ${asHidden(new Thing())} ${Thing.made}";
+    echo! "${pathed(2)} ${through()}";
+end

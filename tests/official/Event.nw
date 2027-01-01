@@ -1,0 +1,84 @@
+// A stand-in for a library module, used only by tests/official.rs
+const WIDTH = 3;
+private const SECRET = 40;
+enum Color as String
+    define Red as "red";
+    define Blue as "blue";
+end
+private enum Mode
+    define On;
+    define Off(level as Int);
+end
+private record Pair(a as Int, b as Int);
+private struct Point(x as Int, y as Int);
+private interface Sized
+    function size() as Int;
+end
+private class Box of T
+    public
+        var held as T;
+        function Box(held as T) as Self
+            self.held = held;
+        end
+    end
+end
+private type Count = Int;
+private function clamp(n as Int) as Int
+    return n + SECRET;
+end
+private function keep of T(value as T) as T
+    return value;
+end
+type Size = Int;
+function width() as Size
+    var add = function(n as Int) as Int => clamp(n) + WIDTH;
+    var mode = Mode.Off(2);
+    var extra = match mode
+        case On => 0;
+        case Off(level) => level;
+    end;
+    var p = new Pair(1, 2);
+    var box = new Box of Count(keep(p.b));
+    var clamp_ = 1;
+    return add(0) + extra + box.held + new Point(1, 1).x + clamp_;
+end
+macro shout!(x as Expr)
+    echo! "${x} ${clamp(x)}";
+end
+
+// A value enum, interfaces and static fields of a library module
+interface Named
+    function name() as String;
+end
+
+private interface Hidden
+    function code() as Int;
+end
+
+private class Secret implements Hidden
+    public
+        function code() as Int
+            return 100;
+        end
+    end
+end
+
+class Thing implements Named
+    public
+        static var made as Int = 4;
+        static const TOP as Int = 9;
+
+        function name() as String
+            return "thing";
+        end
+
+        function code() as Int
+            return 5;
+        end
+    end
+end
+
+function asHidden(t as Thing) as Int
+    var h as Hidden = new Secret();
+    return h.code() + t.code() + Thing.made + Thing.TOP;
+end

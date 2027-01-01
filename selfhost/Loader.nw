@@ -67,6 +67,12 @@ class Loader
         var files as Int = 0;           // How many files of the program were read
         var snapshots as String = "";   // In a REPL session: where copies are kept
         var fresh as Map of (String, String) = [:];   // Module and text, read now
+        // The parts of the standard library this program gets, and their names.
+        // They are read before names are resolved, so that "private" means the
+        // same in them as in any other file
+        var shelf as Array of ProgramTree = [];
+        var shelfNames as Array of String = [];
+        var shelfNumbers as Array of Int = [];
     end
 
     public
@@ -200,12 +206,42 @@ class Loader
             end
         end
 
+        // Reads the parts of the standard library that the program asks for.
+        // "link" adds them later; an unknown name is reported there
+        function fetch(asked as Array of String) as Void throws LoadError
+            var modules = standardModules();
+            var always = alwaysThere();
+            var parts as Array of ProgramTree = [];
+            var names as Array of String = [];
+            var numbers as Array of Int = [];
+            for number in 0..<modules.length do
+                var name = modules[number];
+                if not always.contains(name) and not asked.contains("Nawa.${name}") then
+                    continue;
+                end
+                var source = File.read("${self.library}/${name}.nw");
+                if source == null then
+                    throw new LoadError("cannot read the standard library: ${self.library}/${name}.nw");
+                end
+                parts.add(self.parse(source, LIBRARY + number));
+                names.add("Nawa.${name}");
+                numbers.add(number);
+            end
+            self.shelf = parts;
+            self.shelfNames = names;
+            self.shelfNumbers = numbers;
+        end
+
         function join(program as ProgramTree, parts as Array of ProgramTree,
                       names as Array of String, imports as Array of Array of String,
                       modules as Map of (String, ModuleInfo)) as Void throws LoadError
             // Names are resolved only now: "as" must know what the other file declares
             var public_ = new Set of String();
-            for part in parts do
+            self.fetch(program.imports);
+            // The program's files and then those of the library
+            var all = parts.concat(self.shelf);
+            var allNames = names.concat(self.shelfNames);
+            for part in all do
                 for name in declared(part).items() do
                     if not part.privates.contains(name) then
                         public_.add(name);
@@ -216,12 +252,26 @@ class Loader
                 var problem = checkSignatures(parts[i]);
                 if problem == "" then
                     problem = resolveNames(parts[i], names[i], imports[i], modules,
-                                           forbiddenTo(i, parts, names, public_));
+                                           forbiddenTo(i, all, allNames, public_));
                 end
                 if problem != "" then
                     throw new LoadError(problem);
                 end
                 append(program, parts[i]);
+            end
+            // A library file is kept from the other library files only: what
+            // the program keeps to itself means nothing to it
+            var none as Array of String = [];
+            var apart as Map of (String, ModuleInfo) = [:];
+            for i in 0..<self.shelf.length do
+                var problem = checkSignatures(self.shelf[i]);
+                if problem == "" then
+                    problem = resolveNames(self.shelf[i], self.shelfNames[i], none, apart,
+                                           forbiddenTo(i, self.shelf, self.shelfNames, public_));
+                end
+                if problem != "" then
+                    throw new LoadError(problem);
+                end
             end
         end
 
@@ -292,6 +342,12 @@ class Loader
             for c in program.classes do
                 own.add(c.name);
             end
+            for c in program.consts do
+                own.add(c.name);
+            end
+            for a in program.aliases do
+                own.add(a.name);
+            end
             for i in program.interfaces do
                 own.add(i.name);
             end
@@ -302,18 +358,11 @@ class Loader
             for f in program.functions do
                 functions.add(f.name);
             end
-            var always = alwaysThere();
             var newer = newerModules();
-            for number in 0..<modules.length do
+            for at in 0..<self.shelf.length do
+                var number = self.shelfNumbers[at];
                 var name = modules[number];
-                if not always.contains(name) and not asked.contains("Nawa.${name}") then
-                    continue;
-                end
-                var source = File.read("${self.library}/${name}.nw");
-                if source == null then
-                    throw new LoadError("cannot read the standard library: ${self.library}/${name}.nw");
-                end
-                var part = self.parse(source, LIBRARY + number);
+                var part = self.shelf[at];
                 // A newer module never takes a name the program already uses
                 if newer.contains(name) then
                     dropTaken(part, own);
@@ -346,6 +395,15 @@ class Loader
                 end
                 for x in part.extensions do
                     program.addExtensions(x);
+                end
+                for e in part.enums do
+                    program.addEnums(e);
+                end
+                for c in part.consts do
+                    program.addConsts(c);
+                end
+                for a in part.aliases do
+                    program.addAliases(a);
                 end
             end
             try
@@ -510,6 +568,27 @@ function dropTaken(part as ProgramTree, own as Set of String)
         end
     end
     part.extensions = extensions;
+    var enums as Array of EnumDecl = [];
+    for e in part.enums do
+        if not own.contains(e.name) then
+            enums.add(e);
+        end
+    end
+    part.enums = enums;
+    var consts as Array of FieldDecl = [];
+    for c in part.consts do
+        if not own.contains(c.name) then
+            consts.add(c);
+        end
+    end
+    part.consts = consts;
+    var aliases as Array of AliasDecl = [];
+    for a in part.aliases do
+        if not own.contains(a.name) then
+            aliases.add(a);
+        end
+    end
+    part.aliases = aliases;
 end
 
 // Adds one file's declarations and statements

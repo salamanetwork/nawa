@@ -296,6 +296,8 @@ fn add_library(program: &mut Program) -> Result<bool, (usize, String)> {
     let own: Vec<String> = program.classes.iter().map(|c| c.name.clone())
         .chain(program.interfaces.iter().map(|i| i.name.clone()))
         .chain(program.enums.iter().map(|e| e.name.clone()))
+        .chain(program.consts.iter().map(|c| c.name.clone()))
+        .chain(program.aliases.iter().map(|a| a.0.clone()))
         .collect();
     let functions: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     for (number, (name, source)) in STANDARD.iter().enumerate() {
@@ -328,6 +330,15 @@ fn add_library(program: &mut Program) -> Result<bool, (usize, String)> {
         program.functions.append(&mut part.functions);
         program.macros.append(&mut part.macros);
         program.extensions.append(&mut part.extensions);
+        // Constants and other names of types belong to a module like the rest
+        if NEWER.contains(name) {
+            part.enums.retain(|e| !own.contains(&e.name));
+            part.consts.retain(|c| !own.contains(&c.name));
+            part.aliases.retain(|a| !own.contains(&a.0));
+        }
+        program.enums.append(&mut part.enums);
+        program.consts.append(&mut part.consts);
+        program.aliases.append(&mut part.aliases);
     }
     Ok(imports.iter().any(|i| i == "Nawa.Types"))
 }

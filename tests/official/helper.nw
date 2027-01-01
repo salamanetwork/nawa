@@ -1,0 +1,8 @@
+// A local module: it reaches a library module by an import of its own, and may
+// have a private name that the library also keeps to itself
+private function keep() as Int
+    return width() + WIDTH;
+end
+function through() as Int
+    return keep();
+end
