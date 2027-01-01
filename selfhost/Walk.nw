@@ -31,6 +31,54 @@ open class Walker
             return e;
         end
 
+        // For a pass that needs to know which declaration a name means: a block
+        // opens a scope; "bindName" declares a name that no "var" statement
+        // declares (loop variable, "catch" name, "case" name)
+        open function openScope()
+        end
+
+        open function closeScope()
+        end
+
+        open function bindName(name as String)
+        end
+
+        open function openLambda(params as Array of LambdaParam)
+        end
+
+        open function closeLambda()
+        end
+
+        // "case Shape.Circle(r)" declares "r" for that arm
+        function bindPatterns(items as Array of Pattern)
+            for pattern in items do
+                match pattern
+                    case Value(value) then
+                        match value.kind
+                            case Call(callee, args) then
+                                for arg in args do
+                                    match arg.value.kind
+                                        case Name(name) then
+                                            self.bindName(name);
+                                        else
+                                    end
+                                end
+                            else
+                        end
+                    else
+                end
+            end
+        end
+
+        // The body of a loop, with its variable declared around it
+        function loopBody(name as String, body as Array of Stmt) as Array of Stmt
+            self.openScope();
+            self.bindName(name);
+            var made = self.block(body);
+            self.closeScope();
+            return made;
+        end
+
         // ------------------------------------------------ types
         function typeRef(t as TypeRef) as TypeRef
             var inner = self.types(t.inner);
@@ -99,9 +147,11 @@ open class Walker
         // ------------------------------------------------ statements
         open function block(body as Array of Stmt) as Array of Stmt
             var made as Array of Stmt = [];
+            self.openScope();
             for one in body do
                 made.add(self.statement(one));
             end
+            self.closeScope();
             return made;
         end
 
@@ -131,10 +181,10 @@ open class Walker
                     var low = self.expr(from);
                     var high = self.expr(to);
                     var by = self.all(step);
-                    return StmtKind.ForRange(name, low, high, by, inclusive, self.block(body));
+                    return StmtKind.ForRange(name, low, high, by, inclusive, self.loopBody(name, body));
                 case ForEachIn(name, items, body) then
                     var over = self.expr(items);
-                    return StmtKind.ForEachIn(name, over, self.block(body));
+                    return StmtKind.ForEachIn(name, over, self.loopBody(name, body));
                 case ThrowError(value) then
                     return StmtKind.ThrowError(self.expr(value));
                 case AssertThat(value) then
@@ -184,7 +234,7 @@ open class Walker
             for one in items do
                 self.atLine(one.line);
                 var kind = self.typeRef(one.kind);
-                made.add(new Catch(one.name, kind, self.block(one.body), one.line));
+                made.add(new Catch(one.name, kind, self.loopBody(one.name, one.body), one.line));
             end
             return made;
         end
@@ -192,9 +242,12 @@ open class Walker
         function cases(items as Array of CaseBlock) as Array of CaseBlock
             var made as Array of CaseBlock = [];
             for one in items do
+                self.openScope();
+                self.bindPatterns(one.patterns);
                 var patterns = self.patterns(one.patterns);
                 var guard = self.all(one.guard);
                 made.add(new CaseBlock(patterns, guard, self.block(one.body)));
+                self.closeScope();
             end
             return made;
         end
@@ -227,9 +280,12 @@ open class Walker
         function arms(items as Array of Arm) as Array of Arm
             var made as Array of Arm = [];
             for one in items do
+                self.openScope();
+                self.bindPatterns(one.patterns);
                 var patterns = self.patterns(one.patterns);
                 var guard = self.all(one.guard);
                 made.add(new Arm(patterns, guard, self.expr(one.value)));
+                self.closeScope();
             end
             return made;
         end
@@ -289,13 +345,16 @@ open class Walker
                     return new Expr(e.id, ExprKind.Generic(name, self.types(types)));
                 case Lambda(params, returns, arrow, body, own, line) then
                     self.atLine(line);
+                    self.openLambda(params);
                     var newParams as Array of LambdaParam = [];
                     for p in params do
                         newParams.add(new LambdaParam(p.name, self.types(p.kind), p.id));
                     end
                     var newReturns = self.types(returns);
                     var newArrow = self.all(arrow);
-                    return new Expr(e.id, ExprKind.Lambda(newParams, newReturns, newArrow, self.block(body), own, line));
+                    var newBody = self.block(body);
+                    self.closeLambda();
+                    return new Expr(e.id, ExprKind.Lambda(newParams, newReturns, newArrow, newBody, own, line));
                 case Old(inner) then
                     return new Expr(e.id, ExprKind.Old(self.expr(inner)));
                 case Spawn(call) then

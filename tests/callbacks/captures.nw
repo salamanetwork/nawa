@@ -1,0 +1,98 @@
+// A function value that changes a variable shares it; the decision is made for
+// each declaration, so the same name elsewhere in the function does not matter.
+import Nawa.IO;
+
+enum Shape
+    define Circle(radius as Int);
+end
+
+function size() as Int
+    return 7;
+end
+
+// A local that has the name of a top-level function
+function named() as Void
+    echo! size();
+    if true then
+        var size = 1;
+        var grow = function() as Void size += 1; end;
+        grow();
+        echo! size;
+    end
+    echo! size();
+end
+
+// The same name as a lambda parameter, a loop variable, a "catch" and a "case"
+function reused() as Void
+    var n = 0;
+    echo! [1, 2].map(function(n) => n * 10);
+    var bump = function() as Void n += 1; end;
+    bump();
+    echo! n;
+
+    for i in 0..<2 do
+        echo! i;
+    end
+    var i = 5;
+    var next = function() as Void i += 1; end;
+    next();
+    echo! i;
+
+    try
+        throw new Error("caught");
+    catch e as Error
+        echo! e.message;
+    end
+    var e = 0;
+    var count = function() as Void e += 2; end;
+    count();
+    echo! e;
+
+    match Shape.Circle(3)
+        case Shape.Circle(radius) then
+            echo! radius;
+    end
+    var radius = 10;
+    var widen = function() as Void radius += 1; end;
+    widen();
+    echo! radius;
+    echo! match Shape.Circle(4)
+        case Shape.Circle(radius) => radius * 2;
+    end;
+end
+
+// A parameter of the function, changed by a function value
+function counted(n as Int) as Int
+    var add = function() as Void n += 1; end;
+    add();
+    add();
+    return n;
+end
+
+// A local of a function value, changed by one inside it
+function inner() as Void
+    var outer = function() as Int
+        var x = 0;
+        var inc = function() as Void x += 1; end;
+        inc();
+        inc();
+        return x;
+    end;
+    echo! outer();
+end
+
+// A variable that no function value changes is copied when the value is made
+function copied() as Void
+    var m = 1;
+    var read = function() as Int => m;
+    m = 9;
+    echo! "${m} ${read()}";
+end
+
+function main() as Void
+    named();
+    reused();
+    echo! counted(5);
+    inner();
+    copied();
+end

@@ -1,0 +1,86 @@
+// Function values: as parameters, results, fields, elements, nullable values
+import Nawa.IO;
+
+type Step = function(Int) as Int;
+
+function inc(x as Int) as Int
+    return x + 1;
+end
+
+function apply(f as function(Int) as Int, x as Int) as Int
+    return f(x);
+end
+
+function adder(n as Int) as function(Int) as Int
+    return function(x as Int) as Int => x + n;
+end
+
+function run(f as Step?, x as Int) as Int
+    if f == null then
+        return -1;
+    end
+    return f(x);
+end
+
+function twice(f as Step) as Step
+    return function(x as Int) as Int => f(f(x));
+end
+
+class Holder
+    public
+        var step as Step = inc;
+
+        function neg(x as Int) as Int
+            return -x;
+        end
+    end
+end
+
+function main() as Void
+    echo! apply(inc, 1);
+    echo! adder(5)(1);
+    echo! "${run(null, 1)} ${run(inc, 1)}";
+    echo! twice(twice(function(x as Int) as Int => x * 3))(1);
+    var holder = new Holder();
+    echo! holder.step(1);
+    // A method is passed inside a function value that keeps the object
+    echo! apply(function(x as Int) as Int => holder.neg(x), 2);
+
+    var steps as Array of Step = [inc, adder(10)];
+    for step in steps do
+        echo! step(0);
+    end
+    var byName as Map of (String, Step) = ["inc": inc];
+    var found = byName["inc"];
+    if found != null then
+        echo! found(41);
+    end
+
+    // Recursion through a list that holds the function itself
+    var again as Array of Step = [];
+    again.add(function(n as Int) as Int
+        if n == 0 then
+            return 0;
+        end
+        return n + again[0](n - 1);
+    end);
+    echo! again[0](4);
+
+    var three = function(a as Int) as function(Int) as function(Int) as Int =>
+        function(b as Int) as function(Int) as Int => function(c as Int) as Int => a + b + c;
+    echo! three(1)(2)(3);
+
+    var offset = 100;
+    var task = spawn apply(function(x as Int) as Int => x + offset, 1);
+    offset = 200;
+    echo! "${task.wait()} ${offset}";
+
+    // Closures made and dropped many times
+    var total = 0;
+    for i in 0..<20000 do
+        var text = "item ${i}";
+        var length = function() as Int => text.length;
+        total += length();
+    end
+    echo! total;
+end

@@ -1,89 +1,120 @@
 // A function value may change a variable of the function around it. Such a
 // variable is kept in an array of one item, which both then share:
 // "var n = 0;" is "var n = [0];" and each "n" is "n[0]".
+//
+// The decision is made for each DECLARATION, not for each name: the same name
+// may be a loop variable in one place and a shared "var" in another.
 use crate::ast::*;
 use crate::visit::{self, Visit};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-// What a piece of code declares and gives new values to
+// Which declaration each name means, by the same block rules as the checker.
+// Both walks go over the tree in the same order, so the numbers they give to
+// declarations are the same.
 #[derive(Default)]
-struct Found {
-    variables: HashSet<String>, // Declared by "var" with a value
-    others: HashSet<String>,    // Declared in another way
-    assigned: HashSet<String>,
-    shared: HashSet<String>,    // Given a value by a function value inside
+struct Scopes {
+    names: Vec<HashMap<String, usize>>, // One table for each open block
+    lambdas: Vec<usize>,                // Blocks that were open where each lambda began
+    count: usize,                       // Declarations so far
 }
 
-// First walk: who declares what, and which names a function value assigns
+impl Scopes {
+    fn declare(&mut self, name: &str) -> usize {
+        self.count += 1;
+        if let Some(block) = self.names.last_mut() {
+            block.insert(name.to_string(), self.count);
+        }
+        self.count
+    }
+
+    // The declaration a name means, and the block it is in
+    fn find(&self, name: &str) -> Option<(usize, usize)> {
+        let mut blocks = self.names.iter().enumerate().rev();
+        blocks.find_map(|(depth, block)| block.get(name).map(|id| (*id, depth)))
+    }
+
+    fn enter_lambda(&mut self, lambda: &Lambda) {
+        self.lambdas.push(self.names.len());
+        self.names.push(HashMap::new());
+        // A local function sees its own name
+        if let Some(name) = &lambda.name {
+            self.declare(name);
+        }
+        for p in &lambda.params {
+            self.declare(&p.name);
+        }
+    }
+
+    fn leave_lambda(&mut self) {
+        self.lambdas.pop();
+        self.names.pop();
+    }
+}
+
+// What may be put in a box: a "var" with a value, or a parameter of the function
+#[derive(Default)]
+struct Found {
+    scopes: Scopes,
+    variables: HashSet<usize>,
+    params: HashSet<usize>,
+    shared: HashSet<usize>, // Given a value by a function value inside
+}
+
+// First walk: which declarations a function value assigns
 impl Visit for Found {
+    fn open(&mut self) {
+        self.scopes.names.push(HashMap::new());
+    }
+
+    fn close(&mut self) {
+        self.scopes.names.pop();
+    }
+
+    fn bind(&mut self, name: &str) {
+        self.scopes.declare(name);
+    }
+
+    fn lambda_open(&mut self, lambda: &Lambda) {
+        self.scopes.enter_lambda(lambda);
+    }
+
+    fn lambda_close(&mut self) {
+        self.scopes.leave_lambda();
+    }
+
     fn stmt(&mut self, s: &mut Stmt) {
         match &mut s.kind {
-            StmtKind::Var { name, value: Some(_), .. } => {
-                self.variables.insert(name.clone());
+            StmtKind::Var { name, value, .. } => {
+                let id = self.scopes.declare(name);
+                if value.is_some() {
+                    self.variables.insert(id);
+                }
             }
-            StmtKind::Var { name, value: None, .. } | StmtKind::Const { name, .. } => {
-                self.others.insert(name.clone());
+            StmtKind::Const { name, .. } => {
+                self.scopes.declare(name);
             }
-            StmtKind::Unpack { names, .. } => self.others.extend(names.iter().cloned()),
-            StmtKind::For { name, .. } | StmtKind::ForEach { name, .. } => {
-                self.others.insert(name.clone());
-            }
-            StmtKind::Try { catches, .. } => {
-                self.others.extend(catches.iter().map(|c| c.name.clone()));
-            }
-            StmtKind::Match { arms, .. } => {
-                for (arm, _) in arms {
-                    self.patterns(&arm.patterns);
+            StmtKind::Unpack { names, .. } => {
+                for name in names {
+                    self.scopes.declare(name);
                 }
             }
             StmtKind::Assign { target: Expr::Name(name), .. } => {
-                self.assigned.insert(name.clone());
-            }
-            _ => {}
-        }
-    }
-
-    fn expr(&mut self, e: &mut Expr) {
-        match e {
-            Expr::Match { arms, .. } => {
-                for arm in arms {
-                    self.patterns(&arm.patterns);
-                }
-            }
-            Expr::Lambda(lambda) => {
-                let mut inside = Found::default();
-                visit::block(&mut inside, &mut lambda.body.clone());
-                let own: HashSet<&String> = lambda.params.iter().map(|p| &p.name)
-                    .chain(&inside.variables)
-                    .chain(&inside.others)
-                    .collect();
-                self.shared.extend(inside.assigned.iter().filter(|n| !own.contains(n)).cloned());
-                self.shared.extend(inside.shared.iter().filter(|n| !own.contains(n)).cloned());
-                self.others.extend(lambda.params.iter().map(|p| p.name.clone()));
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Found {
-    // "case Shape.Circle(r)" declares "r"
-    fn patterns(&mut self, patterns: &[Pattern]) {
-        for pattern in patterns {
-            if let Pattern::Value(Expr::Call(_, args)) = pattern {
-                for arg in args {
-                    if let Expr::Name(name) = &arg.value {
-                        self.others.insert(name.clone());
+                // Assigned inside a lambda, but declared outside of it
+                if let (Some((id, depth)), Some(&start)) = (self.scopes.find(name), self.scopes.lambdas.last()) {
+                    if depth < start {
+                        self.shared.insert(id);
                     }
                 }
             }
+            _ => {}
         }
     }
 }
 
 struct Share {
-    variables: HashSet<String>,
-    params: HashSet<String>,
+    scopes: Scopes,
+    variables: HashSet<usize>,
+    params: HashSet<usize>,
 }
 
 fn first(name: String) -> Expr {
@@ -97,50 +128,89 @@ fn boxed(name: &str) -> String {
 
 // Second walk: every use of a shared variable goes through its box
 impl Visit for Share {
+    fn open(&mut self) {
+        self.scopes.names.push(HashMap::new());
+    }
+
+    fn close(&mut self) {
+        self.scopes.names.pop();
+    }
+
+    fn bind(&mut self, name: &str) {
+        self.scopes.declare(name);
+    }
+
+    fn lambda_open(&mut self, lambda: &Lambda) {
+        self.scopes.enter_lambda(lambda);
+    }
+
+    fn lambda_close(&mut self) {
+        self.scopes.leave_lambda();
+    }
+
     fn expr(&mut self, e: &mut Expr) {
         let Expr::Name(name) = e else { return };
-        if self.variables.contains(name) {
+        let Some((id, _)) = self.scopes.find(name) else { return };
+        if self.variables.contains(&id) {
             *e = first(name.clone());
-        } else if self.params.contains(name) {
+        } else if self.params.contains(&id) {
             *e = first(boxed(name));
         }
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
-        let StmtKind::Var { name, ty, value: Some(value) } = &mut s.kind else { return };
-        if !self.variables.contains(name) {
-            return;
+        match &mut s.kind {
+            StmtKind::Var { name, ty, value } => {
+                let id = self.scopes.declare(name);
+                if !self.variables.contains(&id) {
+                    return;
+                }
+                if let Some(ty) = ty {
+                    let item = Box::new(ty.clone());
+                    *ty = Type { name: "Array".into(), of: Some(item), nullable: false, items: Vec::new() };
+                }
+                if let Some(value) = value {
+                    let held = std::mem::replace(value, Expr::Null);
+                    *value = Expr::Array(vec![held]);
+                }
+            }
+            StmtKind::Const { name, .. } => {
+                self.scopes.declare(name);
+            }
+            StmtKind::Unpack { names, .. } => {
+                for name in names {
+                    self.scopes.declare(name);
+                }
+            }
+            _ => {}
         }
-        if let Some(ty) = ty {
-            let item = Box::new(ty.clone());
-            *ty = Type { name: "Array".into(), of: Some(item), nullable: false, items: Vec::new() };
-        }
-        let held = std::mem::replace(value, Expr::Null);
-        *value = Expr::Array(vec![held]);
     }
 }
 
-// A name declared in several ways is left alone: boxing it could change another variable
+// The parameters are declared first, in a block of their own around the body
+fn parameters(scopes: &mut Scopes, f: &Function) -> Vec<usize> {
+    scopes.names.push(HashMap::new());
+    f.params.iter().map(|p| scopes.declare(&p.name)).collect()
+}
+
 pub fn function(f: &mut Function) {
     let mut found = Found::default();
+    let ids = parameters(&mut found.scopes, f);
+    found.params.extend(ids.iter().copied());
     visit::block(&mut found, &mut f.body);
     if found.shared.is_empty() {
         return;
     }
-    let own: HashSet<&String> = f.params.iter().map(|p| &p.name).collect();
-    let variables: HashSet<String> = found.shared.iter()
-        .filter(|n| found.variables.contains(*n) && !found.others.contains(*n) && !own.contains(n))
-        .cloned()
-        .collect();
-    let params: HashSet<String> = found.shared.iter()
-        .filter(|n| own.contains(n) && !found.others.contains(*n) && !found.variables.contains(*n))
-        .cloned()
-        .collect();
-    let mut share = Share { variables, params };
+    let variables = found.shared.intersection(&found.variables).copied().collect();
+    let params = found.shared.intersection(&found.params).copied().collect();
+    let mut share = Share { scopes: Scopes::default(), variables, params };
+    let ids = parameters(&mut share.scopes, f);
     visit::block(&mut share, &mut f.body);
-    for p in f.params.iter().filter(|p| share.params.contains(&p.name)) {
-        let value = Expr::Array(vec![Expr::Name(p.name.clone())]);
-        let kind = StmtKind::Var { name: boxed(&p.name), ty: None, value: Some(value) };
-        f.body.insert(0, Stmt { line: f.line, kind });
+    for (p, id) in f.params.iter().zip(&ids).rev() {
+        if share.params.contains(id) {
+            let value = Expr::Array(vec![Expr::Name(p.name.clone())]);
+            let kind = StmtKind::Var { name: boxed(&p.name), ty: None, value: Some(value) };
+            f.body.insert(0, Stmt { line: f.line, kind });
+        }
     }
 }

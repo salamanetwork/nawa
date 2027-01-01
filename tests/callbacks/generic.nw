@@ -1,0 +1,166 @@
+// Generic functions and classes that take callbacks
+import Nawa.IO;
+
+record Person(name as String, age as Int);
+
+function sortBy of T(items as Array of T, less as function(T, T) as Bool) as Array of T
+    var out = items.copy();
+    for i in 1..<out.length do
+        var x = out[i];
+        var j = i - 1;
+        while j >= 0 and less(x, out[j]) do
+            out[j + 1] = out[j];
+            j -= 1;
+        end
+        out[j + 1] = x;
+    end
+    return out;
+end
+
+function mapTo of (T, U)(items as Array of T, f as function(T) as U) as Array of U
+    var out as Array of U = [];
+    for x in items do
+        out.add(f(x));
+    end
+    return out;
+end
+
+function fold of (T, A)(items as Array of T, start as A, step as function(A, T) as A) as A
+    var total = start;
+    for x in items do
+        total = step(total, x);
+    end
+    return total;
+end
+
+function pipe of (A, B, C)(f as function(A) as B, g as function(B) as C) as function(A) as C
+    return function(x as A) as C => g(f(x));
+end
+
+function constant of T(value as T) as function() as T
+    return function() as T => value;
+end
+
+function lowest of (T, K as Comparable)(items as Array of T, key as function(T) as K) as T
+    var best = items[0];
+    for x in items do
+        if key(x) < key(best) then
+            best = x;
+        end
+    end
+    return best;
+end
+
+function applyTo of T(f as function(T) as T, x as T) as T
+    return f(x);
+end
+
+function wrap of T(x as T) as Array of T
+    return [applyTo of T(function(y as T) as T => y, x)];
+end
+
+function firstWhere of T(items as Array of T, wanted as function(T) as Bool) as T?
+    for x in items do
+        if wanted(x) then
+            return x;
+        end
+    end
+    return null;
+end
+
+class Heap of T
+    private
+        var items as Array of T = [];
+        var less as function(T, T) as Bool;
+    end
+
+    public
+        function Heap(less as function(T, T) as Bool) as Self
+            self.less = less;
+        end
+
+        function push(x as T) as Void
+            self.items.add(x);
+            var i = self.items.length - 1;
+            while i > 0 and self.less(self.items[i], self.items[i - 1]) do
+                var held = self.items[i];
+                self.items[i] = self.items[i - 1];
+                self.items[i - 1] = held;
+                i -= 1;
+            end
+        end
+
+        function top() as T
+            return self.items[0];
+        end
+
+        function visit(see as function(T) as Void) as Void
+            for x in self.items do
+                see(x);
+            end
+        end
+
+        function reversed() as function(T, T) as Bool
+            var less = self.less;
+            return function(a as T, b as T) as Bool => less(b, a);
+        end
+    end
+end
+
+class Events of T
+    private
+        var handlers as Array of function(T) as Void = [];
+    end
+
+    public
+        function on(handler as function(T) as Void) as Void
+            self.handlers.add(handler);
+        end
+
+        function emit(value as T) as Void
+            for handler in self.handlers do
+                handler(value);
+            end
+        end
+
+        function through of U(f as function(T) as U, value as T) as U
+            return f(value);
+        end
+    end
+end
+
+function main() as Void
+    echo! sortBy([3, 1, 2], function(a, b) => a < b);
+    echo! sortBy(["b", "a"], function(a as String, b as String) as Bool => a < b);
+    echo! mapTo([1, 2], function(x) => "n${x}");
+    echo! mapTo of (String, Int)(["ab"], function(x) => x.length);
+    echo! fold([1, 2, 3], "", function(a as String, x as Int) as String => a + "${x}");
+    echo! fold([1, 2], 0, function(a, x) => a + x);
+    var shown = pipe(function(x as Int) as Int => x + 1, function(x as Int) as String => "<${x}>");
+    echo! shown(1);
+    echo! "${constant("k")()} ${constant(7)()}";
+    echo! lowest(["ccc", "a", "bb"], function(s as String) as Int => s.length);
+    echo! "${wrap of Int(4)} ${wrap of String("w")}";
+    echo! firstWhere([1, 2, 3], function(x) => x > 1) ?? 0;
+
+    var heap = new Heap of Person(function(a as Person, b as Person) as Bool => a.age < b.age);
+    heap.push(new Person("a", 50));
+    heap.push(new Person("b", 10));
+    echo! heap.top().name;
+    var sum = 0;
+    heap.visit(function(p)
+        sum += p.age;
+    end);
+    echo! sum;
+    echo! heap.reversed()(new Person("x", 1), new Person("y", 2));
+
+    var events = new Events of Int();
+    var heard as Array of Int = [];
+    events.on(function(x as Int) as Void
+        heard.add(x);
+    end);
+    events.emit(3);
+    events.emit(4);
+    echo! heard;
+    echo! events.through(function(x as Int) as String => "s${x}", 5);
+end

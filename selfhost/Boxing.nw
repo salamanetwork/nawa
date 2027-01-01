@@ -3,17 +3,123 @@
 // A function value may change a variable of the function around it. Such a
 // variable is kept in an array of one item, which both then share:
 // "var n = 0;" is "var n = [0];" and each "n" is "n[0]".
+//
+// The decision is made for each DECLARATION, not for each name: the same name
+// may be a loop variable in one place and a shared "var" in another.
 import Nawa.Text;
 import Ast;
 import Walk;
 
-// First walk: who declares what, and which names a function value assigns
-class Found inherits Walker
+// Which declaration each name means, by the same block rules as the checker.
+// Both walks go over the tree in the same order, so the numbers they give to
+// declarations are the same
+class Scopes
     public
-        property variables as Set of String = new Set of String();  // "var" with a value
-        property others as Set of String = new Set of String();     // Declared another way
-        property assigned as Set of String = new Set of String();
-        property shared as Set of String = new Set of String();     // Changed by a lambda inside
+        property names as Array of Map of (String, Int) = [];  // One for each block
+        property depths as Array of Int = [];   // Blocks open where each lambda began
+        property count as Int = 0;              // Declarations so far
+
+        function declare(name as String) as Int
+            self.count += 1;
+            if self.names.length > 0 then
+                var last = self.names[self.names.length - 1];
+                last[name] = self.count;
+            end
+            return self.count;
+        end
+
+        // The number of the declaration a name means, or 0
+        function find(name as String) as Int
+            var at = self.depthOf(name);
+            if at < 0 then
+                return 0;
+            end
+            return self.names[at][name] ?? 0;
+        end
+
+        // The block that declares a name, or -1
+        function depthOf(name as String) as Int
+            var at = self.names.length - 1;
+            while at >= 0 do
+                if self.names[at].has(name) then
+                    return at;
+                end
+                at -= 1;
+            end
+            return -1;
+        end
+
+        function open_()
+            var none as Map of (String, Int) = [:];
+            self.names.add(none);
+        end
+
+        function close_()
+            self.names.removeAt(self.names.length - 1);
+        end
+
+        function enterLambda(params as Array of LambdaParam)
+            self.depths.add(self.names.length);
+            self.open_();
+            for p in params do
+                self.declare(p.name);
+            end
+        end
+
+        function leaveLambda()
+            self.depths.removeAt(self.depths.length - 1);
+            self.close_();
+        end
+    end
+end
+
+// A walker that keeps track of the declarations
+open class Scoped inherits Walker
+    public
+        property scopes as Scopes = new Scopes();
+
+        function Scoped() as Self
+            super();
+        end
+
+        override function openScope()
+            self.scopes.open_();
+        end
+
+        override function closeScope()
+            self.scopes.close_();
+        end
+
+        override function bindName(name as String)
+            self.scopes.declare(name);
+        end
+
+        override function openLambda(params as Array of LambdaParam)
+            self.scopes.enterLambda(params);
+        end
+
+        override function closeLambda()
+            self.scopes.leaveLambda();
+        end
+
+        // The parameters are declared first, in a block around the body
+        function parameters(f as FunctionDecl) as Array of Int
+            self.scopes.open_();
+            var numbers as Array of Int = [];
+            for p in f.params do
+                numbers.add(self.scopes.declare(p.name));
+            end
+            return numbers;
+        end
+    end
+end
+
+// First walk: which declarations a function value assigns
+class Found inherits Scoped
+    public
+        property variables as Set of Int = new Set of Int();  // "var" with a value
+        property params as Set of Int = new Set of Int();     // Of the function
+        property shared as Set of Int = new Set of Int();     // Changed by a lambda inside
 
         function Found() as Self
             super();
@@ -23,33 +129,22 @@ class Found inherits Walker
             var made = super.statement(s);
             match s.kind
                 case VarDecl(name, type_, value) then
+                    var number = self.scopes.declare(name);
                     if value.length > 0 then
-                        self.variables.add(name);
-                    else
-                        self.others.add(name);
+                        self.variables.add(number);
                     end
+                case Binding(mode, name, type_, value) then
+                    self.scopes.declare(name);
                 case ConstDecl(name, type_, value) then
-                    self.others.add(name);
+                    self.scopes.declare(name);
                 case Unpack(names, value) then
                     for name in names do
-                        self.others.add(name);
-                    end
-                case ForRange(name, from, to, step, inclusive, body) then
-                    self.others.add(name);
-                case ForEachIn(name, items, body) then
-                    self.others.add(name);
-                case TryCatch(body, catches) then
-                    for c in catches do
-                        self.others.add(c.name);
-                    end
-                case MatchBlocks(subject, cases, otherwise) then
-                    for one in cases do
-                        self.patterns_(one.patterns);
+                        self.scopes.declare(name);
                     end
                 case Assign(target, op, value) then
                     match target.kind
                         case Name(name) then
-                            self.assigned.add(name);
+                            self.assigned(name);
                         else
                     end
                 else
@@ -57,24 +152,12 @@ class Found inherits Walker
             return made;
         end
 
-        // "case Shape.Circle(r)" declares "r"
-        function patterns_(items as Array of Pattern)
-            for pattern in items do
-                match pattern
-                    case Value(value) then
-                        match value.kind
-                            case Call(callee, args) then
-                                for arg in args do
-                                    match arg.value.kind
-                                        case Name(name) then
-                                            self.others.add(name);
-                                        else
-                                    end
-                                end
-                            else
-                        end
-                    else
-                end
+        // Assigned inside a lambda, but declared outside of it
+        function assigned(name as String)
+            var depths = self.scopes.depths;
+            var at = self.scopes.depthOf(name);
+            if depths.length > 0 and at >= 0 and at < depths[depths.length - 1] then
+                self.shared.add(self.scopes.find(name));
             end
         end
 
@@ -87,42 +170,14 @@ class Found inherits Walker
                             if name == "ref#" then
                                 match args[0].value.kind
                                     case Name(variable) then
-                                        self.assigned.add(variable);
-                                        self.shared.add(variable);
+                                        var number = self.scopes.find(variable);
+                                        if number > 0 then
+                                            self.shared.add(number);
+                                        end
                                     else
                                 end
                             end
                         else
-                    end
-                case MatchOf(subject, arms, otherwise) then
-                    for arm in arms do
-                        self.patterns_(arm.patterns);
-                    end
-                case Lambda(params, returns, arrow, body, own, line) then
-                    var inside = new Found();
-                    inside.block(body);
-                    var mine = new Set of String();
-                    for p in params do
-                        mine.add(p.name);
-                    end
-                    for name in inside.variables.items() do
-                        mine.add(name);
-                    end
-                    for name in inside.others.items() do
-                        mine.add(name);
-                    end
-                    for name in inside.assigned.items() do
-                        if not mine.contains(name) then
-                            self.shared.add(name);
-                        end
-                    end
-                    for name in inside.shared.items() do
-                        if not mine.contains(name) then
-                            self.shared.add(name);
-                        end
-                    end
-                    for p in params do
-                        self.others.add(p.name);
                     end
                 else
             end
@@ -137,21 +192,21 @@ function firstOf(name as String) as Expr
 end
 
 // Second walk: every use of a shared variable goes through its box
-class Share inherits Walker
+class Share inherits Scoped
     public
-        property variables as Set of String = new Set of String();
-        property params as Set of String = new Set of String();
+        property variables as Set of Int = new Set of Int();
+        property params as Set of Int = new Set of Int();
 
         function Share() as Self
             super();
         end
 
-        function addVariable(name as String)
-            self.variables.add(name);
+        function addVariable(number as Int)
+            self.variables.add(number);
         end
 
-        function addParam(name as String)
-            self.params.add(name);
+        function addParam(number as Int)
+            self.params.add(number);
         end
 
         // "ref x" is the box itself. One that could not be boxed is left as it
@@ -164,10 +219,11 @@ class Share inherits Walker
                             if name == "ref#" then
                                 match args[0].value.kind
                                     case Name(variable) then
-                                        if self.variables.contains(variable) then
+                                        var number = self.scopes.find(variable);
+                                        if self.variables.contains(number) then
                                             return node(ExprKind.Name(variable));
                                         end
-                                        if self.params.contains(variable) then
+                                        if self.params.contains(number) then
                                             return node(ExprKind.Name("${variable}#"));
                                         end
                                         return e;
@@ -184,10 +240,11 @@ class Share inherits Walker
         override function atExpr(e as Expr) as Expr
             match e.kind
                 case Name(name) then
-                    if self.variables.contains(name) then
+                    var number = self.scopes.find(name);
+                    if self.variables.contains(number) then
                         return firstOf(name);
                     end
-                    if self.params.contains(name) then
+                    if self.params.contains(number) then
                         // The box of a parameter; the parameter keeps its name for callers
                         return firstOf("${name}#");
                     end
@@ -200,7 +257,8 @@ class Share inherits Walker
             var made = super.statement(s);
             match made.kind
                 case VarDecl(name, type_, value) then
-                    if value.length > 0 and self.variables.contains(name) then
+                    var number = self.scopes.declare(name);
+                    if value.length > 0 and self.variables.contains(number) then
                         var kind as Array of TypeRef = [];
                         var none as Array of TypeRef = [];
                         for one in type_ do
@@ -209,6 +267,14 @@ class Share inherits Walker
                         var held = node(ExprKind.ListOf([value[0]]));
                         return new Stmt(made.line, StmtKind.VarDecl(name, kind, [held]));
                     end
+                case Binding(mode, name, type_, value) then
+                    self.scopes.declare(name);
+                case ConstDecl(name, type_, value) then
+                    self.scopes.declare(name);
+                case Unpack(names, value) then
+                    for name in names do
+                        self.scopes.declare(name);
+                    end
                 else
             end
             return made;
@@ -216,13 +282,11 @@ class Share inherits Walker
     end
 end
 
-// A name declared in several ways is left alone: boxing it could change
-// another variable
 function boxFunction(f as FunctionDecl)
     // A parameter "by reference" is the caller's box: "x as Int" becomes
     // "x as Array of Int", and each "x" is "x[0]"
-    var share = new Share();
     var references = false;
+    var byReference as Array of Int = [];       // Their places in the list
     for i in 0..<f.params.length do
         var p = f.params[i];
         if p.mode == "ref" or p.mode == "immut ref" then
@@ -230,29 +294,34 @@ function boxFunction(f as FunctionDecl)
             var held = new TypeRef("Array", false, [p.kind], none);
             var params = f.params;          // The list itself: changed in place
             params[i] = new ParamDecl(p.name, held, p.fallback, p.rest, p.mode);
-            share.addVariable(p.name);
+            byReference.add(i);
             references = true;
         end
     end
     var found = new Found();
+    var numbers = found.parameters(f);
+    for number in numbers do
+        found.params.add(number);
+    end
     found.block(f.body);
     if found.shared.length == 0 and not references then
         return;
     end
-    var own = new Set of String();
-    for p in f.params do
-        own.add(p.name);
-    end
-    for name in found.shared.items() do
-        if found.variables.contains(name) and not found.others.contains(name)
-                and not own.contains(name) then
-            share.addVariable(name);
+    var share = new Share();
+    for number in found.shared.items() do
+        if found.variables.contains(number) then
+            share.addVariable(number);
         end
-        if own.contains(name) and not found.others.contains(name)
-                and not found.variables.contains(name) then
-            share.addParam(name);
+        if found.params.contains(number) then
+            share.addParam(number);
         end
     end
+    // A parameter "by reference" is a box already, whoever else changes it
+    for at in byReference do
+        share.params.remove(numbers[at]);
+        share.addVariable(numbers[at]);
+    end
+    share.parameters(f);
     f.body = share.block(f.body);
     if references then
         var contracts = f.contracts;
@@ -262,8 +331,9 @@ function boxFunction(f as FunctionDecl)
         end
     end
     var none as Array of TypeRef = [];
-    for p in f.params do
-        if share.params.contains(p.name) then
+    for i in 0..<f.params.length do
+        var p = f.params[i];
+        if share.params.contains(numbers[i]) then
             var value = node(ExprKind.ListOf([node(ExprKind.Name(p.name))]));
             var body = [new Stmt(f.line, StmtKind.VarDecl("${p.name}#", none, [value]))];
             for s in f.body do
