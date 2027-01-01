@@ -1,0 +1,10 @@
+private record Helper(text as String);
+private function help() as String
+    return "two";
+end
+
+function second() as String
+    var h = new Helper(help());
+    echo! h;
+    return h.text;
+end

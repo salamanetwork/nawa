@@ -17,6 +17,7 @@ import Lexer;
 import Parser;
 import Ast;
 import Namespaces;
+import Visibility;
 import Expand;
 import Bindings;
 import Extends;
@@ -183,7 +184,7 @@ class Loader
                     end
                     if not modules.has(module) then
                         var part = self.read(module);
-                        modules[module] = new ModuleInfo(declared(part));
+                        modules[module] = shown(part);
                         parts.add(part);
                         names.add(module);
                     end
@@ -203,8 +204,20 @@ class Loader
                       names as Array of String, imports as Array of Array of String,
                       modules as Map of (String, ModuleInfo)) as Void throws LoadError
             // Names are resolved only now: "as" must know what the other file declares
+            var public_ = new Set of String();
+            for part in parts do
+                for name in declared(part).items() do
+                    if not part.privates.contains(name) then
+                        public_.add(name);
+                    end
+                end
+            end
             for i in 0..<parts.length do
-                var problem = resolveNames(parts[i], names[i], imports[i], modules);
+                var problem = checkSignatures(parts[i]);
+                if problem == "" then
+                    problem = resolveNames(parts[i], names[i], imports[i], modules,
+                                           forbiddenTo(i, parts, names, public_));
+                end
                 if problem != "" then
                     throw new LoadError(problem);
                 end
@@ -238,7 +251,11 @@ class Loader
                 var number = self.nextFile();
                 self.paths.add("input");
                 self.from.add(path);
-                parts.add(self.parse(source, number));
+                var input = self.parse(source, number);
+                if input.privates.length > 0 then
+                    throw new LoadError("${number * STRIDE + 1}:1: a REPL input cannot declare '${input.privates[0]}' as 'private': it is meant for a file of a module");
+                end
+                parts.add(input);
                 names.add("");
                 self.gather(program, parts, names, imports, modules);
             end
@@ -384,6 +401,47 @@ class Loader
             end
         end
     end
+end
+
+// What another file may know of an imported one
+function shown(part as ProgramTree) as ModuleInfo
+    var names = declared(part);
+    var hidden = new Set of String();
+    for name in part.privates do
+        hidden.add(name);
+    end
+    var open_ = new Set of String();
+    for name in names.items() do
+        if not hidden.contains(name) then
+            open_.add(name);
+        end
+    end
+    var info = new ModuleInfo(open_);
+    info.hidden = hidden;
+    return info;
+end
+
+// The names that file "at" may not use: what other files declare "private",
+// each with the module it belongs to. A name that some file offers is not one
+// of them, but "module.Name" always is
+function forbiddenTo(at as Int, parts as Array of ProgramTree, names as Array of String,
+                     public_ as Set of String) as Map of (String, String)
+    var made as Map of (String, String) = [:];
+    for i in 0..<parts.length do
+        if i == at then
+            continue;
+        end
+        var module = names[i];
+        for name in parts[i].privates do
+            if not public_.contains(name) then
+                made[name] = module;
+            end
+            if module != "" then
+                made["${module}.${name}"] = module;
+            end
+        end
+    end
+    return made;
 end
 
 // "a/b/main.nw" gives "a/b/"; "main.nw" gives ""

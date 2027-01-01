@@ -1,0 +1,26 @@
+// Private names are each file's own: this file has a "Helper" and a "clamp" too
+import Nawa.IO;
+import shapes;
+import shapes as s;
+
+private const LIMIT = 5;
+
+private function clamp(n as Int) as Int
+    return n + LIMIT;
+end
+
+private record Helper(name as String);
+
+function main() as Void
+    echo! report(7);
+    echo! report(400);
+    echo! s.report(-1);
+    echo! square(3).area();
+    echo! s.square(1000).area();
+    echo! new Gate().width();
+    echo! clamp(1);
+    echo! new Helper("mine").name;
+    // A variable may be named like another file's private declaration
+    var identity = 4;
+    echo! identity;
+end

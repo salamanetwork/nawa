@@ -1,0 +1,26 @@
+private const SECRET = 1;
+private function help() as Int
+    return SECRET;
+end
+private class Node
+    public
+        static function make() as Int
+            return 1;
+        end
+    end
+end
+private interface Marked
+    function mark() as Int;
+end
+private record Pair(a as Int);
+private enum Color
+    define Red;
+    define Green;
+end
+private type Count = Int;
+private class Box of T
+end
+
+function open_() as Int
+    return help();
+end

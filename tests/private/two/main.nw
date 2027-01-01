@@ -1,0 +1,15 @@
+import Nawa.IO;
+import first;
+import second;
+
+function help() as Int
+    return 100;
+end
+
+function main() as Void
+    echo! first();
+    echo! second();
+    echo! help();
+    // The module wrote this macro, so what it uses of its own is its choice
+    twice!(2);
+end

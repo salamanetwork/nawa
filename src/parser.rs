@@ -203,6 +203,11 @@ impl Parser {
         // One declaration per turn. Words such as "abstract", "type" and "extend" are
         // ordinary names elsewhere, so the token after them is looked at too
         while *self.peek(0) != T::Eof {
+            // This front end does not check who may name what, so it refuses the
+            // word rather than take it and let every file in
+            if *self.peek(0) == T::Keyword(K::Private) {
+                return Err(self.error("a 'private' declaration needs the front end written in NAWA (this is the legacy one)"));
+            }
             if *self.peek(0) == T::Keyword(K::Const) {
                 program.consts.push(self.constant_declaration(true)?);
             } else if *self.peek(0) == T::Keyword(K::Macro) {

@@ -857,6 +857,13 @@ class ProgramTree
         end
 
         property nativeLine as Int = 0;       // Where native types are first used
+        // Declarations written "private": only their own file may name them
+        // (Visibility.nw)
+        property privates as Array of String = [];
+
+        function addPrivate(name as String)
+            self.privates.add(name);
+        end
         property imports as Array of String = [];
         property consts as Array of FieldDecl = [];
         property macros as Array of MacroDecl = [];

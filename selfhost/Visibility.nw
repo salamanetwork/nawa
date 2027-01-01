@@ -1,0 +1,241 @@
+// Visibility.nw: "private" declarations at the top of a file.
+//
+// A private function, class, interface, record, struct, enum, constant or type
+// may be named only in the file that declares it. Two things make it so:
+//
+//   1. Names (Namespaces.nw): in an imported file a private declaration is
+//      CALLED "module.Name" from here on, so two files may each have their own
+//      "Helper". Naming another file's private declaration is an error.
+//   2. Here: what the file does offer may not mention its private types. A
+//      caller could not write such a type, and would hold what it cannot name.
+//
+// This is about names, not about safety: it is not a sandbox. An object of a
+// private class may still be passed around as "Any", or as a public interface
+// it implements.
+import Ast;
+
+// Is "t", or any type inside it, one of "hidden"? Gives the name, or ""
+function namedIn(t as TypeRef, hidden as Set of String) as String
+    // "Shape.Circle" goes with "Shape"
+    var head = t.name.split(".")[0];
+    if hidden.contains(head) then
+        return head;
+    end
+    for one in t.inner do
+        var found = namedIn(one, hidden);
+        if found != "" then
+            return found;
+        end
+    end
+    for one in t.items do
+        var found = namedIn(one, hidden);
+        if found != "" then
+            return found;
+        end
+    end
+    return "";
+end
+
+// May the type of a field with no "as" be read from its value alone?
+function plainValue(value as Expr) as Bool
+    return match value.kind
+        case IntValue(x) => true;
+        case FloatValue(x) => true;
+        case DecimalValue(x) => true;
+        case TextValue(x) => true;
+        case CharValue(x) => true;
+        case BoolValue(x) => true;
+        else => false;
+    end;
+end
+
+// Looks at every public signature of one file
+class Signatures
+    private
+        var hidden as Set of String;        // The private TYPES of the file
+    end
+
+    public
+        property problem as String = "";    // The first mistake, "" if none
+
+        function Signatures(hidden as Set of String) as Self
+            self.hidden = hidden;
+        end
+
+        function refuse(line as Int, what as String, name as String)
+            if self.problem == "" then
+                self.problem = "${line}:1: ${what} exposes the private type '${name}'";
+            end
+        end
+
+        function untold(line as Int, what as String)
+            if self.problem == "" then
+                self.problem = "${line}:1: ${what} needs its type written: this file has private types";
+            end
+        end
+
+        function one(t as TypeRef, line as Int, what as String)
+            var found = namedIn(t, self.hidden);
+            if found != "" then
+                self.refuse(line, what, found);
+            end
+        end
+
+        function names(items as Array of String, line as Int, what as String)
+            for name in items do
+                var head = name.split(".")[0];
+                if self.hidden.contains(head) then
+                    self.refuse(line, what, head);
+                end
+            end
+        end
+
+        function bounds(items as Array of String, line as Int, what as String)
+            for bound in items do
+                var at = bound.indexOf(":");
+                if at != null then
+                    var wanted = [bound[at + 1..<bound.length]];
+                    self.names(wanted, line, what);
+                end
+            end
+        end
+
+        function signature(f as FunctionDecl, what as String)
+            for p in f.params do
+                if p.kind.name == "" then
+                    self.untold(f.line, "parameter '${p.name}' of ${what}");
+                end
+                self.one(p.kind, f.line, what);
+            end
+            for t in f.returns do
+                if t.name == "" then
+                    self.untold(f.line, "the result of ${what}");
+                end
+                self.one(t, f.line, what);
+            end
+            self.names(f.errors, f.line, what);
+            self.bounds(f.bounds, f.line, what);
+        end
+
+        function field(f as FieldDecl, line as Int, what as String)
+            if f.kind.name == "" then
+                for value in f.fallback do
+                    if not plainValue(value) then
+                        self.untold(line, what);
+                    end
+                end
+            end
+            self.one(f.kind, line, what);
+        end
+
+        // Public and protected members: both are seen from other files
+        function classOf(c as ClassDecl)
+            var what = "public class '${c.name}'";
+            if c.parent != "" then
+                self.names([c.parent], c.line, what);
+            end
+            self.names(c.interfaces, c.line, what);
+            for f in c.fields do
+                if f.visible or c.guarded.contains(f.name) then
+                    self.field(f, c.line, "public field '${c.name}.${f.name}'");
+                end
+            end
+            for f in c.statics do
+                if f.visible or c.guarded.contains(f.name) then
+                    self.field(f, c.line, "public field '${c.name}.${f.name}'");
+                end
+            end
+            for m in c.methods do
+                if m.visible or c.guarded.contains(m.code.name) then
+                    var called = "public method '${c.name}.${m.code.name}'";
+                    // A property is read and written by methods "get x", "set x"
+                    var at = m.code.name.indexOf("#");
+                    if at != null then
+                        called = "public property '${c.name}.${m.code.name[at + 1..<m.code.name.length]}'";
+                    end
+                    self.signature(m.code, called);
+                end
+            end
+            for m in c.staticMethods do
+                if m.visible or c.guarded.contains(m.code.name) then
+                    self.signature(m.code, "public method '${c.name}.${m.code.name}'");
+                end
+            end
+        end
+    end
+end
+
+// The first public signature of "part" that names a private type of it, as
+// "<line>:1: <message>"; "" when there is none
+function checkSignatures(part as ProgramTree) as String
+    var own = new Set of String();
+    for name in part.privates do
+        own.add(name);
+    end
+    var types = new Set of String();
+    for c in part.classes do
+        if own.contains(c.name) then
+            types.add(c.name);
+        end
+    end
+    for i in part.interfaces do
+        if own.contains(i.name) then
+            types.add(i.name);
+        end
+    end
+    for e in part.enums do
+        if own.contains(e.name) then
+            types.add(e.name);
+        end
+    end
+    for a in part.aliases do
+        if own.contains(a.name) then
+            types.add(a.name);
+        end
+    end
+    if types.length == 0 then
+        return "";
+    end
+    var check = new Signatures(types);
+    for f in part.functions do
+        if not own.contains(f.name) then
+            check.signature(f, "public function '${f.name}'");
+        end
+    end
+    for c in part.classes do
+        // A case of an enum is private with it
+        if not own.contains(c.name.split(".")[0]) then
+            check.classOf(c);
+        end
+    end
+    for i in part.interfaces do
+        if own.contains(i.name) then
+            continue;
+        end
+        var what = "public interface '${i.name}'";
+        check.names(i.parents, i.line, what);
+        for f in i.methods do
+            check.signature(f, "method '${f.name}' of ${what}");
+        end
+    end
+    for c in part.consts do
+        if not own.contains(c.name) then
+            var line = 1;
+            check.field(c, line, "public constant '${c.name}'");
+        end
+    end
+    for a in part.aliases do
+        if not own.contains(a.name) then
+            check.one(a.kind, a.line, "public type '${a.name}'");
+        end
+    end
+    for x in part.extensions do
+        // Nobody outside can hold a private type, so its methods are not seen
+        if namedIn(x.target, types) == "" then
+            for m in x.methods do
+                check.signature(m.code, "method '${m.code.name}' added by 'extend'");
+            end
+        end
+    end
+    return check.problem;
+end

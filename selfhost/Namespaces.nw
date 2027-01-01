@@ -16,6 +16,8 @@ class ModuleInfo
     public
         property names as Set of String;    // What the file declares
         property apart as Bool = true;      // Every import of it has an "as"
+        // What it declares as "private"; "names" does not have these
+        property hidden as Set of String = new Set of String();
 
         function ModuleInfo(names as Set of String) as Self
             self.names = names;
@@ -49,6 +51,22 @@ function declared(part as ProgramTree) as Set of String
         names.add(c.name);
     end
     return names;
+end
+
+// "a.b.c" written as members of "a"; "" for any other expression
+function dotted(e as Expr) as String
+    return match e.kind
+        case Name(name) => name;
+        case Member(owner, member) => pathOf(dotted(owner), member);
+        else => "";
+    end;
+end
+
+function pathOf(head as String, tail as String) as String
+    if head == "" then
+        return "";
+    end
+    return "${head}.${tail}";
 end
 
 // ---------------------------------------------------- the locals of a function
@@ -182,6 +200,49 @@ class Names inherits Walker
         property line as Int = 1;
         property problem as String = "";        // The first mistake, "" if none
         property problemLine as Int = 0;
+        // Names that are private to another file, and the module of each
+        property forbidden as Map of (String, String) = [:];
+        // The "of T" of what is being renamed: a T is never another file's
+        property generic as Set of String = new Set of String();
+
+        function refuse(name as String)
+            if self.problem == "" then
+                var module = self.forbidden[name] ?? "";
+                var plain = name;
+                if module != "" and name.startsWith(module + ".") then
+                    plain = name[module.length + 1..<name.length];
+                end
+                var where = "the main file";
+                if module != "" then
+                    where = "module '${module}'";
+                end
+                self.problem = "'${plain}' is private to ${where}";
+                self.problemLine = self.line;
+            end
+        end
+
+        // Is "name" (or the part before a dot of it) another file's private one?
+        function guard(name as String)
+            if self.forbidden.length == 0 or self.own.has(name) or self.generic.contains(name) then
+                return;
+            end
+            var end_ = name.indexOf(".");
+            while end_ != null do
+                var head = name[0..<end_];
+                if self.forbidden.has(head) and not self.own.has(head) then
+                    self.refuse(head);
+                    return;
+                end
+                var next = name[end_ + 1..<name.length].indexOf(".");
+                if next == null then
+                    break;
+                end
+                end_ = end_ + 1 + next;
+            end
+            if self.forbidden.has(name) then
+                self.refuse(name);
+            end
+        end
 
         function Names(own as Map of (String, String), aliases as Map of (String, String),
                        modules as Map of (String, ModuleInfo)) as Self
@@ -202,6 +263,10 @@ class Names inherits Walker
             var info = self.modules[module];
             var apart = false;
             if info != null then
+                if info.hidden.contains(name) and self.problem == "" then
+                    self.problem = "'${name}' is private to module '${module}'";
+                    self.problemLine = self.line;
+                end
                 if not info.names.contains(name) and self.problem == "" then
                     self.problem = "module '${module}' has no '${name}'";
                     self.problemLine = self.line;
@@ -230,6 +295,7 @@ class Names inherits Walker
                     return self.member(head, rest);
                 end
             end
+            self.guard(name);
             // "Shape.Circle" goes with "Shape"
             var cut = dot ?? name.length;
             var full = self.own[name[0..<cut]];
@@ -258,6 +324,9 @@ class Names inherits Walker
                     if not self.locals.contains(name) and full != null then
                         return node(ExprKind.Name(full));
                     end
+                    if not self.locals.contains(name) then
+                        self.guard(name);
+                    end
                 case NewObject(owner, args, types) then
                     return node(ExprKind.NewObject(self.rename(owner), args, types));
                 case Generic(name, types) then
@@ -272,6 +341,12 @@ class Names inherits Walker
                             end
                         else
                     end
+                    // "shop.helper" written out in full
+                    var whole = dotted(e);
+                    if whole != "" and self.forbidden.has(whole)
+                            and not self.locals.contains(whole.split(".")[0]) then
+                        self.refuse(whole);
+                    end
                 else
             end
             return e;
@@ -280,9 +355,34 @@ class Names inherits Walker
         // One function, with its own locals
         function renameIn(f as FunctionDecl)
             self.locals = localsOf(f);
+            var outer = self.generic;
+            var inner = new Set of String();
+            for one in outer.items() do
+                inner.add(one);
+            end
+            for one in f.generics do
+                inner.add(one);
+            end
+            self.generic = inner;
             self.functionDecl(f);
             f.errors = self.renameAll(f.errors);
+            f.bounds = self.renameBounds(f.bounds);
+            self.generic = outer;
             self.locals = new Set of String();
+        end
+
+        // "T:Comparable": the interface after the colon
+        function renameBounds(items as Array of String) as Array of String
+            var made as Array of String = [];
+            for one in items do
+                var at = one.indexOf(":");
+                if at != null then
+                    made.add(one[0..at] + self.rename(one[at + 1..<one.length]));
+                else
+                    made.add(one);
+                end
+            end
+            return made;
         end
     end
 end
@@ -291,7 +391,8 @@ end
 // it imports, each written "module" or "module=alias".
 // Gives the mistake as "<line>:1: <message>", or "" when there is none
 function resolveNames(part as ProgramTree, module as String, wanted as Array of String,
-                      modules as Map of (String, ModuleInfo)) as String
+                      modules as Map of (String, ModuleInfo),
+                      forbidden as Map of (String, String)) as String
     var own as Map of (String, String) = [:];
     var info = modules[module];
     if info != null then
@@ -299,6 +400,15 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
             for name in info.names.items() do
                 own[name] = "${module}.${name}";
             end
+        end
+    end
+    // A private declaration of a module is always called by its full name; that
+    // of the main file keeps its name
+    for name in part.privates do
+        if module == "" then
+            own[name] = name;
+        else
+            own[name] = "${module}.${name}";
         end
     end
     var aliases as Map of (String, String) = [:];
@@ -309,13 +419,27 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         end
     end
     // The usual case: no "as" anywhere, so nothing to do
-    if own.length == 0 and aliases.length == 0 then
+    if own.length == 0 and aliases.length == 0 and forbidden.length == 0 then
         return "";
     end
     var names = new Names(own, aliases, modules);
+    // A name this file declares itself is its own, whoever else hides one
+    var mine = declared(part);
+    var seen as Map of (String, String) = [:];
+    for name in forbidden.keys() do
+        if name.indexOf(".") != null or not (mine.contains(name) or own.has(name)) then
+            seen[name] = forbidden[name] ?? "";
+        end
+    end
+    names.forbidden = seen;
     for c in part.classes do
         var constructor = c.name;
         names.line = c.line;
+        var generics = new Set of String();
+        for one in c.generics do
+            generics.add(one);
+        end
+        names.generic = generics;
         c.name = names.rename(c.name);
         if c.parent != "" then
             c.parent = names.rename(c.parent);
@@ -338,9 +462,11 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
             end
             names.renameIn(m.code);
         end
+        names.generic = new Set of String();
     end
     var interfaces as Array of InterfaceDecl = [];
     for i in part.interfaces do
+        names.line = i.line;
         var name = names.rename(i.name);
         var parents = names.renameAll(i.parents);
         for f in i.methods do
@@ -359,6 +485,7 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
     end
     var enums as Array of EnumDecl = [];
     for e in part.enums do
+        names.line = e.line;
         enums.add(new EnumDecl(names.rename(e.name), e.base, e.names, e.values, e.line));
     end
     part.enums = enums;
@@ -369,8 +496,16 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         consts.add(new FieldDecl(name, walked.kind, walked.fallback, walked.visible, walked.constant));
     end
     part.consts = consts;
+    // Other names of types: only a private one is renamed itself
+    var others as Array of AliasDecl = [];
+    for a in part.aliases do
+        names.line = a.line;
+        others.add(new AliasDecl(names.rename(a.name), names.typeRef(a.kind), a.line));
+    end
+    part.aliases = others;
     var extensions as Array of ExtensionDecl = [];
     for x in part.extensions do
+        names.line = x.line;
         var target = names.typeRef(x.target);
         for m in x.methods do
             names.renameIn(m.code);

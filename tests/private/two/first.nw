@@ -1,0 +1,14 @@
+private record Helper(n as Int);
+private function help() as Int
+    return 1;
+end
+
+macro twice!(n as Expr)
+    echo! (n + help()) * 2;
+end
+
+function first() as Int
+    var h = new Helper(help());
+    echo! h;
+    return h.n;
+end

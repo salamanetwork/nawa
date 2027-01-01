@@ -960,7 +960,13 @@ class Parser
                 end
                 // Before a function they are the function's; otherwise those of
                 // the statement that follows
-                if not self.startsFunction() then
+                if self.isWord("private") then
+                    for one in self.attributes_ do
+                        if one.startsWith("export:") then
+                            throw self.fail("an exported function cannot be 'private'");
+                        end
+                    end
+                else if not self.startsFunction() then
                     var line = self.line();
                     for one in self.attributes_ do
                         if not one.startsWith("suppress:") then
@@ -971,6 +977,67 @@ class Parser
                     self.attributes_ = [];
                 end
             end
+            // "private" before a declaration: the name is of this file only
+            var hidden = self.word("private");
+            if hidden then
+                self.visibility_ = "private";
+            end
+            var functions = program.functions.length;
+            var classes = program.classes.length;
+            var interfaces = program.interfaces.length;
+            var enums = program.enums.length;
+            var consts = program.consts.length;
+            var aliases = program.aliases.length;
+            self.declarationAfter(program, first);
+            if not hidden then
+                return;
+            end
+            self.visibility_ = "";
+            var found = 0;
+            for i in functions..<program.functions.length do
+                var f = program.functions[i];
+                if f.isExternal then
+                    throw self.fail("an external function is a symbol of a C library, so it cannot be 'private': call it from a private function instead");
+                end
+                if f.name == "main" then
+                    throw self.fail("'main' cannot be 'private'");
+                end
+                if f.attributes.contains("extends") then
+                    throw self.fail("an 'extend' function cannot be 'private' yet");
+                end
+                program.addPrivate(f.name);
+                found += 1;
+            end
+            // "Shape.Circle" goes with "Shape"
+            for i in classes..<program.classes.length do
+                var name = program.classes[i].name;
+                if name.indexOf(".") == null then
+                    program.addPrivate(name);
+                    found += 1;
+                end
+            end
+            for i in interfaces..<program.interfaces.length do
+                program.addPrivate(program.interfaces[i].name);
+                found += 1;
+            end
+            for i in enums..<program.enums.length do
+                program.addPrivate(program.enums[i].name);
+                found += 1;
+            end
+            for i in consts..<program.consts.length do
+                program.addPrivate(program.consts[i].name);
+                found += 1;
+            end
+            for i in aliases..<program.aliases.length do
+                program.addPrivate(program.aliases[i].name);
+                found += 1;
+            end
+            if found == 0 then
+                throw self.fail("'private' is for a function, class, interface, record, struct, enum, constant or type: not this");
+            end
+        end
+
+        function declarationAfter(program as ProgramTree, first as Int) throws ParseError, LexError
             var next = self.peek(1);
             var classNext = next == TokenKind.Keyword("class") or next == TokenKind.Keyword("open");
             if self.isWord("const") then

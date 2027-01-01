@@ -1,0 +1,124 @@
+// A library whose helpers are its own
+private const LIMIT = 100;
+private type Size = Int;
+
+private function clamp(n as Int) as Int
+    if n > LIMIT then
+        return LIMIT;
+    end
+    return n;
+end
+
+private enum Kind
+    define Small;
+    define Large(size as Int);
+end
+
+private interface Measured
+    function measure() as Int;
+end
+
+private class Helper implements Measured
+    public
+        var size as Size = 0;
+
+        function Helper(size as Size) as Self
+            self.size = clamp(size);
+        end
+
+        function measure() as Int
+            return self.size;
+        end
+    end
+end
+
+private record Pair(a as Int, b as Int);
+
+private function identity of T(value as T) as T
+    return value;
+end
+
+private class Box of T
+    public
+        var held as T;
+
+        function Box(held as T) as Self
+            self.held = held;
+        end
+    end
+end
+
+private class Broken inherits Error
+    public
+        function Broken(message as String) as Self
+            super(message);
+        end
+    end
+end
+
+private function describe(kind as Kind) as String
+    return match kind
+        case Small => "small";
+        case Large(size) => "large ${size}";
+    end;
+end
+
+// What the library offers
+interface Shape
+    function area() as Int;
+end
+
+// A private class may be given out as a public interface
+private class Square implements Shape
+    public
+        var side as Int = 0;
+
+        function Square(side as Int) as Self
+            self.side = side;
+        end
+
+        function area() as Int
+            return self.side * self.side;
+        end
+    end
+end
+
+function square(side as Int) as Shape
+    return new Square(clamp(side));
+end
+
+function report(n as Int) as String
+    var helper = new Helper(n);
+    var measured as Measured = helper;
+    var pair = new Pair(n, identity(measured.measure()));
+    var box = new Box of Int(pair.b);
+    var kind = Kind.Small;
+    if box.held > 10 then
+        kind = Kind.Large(box.held);
+    end
+    try
+        if n < 0 then
+            throw new Broken("below zero");
+        end
+    catch e as Broken
+        return e.message;
+    end
+    return "${describe(kind)} ${pair.a} ${pair.b}";
+end
+
+class Gate
+    private
+        var helper as Helper = new Helper(7);
+    end
+
+    public
+        function width() as Int
+            return self.helper.measure();
+        end
+    end
+end
+
+test "the module's own tests use what is private"
+    assert clamp(500) == LIMIT;
+    assert new Helper(3).measure() == 3;
+end
