@@ -1,0 +1,89 @@
+// The collector under a memory limit: what is kept is large, so the adaptive
+// threshold would let garbage pile up, and the limit must collect it first.
+// Cycles, closures, tasks, maps, thrown errors and repeated rounds. A new
+// collection that an item goes into at the limit must not be taken while made
+import Nawa.IO;
+import Nawa.Memory;
+
+class Node
+    public
+        var next as Node? = null;
+        var data as Array of Int = [];
+        function link(other as Node) as Void
+            self.next = other;
+        end
+        function fill() as Void
+            for i in 0..<20 do self.data.add(i); end
+        end
+    end
+end
+
+function make(n as Int) as function() as Int
+    var keep = [n, n + 1];
+    return function () as Int => keep[0] + keep[1];
+end
+
+function work(n as Int, out as Channel of Int) as Void
+    var mine = [n];
+    for i in 0..<200 do
+        var t = [i, n];
+        mine.add(t[0]);
+    end
+    out.send(mine.length + mine[0]);
+end
+
+function fail(n as Int) as Void throws Error
+    var junk = [n, n, n];
+    throw new Error("number ${junk[0]}");
+end
+
+function round(number as Int) as Int
+    var sum = 0;
+    for i in 0..<5000 do
+        var a = new Node();
+        var b = new Node();
+        a.fill();
+        a.link(b);
+        b.link(a);
+        var f = make(i);
+        sum += a.data.length + f() % 7;
+    end
+    var out = new Channel of Int();
+    for i in 0..<50 do spawn work(i, out); end
+    for i in 0..<50 do sum += out.receive() ?? 0; end
+    var table as Map of (String, Array of Int) = [:];
+    for i in 0..<5000 do
+        table["k${i % 100}"] = [i, number];
+        if i % 3 == 0 then table.remove("k${(i + 7) % 100}"); end
+    end
+    sum += table.length + table.keys().length;
+    for i in 0..<2000 do
+        var parts = "a b ${i}".split(" ");
+        var pair = (parts, [parts[0], parts[2]]);
+        var (all, two) = pair;
+        var names = [all[2]: two];
+        var longer = parts[0..<parts.length];
+        longer.add(parts[0]);
+        longer.add(parts[1]);
+        sum += longer[2..<5].length + names.length;
+    end
+    for i in 0..<5000 do
+        try
+            fail(i);
+        catch e as Error
+            sum += e.message.length;
+        end
+    end
+    return sum;
+end
+
+function main() as Void
+    var keep as Array of Int = [];
+    for i in 0..<500000 do keep.add(i); end
+    Memory.limit(Memory.used() + 3000000);
+    var total = 0;
+    for r in 0..<8 do total += round(r); end
+    Memory.collect();
+    echo! total;
+    echo! keep.length + keep[499999];
+end

@@ -188,6 +188,27 @@ fn the_collector_keeps_a_busy_program_small() {
     let _ = fs::remove_dir_all(at);
 }
 
+// Garbage must be collected when "Memory.limit" is met, whatever the threshold
+#[test]
+fn a_memory_limit_collects_before_it_fails() {
+    let at = scratch("pressure");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gc_pressure.nw");
+    fs::write(at.join("p.nw"), read(&source)).unwrap();
+    let vm = nawa(&["p.nw"], &at, "");
+    assert!(vm.status.success(), "{}", text(&vm.stderr));
+    assert_eq!(text(&vm.stdout), "1506872\n999999\n");
+    let program = at.join(if cfg!(windows) { "p.exe" } else { "p" });
+    let built = nawa(&["build", "p.nw", "-o", program.to_str().unwrap()], &at, "");
+    let said = text(&built.stderr);
+    if said.contains("cannot run 'clang'") && std::env::var_os("NAWA_REQUIRE_CLANG").is_none() {
+        return;
+    }
+    assert!(built.status.success(), "{said}");
+    let own = Command::new(&program).output().unwrap();
+    assert_eq!(text(&own.stdout), "1506872\n999999\n", "{}", text(&own.stderr));
+    let _ = fs::remove_dir_all(at);
+}
+
 #[test]
 fn the_whole_program_builds_and_gives_the_expected_output() {
     let at = scratch("whole");

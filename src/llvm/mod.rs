@@ -1396,6 +1396,13 @@ impl Writer<'_> {
         Ok(kind(ty))
     }
 
+    // A collection that items are about to be put in is kept from now: an item
+    // that is made an object for it must not collect the collection
+    fn hold(&mut self, made: Reg) {
+        let r = made.0;
+        self.line(&format!("store ptr %r{r}, ptr %s{r}"));
+    }
+
     fn new_array(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
         let Type::Array(of) = self.ty(result).clone() else {
             return Err(unsupported(line, "this collection"));
@@ -1403,6 +1410,7 @@ impl Writer<'_> {
         let code = self.code(&of, line)?;
         let r = format!("%r{}", result.0);
         self.line(&format!("{r} = call ptr @nawa_rt_array(i32 {code})"));
+        self.hold(result);
         for item in items {
             let (bits, present) = self.pass(*item, line)?;
             self.line(&format!(
@@ -1421,6 +1429,7 @@ impl Writer<'_> {
         self.line(&format!(
             "{r} = call ptr @nawa_rt_map(i32 {key}, i32 {value})"
         ));
+        self.hold(result);
         for (key, value) in pairs {
             let (key, _) = self.pass(*key, line)?;
             let (bits, present) = self.pass(*value, line)?;
@@ -1434,6 +1443,7 @@ impl Writer<'_> {
     fn new_tuple(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
         let r = format!("%r{}", result.0);
         self.line(&format!("{r} = call ptr @nawa_rt_tuple()"));
+        self.hold(result);
         for item in items {
             let ty = self.ty(*item).clone();
             let code = self.code(&ty, line)?;
@@ -1448,6 +1458,7 @@ impl Writer<'_> {
     fn new_list(&mut self, result: Reg, items: &[Reg], line: usize) -> Built<()> {
         let r = format!("%r{}", result.0);
         self.line(&format!("{r} = call ptr @nawa_rt_list()"));
+        self.hold(result);
         for item in items {
             let (bits, present) = self.pass(*item, line)?;
             self.line(&format!("call void @nawa_rt_push(ptr {r}, i64 {bits}, i32 {present})"));
@@ -1463,6 +1474,7 @@ impl Writer<'_> {
         }
         let r = format!("%r{}", result.0);
         self.line(&format!("{r} = call ptr @nawa_rt_tuple()"));
+        self.hold(result);
         let code = self.temporary(&format!("ptrtoint ptr @nawa_c{function} to i64"));
         for word in [code, function.to_string()] {
             self.line(&format!("call void @nawa_rt_tuple_add(ptr {r}, i32 0, i64 {word}, i32 1)"));

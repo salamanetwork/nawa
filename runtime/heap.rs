@@ -706,10 +706,13 @@ pub fn pinned<T>(object: *mut Header, work: impl FnOnce() -> T) -> T {
     done
 }
 
-fn grown(bytes: usize) {
+// "object" just took "bytes" more. Past the limit this collects at once, and
+// "object" may be a new one that no root holds yet: it is pinned meanwhile.
+// Null: nothing to keep
+fn grown(object: *mut Header, bytes: usize) {
     THE_HEAP.with(|heap| heap.borrow_mut().used += bytes);
     if crate::meter::over() {
-        collect_now();
+        pinned(object, collect_now);
         crate::check_memory();
     }
 }
@@ -729,7 +732,7 @@ pub fn push(array: *mut Header, value: Value) {
     let items = unsafe { items_mut(array) };
     items.data.push(value.bits, value.present);
     let width = items.data.width();
-    grown(width);
+    grown(array, width);
 }
 
 /// A tuple's next item, of its own type
@@ -803,7 +806,7 @@ pub fn sort(array: *mut Header) {
 
 /// A new array or map with the same codes and these words
 fn with_data(kind: u8, codes: Vec<Kind>, data: Storage) -> *mut Header {
-    grown(data.size());
+    grown(std::ptr::null_mut(), data.size());
     let made = new_items(kind, codes);
     unsafe { items_mut(made).data = data };
     made
@@ -850,7 +853,7 @@ pub fn map_set(map: *mut Header, key: u64, value: Value) {
             let next = items.data.words().len() / 4;
             items.index.insert(wanted, next);
             items.data.words_mut().extend([key, 1, value.bits, u64::from(value.present)]);
-            grown(64);
+            grown(map, 64);
         }
     }
 }

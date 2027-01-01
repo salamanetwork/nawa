@@ -16,6 +16,8 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
   [NUCA roadmap](docs/en/NUCA-ROADMAP.md).
 
 ### Fixed
+- Built programs that reached `Memory.limit` while adding to a new array, list or map could free it while it
+  was being filled ("internal error: dead object"). Present before this release's other changes.
 - The legacy front end: `a ?? b` with a call on the right gave a wrong value in built programs, and
   `assert x == null;` did not run.
 - A failing `assert null == x` named the two sides the wrong way round.
