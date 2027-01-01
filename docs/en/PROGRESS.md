@@ -16,7 +16,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M3 numbers and compiler corrections | Done. CI passed on Linux and Windows | `01f9d43`, `5a12721` |
 | M4 unified generics | First part done (see GENERICS-RFC.md) | `a7f9da8` |
 | M5 encapsulation and collections | Safe access and `module function` done; the rest open | |
-| M6 module and type extensions | Not started | |
+| M6 module and type extensions | Type extensions of Int, Bool, classes, records (TYPE-EXTENSIONS.md); module extensions and static members open | |
 | M7 operator overloading | Done: arithmetic, unary minus, ordering (OPERATORS-RFC.md) | |
 | M8 integration | Not started | |
 

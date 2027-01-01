@@ -8,6 +8,7 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ### Operators
 - `operator + - * / %`, unary `-` and `operator compare` for classes and records.
+- `extend` works for `Int`, `Bool`, classes, records and structs (TYPE-EXTENSIONS.md).
 
 ### Visibility
 - `module function`: a constructor or static function that only its own file may call.

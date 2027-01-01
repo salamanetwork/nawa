@@ -8,6 +8,7 @@
 
 ### العوامل
 - ‏`operator + - * / %` و `-` الأحادي و `operator compare` للـ classes والـ records.
+- ‏`extend` تعمل مع `Int` و`Bool` والـ classes والـ records والـ structs (TYPE-EXTENSIONS.md).
 
 ### الرؤية
 - ‏`module function`: ‏constructor أو دالة ساكنة لا يستدعيها إلا ملفها.

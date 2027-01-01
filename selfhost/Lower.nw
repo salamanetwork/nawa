@@ -2884,7 +2884,31 @@ class Lowering
                     if not self.kindOf(receiver).startsWith("obj ") then
                         return self.method(receiver, name, args);
                     end
-                    layout = self.classOf(self.kindOf(receiver));
+                    var seen = self.classOf(self.kindOf(receiver));
+                    layout = seen;
+                    // Not a member: a method that "extend" added to the class
+                    if seen.slotAt(name) < 0 and seen.fieldAt(name) < 0
+                            and seen.slotAt("get#" + name) < 0 then
+                        var on = seen.name;
+                        while on != "" do
+                            for extension in self.extensions do
+                                if extension.target.name != on then
+                                    continue;
+                                end
+                                for one in extension.methods do
+                                    if one.code.name == name then
+                                        var whole = self.fits(receiver, "obj " + on);
+                                        return self.addedCall(whole, on, one.code, args);
+                                    end
+                                end
+                            end
+                            var above = self.classes[on];
+                            if above == null then
+                                break;
+                            end
+                            on = above.parent;
+                        end
+                    end
             end
             if layout == null then
                 throw new NotYet("'super' here");

@@ -59,6 +59,7 @@
 - [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md)
 - [نظام generics واحد](GENERICS-RFC.md)
 - [عوامل أنواعك](OPERATORS-RFC.md)
+- [امتدادات الأنواع](TYPE-EXTENSIONS.md)
 - [رؤية الـ constructors](CONSTRUCTOR-VISIBILITY-RFC.md)
 - [التحقق على Regex](REGEX-VALIDATION.md)
 - دراسات: [الـ encapsulation](ENCAPSULATION-RFC.md) · [الثبات](IMMUTABILITY-RFC.md) ·

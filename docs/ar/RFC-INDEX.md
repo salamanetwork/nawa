@@ -45,6 +45,7 @@
 | [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
 | [نظام generics واحد](GENERICS-RFC.md) | معتمد؛ منفَّذ جزئياً (انظر جدوله) | `tests/newfront/generics.nw` |
 | [عوامل أنواع البرنامج](OPERATORS-RFC.md) | معتمد ومنفَّذ | `tests/newfront/operators.nw` |
+| [امتدادات الأنواع](TYPE-EXTENSIONS.md) | الجزء الأول معتمد ومنفَّذ | `tests/newfront/extendtypes.nw` |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)

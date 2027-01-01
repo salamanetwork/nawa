@@ -142,12 +142,29 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
         catch e as CheckError
             throw placed(extension.line, e);
         end
-        if not oneOf(made, ["Str", "Char", "Float", "Decimal", "Int", "Bool", "List", "Array", "Map"]) then
+        // A class, record or struct of the program may be extended too; the
+        // new methods see only its public members
+        var isClass = false;
+        if made.tag() == "Object" then
+            var info = globals.classes[made.name()];
+            isClass = info != null and info.def.generics.length == 0;
+        end
+        if not isClass
+                and not oneOf(made, ["Str", "Char", "Float", "Decimal", "Int", "Bool", "List", "Array", "Map"]) then
             throw new CheckError("line ${extension.line}: cannot extend ${made.show()}");
         end
         for method in extension.methods do
             var f = method.code;
-            if f.name == "length" then
+            if isClass then
+                // An extension never replaces a member
+                if c.hasMember(made.name(), f.name) then
+                    throw new CheckError("line ${f.line}: '${f.name}' is already a member of ${made.show()}");
+                end
+                if method.mutating then
+                    throw new CheckError("line ${f.line}: an extension of a class cannot be 'mutating'");
+                end
+            end
+            if f.name == "length" and not isClass then
                 throw new CheckError("line ${f.line}: 'length' is already there");
             end
             var fixed = oneOf(made, ["Str", "Char", "Float", "Decimal", "Int", "Bool"]);

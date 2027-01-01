@@ -1,0 +1,71 @@
+// "extend" on a class, a record and a child class. The new methods see only
+// the public members, and never take the place of one
+import Nawa.IO;
+
+open class Animal
+    private
+        property hidden as Int = 1;
+    end
+
+    public
+        property name as String;
+
+        function Animal(name as String) as Self
+            self.name = name;
+        end
+
+        open function sound() as String
+            return "...";
+        end
+    end
+end
+
+class Dog inherits Animal
+    public
+        function Dog() as Self
+            super("Rex");
+        end
+
+        override function sound() as String
+            return "woof";
+        end
+    end
+end
+
+record Point(x as Int, y as Int)
+end
+
+extend Animal
+    function speak(times as Int = 1) as String
+        var said = self.name + ":";
+        for i in 0..<times do
+            said += " " + self.sound();
+        end
+        return said;
+    end
+
+    function twice() as String
+        return self.speak(2);
+    end
+end
+
+extend Point
+    function plus(other as Point) as Point
+        return new Point(self.x + other.x, self.y + other.y);
+    end
+
+    function sum() as Int
+        return self.x + self.y;
+    end
+end
+
+var dog = new Dog();
+echo! dog.speak();
+echo! dog.twice();
+echo! new Animal("It").speak(3);
+var maybe as Animal? = dog;
+if maybe != null then
+    echo! maybe.speak();
+end
+var p = new Point(1, 2).plus(new Point(10, 20));
+echo! p.sum();

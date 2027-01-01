@@ -264,6 +264,11 @@ class Checker inherits Rules
 
         // A field changes only through "self", a static only inside its class
         function checkOwner(object as Expr) as Void throws CheckError
+            // "self" of an extension is a value like any other: not the owner
+            var me = self.me;
+            if isSelf(object) and me != null and me.tag() == "Object" then
+                throw new CheckError("an extension cannot change a field of ${me.show()}");
+            end
             if self.inLambda and isSelf(object) then
                 throw new CheckError("a function value cannot change 'self'");
             end
@@ -2258,6 +2263,10 @@ class Checker inherits Rules
                         return false;
                     end
                     var t = self.typeOrVoid(object);
+                    if t.tag() == "Object" then
+                        // A member always comes first
+                        return not self.hasMember(t.name(), name) and self.addedToClass(t.name(), name) != null;
+                    end
                     return oneOf(t, ["Str", "Char", "Float", "Decimal", "Int", "Bool", "Array", "List", "Map"]);
                 else
                     return false;
@@ -2309,6 +2318,9 @@ class Checker inherits Rules
                 end
             end
             var added = chosen ?? other;
+            if receiver.tag() == "Object" then
+                added = self.addedToClass(receiver.name(), name);
+            end
             // What the code written for rectangular arrays uses (Grids.nw) is
             // not for programs
             if added != null and not here and name == "requireInside"

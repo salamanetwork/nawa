@@ -489,6 +489,56 @@ open class Rules
             return false;
         end
 
+        // Is "name" a member of the class "owner" or of one of its parents?
+        function hasMember(owner as String, name as String) as Bool
+            var current = owner;
+            while current != "" do
+                var info = self.globals.classes[current];
+                if info == null then
+                    return false;
+                end
+                var def = info.def;
+                for m in def.methods do
+                    if m.code.name == name or m.code.name == "get#" + name then
+                        return true;
+                    end
+                end
+                for m in def.staticMethods do
+                    if m.code.name == name then
+                        return true;
+                    end
+                end
+                for field in def.fields do
+                    if field.name == name then
+                        return true;
+                    end
+                end
+                for field in def.statics do
+                    if field.name == name then
+                        return true;
+                    end
+                end
+                current = self.globals.parentOf(current);
+            end
+            return false;
+        end
+
+        // The method "extend" added to the class "owner" or to a parent of it,
+        // the nearest first; null when there is none
+        function addedToClass(owner as String, name as String) as Added?
+            var current = owner;
+            while current != "" do
+                for a in self.globals.added do
+                    if a.method.code.name == name and a.target.tag() == "Object"
+                            and a.target.name() == current then
+                        return a;
+                    end
+                end
+                current = self.globals.parentOf(current);
+            end
+            return null;
+        end
+
         // public, or inside the class, or a child using a protected member
         function privateCheck(owner as ClassDecl, visible as Bool, member as String) as Void throws CheckError
             // "Box of Int" and "Box of String" are the code of one declaration
