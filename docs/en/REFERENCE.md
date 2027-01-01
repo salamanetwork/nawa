@@ -101,6 +101,8 @@ Statements outside any function make up `main`; a program then must not declare 
 - `import Nawa.IO;` loads a library module; `import shop.Order;` loads `shop/Order.nw` relative to
   the main file; `as name` gives it a private name.
 
+`private` before a top-level declaration keeps its name in its own file: [Private declarations](VISIBILITY.md).
+
 ## 5. Types
 
 | Group | Types |

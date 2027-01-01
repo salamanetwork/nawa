@@ -36,7 +36,7 @@
 | [تصميم الـ REPL](REPL-DESIGN.md) | منفذ | git history |
 | [مواقع المصدر](SOURCE-LOCATIONS-RFC.md) | منفذ (أعمدة وقت التشغيل غير مشمولة) | e24fc35, 38a6ce7 |
 | [Backend](BACKEND.md) | معتمد، لم يبدأ | |
-| [الـ encapsulation](ENCAPSULATION-RFC.md) | مقترح | |
+| [الـ encapsulation](ENCAPSULATION-RFC.md) | نُفّذ الخيار A: [التعريفات الخاصة](VISIBILITY.md) | |
 | [الثبات](IMMUTABILITY-RFC.md) | مقترح | |
 | [خارطة NUCA](NUCA-ROADMAP.md) | مقترحة (مسجّلة فقط) | |
 | [السلوك](SEMANTICS.md) | مرجع ملزم | |

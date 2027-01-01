@@ -31,7 +31,7 @@ nawa selfhost/docs.nw --validate file.nw
 | `id` | النوع والاسم الكامل، والمكرر يأخذ `#2` ثم `#3` |
 | `kind` | `function` و `method` و `constructor` و `class` و `interface` و `record` و `struct` و `native record` و `enum` و `enum member` و `enum case` و `extension` و `property` و `field` و `static field` و `constant` و `type` و `macro` و `test` و `external function` و `native function` |
 | `name` و `qualifiedName` و `owner` | ‏`owner` هو الـ class أو الـ record أو الـ enum أو الـ interface أو النوع الموسَّع، أو فارغ |
-| `visibility` | ‏`public` أو `private` أو `protected` للأعضاء، وفارغ في غيرها |
+| `visibility` | `public` أو `private` أو `protected` للأعضاء؛ و `private` [للتعريف الخاص](VISIBILITY.md) في المستوى الأعلى، وإلا فهي فارغة هناك |
 | `signature` | الرأس كما كُتب دون attributes أو تعليقات، مع توحيد المسافات |
 | `source` | المدى من أول رمز (مع الـ attributes) حتى نهاية الرأس |
 | `doc` | ‏`null` أو الكائن الموصوف أدناه |
@@ -45,6 +45,22 @@ nawa selfhost/docs.nw --validate file.nw
 نهايات الأسطر CRLF لا يختلف إلا `byte`.
 
 لا تظهر في الناتج أرقام التعبيرات الداخلية للمترجم، ولا يُنتظر أن يبقى `id` كما هو إذا تغيّر اسم التعريف.
+
+## العقد مع الأدوات
+
+القرّاء المقصودون لهذه الصيغة: خادم لغة (Nawa LSP)، وبيئة تطوير، وNawa Documents، ومولدات توثيق المكتبة
+القياسية ثم الحزم لاحقًا. لا يوجد أي منها بعد.
+
+| ما يمكن للأداة الاعتماد عليه | التفصيل |
+| --- | --- |
+| مديات المصدر | `source` و `doc.range`، نصف مفتوحة؛ و `utf16Column` هو العمود الذي يستخدمه خادم اللغة |
+| هوية التعريف | `id` (النوع والاسم المؤهل) داخل ملف واحد ونسخة واحدة منه؛ لا يثبت عبر إعادة التسمية أو بين الملفات |
+| الرؤية | يُذكر التعريف الخاص مع `"visibility": "private"`. على التوثيق الموجه لمستخدمي الموديول أن يحذفه؛ ويجوز لمحرر داخل الملف أن يعرضه |
+| القراءة | `version` أولًا؛ وتُهمل المفاتيح غير المعروفة. وأي تغيير قد يكسر قارئًا يرفع `version` |
+| الوسوم | نص فقط. لا تُنفَّذ، وليست attributes ولا عقودًا |
+
+الأداة التي تعرض ما يقدمه الموديول تأخذ التعريفات التي `visibility` فيها ليست `private`، ومن الأعضاء ما كان
+`public` (و `protected` للـ classes الوارثة).
 
 ## بيانات المصدر وبيانات وقت التشغيل
 

@@ -31,7 +31,7 @@ A declaration has:
 | `id` | kind and qualified name; a repeated one gets `#2`, `#3` ... |
 | `kind` | `function`, `method`, `constructor`, `class`, `interface`, `record`, `struct`, `native record`, `enum`, `enum member`, `enum case`, `extension`, `property`, `field`, `static field`, `constant`, `type`, `macro`, `test`, `external function`, `native function` |
 | `name`, `qualifiedName`, `owner` | `owner` is the class, record, enum, interface or extended type, or empty |
-| `visibility` | `public`, `private` or `protected` for members; empty elsewhere |
+| `visibility` | `public`, `private` or `protected` for members; `private` for a [private declaration](VISIBILITY.md) at the top of a file, otherwise empty there |
 | `signature` | the header as written, without attributes and comments, spaces made one |
 | `source` | range from the first token (attributes included) to the end of the header |
 | `doc` | `null`, or the object below |
@@ -46,6 +46,22 @@ characters), `utf16Column` (from 1) and `byte` (offset in the file, from 0), as
 
 There are no numbers of the compiler's expressions in the output; do not expect `id` to stay the same
 when a declaration is renamed.
+
+## Contract for tools
+
+The intended readers of this format are a language server (Nawa LSP), an IDE, Nawa Documents, documentation
+generators for the standard library and, later, for packages. None of them exists yet.
+
+| A tool may rely on | Detail |
+| --- | --- |
+| Source ranges | `source` and `doc.range`, half open; `utf16Column` is the column a language server uses |
+| Declaration identity | `id` (kind and qualified name) within one file and one version of it; it is not stable across renames or files |
+| Visibility | a private declaration is listed with `"visibility": "private"`. Documentation for users of a module must leave it out; an editor inside the file may show it |
+| Reading | `version` first; unknown keys must be ignored. A change that could break a reader raises `version` |
+| Tags | text only. They are never run, and they are not attributes or contracts |
+
+A tool that shows what a module offers takes the declarations whose `visibility` is not `private`, and for
+members those that are `public` (and `protected`, for subclasses).
 
 ## Source metadata and runtime metadata
 

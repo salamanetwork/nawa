@@ -95,7 +95,10 @@ reflection, NIR unchanged (5). Awaits the independent review.
 ## NUCA (long term, registered only)
 
 [The unified computing architecture](NUCA-ROADMAP.md): concurrency, parallelism and beyond, in gated steps.
-Studies awaiting decisions: [encapsulation](ENCAPSULATION-RFC.md), [immutability](IMMUTABILITY-RFC.md).
+## Private declarations: done
+
+`private` at the top of a file, checked by the front end written in NAWA ([rules](VISIBILITY.md)). Awaits the
+independent review. Package visibility is deferred. Study still open: [immutability](IMMUTABILITY-RFC.md).
 
 ## Later phases
 

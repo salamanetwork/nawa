@@ -2,7 +2,8 @@
 
 [English](ENCAPSULATION-RFC.md) | [العربية](../ar/ENCAPSULATION-RFC.md)
 
-**Status: Proposed. Nothing here is implemented, and no syntax is decided.**
+**Status: option A is implemented. The current rules are in [Private declarations](VISIBILITY.md); the text below
+is the study as it was written before.**
 
 ## What exists
 

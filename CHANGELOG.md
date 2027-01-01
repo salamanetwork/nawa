@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Private declarations
+- `private` before a function, class, interface, record, struct, enum, constant or type at the top of a file
+  keeps its name in that file ([rules](docs/en/VISIBILITY.md)). A public signature may not mention a private
+  type. The legacy front end refuses the word. Programs without it are unchanged.
+
 ### Text blocks
 - `\u{...}` works inside `"""` blocks. A `${` made by it is text, not code. Mistakes in escapes there now
   give their column.
