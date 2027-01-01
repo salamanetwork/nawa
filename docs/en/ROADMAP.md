@@ -105,6 +105,27 @@ independent review. Package visibility is deferred.
 `ReadOnlyArray`, `ReadOnlyMap` and `ReadOnlySet` in `Nawa.ReadOnly` ([views](READ-ONLY.md)). Awaits the
 independent review. Deep immutability is not started.
 
+## Callbacks: foundation done
+
+Function values and generic callbacks were audited and four defects fixed: [Callbacks](CALLBACKS.md).
+Open design points: [proposal](CALLBACK-CONTRACTS-RFC.md), not approved.
+
+## C and C++ interoperation (ordered, registered only)
+
+1. [Native callbacks, synchronous](FFI-CALLBACKS-RFC.md): proposed, waits for review.
+2. Retained callbacks and their life cycle.
+3. Records by value.
+4. C variadic functions.
+5. Loading shared libraries at run time.
+6. Resolving and renaming symbols.
+7. Platform-dependent C types.
+8. C++ through C ABI wrappers only; no C++ ABI is claimed.
+9. Errors a library can recover from.
+10. Runtime teardown and physical unloading.
+11. Freestanding builds.
+
+Each needs its own design and approval. Cross-thread callbacks wait for NUCA.
+
 ## Later phases
 
 - **FFI and freestanding:** C imports, linking, strings, foreign slices and buffers lent to C exist
