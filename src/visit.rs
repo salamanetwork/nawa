@@ -3,6 +3,9 @@ use crate::ast::*;
 
 // A pass implements only what it cares about; the walking below is written once
 pub trait Visit {
+    // Called before the parts of a function are walked
+    fn enter(&mut self, _f: &Function) {}
+
     fn line(&mut self, _line: usize) {}
     fn ty(&mut self, _ty: &mut Type) {}
     fn expr(&mut self, _e: &mut Expr) {}
@@ -34,6 +37,7 @@ pub fn field(v: &mut dyn Visit, f: &mut Field) {
 }
 
 pub fn function(v: &mut dyn Visit, f: &mut Function) {
+    v.enter(f);
     v.line(f.line);
     for p in &mut f.params {
         ty(v, &mut p.ty);

@@ -8,6 +8,7 @@ import Nawa.Text;
 import Ast;
 import Native;
 import Walk;
+import Namespaces;
 import Classes;
 
 const COPIES = 200;     // "Box of Box of T" inside "Box of T" never ends
@@ -148,6 +149,9 @@ class Instances inherits Walker
         property templates as Map of (String, ClassDecl) = [:];     // Generic classes
         property functions as Map of (String, FunctionDecl) = [:];  // Generic functions
         property typed as Set of String = new Set of String();      // Need their types written
+        // The names the function being walked declares: a call of one of
+        // them is not a call of a function of the program
+        property locals as Set of String = new Set of String();
         property done as Set of String = new Set of String();       // Each copy is made once
         property queue as Array of ClassDecl = [];      // Copies still to walk
         property made as Array of FunctionDecl = [];
@@ -185,6 +189,13 @@ class Instances inherits Walker
             var f = self.made[self.made.length - 1];
             self.made.removeAt(self.made.length - 1);
             return f;
+        end
+
+        override function functionDecl(f as FunctionDecl)
+            var outer = self.locals;
+            self.locals = localsOf(f);
+            super.functionDecl(f);
+            self.locals = outer;
         end
 
         override function atLine(line as Int)
@@ -353,7 +364,7 @@ class Instances inherits Walker
                 case Call(callee, args) then
                     match callee.kind
                         case Name(name) then
-                            if self.typed.contains(name) then
+                            if self.typed.contains(name) and not self.locals.contains(name) then
                                 self.note("write the types: ${name} of ...(...)");
                             end
                         else

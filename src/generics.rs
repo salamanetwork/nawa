@@ -17,6 +17,7 @@ struct Instances {
     queue: Vec<Class>,
     functions: HashMap<String, Function>, // The generic ones
     typed: HashSet<String>,               // Those that only work with their types written
+    locals: HashSet<String>, // Of the function being walked: they are not those
     made: Vec<Function>,
     open: Vec<String>, // Generic names of the function being walked
     line: usize,
@@ -38,6 +39,7 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
         templates: HashMap::new(),
         done: HashSet::new(),
         queue: Vec::new(),
+        locals: HashSet::new(),
         functions: HashMap::new(),
         typed: HashSet::new(),
         made: Vec::new(),
@@ -72,6 +74,8 @@ pub fn expand(program: &mut Program) -> Result<(), (usize, String)> {
     for i in &mut program.interfaces {
         i.methods.iter_mut().for_each(|f| visit::function(&mut found, f));
     }
+    // Outside a function there are no local names
+    found.locals.clear();
     program.consts.iter_mut().for_each(|c| visit::field(&mut found, c));
     visit::block(&mut found, &mut program.statements);
     program.tests.iter_mut().for_each(|f| visit::function(&mut found, f));
@@ -108,6 +112,7 @@ pub fn add(
         templates: HashMap::from([(template.name.clone(), template.clone())]),
         done: std::mem::take(there),
         queue: Vec::new(),
+        locals: HashSet::new(),
         functions: HashMap::new(),
         typed: HashSet::new(),
         made: Vec::new(),
@@ -296,6 +301,10 @@ impl Instances {
 }
 
 impl Visit for Instances {
+    fn enter(&mut self, f: &Function) {
+        self.locals = crate::namespaces::locals(f);
+    }
+
     fn line(&mut self, line: usize) {
         self.line = line;
     }
@@ -329,7 +338,7 @@ impl Visit for Instances {
         }
         if let Expr::Call(callee, _) = e {
             if let Expr::Name(name) = &**callee {
-                if self.typed.contains(name) {
+                if self.typed.contains(name) && !self.locals.contains(name) {
                     let message = format!("write the types: {name} of ...(...)");
                     return self.fail(message);
                 }

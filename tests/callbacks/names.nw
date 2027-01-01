@@ -1,0 +1,49 @@
+// A local name wins over a function of the program with the same name, also
+// when that function is a generic one that needs its types written
+import Nawa.IO;
+
+class Box of T
+    public
+        var v as T;
+        function Box(v as T) as Self
+            self.v = v;
+        end
+    end
+end
+
+function pick of T(x as T) as T
+    var b = new Box of T(x);
+    return b.v;
+end
+
+function first of T(items as Array of T) as T
+    var copy as Array of T = [items[0]];
+    return copy[0];
+end
+
+function then_(x as Int) as Int
+    return -1;
+end
+
+function scaled(x as Int, y as Int = 5) as Int
+    return x * 100 + y;
+end
+
+function byParameter(pick as function(Int) as Int, scaled as function(Int) as Int) as Int
+    return pick(1) * 10 + scaled(1);
+end
+
+function main() as Void
+    var next = function(x as Int) as Int => x + 1;
+    echo! byParameter(next, next);
+    echo! "${pick of Int(5)} ${first of Int([7])} ${then_(1)} ${scaled(2)}";
+    // "Nawa.Core.compose" has parameters named "first" and "then_"
+    var both = compose of (Int, Int, Int)(next, function(n as Int) as Int => n * 10);
+    echo! both(1);
+    var pick = function(x as Int) as Int => x + 2;
+    var outer = function(first as function(Int) as Int) as Int => first(3) + pick(3);
+    echo! outer(next);
+    for first in [next] do
+        echo! first(8);
+    end
+end

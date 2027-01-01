@@ -113,7 +113,7 @@ impl Visit for Names<'_> {
 // It collects names anywhere in the function, not per block: simpler, and the
 // only effect is that such a name is never renamed
 // Every name a function declares anywhere in it
-fn locals(f: &Function) -> HashSet<String> {
+pub fn locals(f: &Function) -> HashSet<String> {
     struct Find(HashSet<String>);
     impl Visit for Find {
         fn expr(&mut self, e: &mut Expr) {
