@@ -77,13 +77,14 @@ Several constraints on one parameter, and `Iterable`, are left for a later step.
 `"${value}"` works for every `T` that can be shown, without going through `Any`. It is the supported
 way; `String(value)` stays a conversion of the built-in types.
 
-## 9. Record and struct
+## 9. Record, struct and native record
 
-| | `record` | `struct` |
-| --- | --- | --- |
-| purpose | a value of the program: equality and printing by content | memory laid out as C lays it out |
-| held as | a reference to an immutable object | the fields themselves |
-| generic | yes | no: a C layout must be one fixed layout |
+| | `record` | `struct` | `native record` |
+| --- | --- | --- | --- |
+| purpose | a value: equality and printing by content | a record whose fields may be set through the variable that holds it | memory laid out as C lays it out |
+| generic | yes | yes | no: a C layout must be one fixed layout |
+
+Making generics does not change the C layout rules: only `native record` has one.
 
 ## 10. Not in this milestone
 
