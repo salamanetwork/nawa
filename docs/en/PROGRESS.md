@@ -18,7 +18,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M5 encapsulation and collections | Safe access and `module function` done; the rest open | |
 | M6 module and type extensions | Type extensions of Int, Bool, classes, records (TYPE-EXTENSIONS.md); module extensions and static members open | |
 | M7 operator overloading | Done: arithmetic, unary minus, ordering (OPERATORS-RFC.md) | |
-| M8 integration | Not started | |
+| M8 integration | Stdlib incubation checked, books rebuilt; performance report open | `68f44a4` |
 
 ## Left open in 6.6
 
@@ -29,5 +29,20 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 ## To check a checkpoint
 
 `cargo test --release --no-fail-fast` with `NAWA_CHECK_BUILD=1` and `NAWA_REQUIRE_CLANG=1`, then
-`python3 tools/check_docs.py <nawa> --native`. The PDF books are rebuilt at the end of the work;
-until then they are older than the Markdown.
+`python3 tools/check_docs.py <nawa> --native`. The PDF books are rebuilt with
+`python3 docs/ar/build-pdf.py`.
+
+## The Stdlib incubation check
+
+`stdlib/incubation` (`b464871`) was run read-only with its own `tools/test.py`, on the VM and built,
+through `--module-path`: all 522 examples and the module tests passed. One check of that tool fails:
+it expects the old front end to name `Nawa.Statistics` as a module it cannot compile, but a module
+that is not registered as official is simply unknown to it.
+
+## Next
+
+1. M5: constructor overloading, structural equality, `Float` keys, more read-only views.
+2. M4: explicit types for generic methods, `Box of U` inside a generic method, several constraints,
+   `Iterable`, `Stringifiable`, `Numeric`, cost of specialization.
+3. M6: module extensions and module constants, static members, extensions of generic classes.
+4. M7 and M8: operator benchmarks and performance before and after.
