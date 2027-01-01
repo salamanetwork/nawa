@@ -168,22 +168,37 @@ class Loader
             var names = [""];                               // Of each part; the main file has none
             var imports as Array of Array of String = [];   // What each part imports
             var modules as Map of (String, ModuleInfo) = [:];
-            self.gather(program, parts, names, imports, modules);
-            self.join(program, parts, names, imports, modules);
+            var picks as Array of Array of String = [];     // "module#item" or "module#item=alias"
+            self.gather(program, parts, names, imports, picks, modules);
+            self.join(program, parts, names, imports, picks, modules);
             return program;
         end
 
         // Follows the imports of the parts that "imports" does not have yet
         function gather(program as ProgramTree, parts as Array of ProgramTree,
                         names as Array of String, imports as Array of Array of String,
+                        picks as Array of Array of String,
                         modules as Map of (String, ModuleInfo)) as Void throws LoadError
             var next = imports.length;
             while next < parts.length do
                 var wanted as Array of String = [];
-                for written in parts[next].imports do
+                var picked as Array of String = [];
+                var list as Array of String = [];
+                for raw in parts[next].imports do
+                    self.normalize(raw, list, picked);
+                end
+                for entry_ in list do
+                    var written = entry_;
+                    var only = written.startsWith("?");     // Single things only
+                    if only then
+                        written = written[1..<written.length];
+                    end
                     if written.startsWith("Nawa.") then
                         // One of a module path is a file this one imports, too
-                        if self.official(written, program, parts, names, modules) then
+                        // A standard module is listed only for its "as"
+                        var listed = self.official(written, program, parts, names, modules)
+                            or written.indexOf("=") != null;
+                        if listed and not only then
                             wanted.add(written);
                         end
                         continue;
@@ -209,11 +224,69 @@ class Loader
                     if plain and info != null then
                         info.apart = false;
                     end
-                    wanted.add(written);
+                    if not only then
+                        wanted.add(written);
+                    end
                 end
                 imports.add(wanted);
+                picks.add(picked);
                 next += 1;
             end
+        end
+
+        // Is there a module of this name?
+        function isModule(path as String) as Bool
+            if path.startsWith("Nawa.") then
+                return standardModules().contains(path[5..<path.length])
+                    or self.inModulePaths(path).length > 0;
+            end
+            return File.exists(self.folder + path.replace(".", "/") + ".nw");
+        end
+
+        // One entry the parser kept (see Parser.importLine), as what it means:
+        // modules to read, in "list", and single things taken from one, in
+        // "picked". A module that only single things are taken from is read too
+        function normalize(raw as String, list as Array of String, picked as Array of String) as Void throws LoadError
+            if raw == "Nawa.*" then
+                // Not FFI: it is only for built programs, and is asked by name
+                for name in standardModules() do
+                    if name != "FFI" then
+                        list.add("Nawa.${name}");
+                    end
+                end
+                return;
+            end
+            var path = raw;
+            var alias = "";
+            var equals = raw.indexOf("=");
+            if equals != null then
+                path = raw[0..<equals];
+                alias = raw[equals..<raw.length];
+            end
+            if not path.endsWith("?") then
+                list.add(raw);
+                return;
+            end
+            path = path[0..<path.length - 1];
+            if self.isModule(path) then
+                list.add(path + alias);
+                return;
+            end
+            var cut = -1;
+            for i in 0..<path.length do
+                if path[i] == '.' then
+                    cut = i;
+                end
+            end
+            var module = "";
+            if cut > 0 then
+                module = path[0..<cut];
+            end
+            if not self.isModule(module) then
+                throw new LoadError("1:1: there is no module '${path}'");
+            end
+            picked.add("${module}#${path[cut + 1..<path.length]}${alias}");
+            list.add("?" + module);
         end
 
         // "import Nawa.X": a module of the standard library is added later by
@@ -228,7 +301,7 @@ class Loader
             end
             var found = self.inModulePaths(module);
             if standardModules().contains(module[5..<module.length]) then
-                program.addImports(written);
+                program.addImports(module);
                 // Never quietly: the file that has an official name is not read
                 for file in found do
                     if not self.noted.contains(file) then
@@ -239,14 +312,11 @@ class Loader
                 return false;
             end
             if found.length == 0 then
-                program.addImports(written);            // "link" reports it
+                program.addImports(module);             // "link" reports it
                 return false;
             end
             if found.length > 1 then
                 throw new LoadError("1:1: module '${module}' is in two module paths: ${found[0]} and ${found[1]}");
-            end
-            if at != null then
-                throw new LoadError("1:1: a 'Nawa' module has no 'as'");
             end
             if not modules.has(module) then
                 var part = self.readFile(module, found[0]);
@@ -307,6 +377,7 @@ class Loader
 
         function join(program as ProgramTree, parts as Array of ProgramTree,
                       names as Array of String, imports as Array of Array of String,
+                      picks as Array of Array of String,
                       modules as Map of (String, ModuleInfo)) as Void throws LoadError
             // Names are resolved only now: "as" must know what the other file declares
             var public_ = new Set of String();
@@ -321,11 +392,34 @@ class Loader
                     end
                 end
             end
+            // What the standard modules declare, for "as" and for single things
+            for i in 0..<self.shelf.length do
+                var info = shown(self.shelf[i]);
+                info.apart = false;
+                modules[self.shelfNames[i]] = info;
+            end
+            var statics as Map of (String, Set of String) = [:];
+            for part in self.shelf do
+                for c in part.classes do
+                    var members = new Set of String();
+                    for m in c.staticMethods do
+                        members.add(m.code.name);
+                    end
+                    for s in c.statics do
+                        members.add(s.name);
+                    end
+                    statics[c.name] = members;
+                end
+            end
             for i in 0..<parts.length do
                 var problem = checkSignatures(parts[i]);
+                var forbidden = forbiddenTo(i, all, allNames, public_);
+                var renames as Map of (String, String) = [:];
                 if problem == "" then
-                    problem = resolveNames(parts[i], names[i], imports[i], modules,
-                                           forbiddenTo(i, all, allNames, public_));
+                    problem = takeSingle(parts[i], imports[i], picks[i], modules, renames, forbidden, statics);
+                end
+                if problem == "" then
+                    problem = resolveNames(parts[i], names[i], imports[i], modules, forbidden, renames);
                 end
                 if problem != "" then
                     throw new LoadError(problem);
@@ -339,8 +433,9 @@ class Loader
             for i in 0..<self.shelf.length do
                 var problem = checkSignatures(self.shelf[i]);
                 if problem == "" then
+                    var unnamed as Map of (String, String) = [:];
                     problem = resolveNames(self.shelf[i], self.shelfNames[i], none, apart,
-                                           forbiddenTo(i, self.shelf, self.shelfNames, public_));
+                                           forbiddenTo(i, self.shelf, self.shelfNames, public_), unnamed);
                 end
                 if problem != "" then
                     throw new LoadError(problem);
@@ -364,6 +459,7 @@ class Loader
             var parts as Array of ProgramTree = [];
             var names as Array of String = [];
             var imports as Array of Array of String = [];
+            var picks as Array of Array of String = [];
             var modules as Map of (String, ModuleInfo) = [:];
             for i in 0..<count do
                 var path = "${folder}/input-${i}.nw";
@@ -380,9 +476,9 @@ class Loader
                 end
                 parts.add(input);
                 names.add("");
-                self.gather(program, parts, names, imports, modules);
+                self.gather(program, parts, names, imports, picks, modules);
             end
-            self.join(program, parts, names, imports, modules);
+            self.join(program, parts, names, imports, picks, modules);
             self.link(program);
             return program;
         end
@@ -550,6 +646,123 @@ function shown(part as ProgramTree) as ModuleInfo
     var info = new ModuleInfo(open_);
     info.hidden = hidden;
     return info;
+end
+
+// The single things one file takes ("module#item" or "module#item=alias"):
+// "renames" gets the local names that stand for another, "forbidden" what else
+// those modules of the program declare, unless the file also imports them whole.
+// Standard modules stay visible to the whole program. Gives the mistake, or ""
+function takeSingle(part as ProgramTree, wanted as Array of String, picked as Array of String,
+                    modules as Map of (String, ModuleInfo), renames as Map of (String, String),
+                    forbidden as Map of (String, String),
+                    statics as Map of (String, Set of String)) as String
+    var from_ as Map of (String, String) = [:];     // Local name, and "module.item"
+    var mine = declared(part);
+    for one in wanted do
+        var at = one.indexOf("=");
+        if at != null then
+            var alias = one[at + 1..<one.length];
+            var target = one[0..<at];
+            if (from_[alias] ?? target) != target then
+                return "1:1: '${alias}' is imported twice, as '${from_[alias] ?? ""}' and as '${target}'";
+            end
+            from_[alias] = target;
+        end
+    end
+    var whole = new Set of String();
+    for one in wanted do
+        var at = one.indexOf("=");
+        if at != null then
+            whole.add(one[0..<at]);
+        else
+            whole.add(one);
+        end
+    end
+    var taken = new Set of String();
+    var partial = new Set of String();
+    for one in picked do
+        var hash = one.indexOf("#");
+        var module = "";
+        var item = "";
+        var alias = "";
+        if hash != null then
+            module = one[0..<hash];
+            item = one[hash + 1..<one.length];
+        end
+        var equals = item.indexOf("=");
+        if equals != null then
+            alias = item[equals + 1..<item.length];
+            item = item[0..<equals];
+        end
+        var info = modules[module];
+        var apart = false;
+        // "import sin from Nawa.Math;": a static of the class named as the module
+        var member = "";
+        if info != null and module.startsWith("Nawa.") and not info.names.contains(item) then
+            var owner = module[5..<module.length];
+            var known = statics[owner];
+            if known != null and known.contains(item) then
+                member = "${owner}#${item}";
+            end
+        end
+        if member != "" then
+            var local = item;
+            if alias != "" then
+                local = alias;
+            end
+            if (from_[local] ?? member) != member or mine.contains(local) then
+                return "1:1: '${local}' is imported twice, or also declared in this file";
+            end
+            from_[local] = member;
+            renames[local] = member;
+            continue;
+        end
+        if info != null then
+            if info.hidden.contains(item) then
+                return "1:1: '${item}' is private to module '${module}'";
+            end
+            if not info.names.contains(item) then
+                return "1:1: module '${module}' has no '${item}'";
+            end
+            apart = info.apart;
+        end
+        var local = item;
+        if alias != "" then
+            local = alias;
+        end
+        var target = "${module}.${item}";
+        if (from_[local] ?? target) != target then
+            return "1:1: '${local}' is imported twice, as '${from_[local] ?? ""}' and as '${target}'";
+        end
+        from_[local] = target;
+        if mine.contains(local) then
+            return "1:1: '${local}' is imported and also declared in this file";
+        end
+        var real = item;
+        if apart then
+            real = target;
+        end
+        if real != local then
+            renames[local] = real;
+        end
+        if not apart then
+            taken.add(item);
+        end
+        if not module.startsWith("Nawa.") and not whole.contains(module) then
+            partial.add(module);
+        end
+    end
+    for module in partial.items() do
+        var info = modules[module];
+        if info != null then
+            for name in info.names.items() do
+                if not taken.contains(name) and not mine.contains(name) then
+                    forbidden[name] = "?" + module;
+                end
+            end
+        end
+    end
+    return "";
 end
 
 // The names that file "at" may not use: what other files declare "private",

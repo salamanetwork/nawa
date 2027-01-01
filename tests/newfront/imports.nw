@@ -1,0 +1,13 @@
+// The forms of "import"
+import Nawa.IO;
+import Nawa.File as fs;
+import { sin as sine, sqrt, } from Nawa.Math;
+import File as Native from Nawa.File;
+import total from impshop.Order;
+import { Item as Thing, Rate } from impshop.Order;
+
+function main()
+    echo! "${total(3)} ${Rate} ${new Thing().n}";
+    echo! sine(0.0) < 1.0; echo! sqrt(16.0);
+    echo! Native.exists("/nonexistent") or fs.File.exists("/nonexistent");
+end

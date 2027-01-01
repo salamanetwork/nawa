@@ -2963,3 +2963,18 @@ end
 function main()
     new C("x");
 end
+---
+// module 'Nawa.Math' has no 'nothing'
+import nothing from Nawa.Math;
+function main()
+end
+---
+// there is no module 'Nawa.Nothing.x'
+import x from Nawa.Nothing;
+function main()
+end
+---
+// 'x' is imported twice
+import { sin as x, cos as x } from Nawa.Math;
+function main()
+end

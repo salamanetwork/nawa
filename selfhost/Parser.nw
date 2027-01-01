@@ -876,26 +876,100 @@ class Parser
             return program;
         end
 
-        // "import shop.Order as o;" is kept as "shop.Order=o". "package" lines
-        // are read and not kept
+        // Every form of "import" is kept as entries "path", "path=alias" and, for
+        // what is named "from" somewhere, "path?" and "path?=alias": the loader
+        // tells whether the last name of such a path is a module or one thing
+        // of a module. "package" lines are read and not kept
+        //
+        //   import Nawa.Math;              import Nawa.*;
+        //   import Nawa.IO as io;          import File as Native from Nawa.IO;
+        //   import { sin, cos } from Nawa.Math;
+        //   import { Math, IO.{File, Directory}, } from Nawa;
+        //   import { Nawa.Math, shop.Order };
         function importLine(program as ProgramTree, isImport as Bool) throws ParseError
+            if isImport and self.eat("LBrace") then
+                var members as Array of String = [];
+                self.importGroup("", members);
+                var root = "";
+                if self.isName("from") then
+                    self.advance();
+                    root = self.dotted_();
+                end
+                self.semicolon();
+                for member in members do
+                    program.addImports(entry(root, member));
+                end
+                return;
+            end
             var module = self.name();
             while self.eat("Dot") do
-                // "import Nawa.Types.*;"
+                // "import Nawa.Types.*;" is that module; "import Nawa.*;" is all
                 if isImport and self.eat("Star") then
+                    if module == "Nawa" then
+                        module = "Nawa.*";
+                    end
                     break;
+                end
+                // "import Nawa.{IO, Math};"
+                if isImport and self.eat("LBrace") then
+                    var several as Array of String = [];
+                    self.importGroup(module + ".", several);
+                    self.semicolon();
+                    for member in several do
+                        program.addImports(member);
+                    end
+                    return;
                 end
                 module += "." + self.name();
             end
             if isImport and self.word("as") then
-                if module.startsWith("Nawa.") then
-                    throw self.fail("a standard module has no 'as'");
-                end
                 module += "=" + self.name();
+            end
+            var root = "";
+            if isImport and self.isName("from") then
+                self.advance();
+                root = self.dotted_();
             end
             self.semicolon();
             if isImport then
-                program.addImports(module);
+                program.addImports(entry(root, module));
+            end
+        end
+
+        function dotted_() as String throws ParseError
+            var made = self.name();
+            while self.eat("Dot") do
+                made += "." + self.name();
+            end
+            return made;
+        end
+
+        // What is between "{" and "}": "a", "a as b", "a.{b, c}", with "," between
+        // and one more "," allowed at the end
+        function importGroup(prefix as String, into as Array of String) as Void throws ParseError
+            while not self.eat("RBrace") do
+                var path = prefix + self.name();
+                var nested = false;
+                while self.eat("Dot") do
+                    if self.eat("LBrace") then
+                        self.importGroup(path + ".", into);
+                        nested = true;
+                        break;
+                    end
+                    path += "." + self.name();
+                end
+                if not nested then
+                    if self.word("as") then
+                        path += "=" + self.name();
+                    end
+                    into.add(path);
+                end
+                if not self.eat("Comma") then
+                    if not self.eat("RBrace") then
+                        throw self.fail("expected ',' or '}'");
+                    end
+                    return;
+                end
             end
         end
 
@@ -3581,6 +3655,18 @@ function recordClass(name as String, params as Array of ParamDecl, line as Int) 
     made.isRecord = true;
     addRecordParts(made, params);
     return made;
+end
+
+// One entry of "import": "member" is "path" or "path=alias", named "from" root
+function entry(root as String, member as String) as String
+    if root == "" then
+        return member;
+    end
+    var at = member.indexOf("=");
+    if at != null then
+        return "${root}.${member[0..<at]}?${member[at..<member.length]}";
+    end
+    return "${root}.${member}?";
 end
 
 // Does this body start with "self(...)"?

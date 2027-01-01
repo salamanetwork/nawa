@@ -212,6 +212,11 @@ class Names inherits Walker
                 if module != "" and name.startsWith(module + ".") then
                     plain = name[module.length + 1..<name.length];
                 end
+                if module.startsWith("?") then
+                    self.problem = "'${name}' is not imported: add it to the import from '${module[1..<module.length]}'";
+                    self.problemLine = self.line;
+                    return;
+                end
                 var where = "the main file";
                 if module != "" then
                     where = "module '${module}'";
@@ -322,6 +327,12 @@ class Names inherits Walker
                 case Name(name) then
                     var full = self.own[name];
                     if not self.locals.contains(name) and full != null then
+                        // "Math#sin": an imported static
+                        var mark = full.indexOf("#");
+                        if mark != null then
+                            var owner_ = node(ExprKind.Name(full[0..<mark]));
+                            return node(ExprKind.Member(owner_, full[mark + 1..<full.length]));
+                        end
                         return node(ExprKind.Name(full));
                     end
                     if not self.locals.contains(name) then
@@ -392,7 +403,8 @@ end
 // Gives the mistake as "<line>:1: <message>", or "" when there is none
 function resolveNames(part as ProgramTree, module as String, wanted as Array of String,
                       modules as Map of (String, ModuleInfo),
-                      forbidden as Map of (String, String)) as String
+                      forbidden as Map of (String, String),
+                      renames as Map of (String, String)) as String
     var own as Map of (String, String) = [:];
     var info = modules[module];
     if info != null then
@@ -417,6 +429,9 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         if at != null then
             aliases[one[at + 1..<one.length]] = one[0..<at];
         end
+    end
+    for local in renames.keys() do
+        own[local] = renames[local] ?? "";
     end
     // The usual case: no "as" anywhere, so nothing to do
     if own.length == 0 and aliases.length == 0 and forbidden.length == 0 then
