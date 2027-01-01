@@ -21,7 +21,7 @@ fn nawa(words: &[&str], front: Option<&Path>) -> Output {
     command.current_dir(root()).env("NAWA_LIBRARY", root().join("lib/Nawa")).output().unwrap()
 }
 
-const PROGRAMS: [&str; 4] = ["names", "captures", "values", "generic"];
+const PROGRAMS: [&str; 5] = ["names", "captures", "values", "generic", "workload"];
 
 fn wanted(name: &str) -> String {
     std::fs::read_to_string(root().join(format!("tests/callbacks/{name}.expected"))).unwrap().replace('\r', "")

@@ -1,0 +1,258 @@
+// Algorithms written in Nawa that take their rules as callbacks
+import Nawa.IO;
+import Nawa.Math;
+
+record Item(name as String, rank as Int);
+
+class Vertex
+    public
+        var name as String = "";
+        var edges as Array of Int = [];
+
+        function Vertex(name as String) as Self
+            self.name = name;
+        end
+
+        function link(to as Int) as Void
+            self.edges.add(to);
+        end
+    end
+end
+
+// A user generic type that holds its ordering
+class Queue of T
+    private
+        var items as Array of T = [];
+        var less as function(T, T) as Bool;
+    end
+
+    public
+        function Queue(less as function(T, T) as Bool) as Self
+            self.less = less;
+        end
+
+        function push(item as T) as Void
+            self.items.add(item);
+            var at = self.items.length - 1;
+            while at > 0 do
+                var above = (at - 1) / 2;
+                if not self.less(self.items[at], self.items[above]) then
+                    break;
+                end
+                self.swap(at, above);
+                at = above;
+            end
+        end
+
+        function pop() as T?
+            if self.items.length == 0 then
+                return null;
+            end
+            var first = self.items[0];
+            var last = self.items.removeAt(self.items.length - 1);
+            if self.items.length > 0 then
+                self.items[0] = last;
+                var at = 0;
+                while true do
+                    var best = at;
+                    for child in 2 * at + 1..2 * at + 2 do
+                        if child < self.items.length and self.less(self.items[child], self.items[best]) then
+                            best = child;
+                        end
+                    end
+                    if best == at then
+                        break;
+                    end
+                    self.swap(at, best);
+                    at = best;
+                end
+            end
+            return first;
+        end
+
+        function swap(a as Int, b as Int) as Void
+            var held = self.items[a];
+            self.items[a] = self.items[b];
+            self.items[b] = held;
+        end
+    end
+end
+
+// Stable: of two equal items the one that came first stays first
+function mergeSort of T(items as Array of T, less as function(T, T) as Bool) as Array of T
+    if items.length < 2 then
+        return items.copy();
+    end
+    var half = items.length / 2;
+    var left = mergeSort of T(items[0..<half], less);
+    var right = mergeSort of T(items[half..<items.length], less);
+    var out as Array of T = [];
+    var i = 0;
+    var j = 0;
+    while i < left.length and j < right.length do
+        if less(right[j], left[i]) then
+            out.add(right[j]);
+            j += 1;
+        else
+            out.add(left[i]);
+            i += 1;
+        end
+    end
+    for k in i..<left.length do
+        out.add(left[k]);
+    end
+    for k in j..<right.length do
+        out.add(right[k]);
+    end
+    return out;
+end
+
+function sortByKey of (T, K as Comparable)(items as Array of T, key as function(T) as K) as Array of T
+    return mergeSort of T(items, function(a as T, b as T) as Bool => key(a) < key(b));
+end
+
+// "compare" is negative below the wanted place, zero on it and positive above
+function search of T(items as Array of T, compare as function(T) as Int) as Int
+    var low = 0;
+    var high = items.length - 1;
+    while low <= high do
+        var middle = low + (high - low) / 2;
+        var found = compare(items[middle]);
+        if found == 0 then
+            return middle;
+        end
+        if found < 0 then
+            low = middle + 1;
+        else
+            high = middle - 1;
+        end
+    end
+    return -1;
+end
+
+function distinct of T(items as Array of T, same as function(T, T) as Bool) as Array of T
+    var out as Array of T = [];
+    for item in items do
+        var seen = false;
+        for kept in out do
+            if same(kept, item) then
+                seen = true;
+                break;
+            end
+        end
+        if not seen then
+            out.add(item);
+        end
+    end
+    return out;
+end
+
+function walk(graph as Array of Vertex, at as Int, seen as Array of Bool, enter as function(Vertex) as Void, leave as function(Vertex) as Void) as Void
+    if seen[at] then
+        return;
+    end
+    seen[at] = true;
+    enter(graph[at]);
+    for next in graph[at].edges do
+        walk(graph, next, seen, enter, leave);
+    end
+    leave(graph[at]);
+end
+
+// Best first. "budget" limits the nodes this search opens; it says nothing
+// about the work done inside the callbacks
+function reach of T(start as T, neighbours as function(T) as Array of T, cost as function(T) as Int, done as function(T) as Bool, budget as Int) as T?
+    var queue = new Queue of T(function(a as T, b as T) as Bool => cost(a) < cost(b));
+    queue.push(start);
+    var opened = 0;
+    while opened < budget do
+        var best = queue.pop();
+        if best == null then
+            return null;
+        end
+        if done(best) then
+            return best;
+        end
+        opened += 1;
+        for next in neighbours(best) do
+            queue.push(next);
+        end
+    end
+    return null;
+end
+
+class Bus of T
+    private
+        var handlers as Map of (String, Array of function(T) as Void) = [:];
+    end
+
+    public
+        function on(topic as String, handler as function(T) as Void) as Void
+            var list = self.handlers[topic];
+            if list == null then
+                var made as Array of function(T) as Void = [handler];
+                self.handlers[topic] = made;
+            else
+                list.add(handler);
+            end
+        end
+
+        function send(topic as String, value as T) as Int
+            var list = self.handlers[topic];
+            if list == null then
+                return 0;
+            end
+            for handler in list do
+                handler(value);
+            end
+            return list.length;
+        end
+    end
+end
+
+function andThen of (A, B, C)(first as function(A) as B, second as function(B) as C) as function(A) as C
+    return function(value as A) as C => second(first(value));
+end
+
+function main() as Void
+    var items = [new Item("d", 2), new Item("a", 1), new Item("c", 2), new Item("b", 1)];
+    var ranked = mergeSort of Item(items, function(a as Item, b as Item) as Bool => a.rank < b.rank);
+    echo! ranked.map(function(i) => i.name);
+    echo! sortByKey of (Item, String)(items, function(i as Item) as String => i.name).map(function(i) => i.name);
+    echo! mergeSort of Int([5, 2, 9, 1, 5], function(a, b) => a > b);
+
+    var numbers = [2, 3, 5, 7, 11, 13];
+    echo! "${search(numbers, function(n) => n - 11)} ${search(numbers, function(n) => n - 4)}";
+    echo! numbers.filter(function(n) => n % 2 == 1).map(function(n) => n * n).reduce(0, function(a, b) => a + b);
+    echo! distinct(["a", "A", "b", "a"], function(a as String, b as String) as Bool => a.toLower() == b.toLower());
+
+    var graph = [new Vertex("r"), new Vertex("s"), new Vertex("t"), new Vertex("u")];
+    graph[0].link(1);
+    graph[0].link(2);
+    graph[1].link(3);
+    graph[2].link(3);
+    var order as Array of String = [];
+    var seen = [false, false, false, false];
+    walk(graph, 0, seen, function(v) => order.add("+" + v.name), function(v) => order.add("-" + v.name));
+    echo! order;
+
+    var goal = 37;
+    var found = reach of Int(1,
+        function(n as Int) as Array of Int => [n + 1, n * 2],
+        function(n as Int) as Int => Math.abs(goal - n),
+        function(n as Int) as Bool => n == goal, 200);
+    echo! found ?? -1;
+
+    var bus = new Bus of Int();
+    var total = 0;
+    bus.on("add", function(n as Int) as Void
+        total += n;
+    end);
+    bus.on("add", function(n as Int) as Void
+        total += n * 10;
+    end);
+    echo! "${bus.send("add", 4)} ${bus.send("none", 1)} ${total}";
+
+    var label = andThen(function(i as Item) as Int => i.rank * 3, function(n as Int) as String => "rank ${n}");
+    echo! label(items[0]);
+end
