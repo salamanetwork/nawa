@@ -15,8 +15,15 @@ The VM, the native runtime and the module reader are Rust, without external crat
 
 ```mermaid
 flowchart LR
-    S[".nw files"] --> L["Loader"] --> P["Lexer / Parser<br>AST"] --> F["passes and checker"] --> N["NIR"]
-    N --> M["module (text)"] --> R["Rust: read, check"] --> B["bytecode"] --> V["VM + GC"]
+    subgraph front["front end written in Nawa"]
+        direction TB
+        S[".nw files"] --> L["Loader"] --> P["Lexer / Parser<br>AST"] --> F["passes and checker"] --> N["NIR"]
+    end
+    subgraph run["run time in Rust"]
+        direction TB
+        M["module (text)"] --> R["read, check"] --> B["bytecode"] --> V["VM + GC"]
+    end
+    front --> run
 ```
 
 ## Source to a native program
