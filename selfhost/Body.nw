@@ -269,11 +269,13 @@ class Checker inherits Rules
             if isSelf(object) and me != null and me.tag() == "Object" then
                 throw new CheckError("an extension cannot change a field of ${me.show()}");
             end
-            if self.inLambda and isSelf(object) then
+            // "self#" is "self" in a constructor that starts with self(...)
+            var made = namedBy(object) == "self#";
+            if self.inLambda and (isSelf(object) or made) then
                 throw new CheckError("a function value cannot change 'self'");
             end
             var owner = self.typeName(object);
-            if not isSelf(object) and not (owner != "" and self.currentClass() == owner) then
+            if not isSelf(object) and not made and not (owner != "" and self.currentClass() == owner) then
                 throw new CheckError("only the owner can change this (use 'self', or be inside the class)");
             end
         end
@@ -929,6 +931,7 @@ class Checker inherits Rules
                 self.unsafeDepth = 1;
             end
             self.line = f.line;
+            self.reading = f.name;
             self.constructing = constructor;
             var written = f.returns[0];
             var start = Ty.TVoid;
@@ -2782,6 +2785,13 @@ class Checker inherits Rules
                     end
                     return self.fieldType(e, object, name);
                 case NewObject(owner, args, types) then
+                    var other = self.otherConstructor(e, owner, args);
+                    if other != "" then
+                        var names as Array of String = [];
+                        var kinds as Array of TypeRef = [];
+                        self.globals.addRequest(new Request(e, "ctor|" + other, names, kinds, self.line));
+                        return Ty.TObject(owner);
+                    end
                     return self.newType(owner, args);
                 case Call(callee, args) then
                     return self.callType(e, callee, args);
@@ -3262,6 +3272,89 @@ class Checker inherits Rules
                 throw new CheckError("'${owner}' takes no arguments");
             end
             return Ty.TObject(owner);
+        end
+
+        // Which constructor "new owner(args)" means, when the class has several:
+        // "" for the first one (the one without "self(...)"), else the name of
+        // the static function that stands for another. The one that fits the
+        // values is taken; among several, the one that needs the fewest
+        // defaults, then the one whose types are the values' own
+        function otherConstructor(e as Expr, owner as String, args as Array of Arg) as String throws CheckError
+            var info = self.globals.classes[owner];
+            if info == null then
+                return "";
+            end
+            var others as Array of MethodDecl = [];
+            for one in info.def.staticMethods do
+                if one.code.name.startsWith(owner + "#") then
+                    others.add(one);
+                end
+            end
+            if others.length == 0 then
+                return "";
+            end
+            var main = info.constructor();
+            if main != null then
+                others.add(main);
+            end
+            var given as Array of Ty = [];
+            for one in args do
+                given.add(self.typeOf(one.value));
+            end
+            var best = "";
+            var bestScore = -1;
+            var tied = false;
+            var firstError = "";
+            for one in others do
+                var score = 0;
+                try
+                    self.arguments(one.code, args);
+                    var ordered = orderArgs(one.code, args);
+                    var reader = new Checker(self.globals, null);
+                    for i in 0..<one.code.params.length do
+                        if ordered[i].length == 0 then
+                            score += 0;
+                        else
+                            score += 1000;      // Fewer defaults wins
+                            if self.typeOf(ordered[i][0]).name() == reader.resolve(one.code.params[i].kind).name() then
+                                score += 1;
+                            end
+                        end
+                    end
+                    score = score - 1000 * one.code.params.length + 1000000;
+                catch wrong as CheckError
+                    if firstError == "" then
+                        firstError = wrong.message;
+                    end
+                    continue;
+                end
+                if score > bestScore then
+                    best = one.code.name;
+                    bestScore = score;
+                    tied = false;
+                else if score == bestScore then
+                    tied = true;
+                end
+            end
+            if bestScore < 0 then
+                throw new CheckError("no constructor of '${owner}' takes these values (${firstError})");
+            end
+            if tied then
+                throw new CheckError("'new ${owner}(...)' fits more than one constructor");
+            end
+            if best == owner then
+                return "";
+            end
+            if best == self.reading then
+                throw new CheckError("a constructor of '${owner}' cannot call itself");
+            end
+            for one in others do
+                if one.code.name == best then
+                    self.privateCheck(info.def, one.visible, owner);
+                    self.mayThrow(errorsOf(one.code), "'new ${owner}'");
+                end
+            end
+            return best;
         end
 
         // Every kind of call

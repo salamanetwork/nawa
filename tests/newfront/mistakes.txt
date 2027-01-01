@@ -2943,3 +2943,23 @@ class C
 end
 function main()
 end
+---
+// a constructor of 'C' cannot call itself
+class C
+    public
+        function C(a as Int) end  function C(a as String) self(a); end
+    end
+end
+function main()
+    new C("x");
+end
+---
+// no constructor of 'C' takes these values
+class C
+    public
+        function C(a as Int) end  function C(a as Bool) self(1); end
+    end
+end
+function main()
+    new C("x");
+end

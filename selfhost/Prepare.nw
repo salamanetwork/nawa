@@ -67,6 +67,11 @@ class Rewrite inherits Walker
                         if change.kind == "member" then
                             return node(ExprKind.Member(owner, change.name));
                         end
+                    case NewObject(owner, args, types) then
+                        if change.kind == "ctor" then
+                            var made_ = node(ExprKind.Member(node(ExprKind.Name(owner)), change.name));
+                            return node(ExprKind.Call(made_, args));
+                        end
                     case Spawn(work) then
                         if change.kind == "spawn" then
                             return self.task(change, work);
@@ -397,6 +402,11 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             end
             if request.template == "spawn" then
                 tasks.add(request);
+                continue;
+            end
+            if request.template.startsWith("ctor|") then
+                var chosen = request.template.split("|")[1];
+                changes.add(new Change(request.node, "ctor", chosen, false, request.line));
                 continue;
             end
             // The same template with the same types is copied only once

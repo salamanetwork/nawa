@@ -1914,6 +1914,10 @@ class Parser
             end
             if self.startsFunction() then
                 var made = self.wholeFunction();
+                if made.name == into.name and delegates(made.body) then
+                    self.otherConstructor(made, visible, into);
+                    return;
+                end
                 // A constructor needs no "as Self": it can give nothing else
                 if made.name == into.name and not self.gaveType then
                     made.returns = [namedType("Self")];
@@ -2071,6 +2075,50 @@ class Parser
             end
         end
 
+        // "function C(text as String) self(text.length); ... end": one more
+        // constructor, which starts by making the object with another one. It
+        // becomes the static function "C#1", "C#2"...; the checker picks the
+        // one a "new C(...)" means. So no constructor can leave a field unset
+        function otherConstructor(made as FunctionDecl, visible as Bool, into as ClassDecl) throws ParseError
+            if into.generics.length > 0 then
+                throw self.fail("a generic class has one constructor; give its parameters defaults");
+            end
+            for p in made.params do
+                if p.mode != "" then
+                    throw self.fail("a constructor that starts with self(...) takes its values plainly, not '${p.mode}'");
+                end
+            end
+            var number = 1;
+            for other in into.staticMethods do
+                if other.code.name.startsWith(into.name + "#") then
+                    number += 1;
+                end
+            end
+            var args as Array of Arg = [];
+            match made.body[0].kind
+                case Evaluate(value) then
+                    match value.kind
+                        case Call(callee, given) then
+                            args = given;
+                        else
+                    end
+                else
+            end
+            var object = "self#";
+            var noTypes as Array of TypeRef = [];
+            var first = node(ExprKind.NewObject(into.name, args, noTypes));
+            var body = [new Stmt(made.body[0].line, StmtKind.VarDecl(object, noTypes, [first]))];
+            var walk = new Delegated(object);
+            for i in 1..<made.body.length do
+                body.add(walk.statement(made.body[i]));
+            end
+            body.add(new Stmt(made.line, StmtKind.ReturnWith([node(ExprKind.Name(object))])));
+            made.body = body;
+            made.name = "${into.name}#${number}";
+            made.returns = [namedType(into.name)];
+            into.addStaticMethods(new MethodDecl(made, visible));
+        end
+
         // Is the token that far ahead the start of an accessor modifier?
         function isAccess(ahead as Int) as Bool
             var next = self.peek(ahead);
@@ -2179,7 +2227,12 @@ class Parser
                     if not self.startsFunction() then
                         throw self.fail("expected 'function' or 'end'");
                     end
-                    made.addMethods(new MethodDecl(self.wholeFunction(), true));
+                    var one = self.wholeFunction();
+                    if one.name == name and delegates(one.body) then
+                        self.otherConstructor(one, true, made);
+                        continue;
+                    end
+                    made.addMethods(new MethodDecl(one, true));
                 end
             end
             self.owner_ = outer;
@@ -3528,6 +3581,23 @@ function recordClass(name as String, params as Array of ParamDecl, line as Int) 
     made.isRecord = true;
     addRecordParts(made, params);
     return made;
+end
+
+// Does this body start with "self(...)"?
+function delegates(body as Array of Stmt) as Bool
+    if body.length == 0 then
+        return false;
+    end
+    match body[0].kind
+        case Evaluate(value) then
+            match value.kind
+                case Call(callee, args) then
+                    return callee.kind == ExprKind.SelfRef;
+                else
+            end
+        else
+    end
+    return false;
 end
 
 // Puts those fields and that constructor before what the class already has
