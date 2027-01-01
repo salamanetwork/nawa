@@ -1,0 +1,28 @@
+// A library that C++ gives its own function and "void*" to
+import Nawa.Types.*;
+
+type Step = external function(Int32, context) as Int32;
+
+external function sum_of(data as context, value as external function(context, Int) as Int, count as Int) as Int;
+
+// A NAWA closure given to C from inside a library
+@export
+function library_sum(count as Int) as Int
+    unsafe
+        var bias = 100;
+        return sum_of(function(i) => i + bias, count);
+    end
+end
+
+@export
+function apply_steps(step as Step, data as RawPointer, count as Int32) as Int32
+    unsafe
+        var total = Int32(0);
+        var i = 0;
+        while i < Int(count) do
+            total = step.call(Int32(i), data);
+            i += 1;
+        end
+        return total;
+    end
+end

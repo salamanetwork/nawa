@@ -67,6 +67,7 @@ fn state<T>(use_it: impl FnOnce(&mut State) -> T) -> T {
 pub extern "C" fn nawa_rt_tasks(
     selves: *mut usize, error: *mut usize, roots: *mut usize, oldest: usize,
 ) {
+    crate::callback::owner();
     state(|s| {
         s.selves = selves as usize;
         s.error = error as usize;
@@ -140,6 +141,10 @@ fn running(s: &mut State) -> Box<Task> {
 // later.
 // Puts the running task away and runs the next one
 fn switch(why: Why, line: i64) {
+    // C's frames are on the stack of a callback: no other task may run now
+    if crate::callback::inside() {
+        crate::fail(line, "a C callback cannot wait: another task would run in the middle of a C call");
+    }
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let done = matches!(why, Why::Done);
     let switched = state(|s| {
@@ -269,6 +274,9 @@ pub extern "C" fn nawa_rt_task_pause(line: i64) {
 
 /// "Time.sleep": the others run meanwhile. False when there are none
 pub fn sleep(time: i64, line: i64) -> bool {
+    if crate::callback::inside() {
+        crate::fail(line, "a C callback cannot sleep");
+    }
     let others = state(|s| s.tasks.others());
     if others {
         switch(Why::Sleep(time), line);

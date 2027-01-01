@@ -194,6 +194,7 @@ class CHeader
         var forward as StringBuilder = new StringBuilder();
         var records as StringBuilder = new StringBuilder();
         var functions as StringBuilder = new StringBuilder();
+        var functionNames as Map of (String, String) = [:];
     end
 
     public
@@ -219,12 +220,47 @@ class CHeader
                 end
                 return inner + " *";
             end
+            if t.name.startsWith("external function(") then
+                return self.functionType(t.name);
+            end
             var scalar = cScalar(t.name);
             if scalar != "" then
                 return scalar;
             end
             self.record_(t.name);
             return t.name;
+        end
+
+        // A C function pointer is written once, as a "typedef"
+        function functionType(name as String) as String throws CheckError
+            var found = self.functionNames[name];
+            if found != null then
+                return found;
+            end
+            var t = self.needed[name];
+            if t == null then
+                throw new CheckError("no C type for ${name}");
+            end
+            var params as Array of String = [];
+            for one in t.items do
+                if one.name == "context" then
+                    params.add("void *");
+                else
+                    params.add(self.typeOf(one));
+                end
+            end
+            var gives = "void";
+            if t.inner[0].name != "Void" then
+                gives = self.typeOf(t.inner[0]);
+            end
+            var list = "void";
+            if params.length > 0 then
+                list = params.joinText(", ");
+            end
+            var made = "nawa_function_${self.functionNames.length + 1}";
+            self.functionNames[name] = made;
+            self.forward.add("typedef ${gives} (*${made})(${list});\n");
+            return made;
         end
 
         // "typedef struct" and the checks that C lays it out as NAWA does. A

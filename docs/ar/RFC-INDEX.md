@@ -41,8 +41,8 @@
 | [الثبات](IMMUTABILITY-RFC.md) | نُفّذ الخيار A: [عروض القراءة فقط](READ-ONLY.md) | |
 | [خارطة NUCA](NUCA-ROADMAP.md) | مقترحة (مسجّلة فقط) | |
 | [السلوك](SEMANTICS.md) | مرجع ملزم | |
-| [قيم الدوال: نقاط تصميم مفتوحة](CALLBACK-CONTRACTS-RFC.md) | مقترح لم يُعتمد | لا يوجد |
-| [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md) | مقترح لم يُعتمد | لا يوجد |
+| [قيم الدوال: نقاط تصميم مفتوحة](CALLBACK-CONTRACTS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
+| [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)

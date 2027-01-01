@@ -6,6 +6,11 @@
 
 ## غير منشور
 
+### callbacks من C ‏(FFI المرحلة 3)
+- `external function(...) as T` مؤشر دالة في C، و `context` تحمل الـ `void*`. تمرر البرامج المبنية
+  closures ودوال Nawa العليا إلى C طوال الاستدعاء، وتستدعي مؤشرات دوال C:
+  [FFI المرحلة 3](docs/ar/FFI-CALLBACKS-RFC.md).
+
 ### الموديولات التجريبية والتوزيعة
 - يترجم `--module-path <folder>` الموديول `Nawa.X` من `<folder>/Nawa/X.nw`، بطلب صريح فقط:
   [الموديولات التجريبية](docs/ar/MODULE-PATH.md).

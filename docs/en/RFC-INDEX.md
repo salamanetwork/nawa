@@ -45,7 +45,7 @@ Testing, Limitations, Open questions, Commits.
 | [NUCA roadmap](NUCA-ROADMAP.md) | Proposed (registered only) | |
 | [Semantics](SEMANTICS.md) | Binding reference | |
 | [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed, not approved | none |
-| [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md) | Proposed, not approved | none |
+| [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md) | Approved; synchronous callbacks implemented | `tests/foreign_callbacks.rs` |
 | [Roadmap](ROADMAP.md) | Approved | |
 
 ## Historical records (kept, not maintained)

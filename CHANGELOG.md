@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### C callbacks (FFI Phase 3)
+- `external function(...) as T` is a C function pointer; `context` carries the `void*`. Built programs
+  give NAWA closures and top-level functions to C for the time of a call, and call C function pointers:
+  [FFI Phase 3](docs/en/FFI-CALLBACKS-RFC.md).
+
 ### Experimental modules and distribution
 - `--module-path <folder>` compiles `Nawa.X` from `<folder>/Nawa/X.nw`, only when asked:
   [Experimental modules](docs/en/MODULE-PATH.md).

@@ -68,7 +68,7 @@ and clang marks few of them there; NAWA writes the same marks on both, which is 
 - C reports errors by its results; NAWA does not read `errno` or `GetLastError` (use a wrapper).
 - A C++ exception or `longjmp` passing through NAWA frames is undefined behaviour: the GC's roots and
   `defer` would be skipped. A wrapper must catch everything.
-- A NAWA error never enters C: there are no callbacks, and an [export](#9-exports-phase-2) cannot say `throws`.
+- A NAWA error never enters C: a [callback](FFI-CALLBACKS-RFC.md) cannot say `throws`, and an [export](#9-exports-phase-2) cannot say `throws`.
   A fatal error in an exported function ends the host process.
 - `Env.exit`, fatal errors and C's `exit` end the process without running the others' cleanup.
 - C's `stdout` buffer and NAWA's output are separate; their order may differ.

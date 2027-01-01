@@ -107,7 +107,7 @@ reflection وقت التشغيل، ولم يتغير NIR (الإصدار 5). و�
 
 ## التعامل مع C و C++ ‏(مرتب، مسجل فقط)
 
-1. [الـ callbacks المتزامنة مع C](FFI-CALLBACKS-RFC.md): مقترح ينتظر المراجعة.
+1. [الـ callbacks المتزامنة مع C](FFI-CALLBACKS-RFC.md): منجز. المحتفظ بها تنتظر تصميمًا.
 2. الـ callbacks المحتفَظ بها ودورة حياتها.
 3. الـ records by value.
 4. دوال C المتغيرة الـ arguments.

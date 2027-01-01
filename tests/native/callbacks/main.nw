@@ -1,0 +1,134 @@
+// NAWA functions given to C, and C function pointers called from NAWA
+import Nawa.IO;
+import Nawa.Types.*;
+import Nawa.Memory;
+
+external function sort_with(items as Pointer of Int32, count as UnsignedInteger64,
+    compare as external function(Pointer of Int32, Pointer of Int32, context) as Int32, data as context);
+external function sum_of(data as context, value as external function(context, Int) as Int, count as Int) as Int;
+external function mix(f as external function(Int8, Byte, Short, Word, Int32, UnsignedInteger32, Bool, Float32, Float, context) as Float,
+    data as context) as Float;
+external function narrow(f as external function(Float32, context) as Float32, data as context) as Float32;
+external function tiny(f as external function(Int8, context) as Int8, data as context) as Int8;
+external function both(first as external function(context) as Int,
+    second as external function(Int, context) as Void, data as context) as Int;
+external function apart(a as external function(context) as Int, one as context of a,
+    b as external function(context) as Int, two as context of b) as Int;
+type Maybe = external function(context) as Int;
+external function maybe(f as Maybe?, data as context) as Int;
+external function apply(f as external function(Int) as Int, value as Int) as Int;
+external function pick(choose as external function(Pointer of Int, Int, context) as Pointer? of Int,
+    data as context) as Int;
+
+type Unary = external function(Int) as Int;
+type Adder = external function(Int, context) as Int;
+external function give_twice() as Unary;
+external function give_none() as Unary?;
+external function give_adder() as Adder;
+external function give_data() as RawPointer;
+
+type Give = function() as Int;
+
+function square(value as Int) as Int
+    return value * value;
+end
+
+class Total
+    public
+        property sum as Int = 0;
+        function add(value as Int)
+            self.sum += value;
+        end
+    end
+end
+
+function main() as Void
+    unsafe
+        var items = Memory.allocate of Int32(6, 0);
+        var values = [5, 2, 9, 1, 5, 6];
+        for i in 0..<6 do
+            items[i] = Int32(values[i]);
+        end
+        var calls = 0;
+        var direction = 1;
+        sort_with(items.pointer(), 6, function(a, b) as Int32
+            calls += 1;
+            // Allocates, so that a collection may run inside the callback
+            var texts = ["${a.read()}", "${b.read()}"];
+            if a.read() == b.read() then
+                return Int32(0);
+            end
+            if Int(a.read()) > Int(b.read()) then
+                return Int32(direction);
+            end
+            return Int32(0 - direction);
+        end);
+        var line = "";
+        for i in 0..<6 do
+            line += "${items[i]} ";
+        end
+        echo! "sorted ${line}with calls ${calls > 0}";
+        Memory.free(items);
+
+        var offset = 1000;
+        echo! sum_of(function(i) => i + offset, 5);
+
+        echo! mix(function(a, b, c, d, e, f, g, h, i) as Float
+            echo! "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i}";
+            return 3.5;
+        end);
+        echo! narrow(function(v) as Float32
+            var tripled as Float32 = Float32(Float(v) * 3.0);
+            return tripled;
+        end);
+        var step = 1;
+        echo! tiny(function(v) as Int8
+            var next as Int8 = Int8(Int(v) + step);
+            return next;
+        end);
+
+        var seen = 0;
+        echo! both(function() => 21, function(v)
+            seen = v;
+        end);
+        echo! seen;
+        var left = 3;
+        var right = 4;
+        echo! apart(function() => left, function() => right);
+
+        echo! maybe(null);
+        var answer = 9;
+        var given as Give? = function() => answer;
+        echo! maybe(given);
+
+        // A top-level function, also where there is no context
+        echo! apply(square, 12);
+        var total = new Total();
+        echo! sum_of(function(i) as Int
+            total.add(i);
+            return total.sum;
+        end, 4);
+
+        // Nested: a callback calls C, which calls a callback
+        echo! sum_of(function(i) => sum_of(function(j) => i * 10 + j, 3), 3);
+
+        echo! pick(function(first, count) as Pointer? of Int
+            return first.offset(count - 1);
+        end);
+        echo! pick(function(first, count) as Pointer? of Int
+            return null;
+        end);
+
+        var sum = 0;
+        for round in 0..<20000 do
+            sum += sum_of(function(i) => i + round, 3);
+        end
+        echo! sum;
+
+        var doubled = give_twice();
+        echo! doubled.call(21);
+        echo! give_none() == null;
+        var adder = give_adder();
+        echo! adder.call(5, give_data());
+    end
+end

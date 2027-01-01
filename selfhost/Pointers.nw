@@ -25,6 +25,9 @@ const NATIVE_STRIDE = 1000000;
 // The name of a type as a program writes it: "Int32", "Pointer? of Header"
 function writtenNative(t as TypeRef) as String
     var name = plainName(t.name);
+    if t.nullable and isForeignName(name) then
+        return name + "?";
+    end
     if t.nullable then
         var space = name.indexOf(" of ");
         if space == null then
@@ -41,7 +44,30 @@ function isSliceName(name as String) as Bool
 end
 
 function isAddressName(name as String) as Bool
-    return name == "RawPointer" or name.startsWith("Pointer of ");
+    return name == "RawPointer" or name.startsWith("Pointer of ") or isForeignName(name);
+end
+
+// The name of a C function pointer type, as "foreignName" writes it
+function isForeignName(name as String) as Bool
+    return name.startsWith("external function(");
+end
+
+function foreignName(t as TypeRef) as String
+    var params as Array of String = [];
+    for one in t.items do
+        params.add(writtenNative(one));
+    end
+    return "external function(${params.joinText(", ")}) as ${writtenNative(t.inner[0])}";
+end
+
+// Does C hand its "void*" back to a function of this type?
+function takesContext(t as TypeRef) as Bool
+    for one in t.items do
+        if one.name == "context" then
+            return true;
+        end
+    end
+    return false;
 end
 
 // Walks the program: "Pointer of X" where a type is written becomes the single
@@ -64,6 +90,18 @@ class NativeUses inherits Walker
         property externals as Array of FunctionDecl = [];  // Written in C
         property used as Int = 0;
         property own as Set of String = new Set of String();   // The program's own names
+        // For callbacks: external and other top-level functions by name, and
+        // the names declared around the place the walk is at
+        property foreignCalls as Map of (String, FunctionDecl) = [:];
+        property named as Map of (String, FunctionDecl) = [:];
+        property locals as Array of String = [];
+        property marks as Array of Int = [];
+        property methods as Set of String = new Set of String();    // Of the program's classes
+        // Top-level functions given to C without a context: their names, the
+        // type wanted, and the names of what makes the pointers
+        property thunked as Array of String = [];
+        property thunkTypes as Array of String = [];
+        property thunkLines as Array of Int = [];
 
         function NativeUses() as Self
             super();
@@ -80,6 +118,136 @@ class NativeUses inherits Walker
         override function statement(s as Stmt) as Stmt
             self.atLine(s.line);
             return new Stmt(s.line, self.kind(s.kind));
+        end
+
+        function knowForeign(f as FunctionDecl)
+            self.foreignCalls[f.name] = f;
+        end
+
+        function knowNamed(f as FunctionDecl)
+            self.named[f.name] = f;
+        end
+
+        function knowMethod(name as String)
+            self.methods.add(name);
+        end
+
+        override function openScope()
+            self.marks.add(self.locals.length);
+        end
+
+        override function closeScope()
+            var mark = self.marks.removeAt(self.marks.length - 1);
+            while self.locals.length > mark do
+                self.locals.removeAt(self.locals.length - 1);
+            end
+        end
+
+        override function bindName(name as String)
+            self.locals.add(name);
+        end
+
+        override function openLambda(params as Array of LambdaParam)
+            self.openScope();
+            for p in params do
+                self.bindName(p.name);
+            end
+        end
+
+        override function closeLambda()
+            self.closeScope();
+        end
+
+        override function functionDecl(f as FunctionDecl)
+            self.openScope();
+            for p in f.params do
+                self.bindName(p.name);
+            end
+            super.functionDecl(f);
+            self.closeScope();
+        end
+
+        override function kind(k as StmtKind) as StmtKind
+            var made = super.kind(k);
+            match k
+                case VarDecl(name, type_, value) then
+                    self.bindName(name);
+                case Binding(mode, name, type_, value) then
+                    self.bindName(name);
+                case ConstDecl(name, type_, value) then
+                    self.bindName(name);
+                case Unpack(names, value) then
+                    for name in names do
+                        self.bindName(name);
+                    end
+                else
+            end
+            return made;
+        end
+
+        // A callback that may let another task run is refused where that can be
+        // told from its words. The rest is caught when it happens (green.rs)
+        function noWaiting(body as Array of Stmt)
+            var finder = new WaitFinder(self.methods);
+            finder.block(body);
+            if finder.found != "" then
+                self.wrong("a C callback cannot wait: '${finder.found}' would let another task run in the middle of a C call");
+            end
+        end
+
+        // The arguments of a call of an external function that takes callbacks
+        function callbackArgs(f as FunctionDecl, args as Array of Arg) as Array of Arg
+            var shown as Array of ParamDecl = [];    // Those the caller writes
+            for p in f.params do
+                if p.kind.name != "context" then
+                    shown.add(p);
+                end
+            end
+            var made as Array of Arg = [];
+            for i in 0..<args.length do
+                var value = args[i].value;
+                var wanted as TypeRef? = null;
+                if i < shown.length and isForeignName(shown[i].kind.name) then
+                    wanted = self.needed[shown[i].kind.name];
+                end
+                if wanted != null then
+                    value = self.callbackArg(value, shown[i].kind.name, takesContext(wanted));
+                end
+                made.add(new Arg(args[i].name, value));
+            end
+            return made;
+        end
+
+        function callbackArg(value as Expr, type_ as String, context as Bool) as Expr
+            match value.kind
+                case Lambda(params, returns, arrow, body, own, line) then
+                    if context then
+                        self.noWaiting(body);
+                    else
+                        self.wrong("a lambda can be given to C only where the callback's type has a 'context' parameter; "
+                            + "without one, give a top-level function");
+                    end
+                case Name(name) then
+                    var found = self.named[name];
+                    if found != null and not self.locals.contains(name) then
+                        self.noWaiting(found.body);
+                        if not context then
+                            var at = 0;
+                            while at < self.thunked.length and (self.thunked[at] != name or self.thunkTypes[at] != type_) do
+                                at += 1;
+                            end
+                            if at == self.thunked.length then
+                                self.thunked.add(name);
+                                self.thunkTypes.add(type_);
+                                self.thunkLines.add(self.line);
+                            end
+                            var none as Array of Arg = [];
+                            return self.call("pointer ${at} of callback", none);
+                        end
+                    end
+                else
+            end
+            return value;
         end
 
         function wrong(message as String)
@@ -114,6 +282,16 @@ class NativeUses inherits Walker
         end
 
         override function atType(t as TypeRef) as TypeRef
+            if t.name == "external function" then
+                self.note();
+                var name = foreignName(t);
+                if self.needed[name] == null then
+                    self.needed[name] = t;
+                    self.order.add(name);
+                end
+                var none as Array of TypeRef = [];
+                return new TypeRef(name, t.nullable, none, none);
+            end
             if t.name == "RawPointer" and not self.own.contains(t.name)
                     and t.inner.length == 0 and t.items.length == 0 then
                 self.note();
@@ -152,6 +330,12 @@ class NativeUses inherits Walker
                     end
                 case Call(callee, args) then
                     match callee.kind
+                        case Name(name) then
+                            var outside = self.foreignCalls[name];
+                            if outside != null and not self.locals.contains(name) then
+                                var made = self.callbackArgs(outside, args);
+                                return node(ExprKind.Call(callee, made));
+                            end
                         case Generic(name, types) then
                             if name == "FFI.slice" and not self.own.contains("FFI") then
                                 return self.foreign(e, types, args);
@@ -254,6 +438,48 @@ class NativeUses inherits Walker
     end
 end
 
+// Finds a call that lets another task run: "Time.sleep", "Scheduler.pause",
+// and "wait", "send", "receive" when no class of the program has such a method
+class WaitFinder inherits Walker
+    private
+        var methods as Set of String;
+    end
+
+    public
+        property found as String = "";
+
+        function WaitFinder(methods as Set of String) as Self
+            super();
+            self.methods = methods;
+        end
+
+        override function atExpr(e as Expr) as Expr
+            match e.kind
+                case Call(callee, args) then
+                    match callee.kind
+                        case Member(owner, name) then
+                            var of_ = "";
+                            match owner.kind
+                                case Name(text) then
+                                    of_ = text;
+                                else
+                            end
+                            if (of_ == "Time" and name == "sleep") or (of_ == "Scheduler" and name == "pause") then
+                                self.found = "${of_}.${name}";
+                            else if not self.methods.contains(name)
+                                    and (((name == "wait" or name == "receive") and args.length == 0)
+                                        or (name == "send" and args.length == 1)) then
+                                self.found = ".${name}";
+                            end
+                        else
+                    end
+                else
+            end
+            return e;
+        end
+    end
+end
+
 // Puts the real names where the written code has stand-ins
 class NativeNames inherits Walker
     private
@@ -311,6 +537,8 @@ class NativeWriter
         property makers as Map of (String, String) = [:];   // Type -> what makes its value
         property made as Array of String = [];             // Their declarations, as natives
         property text as StringBuilder = new StringBuilder();
+        property trampolines as Map of (String, String) = [:];   // Signature -> function
+        property callbacks as Int = 0;      // Numbers the natives made for them
 
         function NativeWriter(uses as NativeUses, layouts as NativeTypes) as Self
             self.uses = uses;
@@ -489,6 +717,15 @@ class NativeWriter
                 if name == "RawPointer" or t == null then
                     continue;
                 end
+                if isForeignName(name) then
+                    self.uses.need("RawPointer", self.uses.bare(""));
+                    for one in t.items do
+                        if one.name != "context" then
+                            self.pointed(one, new Set of String());
+                        end
+                    end
+                    continue;
+                end
                 self.check(name, t);
                 if isSliceName(name) then
                     self.uses.need("Pointer", t);
@@ -549,34 +786,285 @@ class NativeWriter
             end
         end
 
+        // The letters of what a callback gives and takes; 'x' is the context
+        function signature(t as TypeRef, what as String) as String throws CheckError
+            var codes = "v";
+            var gives = t.inner[0];
+            if gives.name != "Void" then
+                codes = self.cCode(gives);
+                if codes == "" then
+                    self.unimported(gives);
+                    throw new CheckError("${what} cannot give ${writtenNative(gives)}: C takes numbers, Bool, pointers and RawPointer");
+                end
+            end
+            var contexts = 0;
+            for one in t.items do
+                if one.name == "context" then
+                    codes += "x";
+                    contexts += 1;
+                    continue;
+                end
+                var code = self.cCode(one);
+                if code == "" then
+                    self.unimported(one);
+                    throw new CheckError("${what} cannot take ${writtenNative(one)}: C gives numbers, Bool, pointers and RawPointer");
+                end
+                codes += code;
+            end
+            if contexts > 1 then
+                throw new CheckError("${what}: a callback has one 'context'");
+            end
+            return codes;
+        end
+
+        // "function(A, B) as R": the NAWA function that a callback type stands for
+        function nawaType(t as TypeRef) as String
+            var params as Array of String = [];
+            for one in t.items do
+                if one.name != "context" then
+                    params.add(self.type_(one));
+                end
+            end
+            var gives = "Void";
+            if t.inner[0].name != "Void" then
+                gives = self.type_(t.inner[0]);
+            end
+            return "function(${params.joinText(", ")}) as ${gives}";
+        end
+
+        // The words that hand a NAWA value to C: "body" gets what must be done
+        // first, and the expression to pass is returned
+        function toC(t as TypeRef, from as String, into as String, body as StringBuilder) as String
+            if not isAddressName(t.name) then
+                return from;
+            end
+            if t.nullable then
+                body.add("    var ${into} = 0;\n    if ${from} != null then\n        ${into} = ${from}.address;\n    end\n");
+            else
+                body.add("    var ${into} = ${from}.address;\n");
+            end
+            return into;
+        end
+
+        // The end of a function that gives what C gave: "found" holds it
+        function fromC(t as TypeRef, found as String) as String
+            if not isAddressName(t.name) then
+                return "    return ${found};\n";
+            end
+            var missing = "${self.native("nullFound")}();";
+            if t.nullable then
+                missing = "return null;";
+            end
+            return "    if ${found} == 0 then\n        ${missing}\n    end\n"
+                + "    return ${self.maker(t.name)}(${found});\n";
+        end
+
+        // How a value of this type comes from C into a function made here
+        function taken(t as TypeRef) as String
+            if isAddressName(t.name) then
+                return "Int";
+            end
+            return self.type_(t);
+        end
+
+        // A NAWA function that takes C's words and calls "target" with NAWA's
+        // values. The C function "nawa build" writes around it calls it
+        function trampoline(t as TypeRef, target as String, first as String) as String
+            var me = "nwTramp${self.callbacks}";
+            self.callbacks += 1;
+            var params as Array of String = [];
+            if first != "" then
+                params.add(first);
+            end
+            var passed as Array of String = [];
+            var body = new StringBuilder();
+            var at = 0;
+            for one in t.items do
+                if one.name == "context" then
+                    continue;
+                end
+                params.add("x${at} as ${self.taken(one)}");
+                if isAddressName(one.name) then
+                    var made = self.maker(one.name);
+                    if one.nullable then
+                        body.add("    var a${at} as ${self.type_(one)} = null;\n"
+                            + "    if x${at} != 0 then\n        a${at} = ${made}(x${at});\n    end\n");
+                    else
+                        body.add("    if x${at} == 0 then\n        ${self.native("nullFound")}();\n    end\n"
+                            + "    var a${at} = ${made}(x${at});\n");
+                    end
+                    passed.add("a${at}");
+                else
+                    passed.add("x${at}");
+                end
+                at += 1;
+            end
+            var call = "${target}(${passed.joinText(", ")})";
+            var gives = t.inner[0];
+            var answer = "";
+            if gives.name == "Void" then
+                body.add("    ${call};\n");
+            else if isAddressName(gives.name) then
+                answer = " as Int";
+                body.add("    var found = ${call};\n");
+                var address = self.toC(gives, "found", "given", body);
+                if gives.nullable then
+                    body.add("    return ${address};\n");
+                else
+                    body.add("    return found.address;\n");
+                end
+            else
+                answer = " as ${self.type_(gives)}";
+                body.add("    return ${call};\n");
+            end
+            self.text.add("unsafe function ${me}(${params.joinText(", ")})${answer}\n${body.toString()}end\n");
+            return me;
+        end
+
+        // Which context each callback of "f" gets: by the parameter's position
+        function contexts(f as FunctionDecl) as Map of (String, String) throws CheckError
+            var wanting as Array of String = [];
+            var holders as Array of ParamDecl = [];
+            for p in f.params do
+                if p.kind.name == "context" then
+                    holders.add(p);
+                else if isForeignName(p.kind.name) then
+                    var t = self.uses.needed[p.kind.name];
+                    if t != null and takesContext(t) then
+                        wanting.add(p.name);
+                    end
+                end
+            end
+            var made as Map of (String, String) = [:];   // Callback -> context
+            var what = "external function '${f.name}'";
+            for holder in holders do
+                var said as Array of String = [];
+                for one in holder.kind.inner do
+                    said.add(one.name);
+                end
+                for one in holder.kind.items do
+                    said.add(one.name);
+                end
+                if said.length == 0 then
+                    if holders.length > 1 then
+                        throw new CheckError("${what} has several contexts: write 'as context of <callback>' on each");
+                    end
+                    said = wanting;
+                end
+                if said.length == 0 then
+                    throw new CheckError("${what}: '${holder.name} as context' needs a callback whose type has 'context'");
+                end
+                for one in said do
+                    if not wanting.contains(one) then
+                        throw new CheckError("${what}: '${one}' is not a callback with a 'context'");
+                    end
+                    if made.has(one) then
+                        throw new CheckError("${what}: '${one}' has two contexts");
+                    end
+                    made[one] = holder.name;
+                end
+            end
+            for one in wanting do
+                if not made.has(one) then
+                    throw new CheckError("${what}: the callback '${one}' needs a parameter 'as context' to carry it");
+                end
+            end
+            return made;
+        end
+
         // An "external function" becomes an unsafe function of the same name,
-        // which hands addresses over to C and makes pointers of what comes back
+        // which hands addresses over to C and makes pointers of what comes back.
+        // A callback that has a context takes a NAWA function value: it is put
+        // in the runtime's table for the time of the call
         function external(f as FunctionDecl) as Void throws CheckError
             if f.name == "main" or f.name.startsWith("nawa") then
                 throw new CheckError("external function '${f.name}': this name is the runtime's");
             end
             var codes = "v";
             var gives = "Void";
+            var back = self.uses.bare("Void");
             if f.returns.length > 0 and f.returns[0].name != "Void" then
-                codes = self.cCode(f.returns[0]);
+                back = f.returns[0];
+                codes = self.cCode(back);
                 if codes == "" then
-                    self.unimported(f.returns[0]);
-                    throw new CheckError("external function '${f.name}' cannot give ${writtenNative(f.returns[0])} back: "
+                    self.unimported(back);
+                    throw new CheckError("external function '${f.name}' cannot give ${writtenNative(back)} back: "
                         + "C gives numbers, Bool, pointers and RawPointer");
                 end
-                gives = self.type_(f.returns[0]);
+                gives = self.type_(back);
             end
             var inner = gives;
             if codes == "p" then
                 inner = "Int";
             end
+            var context = self.contexts(f);
+            var tokens as Map of (String, String) = [:];    // Context -> its variable
+            var slots as Map of (String, Int) = [:];        // Context -> callbacks so far
             var params as Array of String = [];
-            var held as Array of String = [];
             var passed as Array of String = [];
-            var taken as Array of String = [];
-            var body = "";
+            var takes as Array of String = [];
+            var body = new StringBuilder();
+            var after = new StringBuilder();
+            for p in f.params do
+                if p.kind.name == "context" then
+                    var token = "nwK${tokens.length}";
+                    tokens[p.name] = token;
+                    slots[p.name] = 0;
+                    body.add("    var ${token} = ${self.native("callbackOpen")}();\n");
+                end
+            end
             for i in 0..<f.params.length do
                 var t = f.params[i].kind;
+                var me = f.params[i].name;
+                if t.name == "context" then
+                    codes += "p";
+                    passed.add(tokens[me] ?? "0");
+                    takes.add("x${i} as Int");
+                    continue;
+                end
+                var holder = context[me];
+                if holder != null then
+                    var wanted = self.uses.needed[t.name] ?? self.uses.bare("");
+                    var shape = self.signature(wanted, "the callback '${me}'");
+                    var written = self.nawaType(wanted);
+                    var orNone = "";
+                    if t.nullable then
+                        orNone = "?";
+                        params.add("${me} as function?${written["function".length..<written.length]}");
+                    else
+                        params.add("${me} as ${written}");
+                    end
+                    var key = "with ${t.name}";
+                    var made = self.trampolines[key] ?? "";
+                    if made == "" then
+                        made = self.trampoline(wanted, "nwCall", "nwCall as ${written}");
+                        self.trampolines[key] = made;
+                    end
+                    var slot = slots[holder] ?? 0;
+                    slots[holder] = slot + 1;
+                    var number = self.callbacks;
+                    self.callbacks += 1;
+                    var set = "callbackSet${number}";
+                    var keep = "callbackKeep${number}";
+                    var shell = "callbackShell_${slot}_${shape}_${made}";
+                    self.made.add("${set}(token as Int, slot as Int, work as ${written}) as Void");
+                    self.made.add("${keep}(work as ${written}) as Void");
+                    self.made.add("${shell}_${number}() as Int");
+                    var put = "        ${self.native(set)}(${tokens[holder] ?? "0"}, ${slot}, ${me});\n"
+                        + "        nwC${i} = ${self.native("${shell}_${number}")}();\n";
+                    body.add("    var nwC${i} = 0;\n");
+                    if orNone != "" then
+                        body.add("    if ${me} != null then\n${put}    end\n");
+                        after.add("    if ${me} != null then\n        ${self.native(keep)}(${me});\n    end\n");
+                    else
+                        body.add(put);
+                        after.add("    ${self.native(keep)}(${me});\n");
+                    end
+                    codes += "p";
+                    passed.add("nwC${i}");
+                    takes.add("x${i} as Int");
+                    continue;
+                end
                 var code = self.cCode(t);
                 if code == "" then
                     self.unimported(t);
@@ -585,37 +1073,23 @@ class NativeWriter
                         + "(for a slice pass its .pointer() and .length)");
                 end
                 codes += code;
-                var me = f.params[i].name;
                 params.add("${me} as ${self.type_(t)}");
-                var given = me;
-                var type_ = self.type_(t);
-                if code == "p" then
-                    given = "nwC${i}";
-                    type_ = "Int";
-                    if t.nullable then
-                        body += "    var ${given} = 0;\n    if ${me} != null then\n        ${given} = ${me}.address;\n    end\n";
-                    else
-                        body += "    var ${given} = ${me}.address;\n";
-                    end
-                end
-                passed.add(given);
-                taken.add("x${i} as ${type_}");
+                passed.add(self.toC(t, me, "nwC${i}", body));
+                takes.add("x${i} as ${self.taken(t)}");
             end
             var native_ = "x_${codes}_${f.name}";
-            self.calls.add("${native_}(${taken.joinText(", ")}) as ${inner}");
+            self.calls.add("${native_}(${takes.joinText(", ")}) as ${inner}");
             var call = "${self.native(native_)}(${passed.joinText(", ")})";
+            // The table is emptied in the opposite order, before anything else
+            var closed = "";
+            for i in 0..<tokens.length do
+                closed += "    ${self.native("callbackClose")}(nwK${tokens.length - 1 - i});\n";
+            end
+            closed += after.toString();
             if codes.startsWith("v") then
-                body += "    ${call};\n";
-            else if codes.startsWith("p") then
-                var back = f.returns[0];
-                var missing = "${self.native("nullFound")}();";
-                if back.nullable then
-                    missing = "return null;";
-                end
-                body += "    var found = ${call};\n    if found == 0 then\n        ${missing}\n    end\n"
-                    + "    return ${self.maker(back.name)}(found);\n";
+                body.add("    ${call};\n${closed}");
             else
-                body += "    return ${call};\n";
+                body.add("    var found = ${call};\n${closed}${self.fromC(back, "found")}");
             end
             var me = "nwExt${self.calls.length}";
             self.names[me] = f.name;
@@ -623,7 +1097,91 @@ class NativeWriter
             if gives != "Void" then
                 answer = " as ${gives}";
             end
-            self.text.add("unsafe function ${me}(${params.joinText(", ")})${answer}\n${body}end\n");
+            self.text.add("unsafe function ${me}(${params.joinText(", ")})${answer}\n${body.toString()}end\n");
+        end
+
+        // The record of a C function pointer type: "call" calls what it points to
+        function pointerType(name as String, t as TypeRef) as Void throws CheckError
+            var me = self.stand(name);
+            self.maker(name);       // Also exports make values of it
+            var codes = self.signature(t, "'${name}'").replace("x", "p");
+            var params as Array of String = [];
+            var passed = ["self.address"];
+            var takes = ["target as Int"];
+            var body = new StringBuilder();
+            for i in 0..<t.items.length do
+                var one = t.items[i];
+                if one.name == "context" then
+                    one = new TypeRef("RawPointer", true, one.inner, one.items);
+                end
+                params.add("x${i} as ${self.type_(one)}");
+                passed.add(self.toC(one, "x${i}", "c${i}", body));
+                takes.add("x${i} as ${self.taken(one)}");
+            end
+            var gives = t.inner[0];
+            var number = self.callbacks;
+            self.callbacks += 1;
+            var native_ = "callAt_${codes}_${number}";
+            var inner = "Void";
+            var answer = "";
+            if gives.name != "Void" then
+                answer = " as ${self.type_(gives)}";
+                inner = self.taken(gives);
+            end
+            self.made.add("${native_}(${takes.joinText(", ")}) as ${inner}");
+            var call = "${self.native(native_)}(${passed.joinText(", ")})";
+            if gives.name == "Void" then
+                body.add("    ${call};\n");
+            else
+                body.add("    var found = ${call};\n${self.fromC(gives, "found")}");
+            end
+            self.text.add("record ${me}(address as Int)\n"
+                + "    unsafe function call(${params.joinText(", ")})${answer}\n${body.toString()}    end\n"
+                + "end\n");
+        end
+
+        // The pointers to top-level functions that C gets without a context
+        function thunks() as Void throws CheckError
+            for i in 0..<self.uses.thunked.length do
+                var name = self.uses.thunked[i];
+                var type_ = self.uses.thunkTypes[i];
+                var t = self.uses.needed[type_] ?? self.uses.bare("");
+                self.at = self.uses.thunkLines[i];
+                var f = self.uses.named[name];
+                if f == null then
+                    continue;
+                end
+                var same = f.params.length == t.items.length and f.generics.length == 0;
+                if same then
+                    for k in 0..<t.items.length do
+                        same = same and writtenNative(f.params[k].kind) == writtenNative(t.items[k]);
+                    end
+                    var gives = "Void";
+                    if f.returns.length > 0 then
+                        gives = writtenNative(f.returns[0]);
+                    end
+                    same = same and gives == writtenNative(t.inner[0]);
+                end
+                if not same then
+                    throw new CheckError("'${name}' does not match the C function pointer ${type_}");
+                end
+                if f.mayThrow then
+                    throw new CheckError("'${name}' cannot be given to C: it says 'throws', and no error crosses into C");
+                end
+                var shape = self.signature(t, "the callback '${name}'");
+                var me = self.stand("callback target ${i}");
+                self.names[me] = name;
+                var made = self.trampoline(t, me, "");
+                var number = self.callbacks;
+                self.callbacks += 1;
+                var shell = "thunkShell_0_${shape}_${made}_${number}";
+                self.made.add("${shell}() as Int");
+                var maker_ = "nwAt${i}";
+                self.names[maker_] = "pointer ${i} of callback";
+                self.text.add("function ${maker_}() as ${self.stand(type_)}\n"
+                    + "    return ${self.maker(type_)}(${self.native(shell)}());\nend\n");
+            end
+            self.at = 0;
         end
 
         // For each "@export" function: its signature is checked, a function of
@@ -753,6 +1311,7 @@ class NativeWriter
 
         function write() as Void throws CheckError
             self.complete();
+            self.thunks();
             for f in self.uses.externals do
                 self.at = f.line;
                 self.external(f);
@@ -761,6 +1320,10 @@ class NativeWriter
             for name in self.uses.order do
                 var t = self.uses.needed[name] ?? self.uses.bare("");
                 var me = self.stand(name);
+                if isForeignName(name) then
+                    self.pointerType(name, t);
+                    continue;
+                end
                 if name == "RawPointer" then
                     self.text.add("record ${me}(address as Int)\n"
                         + "    function offset(bytes as Int) as ${me}\n"
@@ -933,6 +1496,8 @@ class NativeWriter
             all.add("badSlice(from as Int, to as Int, length as Int) as Void");
             all.add("aligned(address as Int, align as Int) as Void");
             all.add("nullFound() as Void");
+            all.add("callbackOpen() as Int");
+            all.add("callbackClose(token as Int) as Void");
             for one in self.calls do
                 all.add(one);
             end
@@ -966,17 +1531,35 @@ function nativePointers(program as ProgramTree, library as String) as String
     for c in program.classes do
         uses.ffi = uses.ffi or (c.name == "FFI" and c.line / NATIVE_STRIDE >= 4000);
     end
+    for c in program.classes do
+        if c.line / NATIVE_STRIDE < 4000 then
+            for m in c.methods do
+                uses.knowMethod(m.code.name);
+            end
+        end
+    end
+    // What external functions take decides how their arguments are read
+    for f in program.functions do
+        if f.isExternal then
+            uses.atLine(f.line);
+            uses.functionDecl(f);
+            uses.knowForeign(f);
+        else
+            uses.knowNamed(f);
+        end
+    end
     for one in program.classes do
         uses.classDecl(one);
     end
     var own as Array of FunctionDecl = [];
     for f in program.functions do
-        uses.atLine(f.line);
-        uses.functionDecl(f);
         if f.isExternal then
+            uses.atLine(f.line);
             uses.note();
             uses.addExternals(f);
         else
+            uses.atLine(f.line);
+            uses.functionDecl(f);
             own.add(f);
         end
     end

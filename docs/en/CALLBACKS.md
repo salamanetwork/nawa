@@ -30,7 +30,7 @@ one status is given.
 | `requires` / `ensures` on a lambda | Missing: contracts stay on named functions |
 | owned buffers or borrowed values inside a lambda | Refused by the ownership rules |
 | `ref` parameters used by a function value | Refused by the parameter rules |
-| passing a Nawa function to C | Missing: see the FFI Phase 3 proposal |
+| passing a Nawa function to C | Built programs, during the call only: [FFI Phase 3](FFI-CALLBACKS-RFC.md) |
 
 ## Rules to know
 

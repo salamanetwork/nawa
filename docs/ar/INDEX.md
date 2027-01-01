@@ -56,7 +56,7 @@
 - [التعريفات الخاصة](VISIBILITY.md)
 - [عروض القراءة فقط](READ-ONLY.md)
 - [الـ callbacks (قيم الدوال)](CALLBACKS.md)
-- [FFI Phase 3: الـ callbacks مع C ‏(مقترح)](FFI-CALLBACKS-RFC.md)
+- [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md)
 - [رؤية الـ constructors (مقترح)](CONSTRUCTOR-VISIBILITY-RFC.md)
 - [التحقق على Regex](REGEX-VALIDATION.md)
 - دراسات: [الـ encapsulation](ENCAPSULATION-RFC.md) · [الثبات](IMMUTABILITY-RFC.md) ·

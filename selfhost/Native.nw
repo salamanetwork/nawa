@@ -89,7 +89,7 @@ class NativeTypes
 
         function kind(t as TypeRef, at as String) as Layout throws CheckError
             // A pointer is an address; "?" says it may be none
-            if (t.name == "RawPointer" or t.name.startsWith("Pointer of "))
+            if (t.name == "RawPointer" or t.name.startsWith("Pointer of ") or t.name.startsWith("external function("))
                     and t.inner.length == 0 then
                 return targetPointer();
             end

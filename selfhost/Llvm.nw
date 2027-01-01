@@ -356,6 +356,92 @@ function heldOfC(code as Char) as String
     end;
 end
 
+// A C function that C calls to reach a NAWA function (a callback). "codes" are
+// the letters of what it gives and takes, 'x' for the context; "target" is the
+// number of the trampoline it calls
+record Shell(name as String, codes as String, target as Int, slot as Int, context as Bool)
+end
+
+// The C function: it checks that the call may be made (runtime/callback.rs),
+// turns C's values into those of NAWA, calls the trampoline and turns the
+// result back
+function llvmShell(one as Shell) as String
+    var params as Array of String = [];
+    var given as Array of String = [];
+    var body = new StringBuilder();
+    if not one.context then
+        body.add("  call void @nawa_rt_callback_enter_free()\n");
+    end
+    for i in 1..<one.codes.length do
+        var code = one.codes[i];
+        var k = i - 1;
+        if code == 'x' then
+            params.add("ptr %a${k}");
+            body.add("  %token = ptrtoint ptr %a${k} to i64\n"
+                + "  %function = call ptr @nawa_rt_callback_enter(i64 %token, i64 ${one.slot})\n");
+            continue;
+        end
+        var cell = cellOfC(code);
+        var held = heldOfC(code);
+        params.add("${cell}${extensionOfC(code)} %a${k}");
+        var value = "%a${k}";
+        if code == 'p' then
+            value = "%v${k}";
+            body.add("  ${value} = ptrtoint ptr %a${k} to i64\n");
+        else if held != cell then
+            var change = match code
+                case 'f' => "fpext";
+                case 'a', 's', 'i' => "sext";
+                else => "zext";
+            end;
+            value = "%v${k}";
+            body.add("  ${value} = ${change} ${cell} %a${k} to ${held}\n");
+        end
+        if code == 'h' or code == 'r' then
+            body.add("  call void @nawa_rt_native_scalar(i32 ${value}, i64 0)\n");
+        end
+        given.add("${held} ${value}");
+    end
+    var all as Array of String = [];
+    if one.context then
+        all.add("ptr %function");
+    end
+    for g in given do
+        all.add(g);
+    end
+    var code = one.codes[0];
+    var held = "void";
+    if code != 'v' then
+        held = heldOfC(code);
+    end
+    var call = "call ${held} @nawa_f${one.target}(${commas(all)})";
+    if code == 'v' then
+        body.add("  ${call}\n");
+    else
+        body.add("  %result = ${call}\n");
+    end
+    body.add("  call void @nawa_rt_callback_leave()\n");
+    var cell = cellOfC(code);
+    var how = extensionOfC(code).trim();
+    if how != "" then
+        how = how + " ";
+    end
+    if code == 'v' then
+        body.add("  ret void\n");
+    else if code == 'p' then
+        body.add("  %given = inttoptr i64 %result to ptr\n  ret ptr %given\n");
+    else if held == cell then
+        body.add("  ret ${cell} %result\n");
+    else
+        var change = "trunc";
+        if code == 'f' then
+            change = "fptrunc";
+        end
+        body.add("  %given = ${change} ${held} %result to ${cell}\n  ret ${cell} %given\n");
+    end
+    return "\ndefine internal ${how}${cell} @nawa_cb${one.name}(${commas(params)}) {\nstart:\n${body.toString()}}\n";
+end
+
 // The constant texts of the program, each made once
 class LlvmTexts
     private
@@ -609,6 +695,12 @@ end
 // turns out to be needed
 class LlvmWorld
     public
+        property shells as Array of Shell = [];      // The C functions of callbacks
+
+        function addShell(one as Shell)
+            self.shells.add(one);
+        end
+
         property library as LlvmLibrary? = null;     // When C calls what is built
         property codes as Array of Code = [];
         property shapes as Array of Shape = [];
@@ -2029,10 +2121,102 @@ class LlvmFunction
             end
         end
 
+        // What the code of Pointers.nw asks for around callbacks
+        function callbackNative(r as String, name as String, v as Array of String) throws NotYet
+            if name == "callbackOpen" then
+                self.world.texts.declare("declare i64 @nawa_rt_callback_open()");
+                self.line("${r} = call i64 @nawa_rt_callback_open()");
+            else if name == "callbackClose" then
+                self.world.texts.declare("declare void @nawa_rt_callback_close(i64)");
+                self.line("call void @nawa_rt_callback_close(i64 ${v[0]})");
+            else if name.startsWith("callbackSet") then
+                self.world.texts.declare("declare void @nawa_rt_callback_set(i64, i64, ptr)");
+                self.line("call void @nawa_rt_callback_set(i64 ${v[0]}, i64 ${v[1]}, ptr ${v[2]})");
+            else if name.startsWith("callbackKeep") then
+                self.world.texts.declare("declare void @nawa_rt_callback_keep(ptr)");
+                self.line("call void @nawa_rt_callback_keep(ptr ${v[0]})");
+            else if name.startsWith("callAt_") then
+                self.callAt(r, name, v);
+            else
+                // "callbackShell_<slot>_<letters>_<function>_<number>"
+                var parts = name.split("_");
+                var target = -1;
+                for i in 0..<self.world.codes.length do
+                    if self.world.codes[i].name == parts[3] then
+                        target = i;
+                    end
+                end
+                if target < 0 then
+                    throw new NotYet("llvm: no function for a callback");
+                end
+                self.world.want(target);
+                var context = name.startsWith("callbackShell_");
+                self.world.addShell(new Shell(parts[4], parts[2], target, Int(parts[1]) ?? 0, context));
+                self.line("${r} = ptrtoint ptr @nawa_cb${parts[4]} to i64");
+            end
+        end
+
+        // A call through a C function pointer: "callAt_<letters>_<number>",
+        // with the address first
+        function callAt(r as String, name as String, v as Array of String)
+            var codes = name.split("_")[1];
+            var target = self.temporary("inttoptr i64 ${v[0]} to ptr");
+            var given as Array of String = [];
+            for i in 1..<codes.length do
+                var code = codes[i];
+                var cell = cellOfC(code);
+                var held = heldOfC(code);
+                var value = v[i];
+                if code == 'p' then
+                    value = self.temporary("inttoptr i64 ${value} to ptr");
+                else if held != cell then
+                    var change = "trunc";
+                    if code == 'f' then
+                        change = "fptrunc";
+                    end
+                    value = self.temporary("${change} ${held} ${value} to ${cell}");
+                end
+                given.add("${cell}${extensionOfC(code)} ${value}");
+            end
+            var code = codes[0];
+            var cell = cellOfC(code);
+            var how = extensionOfC(code).trim();
+            if how != "" then
+                how = how + " ";
+            end
+            var call = "call ${how}${cell} ${target}(${given.joinText(", ")})";
+            if code == 'v' then
+                self.line(call);
+                return;
+            end
+            var held = heldOfC(code);
+            if code == 'p' then
+                var found = self.temporary(call);
+                self.line("${r} = ptrtoint ptr ${found} to i64");
+            else if held == cell then
+                self.line("${r} = ${call}");
+            else
+                var found = self.temporary(call);
+                var change = match code
+                    case 'f' => "fpext";
+                    case 'a', 's', 'i' => "sext";
+                    else => "zext";
+                end;
+                self.line("${r} = ${change} ${cell} ${found} to ${held}");
+                if code == 'h' or code == 'r' then
+                    self.line("call void @nawa_rt_native_scalar(i32 ${r}, i64 ${self.at})");
+                end
+            end
+        end
+
         // Reading and writing native memory is one instruction; the rest is the
         // runtime's, which keeps what was allocated
         function nativeMemory(r as String, called as String, v as Array of String) throws NotYet
             var name = called;
+            if name.startsWith("callback") or name.startsWith("thunkShell_") or name.startsWith("callAt_") then
+                self.callbackNative(r, name, v);
+                return;
+            end
             if name.startsWith("x_") then
                 self.externalCall(r, name["x_".length..<name.length], v);
                 return;
@@ -3251,6 +3435,18 @@ function llvmModule(codes as Array of Code, shapes as Array of Shape, paths as A
                     end
                 end
             end
+        end
+    end
+    if world.shells.length > 0 then
+        texts.declare("declare ptr @nawa_rt_callback_enter(i64, i64)");
+        texts.declare("declare void @nawa_rt_callback_enter_free()");
+        texts.declare("declare void @nawa_rt_callback_leave()");
+    end
+    var shelled = new Set of String();
+    for one in world.shells do
+        if not shelled.contains(one.name) then
+            shelled.add(one.name);
+            out.add(llvmShell(one));
         end
     end
     for key_ in world.closures do

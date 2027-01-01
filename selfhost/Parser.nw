@@ -2986,6 +2986,9 @@ class Parser
             if self.isWord("function") then
                 return self.functionType();
             end
+            if self.isName("external") and self.peek(1) == TokenKind.Keyword("function") then
+                return self.foreignType();
+            end
             var name = self.qualified();
             // "Array? of Int" may be null itself; "Array of Int?" holds nulls
             var nullable = self.eat("Question");
@@ -3081,6 +3084,27 @@ class Parser
                 throw self.fail("expected 'as'");
             end
             return new TypeRef("function", nullable, [self.typeName()], items);
+        end
+
+        // "external function(Int32, context) as Int32": a C function pointer.
+        // The type's name says so; "context" stays a name, which Pointers.nw
+        // knows. A "?" is written on a "type" name of it
+        function foreignType() as TypeRef throws ParseError, LexError
+            self.advance(); // external
+            self.advance(); // function
+            self.expect("LParen", "'('");
+            var items as Array of TypeRef = [];
+            if not self.eat("RParen") then
+                items.add(self.typeName());
+                while self.eat("Comma") do
+                    items.add(self.typeName());
+                end
+                self.expect("RParen", "')'");
+            end
+            if not self.word("as") then
+                throw self.fail("expected 'as'");
+            end
+            return new TypeRef("external function", false, [self.typeName()], items);
         end
 
         // "of Int" or "of (String, Int)", if it is there

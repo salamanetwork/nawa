@@ -112,7 +112,7 @@ Open design points: [proposal](CALLBACK-CONTRACTS-RFC.md), not approved.
 
 ## C and C++ interoperation (ordered, registered only)
 
-1. [Native callbacks, synchronous](FFI-CALLBACKS-RFC.md): proposed, waits for review.
+1. [Native callbacks, synchronous](FFI-CALLBACKS-RFC.md): done. Retained ones wait for a design.
 2. Retained callbacks and their life cycle.
 3. Records by value.
 4. C variadic functions.
