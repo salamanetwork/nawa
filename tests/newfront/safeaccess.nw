@@ -1,0 +1,20 @@
+// Reading and removing where there may be nothing
+import Nawa.IO;
+
+function shown(found as Bool, value as Int?) as String
+    return "${found} ${value ?? -1}";
+end
+
+var a = [10, 20];
+echo! "${a.getOr(1, 0)} ${a.getOr(2, 0)} ${a.getOr(-1, 7)}";
+echo! "${a.getOrNull(0) ?? -1} ${a.getOrNull(5) ?? -1}";
+
+var holes as Array of Int? = [null, 3];
+var (found, value) = holes.tryGet(0);
+echo! shown(found, value);
+var (missing, none) = holes.tryGet(9);
+echo! shown(missing, none);
+echo! "${a.removeAtOrNull(9) ?? -1} ${a.removeAtOrNull(0) ?? -1} ${a}";
+
+var texts = ["x"];
+echo! texts.getOr(3, "none");

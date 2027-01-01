@@ -45,3 +45,11 @@ what was seen then; items marked "this milestone" have changed since.
 | 13 | A `;` after a contract clause is accepted. `self.x` is still required |
 | 22 | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `isNaN`, `isInfinite`, `isFinite` |
 | 25 | The smallest `Int` is written as it is; numbers above the largest `Int` are `UnsignedInteger64` (front end written in Nawa) |
+
+## Changed since the table (M4, M5)
+
+| # | now |
+| --- | --- |
+| 1 | Static members of a generic class work: `Box of Int.make()` |
+| 3 | Code of a generic class reads private members of its other instantiations |
+| 4 | `getOr`, `getOrNull`, `tryGet`, `removeAtOrNull` |

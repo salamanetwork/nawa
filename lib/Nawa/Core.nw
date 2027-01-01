@@ -126,6 +126,43 @@ extend Array of T
         return null;
     end
 
+    // ---- Reading where there may be nothing. "a[i]" still stops the program
+    // when "i" is outside the array; these do not
+
+    // The item at "index", or "fallback" when there is none
+    function getOr(index as Int, fallback as T) as T
+        if index >= 0 and index < self.length then
+            return self[index];
+        end
+        return fallback;
+    end
+
+    // The item at "index", or null. Where an item may itself be null,
+    // "tryGet" tells the two apart
+    function getOrNull(index as Int) as T?
+        if index >= 0 and index < self.length then
+            return self[index];
+        end
+        return null;
+    end
+
+    // Whether there is an item at "index", and the item
+    function tryGet(index as Int) as Tuple of (Bool, T?)
+        if index >= 0 and index < self.length then
+            return (true, self[index]);
+        end
+        return (false, null);
+    end
+
+    // Takes out the item at "index" and gives it; null, and no change, when
+    // there is none
+    mutating function removeAtOrNull(index as Int) as T?
+        if index >= 0 and index < self.length then
+            return self.removeAt(index);
+        end
+        return null;
+    end
+
     // The items as text, with "separator" between them
     function join(separator as String) as String
         var parts as Array of String = [];

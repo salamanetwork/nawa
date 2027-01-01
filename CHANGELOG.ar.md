@@ -6,6 +6,10 @@
 
 ## غير منشور
 
+### المجموعات
+- ‏`getOr` و `getOrNull` و `tryGet` و `removeAtOrNull` للمصفوفات؛ و `getOr` و `getOrNull` لـ
+  `ReadOnlyArray`.
+
 ### الـ generics
 - أعضاء ساكنة لـ class عام: `Box of Int.make()`.
 - ‏interfaces وآباء عامة، وأسماء بديلة عامة للأنواع.

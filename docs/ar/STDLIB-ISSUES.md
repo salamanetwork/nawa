@@ -45,3 +45,11 @@
 | 13 | تُقبل `;` بعد جملة العقد. و `self.x` ما زالت مطلوبة |
 | 22 | ‏`sin` و `cos` و `tan` و `asin` و `acos` و `atan` و `atan2` و `isNaN` و `isInfinite` و `isFinite` |
 | 25 | أصغر `Int` يُكتب كما هو؛ والأرقام الأكبر من أكبر `Int` هي `UnsignedInteger64` (الـ front end المكتوب بـ Nawa) |
+
+## ما تغيّر بعد الجدول (M4 و M5)
+
+| # | الآن |
+| --- | --- |
+| 1 | الأعضاء الساكنة لـ class عام تعمل: `Box of Int.make()` |
+| 3 | كود الـ class العام يقرأ الخاص في نسخه الأخرى |
+| 4 | ‏`getOr` و `getOrNull` و `tryGet` و `removeAtOrNull` |

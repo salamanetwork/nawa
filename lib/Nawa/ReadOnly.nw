@@ -32,6 +32,16 @@ class ReadOnlyArray of T
             return self.behind[index];
         end
 
+        /// @brief The item at "index", or null when there is none.
+        function getOrNull(index as Int) as T?
+            return self.behind.getOrNull(index);
+        end
+
+        /// @brief The item at "index", or "fallback" when there is none.
+        function getOr(index as Int, fallback as T) as T
+            return self.behind.getOr(index, fallback);
+        end
+
         function contains(item as T) as Bool
             return self.behind.contains(item);
         end

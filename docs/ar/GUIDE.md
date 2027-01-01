@@ -825,6 +825,43 @@ end
 (1, two) a-b
 ```
 
+### القراءة حيث قد لا يوجد شيء
+
+‏`a[i]` توقف البرنامج حين تكون `i` خارج المصفوفة. وهذه تسأل أولاً:
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var ports = [22, 80];
+    echo! ports.getOr(5, 443);
+    echo! ports.getOrNull(1) ?? 0;
+
+    var (found, port) = ports.tryGet(0);
+    if found then
+        echo! port ?? 0;
+    end
+
+    echo! ports.removeAtOrNull(9) ?? -1;
+
+    var stock as Map of (String, Int) = ["router": 3];
+    echo! stock["cable"] ?? 0;
+    echo! stock.has("cable");
+end
+```
+
+```text
+443
+80
+22
+-1
+0
+false
+```
+
+‏`tryGet` للمصفوفات التي قد تكون عناصرها `null`: فهي تقول هل يوجد عنصر أصلاً. وفي الـ `Map` تقوم `has`
+و `??` بالعمل نفسه. وهذه في الـ front end المكتوب بـ Nawa.
+
 ## 12. Any و is
 
 يقبل `Any` أي قيمة، وتفحص `is` النوع وتضيّقه.

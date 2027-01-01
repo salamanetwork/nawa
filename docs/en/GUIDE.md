@@ -835,6 +835,43 @@ end
 (1, two) a-b
 ```
 
+### Reading where there may be nothing
+
+`a[i]` stops the program when `i` is outside the array. These ask first:
+
+```nawa
+import Nawa.IO;
+
+function main(args as Array of String) as Void
+    var ports = [22, 80];
+    echo! ports.getOr(5, 443);
+    echo! ports.getOrNull(1) ?? 0;
+
+    var (found, port) = ports.tryGet(0);
+    if found then
+        echo! port ?? 0;
+    end
+
+    echo! ports.removeAtOrNull(9) ?? -1;
+
+    var stock as Map of (String, Int) = ["router": 3];
+    echo! stock["cable"] ?? 0;
+    echo! stock.has("cable");
+end
+```
+
+```text
+443
+80
+22
+-1
+0
+false
+```
+
+`tryGet` is for arrays whose items may be `null`: it says whether there is an item at all. For a `Map`,
+`has` and `??` do the same work. These are in the front end written in Nawa.
+
 ## 12. Any and is
 
 `Any` accepts every value; `is` tests the type and narrows it.

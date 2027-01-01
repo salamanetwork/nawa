@@ -6,6 +6,10 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Collections
+- `getOr`, `getOrNull`, `tryGet` and `removeAtOrNull` on arrays; `getOr` and `getOrNull` on
+  `ReadOnlyArray`.
+
 ### Generics
 - Static members of a generic class: `Box of Int.make()`.
 - Generic interfaces and parents, generic type aliases.
