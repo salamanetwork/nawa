@@ -76,17 +76,26 @@ the module. The new members are written as the module's own, in the file that de
 in the files that import it. A name that is already there is an error: nothing is replaced, and
 nothing of the library is copied.
 
-```text
+```nawa
+import Nawa.IO;
 import Nawa.Math;
 
 extend module Nawa.Math
-    const E as Float = 2.718281828;
+    const E as Float = 2.5;
     function square(x as Float) as Float
         return x * x;
     end
 end
 
-// here, and in files that import this one: Math.E, Math.square(3.0)
+function main() as Void
+    echo! Math.E;
+    echo! Math.square(3.0);
+end
+```
+
+```text
+2.5
+9.0
 ```
 
 A constant takes a literal value, as every constant does.

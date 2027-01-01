@@ -72,17 +72,26 @@ end
 الجديدة كأنها من الـ module نفسه، في الملف الذي يعلنها وفي الملفات التي تستورده. والاسم الموجود
 أصلاً خطأ: لا يُستبدل شيء، ولا يُنسخ شيء من المكتبة.
 
-```text
+```nawa
+import Nawa.IO;
 import Nawa.Math;
 
 extend module Nawa.Math
-    const E as Float = 2.718281828;
+    const E as Float = 2.5;
     function square(x as Float) as Float
         return x * x;
     end
 end
 
-// here, and in files that import this one: Math.E, Math.square(3.0)
+function main() as Void
+    echo! Math.E;
+    echo! Math.square(3.0);
+end
+```
+
+```text
+2.5
+9.0
 ```
 
 يأخذ الثابت قيمة حرفية، مثل كل الثوابت.
