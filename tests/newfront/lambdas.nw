@@ -1,0 +1,43 @@
+// Function values with a body and no "as": the place that takes the function,
+// or the first "return" of the body, says what it returns
+import Nawa.IO;
+function map of (T, U)(a as Array of T, f as function(T) as U) as Array of U var r as Array of U = []; for x in a do r.add(f(x)); end return r; end
+function use(f as function(Int) as Int) as Int return f(1); end
+function opt(f as function(Int) as Int?) as Int return f(1) ?? 0; end
+function run(f as function() as Void) as Void f(); end
+function each of T(a as Array of T, f as function(T) as Int) as Int var s = 0; for x in a do s += f(x); end return s; end
+function main() as Void
+    echo! use(function(a)
+        return a * 3;
+    end);
+    echo! opt(function(a) => a * 5);
+    echo! opt(function(a)
+        if a > 0 then return null; end
+        return a;
+    end);
+    var k = 4;
+    run(function()
+        echo! "ran ${k}";
+    end);
+    echo! each([1,2,3], function(x)
+        return x * k;
+    end);
+    var f as function(Int) as Int = function(a)
+        return a - 1;
+    end;
+    echo! f(10);
+    var g = function(a as Int)
+        echo! a;
+    end;
+    g(2);
+    var n = 2;
+    var words = map([1,2,3], function(x)
+        if x > n then return "big ${x}"; end
+        return "v${x}";
+    end);
+    echo! words;
+    var square = function(a as Int)
+        return a * a;
+    end;
+    echo! square(7);
+end

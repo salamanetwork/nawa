@@ -2965,9 +2965,10 @@ class Parser
             else
                 body = self.block();
                 self.end_();
-                // A body with no "as" gives nothing back
+                // A body with no "as" gives what the place that takes the
+                // function says, and nothing where that says nothing
                 if returns.length == 0 then
-                    returns.add(namedType("Void"));
+                    returns.add(unwrittenReturn(Ids.take()));
                 end
             end
             return node(ExprKind.Lambda(params, returns, arrow, body, "", line));

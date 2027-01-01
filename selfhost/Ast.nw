@@ -17,6 +17,22 @@ import Nawa.Text;
 import Token;
 
 // A type as written: "Int", "Array of String?", "Map of (String, Int)"
+// The return type of a function value with a body and no "as": "Void" with
+// an item "?N". The checker notes under N which type it turned out to be, the
+// same way it notes the types of parameters written without "as"
+function unwrittenReturn(id as Int) as TypeRef
+    var none as Array of TypeRef = [];
+    return new TypeRef("Void", false, none, [new TypeRef("?${id}", false, none, none)]);
+end
+
+function unwrittenId(t as TypeRef) as Int
+    return Int(t.items[0].name[1..<t.items[0].name.length]) ?? -1;
+end
+
+function isUnwritten(t as TypeRef) as Bool
+    return t.name == "Void" and t.items.length == 1 and t.items[0].name.startsWith("?");
+end
+
 record TypeRef(
     name as String,
     nullable as Bool,           // "String?"
@@ -24,6 +40,10 @@ record TypeRef(
     items as Array of TypeRef   // The types inside "of ( ... )"
 )
     function describe() as String
+        // "Void" that was not written shows as the one that was
+        if isUnwritten(self) then
+            return "(type Void)";
+        end
         var made = "(type " + self.name;
         if self.nullable then
             made += "?";
@@ -846,6 +866,12 @@ record ExportDecl(symbol as String, adapter as String, codes as String, required
                   name as String, line as Int)
 end
 
+// "object.method" or "Class.method" used as a value: the function value that
+// stands for it. "held" names the local that keeps the object, which is read
+// once, when the value is made; it is "" for a static method
+record MethodRef(held as String, value as Expr)
+end
+
 // Everything that one file declares
 class ProgramTree
     public
@@ -875,6 +901,7 @@ class ProgramTree
         property functions as Array of FunctionDecl = [];
         property statements as Array of Stmt = [];       // Written outside any function
         property narrows as Map of (String, String) = [:];    // Found by the checker
+        property methodRefs as Map of (Int, MethodRef) = [:]; // Also the checker's
         // Statements with an attribute that quiets a warning: "line:warning"
         property quiet as Array of String = [];
         property warnings as Array of String = [];    // "line:1: [NW001] ..."
@@ -888,6 +915,10 @@ class ProgramTree
         end
 
         property untyped as Map of (Int, TypeRef) = [:];
+
+        function keepMethodRefs(found as Map of (Int, MethodRef))
+            self.methodRefs = found;
+        end
 
         function keepUntyped(found as Map of (Int, TypeRef))
             self.untyped = found;

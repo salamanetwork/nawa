@@ -73,6 +73,12 @@ class Globals
         // What the parameters of a lambda with no types written turned out to be
         property untyped as Map of (Int, TypeRef) = [:];
 
+        property methodRefs as Map of (Int, MethodRef) = [:];
+
+        function refer(key as Int, made as MethodRef)
+            self.methodRefs[key] = made;
+        end
+
         function untype(key as Int, kind as TypeRef)
             self.untyped[key] = kind;
         end
@@ -86,6 +92,7 @@ class Globals
         function carry(before as Globals)
             self.narrows = before.narrows;
             self.untyped = before.untyped;
+            self.methodRefs = before.methodRefs;
             self.inferred = before.inferred;
         end
 

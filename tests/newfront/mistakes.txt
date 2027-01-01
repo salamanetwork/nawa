@@ -2522,3 +2522,84 @@ function main()
     catch e as Error
     end
 end
+---
+// 'secret' is private in 'C'
+class C
+    private
+        function secret() as Int
+            return 7;
+        end
+    end
+    public
+        property n as Int = 2;
+        function same of T(a as T) as T
+            return a;
+        end
+    end
+end
+function main()
+    var c = new C();
+    var f = c.secret;
+end
+---
+// a generic method cannot be a value
+class C
+    private
+        function secret() as Int
+            return 7;
+        end
+    end
+    public
+        property n as Int = 2;
+        function same of T(a as T) as T
+            return a;
+        end
+    end
+end
+function main()
+    var c = new C();
+    var f = c.same;
+end
+---
+// a method that throws cannot be a value
+class C
+    public
+        function risky() as Int throws Error
+            throw new Error("x");
+        end
+    end
+end
+function main()
+    var c = new C();
+    var f = c.risky;
+end
+---
+// a method of a struct cannot be a value
+struct P(x as Int)
+    function get() as Int
+        return self.x;
+    end
+end
+function main()
+    var p = new P(1);
+    var f = p.get;
+end
+---
+// not every path in this function value returns
+function main()
+    var f = function(a as Int)
+        if a > 0 then
+            return a;
+        end
+    end;
+end
+---
+// expected Int, found String
+function main()
+    var f = function(a as Int)
+        if a > 0 then
+            return a;
+        end
+        return "no";
+    end;
+end

@@ -1,0 +1,36 @@
+// "object.method" and "Class.method" as function values
+import Nawa.IO;
+interface Shape function area(k as Int) as Int; end
+open class Square implements Shape
+    public
+        property side as Int = 3;
+        function area(k as Int) as Int return self.side * self.side * k; end
+        function grow() as Void self.side += 1; end
+        static function twice(a as Int) as Int return a * 2; end
+        static function say() as Void echo! "say"; end
+    end
+end
+class Big inherits Square
+end
+function use(f as function(Int) as Int) as Int return f(2); end
+function run(f as function() as Void) as Void f(); end
+function pick(n as Int) as Square echo! "pick ${n}"; return new Square(); end
+function main() as Void
+    var s = new Square();
+    var area = s.area;
+    run(s.grow);
+    echo! area(1);
+    echo! use(s.area);
+    echo! use(Square.twice);
+    run(Square.say);
+    var shape as Shape = s;
+    echo! use(shape.area);
+    var once = pick(1).area;
+    echo! once(1) + once(1);
+    var later = function() => s.area;
+    echo! later()(1);
+    var all as Array of function(Int) as Int = [s.area, Square.twice];
+    for f in all do echo! f(1); end
+    var b = new Big();
+    echo! use(b.area);
+end

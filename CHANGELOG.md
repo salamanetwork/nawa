@@ -6,6 +6,12 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Function values
+- `object.method` and `Class.method` are values.
+- A block lambda with no `as` takes its return type from the receiving place or its first `return`;
+  `=> value` is accepted where `T?` is expected. Front end written in Nawa:
+  [Callbacks](docs/en/CALLBACKS.md).
+
 ### C callbacks (FFI Phase 3)
 - `external function(...) as T` is a C function pointer; `context` carries the `void*`. Built programs
   give NAWA closures and top-level functions to C for the time of a call, and call C function pointers:

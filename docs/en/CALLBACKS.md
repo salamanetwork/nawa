@@ -3,7 +3,7 @@
 [English](CALLBACKS.md) | [العربية](../ar/CALLBACKS.md)
 
 What function values can do today, what they cannot, and what they cost. The tests are
-`tests/callbacks.rs`; every program there gives the same words on the front end written in Nawa, on
+`tests/newfront/lambdas.nw` and `methodrefs.nw` (front end written in Nawa only), and `tests/callbacks.rs`; every program of the latter gives the same words on the front end written in Nawa, on
 the Rust front end, on the VM and built natively with `NAWA_GC_STRESS=1`.
 
 ## Capability matrix
@@ -17,7 +17,7 @@ one status is given.
 | lambdas: written or inferred parameter types, `=>` or block form | Implemented and verified |
 | functions returning functions; nesting; recursion through a collection | Implemented and verified |
 | in variables, fields, arrays, maps, channels | Implemented and verified |
-| nullable function values | Partially: through `type Step = function(Int) as Int;` then `Step?` |
+| nullable function values | Implemented: `function?(Int) as Int` |
 | capture by copy, or shared when a function value changes the variable | Implemented and verified (defect fixed) |
 | generic functions and classes taking callbacks; comparators, selectors, reducers, visitors | Implemented and verified |
 | untyped lambda written before the argument that fixes `T` | Implemented and verified (defect fixed) |
@@ -25,12 +25,58 @@ one status is given.
 | inferring `T` of a function that is copied per type | Missing: write `name of T(...)` |
 | a generic method with its own `of U` building `Box of U` | Missing |
 | a generic function as a value | Partially: `name of Int`, not from the expected type |
-| method references (`object.method`, `Class.method`) | Missing: write a lambda that calls it |
+| method references (`object.method`, `Class.method`) | Implemented in the front end written in Nawa: see below |
+| a block lambda with no `as`: the return type from the place or the first `return` | Implemented in the front end written in Nawa |
 | a function with `throws` as a value; a lambda that throws | Requires design |
 | `requires` / `ensures` on a lambda | Missing: contracts stay on named functions |
 | owned buffers or borrowed values inside a lambda | Refused by the ownership rules |
 | `ref` parameters used by a function value | Refused by the parameter rules |
 | passing a Nawa function to C | Built programs, during the call only: [FFI Phase 3](FFI-CALLBACKS-RFC.md) |
+
+## Method references and unwritten return types
+
+These two are in the front end written in Nawa. The legacy front end refuses them.
+
+```nawa
+import Nawa.IO;
+
+class Counter
+    public
+        property step as Int = 10;
+
+        function add(a as Int) as Int
+            return a + self.step;
+        end
+
+        static function twice(a as Int) as Int
+            return a * 2;
+        end
+    end
+end
+
+function apply(f as function(Int) as Int) as Int
+    return f(1);
+end
+
+function main()
+    var c = new Counter();
+    echo! apply(c.add);
+    echo! apply(Counter.twice);
+    echo! apply(function(a)
+        return a * 7;
+    end);
+end
+```
+
+- `object.method` reads the object once, when the value is made, and keeps the object (not a copy).
+  Each call is an ordinary method call: overriding, `requires`, `ensures` and invariants apply.
+- A private method can be referred to only where it can be called.
+- Refused: a generic method, a method that `throws`, a method with a `ref` or `params` parameter,
+  and a method of a struct (the value would hold a copy). Methods added by `extend` and methods of
+  built-in types are not method references.
+- A block lambda with no `as` returns what the receiving place says. Where that says nothing (or
+  names a generic type), the first `return` decides, and a body with no `return` gives nothing back.
+  With `=> value` where `T?` is expected, a `T` is accepted.
 
 ## Rules to know
 
@@ -72,7 +118,6 @@ finish, and keeping 10,000,000 function values alive under a 32,000,000 byte lim
 - Write the type arguments for recursive or composed generic algorithms.
 - Take `function(T) as R` only for callbacks that cannot fail by `throw`; return `Result of R` from
   the callback when they can.
-- Accept lambdas where a method reference would be wanted.
 - A verified sample of these algorithms is `tests/callbacks/workload.nw`.
 
 The open design points are in [the proposal](CALLBACK-CONTRACTS-RFC.md).

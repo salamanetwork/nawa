@@ -313,6 +313,7 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             end
             program.keepNarrows(globals.narrows);
             program.keepUntyped(globals.untyped);
+            program.keepMethodRefs(globals.methodRefs);
             return withoutCopies(failed);
         end
         var changes as Array of Change = [];

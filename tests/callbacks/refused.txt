@@ -1,6 +1,5 @@
 function risky(x as Int) as Int throws throw new Error("no"); end function apply(f as function(Int) as Int) as Int return f(1); end	echo! apply(risky);	'risky' cannot be used as a value
 	var f = function() as Void throw new Error("in"); end; f();	can throw Error
-class C public function add(x as Int) as Int return x; end end end	var f = new C().add;	no field 'add'
 class C public var n as Int = 0; function go() as Void var f = function() as Void self.n += 1; end; f(); end end end	new C().go();	cannot change 'self'
 function apply(f as function(Int) as Int) as Int return f(1); end	echo! apply(function(s as String) as Int => 1);	expected function(Int) as Int, found function(String) as Int
 function same of T(x as T) as T return x; end	var f as function(Int) as Int = same;	'same' cannot be used as a value

@@ -2,7 +2,7 @@
 
 [English](../en/CALLBACKS.md) | [العربية](CALLBACKS.md)
 
-ما تستطيعه قيم الدوال اليوم، وما لا تستطيعه، وكلفتها. الاختبارات في `tests/callbacks.rs`، وكل برنامج
+ما تستطيعه قيم الدوال اليوم، وما لا تستطيعه، وكلفتها. الاختبارات في `tests/newfront/lambdas.nw` و `methodrefs.nw` (للـ front end المكتوب بـ Nawa فقط) و `tests/callbacks.rs`، وكل برنامج
 فيها يعطي الكلمات نفسها في الواجهة المكتوبة بـ Nawa، وفي الواجهة المكتوبة بـ Rust، وعلى الـ VM،
 ومبنياً بالـ native مع `NAWA_GC_STRESS=1`.
 
@@ -17,7 +17,7 @@
 | الـ lambdas: أنواع مكتوبة أو مستنتجة، وصيغة `=>` أو الكتلة | منفذة ومختبرة |
 | دوال ترجع دوالاً، والتداخل، والـ recursion عبر مجموعة | منفذة ومختبرة |
 | في المتغيرات والحقول والمصفوفات والـ maps والـ channels | منفذة ومختبرة |
-| قيم دوال تقبل `null` | جزئياً: عبر `type Step = function(Int) as Int;` ثم `Step?` |
+| قيم دوال تقبل `null` | منفذة: `function?(Int) as Int` |
 | التقاط نسخة، أو مشاركة المتغير حين تغيره قيمة دالة | منفذة ومختبرة (أُصلح عيب) |
 | دوال وclasses عامة تأخذ callbacks: مقارنات ومختارات ومختزلات وزوار | منفذة ومختبرة |
 | lambda بلا أنواع قبل الـ argument الذي يحدد `T` | منفذة ومختبرة (أُصلح عيب) |
@@ -25,12 +25,58 @@
 | استنتاج `T` لدالة تُنسخ لكل نوع | غير موجود: اكتب `name of T(...)` |
 | method عامة لها `of U` تبني `Box of U` | غير موجود |
 | دالة عامة قيمةً | جزئياً: `name of Int`، لا من النوع المنتظر |
-| مراجع الـ methods ‏(`object.method` و `Class.method`) | غير موجود: اكتب lambda تستدعيها |
+| مراجع الـ methods ‏(`object.method` و `Class.method`) | منفذة في الـ front end المكتوب بـ Nawa: انظر أدناه |
+| كتلة lambda بلا `as`: نوع الإرجاع من المكان المستقبِل أو من أول `return` | منفذة في الـ front end المكتوب بـ Nawa |
 | دالة لها `throws` قيمةً، و lambda ترمي خطأ | تحتاج تصميماً |
 | `requires` و `ensures` على lambda | غير موجود: العقود تبقى على الدوال المسماة |
 | مخازن مملوكة أو قيم مستعارة داخل lambda | ترفضها قواعد الملكية |
 | parameters من نوع `ref` تستعملها قيمة دالة | ترفضها قواعد الـ parameters |
 | تمرير دالة Nawa إلى C | في البرامج المبنية، أثناء الاستدعاء فقط: [FFI المرحلة 3](FFI-CALLBACKS-RFC.md) |
+
+## مراجع الـ methods وأنواع الإرجاع غير المكتوبة
+
+هاتان الميزتان في الـ front end المكتوب بـ Nawa. والـ front end القديم يرفضهما.
+
+```nawa
+import Nawa.IO;
+
+class Counter
+    public
+        property step as Int = 10;
+
+        function add(a as Int) as Int
+            return a + self.step;
+        end
+
+        static function twice(a as Int) as Int
+            return a * 2;
+        end
+    end
+end
+
+function apply(f as function(Int) as Int) as Int
+    return f(1);
+end
+
+function main()
+    var c = new Counter();
+    echo! apply(c.add);
+    echo! apply(Counter.twice);
+    echo! apply(function(a)
+        return a * 7;
+    end);
+end
+```
+
+- `object.method` يقرأ الكائن مرة واحدة، وقت إنشاء القيمة، ويحتفظ بالكائن نفسه (لا بنسخة).
+  وكل استدعاء هو استدعاء method عادي: تسري عليه الـ overriding و `requires` و `ensures` والـ invariants.
+- لا يمكن الإشارة إلى method خاصة إلا من المكان الذي يمكن استدعاؤها منه.
+- المرفوض: الـ method العامة، والـ method التي لها `throws`، والـ method التي لها parameter من نوع
+  `ref` أو `params`، وmethod الـ struct (لأن القيمة ستحمل نسخة). والـ methods التي أضافها `extend`
+  وmethods الأنواع المدمجة ليست مراجع methods.
+- كتلة الـ lambda بلا `as` ترجع ما يقوله المكان المستقبِل. وحين لا يقول شيئاً (أو يذكر نوعاً عاماً)
+  يحدد أول `return` النوع، والكتلة التي ليس فيها `return` لا ترجع شيئاً. ومع `=> value` حيث يُنتظر
+  `T?` يُقبل `T`.
 
 ## قواعد يجب معرفتها
 
@@ -69,7 +115,6 @@
   ومعالجات الأحداث، مخزنة في classes عامة، وعلى أنواع المستخدم.
 - اكتب type arguments للخوارزميات العامة التي تستدعي نفسها أو غيرها.
 - لا تأخذ `function(T) as R` إلا لـ callbacks لا تفشل بـ `throw`، وإن كانت تفشل فلترجع `Result of R`.
-- اقبل lambdas حيث كنت تريد مرجع method.
 - عينة مختبرة من هذه الخوارزميات في `tests/callbacks/workload.nw`.
 
 نقاط التصميم المفتوحة في [المقترح](CALLBACK-CONTRACTS-RFC.md).

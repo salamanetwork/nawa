@@ -6,6 +6,11 @@
 
 ## غير منشور
 
+### قيم الدوال
+- `object.method` و `Class.method` صارتا قيماً.
+- كتلة الـ lambda بلا `as` تأخذ نوع إرجاعها من المكان المستقبِل أو من أول `return`، و `=> value`
+  مقبولة حيث يُنتظر `T?`. في الـ front end المكتوب بـ Nawa: [Callbacks](docs/ar/CALLBACKS.md).
+
 ### callbacks من C ‏(FFI المرحلة 3)
 - `external function(...) as T` مؤشر دالة في C، و `context` تحمل الـ `void*`. تمرر البرامج المبنية
   closures ودوال Nawa العليا إلى C طوال الاستدعاء، وتستدعي مؤشرات دوال C:

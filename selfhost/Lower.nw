@@ -171,6 +171,7 @@ class Lowering
         property narrows as Map of (String, String) = [:];  // Sized types to check
         property bound as Map of (String, String) = [:];    // What "T" is in a copy
         property untyped as Map of (Int, TypeRef) = [:]; // Of lambda parameters
+        property methodRefs as Map of (Int, MethodRef) = [:]; // Methods used as values
 
         function typed(t as TypeRef) as String throws NotYet
             return boundKind(t, self.bound, self.known);
@@ -321,6 +322,21 @@ class Lowering
             var slot = self.f.local(name, kind);
             self.scope.add(new Seen(name, slot));
             return slot;
+        end
+
+        // "object.method" as a value: the object is read now, and the function
+        // value made by the checker keeps it
+        function methodValue(owner as Expr, method as MethodRef) as Int throws NotYet
+            if method.held != "" then
+                var object = self.sure(self.expression(owner));
+                var slot = self.declare(method.held, self.kindOf(object));
+                self.effect(Op.Store(slot, object));
+            end
+            var value = self.expression(method.value);
+            if method.held != "" then
+                self.scope.removeAt(self.scope.length - 1);
+            end
+            return value;
         end
 
         function find(name as String) as Int throws NotYet
@@ -1073,8 +1089,23 @@ class Lowering
                 names.add(params[i].name);
             end
             var declared = "";
-            if returns.length > 0 then
+            var unwritten = returns.length > 0 and isUnwritten(returns[0]);
+            var back = "?";
+            if known.length > 0 then
+                back = known[known.length - 1];
+            end
+            if returns.length > 0 and not unwritten then
                 declared = self.typed(returns[0]);
+            else if unwritten then
+                declared = "void";
+                var noted = self.untyped[unwrittenId(returns[0])];
+                if back != "?" then
+                    declared = back;
+                else if noted != null then
+                    declared = self.typed(noted);
+                end
+            else if back.startsWith("opt ") then
+                declared = back;
             end
             var shown = self.lambdaName(line);
             var code = new Code(shown);
@@ -1182,6 +1213,7 @@ class Lowering
             made.narrows = self.narrows;
             made.bound = self.bound;
             made.untyped = self.untyped;
+            made.methodRefs = self.methodRefs;
             return made;
         end
 
@@ -1822,6 +1854,10 @@ class Lowering
                     end
                     return self.value(kind, Op.Slice(whole, start, last, inclusive));
                 case Member(owner, name) then
+                    var method = self.methodRefs[e.id];
+                    if method != null then
+                        return self.methodValue(owner, method);
+                    end
                     var key_ = self.staticKey(owner, name);
                     var written = self.statics[key_];
                     if written != null then
@@ -2492,8 +2528,12 @@ class Lowering
                         for one in written.items do
                             wanted.add(boundKind(one, bound, self.known));
                         end
+                        var back = "?";
+                        if written.inner.length > 0 and not namesGeneric(written.inner[0], found.generics) then
+                            back = self.typed(written.inner[0]);
+                        end
                         value = self.lambda(params, returns, arrow, body, line,
-                                            writtenFunction(wanted, "?"));
+                                            writtenFunction(wanted, back));
                         var made = functionKinds(self.kindOf(value));
                         var gives = written.inner[0];
                         if found.generics.contains(gives.name) then
@@ -3669,6 +3709,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         lowering.pending = pending;
         lowering.narrows = program.narrows;
         lowering.untyped = program.untyped;
+        lowering.methodRefs = program.methodRefs;
         return lowering;
     end;
     for decl in program.functions do

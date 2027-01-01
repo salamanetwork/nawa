@@ -1558,7 +1558,7 @@ class Checker inherits Rules
             match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     if plain.tag() == "Function" then
-                        self.fits(expected, self.lambdaType(e, plain.parts()), what);
+                        self.fits(expected, self.lambdaType(e, plain.parts(), plain.givesBack()), what);
                         return;
                     end
                 case ListOf(items) then
@@ -1849,10 +1849,11 @@ class Checker inherits Rules
         // ------------------------------------------------ function values
         // A function value sees copies of the variables around it. "known" are
         // the types the place that takes the function gives its names
-        function lambdaType(e as Expr, known as Array of Ty) as Ty throws CheckError
+        // "back" is what the place that takes the function says it returns
+        function lambdaType(e as Expr, known as Array of Ty, back as Ty? = null) as Ty throws CheckError
             match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
-                    return self.lambdaParts(params, returns, arrow, body, own, line, known);
+                    return self.lambdaParts(params, returns, arrow, body, own, line, known, back);
                 else
                     throw new CheckError("internal error: not a function value");
             end
@@ -1860,7 +1861,7 @@ class Checker inherits Rules
 
         function lambdaParts(params as Array of LambdaParam, returns as Array of TypeRef,
                              arrow as Array of Expr, body as Array of Stmt, own as String,
-                             line as Int, known as Array of Ty) as Ty throws CheckError
+                             line as Int, known as Array of Ty, back as Ty?) as Ty throws CheckError
             // In an "open" constructor "self" is not ready to be kept
             var info = self.within;
             if self.restricted then
@@ -1911,8 +1912,25 @@ class Checker inherits Rules
                 types.add(ty);
             end
             var declared as Ty? = null;
-            if returns.length > 0 then
+            var unwritten = returns.length > 0 and isUnwritten(returns[0]);
+            var wanted = back;
+            var inferred = unwritten and wanted == null and arrow.length == 0;
+            if returns.length > 0 and not unwritten then
                 declared = c.resolve(returns[0]);
+            else if unwritten then
+                if wanted != null then
+                    declared = wanted;
+                else
+                    // Nothing says it: the first "return" of the body does
+                    var found = c.returnsOf(body, "function value at line ${line}");
+                    declared = found;
+                end
+                if declared != null then
+                    self.globals.untype(unwrittenId(returns[0]), writtenType(declared));
+                end
+            else if wanted != null and wanted.tag() == "Optional" then
+                // "=> value" where "T?" is expected: the value may be a "T"
+                declared = wanted;
             end
             var start = Ty.TVoid;
             var gives as Ty = start;
@@ -1937,8 +1955,10 @@ class Checker inherits Rules
                     throw new CheckError("a function value needs 'as'");
                 end
                 gives = declared;
-                c.returns = declared;
-                c.block(body);
+                if not inferred then             // Already checked while inferring
+                    c.returns = declared;
+                    c.block(body);
+                end
                 if gives.tag() != "Void" and not leaves(body, false) then
                     throw new CheckError("not every path in this function value returns");
                 end
@@ -1947,6 +1967,25 @@ class Checker inherits Rules
                 self.lookup(name);  // A function value around this one needs it too
             end
             return Ty.TFunction(types, gives);
+        end
+
+        // Checks a body whose return type is not known: its first "return" says
+        // what it is, and one with no "return" gives nothing back
+        function returnsOf(body as Array of Stmt, name as String) as Ty throws CheckError
+            self.globals.pushInferring(name);
+            self.returns = Ty.TParam(UNKNOWN);
+            try
+                self.block(body);
+            catch problem as CheckError
+                self.globals.popInferring();
+                throw problem;
+            end
+            var found = self.globals.popInferring();
+            if found != null then
+                return found;
+            end
+            var nothing = Ty.TVoid;
+            return nothing;
         end
 
         // What a copy with no "as" returns: its body is read now if need be
@@ -2091,7 +2130,13 @@ class Checker inherits Rules
                 else => false;
             end;
             if param.tag() == "Function" and lambda then
-                return self.lambdaType(value, substituteAll(param.parts(), types));
+                // The return type is taken from the parameter only when it
+                // has no generic name, as Lower.nw does
+                var back as Ty? = null;
+                if not mentions(param.givesBack()) then
+                    back = param.givesBack();
+                end
+                return self.lambdaType(value, substituteAll(param.parts(), types), back);
             end
             return self.typeOf(value);
         end
@@ -2559,6 +2604,10 @@ class Checker inherits Rules
                     end
                     return Ty.TObject(info.def.name);
                 case Member(object, name) then
+                    var method = self.methodValue(e, object, name);
+                    if method != null then
+                        return method;
+                    end
                     return self.fieldType(e, object, name);
                 case NewObject(owner, args, types) then
                     return self.newType(owner, args);
@@ -2833,6 +2882,111 @@ class Checker inherits Rules
         end
 
         // "object.name"
+        // "object.method" or "Class.method" as a value: a function that calls the
+        // method. It is checked as the function value it stands for, so private
+        // methods and everything else a call checks are checked here too, and
+        // the contracts run at each call. Null if this is not a method
+        function methodValue(e as Expr, object as Expr, name as String) as Ty? throws CheckError
+            var f as FunctionDecl? = null;
+            var held as Ty? = null;
+            var owner = self.typeName(object);
+            if owner != "" then
+                var info = self.globals.classes[owner];
+                if info == null or self.globals.enums.has(owner) then
+                    return null;
+                end
+                for one in info.def.statics do
+                    if one.name == name then
+                        return null;
+                    end
+                end
+                for m in info.def.staticMethods do
+                    if m.code.name == name then
+                        f = m.code;
+                    end
+                end
+            else
+                if isSuper(object) then
+                    return null;
+                end
+                var kind = self.typeOrVoid(object);
+                if kind.tag() != "Object" then
+                    return null;
+                end
+                held = kind;
+                var face = self.globals.interfaces[kind.name()];
+                if face != null then
+                    for m in face.methods do
+                        if m.name == name then
+                            f = m;
+                        end
+                    end
+                else
+                    var info = self.globals.classes[kind.name()];
+                    if info == null or info.field(name) != null then
+                        return null;
+                    end
+                    var at = info.slot(name);
+                    if at < 0 or self.property(e, false) != null then
+                        return null;
+                    end
+                    f = info.vtable[at].root.code;
+                    if info.def.isStruct then
+                        throw new CheckError("a method of a struct cannot be a value: the value "
+                            + "would hold a copy of the struct; write a function value");
+                    end
+                end
+            end
+            if f == null then
+                return null;
+            end
+            if f.generics.length > 0 then
+                throw new CheckError("a generic method cannot be a value: write a function value");
+            end
+            if f.mayThrow then
+                throw new CheckError("a method that throws cannot be a value: "
+                    + "write a function value that catches the error");
+            end
+            var params as Array of LambdaParam = [];
+            var args as Array of Arg = [];
+            for i in 0..<f.params.length do
+                var p = f.params[i];
+                if p.rest or (p.mode != "" and p.mode != "packed") then
+                    throw new CheckError("a method with a '${p.mode}' or 'params' parameter "
+                        + "cannot be a value: write a function value");
+                end
+                params.add(new LambdaParam("#a${i}", [p.kind], Ids.take()));
+                args.add(new Arg("", node(ExprKind.Name("#a${i}"))));
+            end
+            var receiver = object;
+            var local = "";
+            if held != null then
+                local = "#object";
+                receiver = node(ExprKind.Name(local));
+            end
+            var call = node(ExprKind.Call(node(ExprKind.Member(receiver, name)), args));
+            var returns = f.returns;
+            var arrow as Array of Expr = [];
+            var body as Array of Stmt = [];
+            if returns.length == 0 or returns[0].name == "Void" then
+                returns = [namedType("Void")];
+                body.add(new Stmt(self.line, StmtKind.Evaluate(call)));
+            else
+                arrow.add(call);
+            end
+            var made = node(ExprKind.Lambda(params, returns, arrow, body, "", self.line));
+            self.globals.refer(e.id, new MethodRef(local, made));
+            if held != null then
+                self.variables.add(new Variable(local, held, null, true));
+            end
+            var none as Array of Ty = [];
+            var found = self.lambdaType(made, none);
+            if held != null then
+                self.variables.removeAt(self.variables.length - 1);
+            end
+            return found;
+        end
+
         function fieldType(e as Expr, object as Expr, name as String) as Ty throws CheckError
             var owner = self.typeName(object);
             if owner != "" then
