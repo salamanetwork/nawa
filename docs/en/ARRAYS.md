@@ -134,6 +134,21 @@ error.
 - Compact does **not** mean the address may be given to C: `add` can move it.
 - A `native record` inside an array is not started.
 
+- The storage descriptor (in the runtime) is the width and the way of widening, sign included; alignment
+  equals the width. The collector reads only 16-byte elements.
+- `Float32(1)` from an `Int` is not built yet (`not yet: llvm: i64 into Float32`), a limit older than this.
+
+## Typed load and store (design only, not implemented)
+
+Today every `data[i]` is a runtime call that reads the descriptor. If measurement proves the need:
+
+1. NIR: `load.elem <layout>` and `store.elem <layout>` after an explicit index check, with the same layout as
+   `newpacked`.
+2. The data address must stay fixed during the access; `add` moves it, so it is read again after any call.
+3. The layout must be known at compile time, so automatic widening is dropped for these types or its check
+   stays.
+4. The back end emits `getelementptr`, `load` and `sext`/`zext`/`fpext`, without depending on the syntax tree.
+
 ## Measurements (29 December 2026)
 
 `python3 bench/newfront/arrays/run.py <nawa>`: median [min to max] of 5 after a warm-up, Linux
@@ -150,12 +165,16 @@ x86-64, 2 CPUs, clang 18.1.3 (timings on this machine vary).
 | Array of arrays 2000×2000 | 0.23 s [0.20–0.23] | 35 MB |
 | Rectangular 2000×2000 | 0.35 s [0.30–0.48] | 33 MB |
 
-Rectangular arrays are still slower than arrays of arrays.
+The build is plain `nawa build`, with one warm-up run that is not counted. Rectangular arrays are still slower
+than arrays of arrays; this is what justifies typed load/store and removing the virtual call, and the share of
+each has not been measured.
 
 ## How it works, and what is planned
 
 `selfhost/Grids.nw` writes one generic class per rank used, so the back end knows nothing about them
-except one native for the bounds message. Planned, not implemented: typed load and store
+except one native for the bounds message. The sizes are also kept in fields, so an index check is two
+comparisons in the code and the runtime is called only on an error. If initialisation fails, the program never
+sees the array, because the constructor did not return, and the collector frees what was made. Planned, not implemented: typed load and store
 instructions in NIR (today every `data[i]` calls the runtime), views and slicing without copies,
 strided views, native arrays of records, owned arrays, FFI for arrays, SIMD, and a `Nawa.Numerics`
 library (vector, matrix and tensor operations, statistics, sparse data).

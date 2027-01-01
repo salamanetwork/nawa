@@ -14,7 +14,7 @@ checker → lowering → NIR ─┬─> bytecode ─> VM
 ```
 
 NIR is the last place where the meaning of NAWA is. A back end reads it only and never sees the syntax
-tree.
+tree. The VM did not change in M2: the same bytecode is generated from NIR instead of from the tree.
 
 ## 2. Rules
 
@@ -95,8 +95,39 @@ b3:
 Each set of types gets its own copy (monomorphization), so the result is fast and every value's type
 is known to the GC. In the Rust compiler, after 200 copies the copy with `any` types serves the rest.
 
+*History.* The problem this solved: generic **classes** already got a copy per set of types, but generic
+**functions** and `extend` methods on `Array of T` were compiled once without knowing `T`. That works on the
+VM and not with a typed NIR. The alternative, treating every `T` as `any` at run time, gives smaller code
+that is slower and complicated in LLVM. The cost of copies is a larger file, and a function that makes
+types without end is an error at a limit, as for classes.
+
 ## 7. Verifier
 
 A function checks NIR after it is generated: instruction types, closed blocks and registers defined
-before use. It runs in all tests. The NIR module reader runs its own checks: see
-[NIR module](NIR-MODULE.md).
+before use. It runs in all tests, so a mistake in lowering shows where it is made instead of as odd
+behaviour in the VM. The NIR module reader runs its own checks: see [NIR module](NIR-MODULE.md).
+
+## 8. Implementation steps (milestone M2, complete)
+
+The old compiler stayed the default until the last step, and the new one was tried beside it.
+
+| # | Step | Finished when |
+|---|---|---|
+| 2.1 | NIR structures, printing and the verifier | the verifier refuses wrong NIR written by hand |
+| 2.2 | lowering of numbers, conditions, loops and functions, and bytecode from it | programs of this part give the same output as before |
+| 2.3 | texts, collections, classes and contracts | as above |
+| 2.4 | errors, lambdas, `match` and generics | as above |
+| 2.5 | REPL and `nawa test` | all tests pass with the new compiler |
+| 2.6 | compare speed, then delete the old compiler | no more than 10% slower |
+
+Each step was its own commit and had to pass CI on Windows and Ubuntu.
+
+M2 ended with all six steps done. NIR is the only path, the old compiler is gone and there is no
+`NAWA_NIR` switch. `src/compiler.rs` only orders the functions; all code comes from `nir::lower`, then
+`nir::verify`, then `nir::bytegen`. The old compiler's output is kept in `src/nir/expected` and the tests
+compare against it. `nawa ir file.nw` prints the functions that have a name.
+
+## 9. Decisions that were asked of the owner
+
+1. **A copy per set of types for generic functions** (section 6). Recommended: yes.
+2. **The VM stays stack based** in M2, to be changed later if speed requires. Recommended: yes.

@@ -32,7 +32,7 @@ bytes (value and type): **there was no buffer of contiguous bytes**. Sized types
 | `Slice of T`, `Slice? of T` | pointer and length, bounds checked |
 
 `?` follows `Pointer` or `Slice` directly. `Pointer of T?` is an error: a value in native memory is
-never null.
+never null. After `!= null` the type is narrowed, as for ordinary data.
 
 ```
 unsafe
@@ -126,6 +126,11 @@ Systems is implemented **once**, in `selfhost/` and the runtime, not in the Rust
 compiler's own code does not use it while Rust builds it first, there is no second front end to compare
 with (tests use written output and a C program), and the VM rejects `unsafe`.
 
+At the time, `nawa build` used the **Rust** front end. The path that used the NAWA front end was `nawac`
+(`selfhost/nawac.nw`): the NAWA front end, LLVM IR from `selfhost/Llvm.nw`, then clang with the runtime. So
+`nawa file.nw` and `nawa build` on a program with `unsafe` gave an error, and a message pointing to `nawac`
+was to be added with the implementation. (Today `nawa` uses the NAWA front end.)
+
 | Part | Effect |
 | --- | --- |
 | GC | does not scan manual memory; data to C is copied; pinning later |
@@ -137,7 +142,10 @@ with (tests use written output and a C program), and the VM rejects `unsafe`.
 **GC threshold from 1 MB to 8 MB** (already done for native programs). Measured on Linux, median of 7:
 small program 2.7 ms and 14.0 MB against 2.6 ms and 14.0 MB; 3 million short strings 670 ms and 14.0 MB
 against 710 ms and 22.2 MB; with `Memory.limit(4000000)` 65 ms against 54 ms, 14.0 MB, limit respected.
-Proposed: keep 8 MB.
+Memory is peak RSS. Small programs are not affected and `Memory.limit` still works, because passing it
+forces a collection before 8 MB. A program making many temporary strings took about 8 MB more and was about
+6% slower in this measurement; the gain was for programs with more live data, such as the compiler.
+Proposed: keep 8 MB and look again if memory-limited programs appear.
 
 ## 10. Freestanding and bare metal
 **Freestanding (wanted later):** an operating system exists; no full runtime or GC; C library allowed

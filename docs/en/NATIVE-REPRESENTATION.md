@@ -34,7 +34,9 @@ allocate, writing does), and printing. Null stays an empty reference.
 
 ## GC safety
 
-The GC collects before any allocation. So every boxed object is put in one of two root slots of the
+The collector runs only when an object is allocated, or when the memory limit is passed after adding an
+element (then the runtime pins the collection being grown), and moves nothing. The question at each place is
+whether an allocation happens between making an object and something the collector sees holding it. So every boxed object is put in one of two root slots of the
 function's frame until the runtime takes it, and every new collection is rooted before its elements
 are added. Two slots are enough because no runtime call takes more than two freshly boxed objects
 (key and value of a `Map`, both sides of `assert a == b`). Values wrapped in `Any` go to registers

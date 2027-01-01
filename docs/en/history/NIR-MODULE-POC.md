@@ -19,6 +19,9 @@ nawa selfhost/module.nw lib/Nawa examples/module_poc/poc.nw poc.nwm
 nawa run-module poc.nwm
 ```
 
+To undo the experiment: delete these files, the two lines `mod module` and `run-module` in `src/main.rs`,
+and the module measurement in `tools/bench.py`.
+
 ## 2. File shape (version 5)
 Text, one item per line, tab-separated: `nawa-module`, `file`, `function` (name, parameters, result),
 `shown`, `regs`, `local`, `block`, instruction lines `i`, `end`, `end-module`. Version 5 added
@@ -47,12 +50,31 @@ On CI (4 cores, `8068efc`): total native 0.019 and 0.232 s on Linux, 0.045 and 0
 **Conclusion:** the file is cheap for Rust; the cost is the front end, 4 to 30 times slower than the
 Rust path.
 
-## 5 and 6. Data then needed, and expression identity
-To cover the language the module needed classes and records, library classes, `invariant`, statics,
-tests, exceptions, function values, tuples and native signature checking. Nawa told expressions apart by
-their **text**, which confused two identical ones (`tests/identity/`): `Expr` became `record(id, kind)`;
-the walker keeps ids, generic instances take new ones. On 335 programs the IR and messages were the same
-except four cases that had been wrong.
+## 5. Data the module needed later
+
+| Feature | To be added to the module |
+| --- | --- |
+| Classes, records | fields and types, vtable, parent, record flag, interfaces, table of function names (for interface calls), shapes for printing, class sets for `is` and `catch`, `obj` and `iface` types |
+| Library classes | `Error`, `Set` and the others are written like any class |
+| Generics | probably nothing: copies are made before NIR; unique names are enough (templates only for separate compilation) |
+| Contracts | `require`, `ensure`, `assert` already moved and tested; `invariant` needs a check function per class |
+| Statics | list of name and type, `loadstatic`/`storestatic`, and where each is initialised in the script |
+| Tests | test names and a start function each; the writer drops what the script cannot reach, so they are roots |
+| Exceptions | `Invoke`, `Throw`, `Rethrow`, `Caught`, `HoldTrace`, based on class `Error` |
+| Function values, tuples | reading `fn` and `tuple` types (the instructions exist) |
+| Safety | `verify` did not check native signatures (an error appeared at run time, without panic); a signature table was needed before official use |
+
+## 6. Expression identity (done)
+
+Nawa told expressions apart by their **text** inside the statement, which confused two identical ones
+(`tests/identity/`): two arms of one `match` (`short(v + 1)` and `long(v + 1)`), two identical statements on a
+line, a macro putting its argument in two places, two copies of an untyped function. A statement number alone
+is not enough, so `ExprId` was built: `Expr` became `record(id, kind)` and lambda parameters have an id too;
+the walker keeps ids when rebuilding the tree; each generic copy takes new ids and a repeated expression gets
+a new one before the first check. The line stays on the statement, so messages did not change, and checking
+again does not renumber units that were not rewritten. `StmtId` was not added: nothing needed it. On 335
+programs the IR and messages were the same except the four cases that had been wrong. The Rust compiler did
+not change (it uses node addresses).
 
 ## 7. Hardening: read, check, run
 `read` gives `Unchecked` (shape and size limits), `check` gives `Checked` (types, registers, calls,
@@ -67,11 +89,46 @@ can do all a Nawa program can, loop for ever or use up memory. There is no sandb
 test is encouraging, not a guarantee.
 
 ## 8. Coverage, group by group
-Tuples and function values; classes, records and interfaces (file version 2); exceptions; statics; test
-blocks: all done. All 87 programs tried were then identical. Not verified by the reader: argument types
-of interface calls, and that `unwrap` follows an `is` check; the VM returns an error instead of crashing.
-To test `test` blocks: `nawa selfhost/module.nw lib/Nawa file.nw out.nwm test`, then
-`nawa run-module --test out.nwm`.
+
+Each group has a program in `tests/modules/` that must be **accepted** and match `nawa` in output, error
+messages and exit code.
+
+| Group | State |
+| --- | --- |
+| tuples and function values (with lambdas that change variables, runtime errors with stack trace) | done |
+| classes, records, interfaces (with invariants and tasks) | done (file version 2) |
+| exceptions (`throw`, `try`/`catch`, `defer`, uncaught error with trace) | done |
+| statics and their first values | done |
+| `test` blocks | done |
+
+Tuple and function types are limited to 256 parts so that copying them while verifying stays cheap.
+
+### File version 2
+
+All names are declared before any type that uses them.
+
+| Line | Meaning |
+| --- | --- |
+| `iface name` | interface |
+| `class name parent\|- record` | class |
+| `in name`, then `field`, `method`, `meets`, `invariant` | contents of the class |
+| `function ... method\|-` | whether the function works on an object (for invariants) |
+
+The writer includes only classes the program reaches. The reader checks that a child has all that its parent
+has with the same types and that parents do not form a loop. **Not checked:** argument types of interface
+calls, and that `unwrap` follows an `is` check; so the VM returns an error, instead of crashing, when a field
+or method is missing. At this version 74 programs were identical, 9 refused (`try` or statics), 0 different;
+later all 87 tried were identical, and `tests/module.rs` fails if any returns to `not yet`.
+
+To test `test` blocks:
+
+```
+nawa selfhost/module.nw lib/Nawa file.nw out.nwm test
+nawa run-module --test out.nwm
+```
+
+A generic method in a class has no shared code in the Nawa compiler (only its copies), so `method -` is
+written and nothing can call it.
 
 ## 9. Bootstrapping through the module
 `tests/bootstrap.rs` (release, Linux and Windows, no clang): the Nawa front end writes itself as a
@@ -87,11 +144,31 @@ spelling; and 3 places in the compiler where an inner line of a multi-line call 
 stack overflow).
 
 ## 11. Trial and distribution
-`nawa --new-front program.nw` used the native `nawa-front` next to `nawa` (`NAWA_FRONT`,
-`NAWA_LIBRARY`). The default was not changed then. `tools/dist.py` needs cargo and clang only when
-packaging; the `Dist` workflow tries the result in a clean environment. 502 comparisons: run, `test`,
-errors and REPL matched; "module not found" lacked the operating system's reason; `build` and `ir` still
-used Rust.
+
+```
+nawa --new-front program.nw [arguments]
+nawa --new-front test program.nw
+```
+
+The front end written in Nawa was built natively as `nawa-front` beside `nawa`, with the library in
+`lib/Nawa` (`NAWA_FRONT`, `NAWA_LIBRARY`). `nawa` ran it to write a module in a private temporary folder, read
+and deleted it, checked it and ran it on the VM. The default was not changed then: `nawa program.nw` used the
+Rust front end. `tools/dist.py <folder>` puts `nawa`, `nawa-front` and `lib` together and needs cargo and
+clang only when packaging; the `Dist` workflow builds on Linux (Ubuntu 22.04, needs glibc) and Windows and
+tries the result in a clean environment.
+
+Compatibility (502 comparisons on the project's files and error programs; `tests/front.rs` repeats the most
+important):
+
+| Command | State |
+| --- | --- |
+| running a file, with arguments, stdin and exit code | identical |
+| `test` | identical |
+| compile errors and runtime errors | identical |
+| "main file does not exist" | identical |
+| "module does not exist" | same message **without** the operating system's reason at the end |
+| `repl` | supported, same output as the Rust one in `tests/repl/` ([design](../REPL-DESIGN.md)) |
+| `build`, `ir` | unchanged, Rust front end |
 
 ## 12. Measurements after full coverage (CI, commit `1ed1a67`, median seconds)
 
@@ -105,7 +182,11 @@ used Rust.
 
 Compiling the whole compiler to IR: Rust 0.32 / 0.43 s, Nawa native 5.1 / 6.7 s; peak memory 64 to 68
 MB against 206 to 220 MB. Start-up of the new front end was 5 to 8 times slower for small programs,
-under 0.11 s. Native ran 40 to 190 times faster than the VM.
+under 0.11 s here. Running itself did not change (the same VM). A very large program (the compiler, about
+3.6 MB of NIR) took seconds against under half a second. Native ran 40 to 190 times faster than the VM, the
+reason for the native back end and unrelated to the front end. Found while measuring: the module writer
+scanned all classes for every register (12 s became 1 s). On Windows the memory measured for `--new-front` is
+that of `nawa` only.
 
 **Budget and improvement** (`dc100d8`): accepted indicators (not CI failures): `hello` 50 ms,
 `netaudit` 150 ms, compiler to module 5 s, compile memory 256 MB; measured 34/9 ms, 92/40 ms,

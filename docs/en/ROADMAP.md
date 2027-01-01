@@ -13,7 +13,7 @@ Principle: **Simple by Design. Safe by Default. Powerful by Choice. Built to Evo
   used only when asked for.
 - `?` after `Pointer`, `Slice` and `RawPointer` belongs to the outer type.
 - Memory: Managed (default), then Owned/Borrowed, then Manual/Unsafe.
-- Arrays: `Array with depth N of T` is nested; `Array of T[rows, columns]` is rectangular.
+- Arrays: `Array with depth N of T` is nested; `Array of T[rows, columns]` is rectangular (row-major). They are two different types.
 - Independence from Rust, LLVM and clang is a gradual official goal. LLVM stays an optional back end.
 
 **Needs the owner's decision:** changing the license, a breaking change, changing agreed syntax,
@@ -28,7 +28,9 @@ report.
 
 `Pointer`, `RawPointer`, `Slice`, `unsafe` and manual memory; `native record` with C layout,
 `--check-memory` and `external function`; unboxed representation and GC rooting; no silent fallback to
-the Rust compiler. Target data layout exists for x86-64 only. Fields of classes holding a pointer
+the Rust compiler; a null slice is told apart from an empty one; `--link` works in `nawa build` and `nawac`; the VM
+and REPL refuse systems code saying `use 'nawa build'`. Target data layout exists for x86-64 only (the address
+width in `Llvm.nw` instructions moves in step 6.1). Fields of classes holding a pointer
 still box it.
 
 ## Current batches
@@ -108,10 +110,18 @@ Studies awaiting decisions: [encapsulation](ENCAPSULATION-RFC.md), [immutability
 - **Standard library:** today Core, IO, Math, File, Text, Decimal, Set, Types, Memory, Result,
   Process, Path, Directory, Env, Time, Random, Json, Event, Tasks. Missing: collections, numerics,
   networking, HTTP, security, data, system.
-- **Independence:** back-end interface, x86-64 back end, ELF and PE/COFF writers, moving the runtime
-  and GC to NAWA, own linker ([Back end](BACKEND.md)).
+- **Independence:** 6.1 back-end interface, 6.2 x86-64 back end, 6.3 object writers (ELF and PE/COFF), 6.4
+  moving the runtime and GC to NAWA gradually, 6.5 own linker (a separate project that blocks nothing before
+  it). See [Back end](BACKEND.md).
 - **Ecosystem:** package manager, LSP, formatter, linter, debugger, then web, scientific computing,
   AI, MCP, embedded and IoT.
+
+## Targeted libraries
+
+Beside the existing ones: Collections, Numerics (vectors, matrices, tensors, statistics, then sparse), Encoding,
+Xml, Csv, Compression, Net (TCP, UDP, DNS), Http, Security (with audited implementations), Data, System, Test,
+Concurrent, Logging, Diagnostics, Embedded. Existing libraries are not renamed or duplicated. The first applied
+project is the **NAWA Network & Automation Toolkit**, from NetAudit.
 
 ## Known compatibility issues
 

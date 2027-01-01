@@ -1529,10 +1529,23 @@ end
 |---|---|
 | `nawa file.nw [args]` | run the program |
 | `nawa test file.nw` | run its tests |
+| `nawa tokens file.nw` | print the tokens, one per line (`nawa selfhost/lex.nw file.nw` is the same with the lexer written in NAWA) |
+| `nawa expressions file` | each line is an expression: print its tree (`selfhost/parse.nw file`) |
+| `nawa statements file` | pieces of code separated by `---`: print each tree (`selfhost/parse.nw statements file`) |
+| `nawa tree file.nw` | print the tree of the declarations (`selfhost/parse.nw tree file.nw`) |
+| `nawa linked file.nw` | print the whole program, imports and library included, after macros (`selfhost/link.nw lib/Nawa file.nw`) |
+| `nawa declarations file.nw` | first stage of type checking: declaration names and the order of each class (`selfhost/check.nw lib/Nawa file.nw declarations`) |
+| `nawa checked file.nw` | the whole type check at once: `ok` or the first error, and the generic copies asked for (`selfhost/check.nw lib/Nawa file.nw`) |
+| `nawa prepared file.nw` | the program after checking, generic copies and the rewriting of `spawn` and channel loops (`selfhost/ready.nw lib/Nawa file.nw`) |
+| `nawa selfhost/ir.nw lib/Nawa file.nw` | the lowering of the compiler written in NAWA, with the same output as `nawa ir`; what it does not cover says `not yet: ...` |
+| `nawa selfhost/build.nw lib/Nawa file.nw out.ll`, then `nawa link out.ll -o out` | a native program from the compiler written in NAWA; it can build itself |
+| `nawac [--fast] file.nw [-o name]` | that compiler in one step, running clang itself. Build it once with `nawa build selfhost/nawac.nw -o nawac`; `--fast` compiles faster without optimising |
+| `nawa setup [folder]` | write the library and runtime `nawac` needs (default `~/.nawa`; set `NAWA_HOME` for another). Run again after updating `nawa` |
 | `nawa build file.nw [-o name]` | make a native executable (needs `clang`) |
 | `nawa` or `nawa repl` | start the REPL (`:help`, `:reset`, `:quit`) |
 
-Every command, option and environment variable is in the [command line reference](CLI.md).
+Without installing: `cargo run -- file.nw` (the legacy front end written in Rust). Every command, option and
+environment variable is in the [command line reference](CLI.md).
 
 ## 22. Strings
 
