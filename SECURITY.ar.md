@@ -29,4 +29,11 @@
 
 ## الإبلاغ
 
-الإبلاغ الخاص عن الثغرات غير مفعّل على هذا الـ repository، ولا يوجد عنوان خاص منشور. افتح [GitHub issue](https://github.com/salamanetwork/nawa/issues) تقول إن لديك مشكلة أمنية **بلا التفاصيل**، وسيرتب المالك قناة خاصة. لا تنشر مثالًا يستغل مشكلة لم تُصلَح: قد يستعمله غيرك قبل وجود إصلاح.
+أبلغ عن الثغرة بشكل خاص عبر خاصية private vulnerability reporting في GitHub: افتح
+[تبويب Security](https://github.com/salamanetwork/nawa/security) في الـ repository واختر
+**Report a vulnerability**، أو انتقل مباشرة إلى
+[نموذج البلاغ الجديد](https://github.com/salamanetwork/nawa/security/advisories/new). ويلزمك حساب على GitHub.
+البلاغ والنقاش الذي يليه لا يراهما إلا أنت ومن يشرف على الـ repository، وليسا متاحين للعموم.
+
+لا تنشر تفاصيل ثغرة لم تُصلَح في issue أو pull request أو نقاش عام، فقد يستغلها غيرك قبل وجود الإصلاح. ولا يُتعهَّد
+بمدة محددة للرد ما دام المشروع تجريبيًا.

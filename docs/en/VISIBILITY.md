@@ -42,6 +42,16 @@ tests in other files follow the rules of everyone else.
 In an imported file a private declaration is called `module.Name`, as declarations of a module imported with
 `as` are, and that is what printing a private record shows.
 
+## Modules of the standard library
+
+The rules are the same in the modules read with `import Nawa.X;`. Their private names are theirs: a program
+that declares the same name gets its own declaration, and the module keeps calling its own. Their constants,
+`type` names, enums, interfaces and static fields are part of the module like its functions and classes. A
+library module has no `as` name, and `Nawa.X.Name` is not a way to write a public name of it.
+
+The legacy front end reads the library built into it and refuses `private` there too. A module that it must
+read, which includes every module the compiler itself imports, cannot use `private` yet.
+
 ## What is offered may not mention what is private
 
 A public declaration may not name a private type of its file: not in parameters or results, public or protected
@@ -56,6 +66,7 @@ A private class may implement a public interface or inherit a public class, and 
 
 - This is about **names**. It is not a security boundary. An object of a private class may still be held as
   `Any` or through a public interface, and a thrown private error is still caught as `Error`.
+- A constructor cannot be kept to its module: see the [proposal](CONSTRUCTOR-VISIBILITY-RFC.md).
 - A public macro may use the private names of its own file; what it expands to is what its author offers.
 - Checked by the front end written in NAWA. The legacy front end refuses the word `private` at the top of a
   file, and a REPL input cannot declare something private (files it imports can).

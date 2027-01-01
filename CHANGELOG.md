@@ -6,6 +6,14 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Library modules (review fixes)
+- `private` now holds in `Nawa.*` modules too, and a program's declaration no longer takes the place of a
+  module's private one.
+- Constants, `type` names, value enums, interfaces and static fields declared in a library module were dropped
+  or left unset; they work now.
+- Reading `map[key]` when the values may be null was refused on the VM by both front ends.
+- `ReadOnlyMap.copy()` left out entries whose value is null.
+
 ### Read-only views
 - `import Nawa.ReadOnly;`: `ReadOnlyArray`, `ReadOnlyMap`, `ReadOnlySet`, views without copying and without
   changing operations ([rules](docs/en/READ-ONLY.md)).

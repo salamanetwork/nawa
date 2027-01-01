@@ -33,7 +33,12 @@ Leaks and wrong results without memory unsafety are ordinary bugs.
 
 ## Reporting
 
-Private vulnerability reporting is not enabled on this repository, and no private address is
-published. Open a [GitHub issue](https://github.com/salamanetwork/nawa/issues) that says you have a
-security problem **without the details**, and the owner will arrange a private channel. Do not post
-an example that exploits an unfixed problem: others could use it before there is a fix.
+Report a vulnerability privately with GitHub's private vulnerability reporting: open the
+[Security tab](https://github.com/salamanetwork/nawa/security) of the repository and choose
+**Report a vulnerability**, or go to the
+[new report form](https://github.com/salamanetwork/nawa/security/advisories/new). You need a GitHub account.
+The report and the discussion that follows are visible to you and to those who maintain the repository, not to
+the public.
+
+Do not put the details of an unfixed vulnerability in a public issue, pull request or discussion: others could
+use them before there is a fix. No response time is promised while the project is experimental.
