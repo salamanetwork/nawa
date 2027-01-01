@@ -7,6 +7,9 @@ This report is for the standard library track. It records an experiment on the f
 local-module method (`import Regex;`). The library repository was not changed, and `Nawa.Regex` is
 not registered in the Core.
 
+With the same compiler, the unchanged library passed all 64 programs on the VM and native, and all 34
+contract violations stopped the program.
+
 ## Making the internals private
 
 Every `RegexCore*` and `RegexUnicodeData` declaration was marked `private`, then the compiler's
