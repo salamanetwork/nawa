@@ -445,6 +445,11 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
             c.parent = names.rename(c.parent);
         end
         c.interfaces = names.renameAll(c.interfaces);
+        var heads as Array of TypeRef = [];
+        for one in c.heads do
+            heads.add(names.typeRef(one));
+        end
+        c.heads = heads;
         c.cases = names.renameAll(c.cases);
         c.invariants = names.contracts(c.invariants);
         c.fields = names.fields(c.fields);
@@ -472,7 +477,7 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         for f in i.methods do
             names.renameIn(f);
         end
-        interfaces.add(new InterfaceDecl(name, parents, i.methods, i.hasBody, i.line));
+        interfaces.add(new InterfaceDecl(name, parents, i.methods, i.hasBody, i.line, i.generics));
     end
     part.interfaces = interfaces;
     for f in part.functions do
@@ -500,7 +505,7 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
     var others as Array of AliasDecl = [];
     for a in part.aliases do
         names.line = a.line;
-        others.add(new AliasDecl(names.rename(a.name), names.typeRef(a.kind), a.line));
+        others.add(new AliasDecl(names.rename(a.name), names.typeRef(a.kind), a.line, a.params));
     end
     part.aliases = others;
     var extensions as Array of ExtensionDecl = [];

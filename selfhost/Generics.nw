@@ -58,7 +58,8 @@ function copyOfClass(c as ClassDecl) as ClassDecl
     made.isAbstract = c.isAbstract;
     made.parent = c.parent;
     made.cases = c.cases;
-    made.interfaces = c.interfaces;
+    made.interfaces = c.interfaces.copy();
+    made.heads = c.heads;
     made.invariants = c.invariants;
     made.fields = c.fields;
     made.statics = c.statics;
@@ -155,6 +156,9 @@ class Instances inherits Walker
         property done as Set of String = new Set of String();       // Each copy is made once
         property queue as Array of ClassDecl = [];      // Copies still to walk
         property made as Array of FunctionDecl = [];
+        property faces as Map of (String, InterfaceDecl) = [:];    // Generic interfaces
+        property madeFaces as Array of InterfaceDecl = [];
+        property returns as Array of TypeRef = [];      // Of the function walked
         property open_ as Set of String = new Set of String();  // Generic names walked into
         property line as Int = 1;
         property problem as String = "";        // The first mistake
@@ -172,6 +176,16 @@ class Instances inherits Walker
 
         function addGeneric(name as String, f as FunctionDecl)
             self.functions[name] = f;
+        end
+
+        function addFace(name as String, i as InterfaceDecl)
+            self.faces[name] = i;
+        end
+
+        function takeFace() as InterfaceDecl
+            var i = self.madeFaces[self.madeFaces.length - 1];
+            self.madeFaces.removeAt(self.madeFaces.length - 1);
+            return i;
         end
 
         function addTyped(name as String)
@@ -193,9 +207,73 @@ class Instances inherits Walker
 
         override function functionDecl(f as FunctionDecl)
             var outer = self.locals;
+            var before = self.returns;
             self.locals = localsOf(f);
+            self.returns = f.returns;
             super.functionDecl(f);
             self.locals = outer;
+            self.returns = before;
+        end
+
+        // "new Box(x)" where a "Box of Int" is wanted in writing means
+        // "new Box of Int(x)"
+        function shaped(value as Expr, wanted as TypeRef) as Expr
+            match value.kind
+                case NewObject(owner, args, types) then
+                    if types.length == 0 and owner == wanted.name and self.templates.has(owner) then
+                        var given = wanted.items;
+                        if wanted.inner.length > 0 then
+                            given = wanted.inner;
+                        end
+                        var made = node(ExprKind.NewObject(owner, args, given));
+                        Notes.copy(value.id, made.id);
+                        return made;
+                    end
+                else
+            end
+            return value;
+        end
+
+        override function statement(s as Stmt) as Stmt
+            match s.kind
+                case VarDecl(name, type_, value) then
+                    if type_.length == 1 and value.length == 1 then
+                        var made = [self.shaped(value[0], type_[0])];
+                        return super.statement(new Stmt(s.line, StmtKind.VarDecl(name, type_, made)));
+                    end
+                case ReturnWith(value) then
+                    if self.returns.length == 1 and value.length == 1 then
+                        var made = [self.shaped(value[0], self.returns[0])];
+                        return super.statement(new Stmt(s.line, StmtKind.ReturnWith(made)));
+                    end
+                else
+            end
+            return super.statement(s);
+        end
+
+        override function fieldDecl(f as FieldDecl) as FieldDecl
+            if f.fallback.length != 1 then
+                return super.fieldDecl(f);
+            end
+            var value = [self.shaped(f.fallback[0], f.kind)];
+            return super.fieldDecl(new FieldDecl(f.name, f.kind, value, f.visible, f.constant));
+        end
+
+        // The "return" of a lambda is not the function's
+        override function expr(e as Expr) as Expr
+            var lambda = match e.kind
+                case Lambda(params, returns, arrow, body, own, line) => true;
+                else => false;
+            end;
+            if not lambda then
+                return super.expr(e);
+            end
+            var before = self.returns;
+            var none as Array of TypeRef = [];
+            self.returns = none;
+            var made = super.expr(e);
+            self.returns = before;
+            return made;
         end
 
         override function atLine(line as Int)
@@ -226,6 +304,67 @@ class Instances inherits Walker
             self.open_ = open_;
             self.classDecl(c);
             self.open_ = new Set of String();
+            self.useHeads(c);
+        end
+
+        // The parent and the interfaces take the names of the copies
+        function useHeads(c as ClassDecl)
+            for head in c.heads do
+                var at = head.name.indexOf(" of ");
+                if at == null then
+                    self.note("'${head.name}' is not generic");
+                    continue;
+                end
+                var plain = head.name[0..<at];
+                if c.parent == plain then
+                    c.parent = head.name;
+                    continue;
+                end
+                var renamed as Array of String = [];
+                for one in c.interfaces do
+                    if one == plain then
+                        renamed.add(head.name);
+                    else
+                        renamed.add(one);
+                    end
+                end
+                c.interfaces = renamed;
+            end
+            var wanted = c.interfaces.copy();
+            wanted.add(c.parent);
+            for one in wanted do
+                if self.templates.has(one) or self.faces.has(one) then
+                    self.note("write the type: ${one} of ...");
+                end
+            end
+        end
+
+        // The name of the interface for "face of types", made if it is new
+        function face(template as InterfaceDecl, types as Array of TypeRef) as String
+            var shown = shownTypes(types);
+            var name = nameOf(template.name, shown);
+            if usesOpen(shown, self.open_) then
+                self.note("a generic function cannot use '${name}'");
+                return name;
+            end
+            if template.generics.length != types.length then
+                self.note("'${template.name}' takes ${template.generics.length} type(s)");
+                return name;
+            end
+            if self.done.length > COPIES or self.done.contains(name) then
+                return name;
+            end
+            self.done.add(name);
+            var methods as Array of FunctionDecl = [];
+            for m in template.methods do
+                var copy = copyOfFunction(m);
+                new Substitute(template.generics, types).functionDecl(copy);
+                methods.add(copy);
+            end
+            var none as Array of String = [];
+            self.madeFaces.add(new InterfaceDecl(name, template.parents, methods, template.hasBody,
+                                                 template.line, none));
+            return name;
         end
 
         // The name of the function for "name of types", made if it is new
@@ -262,6 +401,10 @@ class Instances inherits Walker
         // The name of the class for "template of types", made if it is new.
         // The name is given even after a mistake, so the walk can go on
         function instance(template as String, types as Array of TypeRef) as String
+            var wanted = self.faces[template];
+            if wanted != null then
+                return self.face(wanted, types);
+            end
             var shown = shownTypes(types);
             var name = nameOf(template, shown);
             if usesOpen(shown, self.open_) then
@@ -330,7 +473,7 @@ class Instances inherits Walker
 
         // "Box of Int" where a type is written becomes the single name of the copy
         override function atType(t as TypeRef) as TypeRef
-            if not self.templates.has(t.name) then
+            if not self.templates.has(t.name) and not self.faces.has(t.name) then
                 return t;
             end
             var types = t.items;
@@ -359,6 +502,10 @@ class Instances inherits Walker
                     if usesOpen(shownTypes(types), self.open_) then
                         self.note("a generic function cannot use '${name} of ...'");
                         return node(ExprKind.Generic(name, none));
+                    end
+                    // "Box of Int.make()": a member of the class "Box of Int"
+                    if self.templates.has(name) then
+                        return node(ExprKind.Name(self.instance(name, types)));
                     end
                     return node(ExprKind.Name(self.instanceFunction(name, types, e.id)));
                 case Call(callee, args) then
@@ -413,14 +560,14 @@ end
 // Does the function write a generic class, or a call, with its own "T"?
 class NeedsTypes inherits Walker
     private
-        var templates as Map of (String, ClassDecl) = [:];
+        var templates as Set of String = new Set of String();
         var names as Array of String = [];
     end
 
     public
         property found as Bool = false;
 
-        function NeedsTypes(templates as Map of (String, ClassDecl),
+        function NeedsTypes(templates as Set of String,
                             names as Array of String) as Self
             super();
             self.templates = templates;
@@ -444,7 +591,7 @@ class NeedsTypes inherits Walker
         end
 
         override function atType(t as TypeRef) as TypeRef
-            if self.templates.has(t.name) and self.mentions(t) then
+            if self.templates.contains(t.name) and self.mentions(t) then
                 self.found = true;
             end
             return t;
@@ -453,7 +600,7 @@ class NeedsTypes inherits Walker
         override function atExpr(e as Expr) as Expr
             match e.kind
                 case NewObject(owner, args, types) then
-                    if self.templates.has(owner) and self.any(types) then
+                    if self.templates.contains(owner) and self.any(types) then
                         self.found = true;
                     end
                 case Generic(name, types) then
@@ -496,11 +643,30 @@ function expandGenerics(program as ProgramTree) as String
         found.addTemplate(t.name, t);
     end
 
+    var interfaces as Array of InterfaceDecl = [];
+    for i in program.interfaces do
+        if i.generics.length == 0 then
+            interfaces.add(i);
+        else if found.templates.has(i.name) or found.faces.has(i.name) then
+            return "${i.line}:1: the name '${i.name}' is taken";
+        else
+            found.addFace(i.name, i);
+        end
+    end
+    program.interfaces = interfaces;
+
     // A generic function that makes "Box of T" cannot share its code: each
     // "f of Int" is a copy, and the function as written goes away
     for f in program.functions do
         if f.generics.length > 0 and not f.isNative then
-            var needs = new NeedsTypes(found.templates, f.generics);
+            var named = new Set of String();
+            for name in found.templates.keys() do
+                named.add(name);
+            end
+            for name in found.faces.keys() do
+                named.add(name);
+            end
+            var needs = new NeedsTypes(named, f.generics);
             needs.functionDecl(copyOfFunction(f));
             if needs.found then
                 found.addTyped(f.name);
@@ -558,6 +724,12 @@ function expandGenerics(program as ProgramTree) as String
             found.open_ = new Set of String();
             found.functionDecl(f);
             program.addFunctions(f);
+        else if found.madeFaces.length > 0 then
+            var i = found.takeFace();
+            for f in i.methods do
+                found.functionDecl(f);
+            end
+            program.addInterfaces(i);
         else
             break;
         end

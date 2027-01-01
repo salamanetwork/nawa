@@ -772,6 +772,14 @@ class Parser
                     return self.assigned(target, op);
                 case Index(whole, at) then
                     return self.assigned(target, op);
+                // "Box of Int.count = 1": read as a type named "Int.count". A
+                // generic function cannot be assigned, so it is a member
+                case Generic(name, types) then
+                    var member = staticPlace(name, types);
+                    if member != null then
+                        return self.assigned(member, op);
+                    end
+                    throw self.fail("cannot assign to this expression");
                 else
                     throw self.fail("cannot assign to this expression");
             end
@@ -1068,15 +1076,20 @@ class Parser
             else if self.isWord("test") then
                 program.addTests(self.testBlock());
             else if self.isName("type") and self.namedNext()
-                    and self.peek(2) == TokenKind.Symbol("Assign") then
+                    and (self.peek(2) == TokenKind.Symbol("Assign")
+                        or self.peek(2) == TokenKind.Keyword("of")) then
                 var line = self.line();
                 self.advance();
                 var name = self.name();
-                self.advance(); // =
+                var unused as Array of String = [];
+                var params = self.genericNames(unused);
+                if not self.eat("Assign") then
+                    throw self.fail("expected '='");
+                end
                 var kind = self.typeName();
                 self.semicolon();
                 self.declares("type", name, first);
-                program.addAliases(new AliasDecl(name, kind, line));
+                program.addAliases(new AliasDecl(name, kind, line, params));
             else if self.isName("extend") and next == TokenKind.Keyword("function") then
                 // "extend function f(...)" (Extends.nw)
                 self.advance();
@@ -1393,6 +1406,8 @@ class Parser
             var line = self.line();
             self.advance(); // interface
             var name = self.name();
+            var unused as Array of String = [];
+            var generics = self.genericNames(unused);
             var parents as Array of String = [];
             if self.word("inherits") then
                 parents = self.qualifiedList();
@@ -1425,7 +1440,7 @@ class Parser
                 bodies.add(body);
             end
             self.owner_ = outer;
-            return new InterfaceDecl(name, parents, methods, bodies, line);
+            return new InterfaceDecl(name, parents, methods, bodies, line, generics);
         end
 
         // "macro name!(a as Expr) ... end"
@@ -1715,10 +1730,10 @@ class Parser
             made.name = name;
             made.line = line;
             if self.word("inherits") then
-                made.parent = self.qualified();
+                made.parent = self.headName(made);
             end
             if self.word("implements") then
-                made.interfaces = self.qualifiedList();
+                made.interfaces = self.headNames(made);
             end
             // (a class written inside an expression has no name to document)
             var outer = self.owner_;
@@ -2011,6 +2026,28 @@ class Parser
             end
             self.owner_ = outer;
             return made;
+        end
+
+        // "Name" or "Name of Types" after "inherits" or "implements"
+        function headName(made as ClassDecl) as String throws ParseError, LexError
+            var name = self.qualified();
+            var types = self.typeArguments();
+            if types.length == 1 then
+                var none as Array of TypeRef = [];
+                made.addHeads(new TypeRef(name, false, types, none));
+            else if types.length > 1 then
+                var none as Array of TypeRef = [];
+                made.addHeads(new TypeRef(name, false, none, types));
+            end
+            return name;
+        end
+
+        function headNames(made as ClassDecl) as Array of String throws ParseError, LexError
+            var names = [self.headName(made)];
+            while self.eat("Comma") do
+                names.add(self.headName(made));
+            end
+            return names;
         end
 
         // The names after "of" in "class Box of T" or "function f of (K, V)".
@@ -3523,4 +3560,18 @@ function afterQuote(code as String, start as Int, quote as Char) as Int
         end
     end
     return -1;
+end
+
+// "Box of Int.count" read as one type: "count" of "Box of Int"
+function staticPlace(name as String, types as Array of TypeRef) as Expr?
+    if types.length != 1 or types[0].inner.length > 0 or types[0].items.length > 0 then
+        return null;
+    end
+    var parts = types[0].name.split(".");
+    if parts.length < 2 then
+        return null;
+    end
+    var none as Array of TypeRef = [];
+    var of_ = new TypeRef(parts[0..<parts.length - 1].join("."), false, none, none);
+    return node(ExprKind.Member(node(ExprKind.Generic(name, [of_])), parts[parts.length - 1]));
 end

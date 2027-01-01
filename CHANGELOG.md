@@ -6,6 +6,13 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Generics
+- Static members of a generic class: `Box of Int.make()`.
+- Generic interfaces and parents, generic type aliases.
+- A constructor takes its types from the written type of the place.
+- Code of a generic class may read private members of its other instantiations.
+- `Equatable` and `Hashable` constraints. Front end written in Nawa.
+
 ### Numbers
 - Exponents in `Float` literals (`1.5e10`); a literal out of range is refused.
 - `-9223372036854775808` and `UnsignedInteger64` literals up to `18446744073709551615`.

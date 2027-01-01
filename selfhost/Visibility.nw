@@ -135,6 +135,14 @@ class Signatures
                 self.names([c.parent], c.line, what);
             end
             self.names(c.interfaces, c.line, what);
+            for head in c.heads do
+                for one in head.inner do
+                    self.names([one.name], c.line, what);
+                end
+                for one in head.items do
+                    self.names([one.name], c.line, what);
+                end
+            end
             for f in c.fields do
                 if f.visible or c.guarded.contains(f.name) then
                     self.field(f, c.line, "public field '${c.name}.${f.name}'");

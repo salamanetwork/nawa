@@ -46,6 +46,7 @@ Testing, Limitations, Open questions, Commits.
 | [Semantics](SEMANTICS.md) | Binding reference | |
 | [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed, not approved | none |
 | [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md) | Approved; synchronous callbacks implemented | `tests/foreign_callbacks.rs` |
+| [One generic type system](GENERICS-RFC.md) | Approved; partly implemented (see its table) | `tests/newfront/generics.nw` |
 | [Roadmap](ROADMAP.md) | Approved | |
 
 ## Historical records (kept, not maintained)

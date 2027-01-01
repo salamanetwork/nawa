@@ -43,6 +43,7 @@
 | [السلوك](SEMANTICS.md) | مرجع ملزم | |
 | [قيم الدوال: نقاط تصميم مفتوحة](CALLBACK-CONTRACTS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
 | [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
+| [نظام generics واحد](GENERICS-RFC.md) | معتمد؛ منفَّذ جزئياً (انظر جدوله) | `tests/newfront/generics.nw` |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)

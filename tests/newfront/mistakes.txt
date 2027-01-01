@@ -2673,3 +2673,41 @@ end
 function main()
     var x as Int = 9223372036854775809;
 end
+---
+// 'P' is not generic
+import Nawa.IO;
+class P
+end
+class D inherits P of Int
+end
+echo! 1;
+---
+// write the type: S of ...
+import Nawa.IO;
+interface S of T function f() as T; end
+class D implements S public function f() as Int return 1; end end end
+echo! 1;
+---
+// 'D' needs a public 'f' that matches 'S of Int'
+import Nawa.IO;
+interface S of T function f() as T; end
+class D implements S of Int public function f() as String return ""; end end end
+echo! 1;
+---
+// 'v' is private in 'Box of Int'
+import Nawa.IO;
+class Box of T private var v as Int = 0; end end
+class Other public function peek(o as Box of Int) as Int return o.v; end end end
+echo! 1;
+---
+// only the owner can change this
+class Box of T
+    private var v as Int = 0; end
+    public function poke(o as Box of Int) o.v = 1; end end
+end
+new Box of String().poke(new Box of Int());
+---
+// 'k' needs K to be Hashable; Float is not
+import Nawa.IO;
+function k of K as Hashable(x as K) as K return x; end
+echo! k(1.5);

@@ -746,6 +746,9 @@ class ClassDecl
         property parent as String = "";              // "" when it inherits nothing
         property cases as Array of String = [];      // Of an "enum" with data
         property interfaces as Array of String = [];
+        // "Base of Int" in "inherits" or "implements": the types given to a
+        // generic parent or interface. "parent" and "interfaces" hold the names
+        property heads as Array of TypeRef = [];
         property invariants as Array of Contract = [];
         property fields as Array of FieldDecl = [];
         property statics as Array of FieldDecl = [];
@@ -754,6 +757,10 @@ class ClassDecl
 
         function addMethods(one as MethodDecl)
             self.methods.add(one);
+        end
+
+        function addHeads(one as TypeRef)
+            self.heads.add(one);
         end
 
         function addCases(one as String)
@@ -809,7 +816,8 @@ end
 
 // "hasBody[i]" says whether method i has a body of its own
 record InterfaceDecl(name as String, parents as Array of String,
-                     methods as Array of FunctionDecl, hasBody as Array of Bool, line as Int)
+                     methods as Array of FunctionDecl, hasBody as Array of Bool, line as Int,
+                     generics as Array of String)
     function describe() as String
         var methods as Array of String = [];
         for i in 0..<self.methods.length do
@@ -838,7 +846,7 @@ record MacroDecl(name as String, params as Array of String, body as Array of Stm
 end
 
 // "type Name = Type;"
-record AliasDecl(name as String, kind as TypeRef, line as Int)
+record AliasDecl(name as String, kind as TypeRef, line as Int, params as Array of String)
     function describe() as String
         return "(${self.line} alias ${self.name} ${self.kind.describe()})";
     end

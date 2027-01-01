@@ -6,6 +6,7 @@
 import Nawa.Text;
 import Ast;
 import Walk;
+import Generics;
 
 // What may be written, and what it means. Always there
 function coreNames() as Map of (String, String)
@@ -24,12 +25,17 @@ function moreNames() as Map of (String, String)
             "ShortString": "#ShortString", "WideString": "String", "AnsiString": "#AnsiString"];
 end
 
+record MemberOf(kind as TypeRef, member as String)
+end
+
 // Renames types everywhere it walks
 class Renamer inherits Walker
     private
         var own as Set of String = new Set of String();    // The program's names win
         var aliases as Map of (String, TypeRef) = [:];
         var names as Map of (String, String) = [:];         // Written -> meant
+        var generics as Map of (String, Array of String) = [:];  // "type A of T = ..."
+        var templates as Set of String = new Set of String();    // Generic classes
     end
 
     public
@@ -47,6 +53,34 @@ class Renamer inherits Walker
             end
         end
 
+        function addGeneric(name as String, params as Array of String)
+            self.generics[name] = params;
+        end
+
+        function addTemplate(name as String)
+            self.templates.add(name);
+        end
+
+        // "Box of Int.make" in an expression was read as one type name: the
+        // last part is a member of "Box of Int"
+        function split(t as TypeRef) as MemberOf?
+            var none as Array of TypeRef = [];
+            if t.inner.length == 1 then
+                var inner = self.split(t.inner[0]);
+                if inner == null then
+                    return null;
+                end
+                return new MemberOf(new TypeRef(t.name, t.nullable, [inner.kind], t.items), inner.member);
+            end
+            var parts = t.name.split(".");
+            if t.items.length > 0 or parts.length < 2 then
+                return null;
+            end
+            var first = parts[0..<parts.length - 1].join(".");
+            return new MemberOf(new TypeRef(self.renamed(first), false, none, none),
+                                parts[parts.length - 1]);
+        end
+
         function renamed(name as String) as String
             if self.own.contains(name) then
                 return name;
@@ -57,9 +91,24 @@ class Renamer inherits Walker
         // "type Name = ...": the type it stands for takes its place
         function meant(t as TypeRef) as TypeRef
             var found = self.aliases[t.name];
-            if found != null and t.inner.length == 0 and t.items.length == 0 then
-                return new TypeRef(found.name, t.nullable or found.nullable, found.inner,
-                                   found.items);
+            if found == null then
+                return t;
+            end
+            var params = self.generics[t.name];
+            if params == null then
+                if t.inner.length == 0 and t.items.length == 0 then
+                    return new TypeRef(found.name, t.nullable or found.nullable, found.inner,
+                                       found.items);
+                end
+                return t;
+            end
+            var given = t.items;
+            if t.inner.length > 0 then
+                given = t.inner;
+            end
+            if given.length == params.length then
+                var made = new Substitute(params, given).typeRef(found);
+                return new TypeRef(made.name, t.nullable or made.nullable, made.inner, made.items);
             end
             return t;
         end
@@ -83,6 +132,14 @@ class Renamer inherits Walker
                             given.add(one);
                         end
                         return node(ExprKind.NewObject(self.renamed(found.name), args, given));
+                    end
+                case Generic(name, types) then
+                    if self.templates.contains(name) and types.length == 1 then
+                        var found = self.split(types[0]);
+                        if found != null then
+                            var whole = node(ExprKind.Generic(name, [found.kind]));
+                            return node(ExprKind.Member(whole, found.member));
+                        end
                     end
                 // "Byte(x)" and "Character.from(65)"
                 case Call(callee, args) then
@@ -146,6 +203,11 @@ function collectAliases(program as ProgramTree, more as Bool,
     end
     var follow = new Renamer(new Set of String(), found, more);
     for one in program.aliases do
+        if one.params.length > 0 then
+            follow.addGeneric(one.name, one.params);
+        end
+    end
+    for one in program.aliases do
         var meant = one.kind;
         // Twenty steps of following; still an alias after that means a circle
         for step_ in 0..<20 do
@@ -188,6 +250,16 @@ function renameTypes(program as ProgramTree, more as Bool) as String
         return problem;
     end
     var renamer = new Renamer(own, aliases, more);
+    for one in program.aliases do
+        if one.params.length > 0 then
+            renamer.addGeneric(one.name, one.params);
+        end
+    end
+    for c in program.classes do
+        if c.generics.length > 0 then
+            renamer.addTemplate(c.name);
+        end
+    end
     // Nawa.FFI writes "Byte" and "Word" for itself: a program that imports only
     // it, or has a "Word" of its own, does not change what the library means
     var none = new Set of String();

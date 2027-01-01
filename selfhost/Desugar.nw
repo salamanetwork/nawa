@@ -605,7 +605,7 @@ function desugarProgram(program as ProgramTree) as String
                 bodies.add(m.fallback != "");
             end
         end
-        made.add(new InterfaceDecl(i.name, ancestors, methods, bodies, i.line));
+        made.add(new InterfaceDecl(i.name, ancestors, methods, bodies, i.line, i.generics));
     end
     program.interfaces = made;
     return implementAll(program);

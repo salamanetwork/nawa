@@ -1,0 +1,96 @@
+// One generic type system: statics, interfaces, parents, aliases, expected
+// types and constraints
+import Nawa.IO;
+
+class Box of T
+    public
+        property value as T;
+
+        function Box(value as T) as Self
+            self.value = value;
+            Box of T.made += 1;
+        end
+
+        static var made as Int = 0;
+
+        static function name() as String return "box"; end
+
+        static function of_(value as T) as Box of T
+            return new Box(value);
+        end
+
+        // The code of "Box" may read a private member of any "Box"
+        function lengthOf(other as Box of String) as Int
+            return other.hidden.length;
+        end
+    end
+    private
+        var hidden as String = "in a box";
+    end
+end
+
+interface Shower of T
+    function show(value as T) as String;
+    function twice(value as T) as String
+        return self.show(value) + self.show(value);
+    end
+end
+
+class Digits implements Shower of Int
+    public
+        function show(value as Int) as String return "<${value}>"; end
+    end
+end
+
+open class Base of T
+    public
+        property kept as Array of T = [];
+        function keep(value as T) self.kept.add(value); end
+    end
+end
+
+class Names inherits Base of String
+end
+
+class Tagged of T inherits Base of T implements Shower of T
+    public
+        function show(value as T) as String return "#${value}"; end
+    end
+end
+
+record Pair of (A, B)(first as A, second as B)
+end
+
+type Same of T = Pair of (T, T);
+
+function same of T as Equatable(a as T, b as T) as Bool
+    return a == b;
+end
+
+function keyed of K as Hashable(key as K) as Int
+    var map as Map of (K, Int) = [:];
+    map[key] = 1;
+    return map.length;
+end
+
+function use(shower as Shower of Int) as String
+    return shower.twice(7);
+end
+
+var box as Box of Int = new Box(5);
+var other = new Box of String("s");
+echo! "${Box of Int.name()} ${Box of Int.made} ${Box of String.made}";
+echo! Box of Int.of_(9).value;
+echo! "${Box of Int.made} ${box.lengthOf(other)}";
+echo! use(new Digits());
+
+var names = new Names();
+names.keep("a");
+var tagged = new Tagged of Int();
+tagged.keep(1);
+var shower as Shower of Int = tagged;
+echo! "${names.kept} ${tagged.kept} ${shower.twice(2)}";
+
+var pair as Same of Int = new Pair of (Int, Int)(1, 2);
+echo! "${pair.first + pair.second}";
+echo! "${same(1, 1)} ${same("a", "b")} ${keyed("k")}";

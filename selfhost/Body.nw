@@ -242,7 +242,7 @@ class Checker inherits Rules
             if isSuper(object) then
                 throw new CheckError("write 'self' to reach a property");
             end
-            if not slot.method.visible and self.currentClass() != slot.owner.name then
+            if not slot.method.visible and declaredAs(self.currentClass()) != declaredAs(slot.owner.name) then
                 if slot.owner.guarded.contains(wanted) then
                     if not self.isChildOf(slot.owner.name) then
                         throw new CheckError("'${name}' is protected in '${slot.owner.name}'");
@@ -2122,8 +2122,14 @@ class Checker inherits Rules
             if wanted == "Comparable" then
                 return number or oneOf(ty, ["Str", "Char"]);
             end
+            if wanted == "Equatable" and not self.globals.isClass(wanted) then
+                return number or oneOf(ty, ["Str", "Char", "Bool", "Tuple", "Object"]);
+            end
+            if wanted == "Hashable" and not self.globals.isClass(wanted) then
+                return oneOf(ty, ["Int", "ULong", "Sized", "Str", "Char", "Bool"]);
+            end
             if not self.globals.isClass(wanted) and not self.globals.interfaces.has(wanted) then
-                throw new CheckError("'${wanted}' is not 'Number', 'Comparable', a class or an interface");
+                throw new CheckError("'${wanted}' is not 'Number', 'Comparable', 'Equatable', 'Hashable', a class or an interface");
             end
             if ty.tag() != "Object" then
                 return false;

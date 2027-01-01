@@ -57,6 +57,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Read-only views](READ-ONLY.md)
 - [Callbacks (function values)](CALLBACKS.md)
 - [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md)
+- [One generic type system](GENERICS-RFC.md)
 - [Constructor visibility (proposed)](CONSTRUCTOR-VISIBILITY-RFC.md)
 - [Validation against Regex](REGEX-VALIDATION.md)
 - Studies: [encapsulation](ENCAPSULATION-RFC.md) · [immutability](IMMUTABILITY-RFC.md) ·

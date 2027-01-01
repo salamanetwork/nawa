@@ -118,7 +118,7 @@ open class Walker
             return made;
         end
 
-        function fieldDecl(f as FieldDecl) as FieldDecl
+        open function fieldDecl(f as FieldDecl) as FieldDecl
             var kind = self.typeRef(f.kind);
             return new FieldDecl(f.name, kind, self.all(f.fallback), f.visible, f.constant);
         end
@@ -133,6 +133,7 @@ open class Walker
 
         function classDecl(c as ClassDecl)
             self.atLine(c.line);
+            c.heads = self.types(c.heads);
             c.invariants = self.contracts(c.invariants);
             c.fields = self.fields(c.fields);
             c.statics = self.fields(c.statics);

@@ -491,7 +491,8 @@ open class Rules
 
         // public, or inside the class, or a child using a protected member
         function privateCheck(owner as ClassDecl, visible as Bool, member as String) as Void throws CheckError
-            if visible or self.currentClass() == owner.name then
+            // "Box of Int" and "Box of String" are the code of one declaration
+            if visible or declaredAs(self.currentClass()) == declaredAs(owner.name) then
                 return;
             end
             if owner.guarded.contains(member) then
@@ -680,4 +681,13 @@ function limitType(limit as String) as Ty
         return Ty.TULong;
     end
     return Ty.TSized(limit);
+end
+
+// "Box" of "Box of Int": the declaration that a class was made from
+function declaredAs(name as String) as String
+    var at = name.indexOf(" of ");
+    if at == null then
+        return name;
+    end
+    return name[0..<at];
 end
