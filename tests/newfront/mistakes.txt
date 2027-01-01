@@ -2901,3 +2901,27 @@ end
 function main()
     var f = new M().wrap;
 end
+---
+// 'S of String' needs T to be Number; String is not
+class S of T as Number public property v as T; function S(v as T) as Self self.v = v; end end end
+function main()
+    new S of String("a");
+end
+---
+// 'Key of Float' needs T to be Hashable; Float is not
+record Key of T as Hashable and Comparable(v as T) end
+function main()
+    new Key of Float(1.5);
+end
+---
+// 'Key of Bool' needs T to be Comparable; Bool is not
+record Key of T as Hashable and Comparable(v as T) end
+function main()
+    new Key of Bool(true);
+end
+---
+// 'f' needs T to be Iterable; Int is not
+function f of T as Iterable(x as T) end
+function main()
+    f(1);
+end

@@ -734,6 +734,11 @@ class MethodDecl
     end
 end
 
+// "Box of String" was made where "of T as wanted" asks something of "String":
+// checked once the types are known
+record Constraint(line as Int, made as String, generic as String, wanted as String, given as TypeRef)
+end
+
 // A generic method taken out of the class "owner" (Generics.nw)
 record MethodTemplate(owner as String, method as MethodDecl, isStatic as Bool)
 end
@@ -744,6 +749,7 @@ class ClassDecl
         property name as String = "";
         property line as Int = 0;
         property generics as Array of String = [];
+        property bounds as Array of String = [];      // "T:Comparable"
         property isRecord as Bool = false;           // Fields set once; compared by value
         property isStruct as Bool = false;           // A record whose fields may be set
         property isNative as Bool = false;           // A record of native memory
@@ -824,7 +830,7 @@ end
 // "hasBody[i]" says whether method i has a body of its own
 record InterfaceDecl(name as String, parents as Array of String,
                      methods as Array of FunctionDecl, hasBody as Array of Bool, line as Int,
-                     generics as Array of String)
+                     generics as Array of String, bounds as Array of String)
     function describe() as String
         var methods as Array of String = [];
         for i in 0..<self.methods.length do
@@ -965,6 +971,12 @@ class ProgramTree
         function keepTemplates(classes_ as Array of ClassDecl, faces as Array of InterfaceDecl)
             self.classTemplates = classes_;
             self.faceTemplates = faces;
+        end
+
+        property constraints as Array of Constraint = [];
+
+        function addConstraint(one as Constraint)
+            self.constraints.add(one);
         end
 
         // Generic functions that name a generic class with their own types

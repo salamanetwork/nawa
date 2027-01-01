@@ -1412,8 +1412,8 @@ class Parser
             var line = self.line();
             self.advance(); // interface
             var name = self.name();
-            var unused as Array of String = [];
-            var generics = self.genericNames(unused);
+            var bounds as Array of String = [];
+            var generics = self.genericNames(bounds);
             var parents as Array of String = [];
             if self.word("inherits") then
                 parents = self.qualifiedList();
@@ -1446,7 +1446,7 @@ class Parser
                 bodies.add(body);
             end
             self.owner_ = outer;
-            return new InterfaceDecl(name, parents, methods, bodies, line, generics);
+            return new InterfaceDecl(name, parents, methods, bodies, line, generics, bounds);
         end
 
         // "macro name!(a as Expr) ... end"
@@ -1521,10 +1521,10 @@ class Parser
             var line = self.line();
             self.advance(); // enum
             var name = self.name();
-            var unused as Array of String = [];
-            var generics = self.genericNames(unused);
+            var bounds as Array of String = [];
+            var generics = self.genericNames(bounds);
             if not self.word("as") then
-                self.dataEnumeration(program, name, generics, line);
+                self.dataEnumeration(program, name, generics, bounds, line);
                 return;
             end
             if generics.length > 0 then
@@ -1555,11 +1555,13 @@ class Parser
 
         // An enum with data is an abstract class, and a record for each case
         function dataEnumeration(program as ProgramTree, name as String,
-                                 generics as Array of String, line as Int) throws ParseError, LexError
+                                 generics as Array of String, bounds as Array of String,
+                                 line as Int) throws ParseError, LexError
             var base = new ClassDecl();
             base.name = name;
             base.line = line;
             base.generics = generics;
+            base.bounds = bounds;
             base.isRecord = true;
             base.isOpen = true;
             base.isAbstract = true;
@@ -1630,8 +1632,8 @@ class Parser
                 throw self.fail("expected 'class'");
             end
             var name = self.name();
-            var unused as Array of String = [];
-            var generics = self.genericNames(unused);
+            var bounds as Array of String = [];
+            var generics = self.genericNames(bounds);
             // "class Point(x as Int)": the fields and the constructor in one
             var primary as Array of ParamDecl = [];
             var written = self.isSymbol("LParen");
@@ -1645,6 +1647,7 @@ class Parser
             self.began = first;
             var made = self.classRest(name, line);
             made.generics = generics;
+            made.bounds = bounds;
             made.isOpen = isOpen;
             made.isAbstract = isAbstract or isStatic;
             if written then
@@ -2058,8 +2061,8 @@ class Parser
             var line = self.line();
             self.advance(); // record
             var name = self.name();
-            var unused as Array of String = [];
-            var generics = self.genericNames(unused);
+            var bounds as Array of String = [];
+            var generics = self.genericNames(bounds);
             var first = self.began;
             var what = "record";
             if first >= 0 and self.tokens[first].kind == TokenKind.Ident("native") then
@@ -2080,6 +2083,7 @@ class Parser
             end
             var made = recordClass(name, params, line);
             made.generics = generics;
+            made.bounds = bounds;
             made.interfaces = interfaces;
             var semi = self.eat("Semicolon");
             self.declares(what, name, first);
@@ -2142,10 +2146,14 @@ class Parser
             return names;
         end
 
+        // "T as Comparable", or several: "T as Hashable and Comparable"
         function boundedName(bounds as Array of String) as String throws ParseError
             var name = self.name();
             if self.word("as") then
                 bounds.add("${name}:${self.qualified()}");
+                while self.word("and") do
+                    bounds.add("${name}:${self.qualified()}");
+                end
             end
             return name;
         end

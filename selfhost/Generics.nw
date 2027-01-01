@@ -166,6 +166,19 @@ class Instances inherits Walker
         property line as Int = 1;
         // Generic methods taken out of the classes walked
         property held as Array of MethodTemplate = [];
+        property wanted as Array of Constraint = [];     // To check with types
+
+        function constrain(made as String, names as Array of String, bounds as Array of String,
+                           types as Array of TypeRef)
+            for bounded in bounds do
+                var parts = bounded.split(":");
+                for i in 0..<names.length do
+                    if names[i] == parts[0] then
+                        self.wanted.add(new Constraint(self.line, made, names[i], parts[1], types[i]));
+                    end
+                end
+            end
+        end
         property problem as String = "";        // The first mistake
         property problemLine as Int = 0;
         property problemAt as Int = 0;        // The expression, when one
@@ -397,6 +410,7 @@ class Instances inherits Walker
                 return name;
             end
             self.done.add(name);
+            self.constrain(name, template.generics, template.bounds, types);
             var methods as Array of FunctionDecl = [];
             for m in template.methods do
                 var copy = copyOfFunction(m);
@@ -405,7 +419,7 @@ class Instances inherits Walker
             end
             var none as Array of String = [];
             self.madeFaces.add(new InterfaceDecl(name, template.parents, methods, template.hasBody,
-                                                 template.line, none));
+                                                 template.line, none, none));
             return name;
         end
 
@@ -465,6 +479,7 @@ class Instances inherits Walker
                 return name;
             end
             self.done.add(name);
+            self.constrain(name, made.generics, made.bounds, types);
             var copy = copyOfClass(made);
             var names = copy.generics;
             var none as Array of String = [];
@@ -629,6 +644,9 @@ function lateCopies(program as ProgramTree, f as FunctionDecl) as String
     end
     for one in found.held do
         program.addMethodTemplate(one);
+    end
+    for one in found.wanted do
+        program.addConstraint(one);
     end
     if found.problem != "" then
         return "line ${found.problemLine}: ${found.problem}";
@@ -844,6 +862,9 @@ function expandGenerics(program as ProgramTree) as String
     end
     for one in found.held do
         program.addMethodTemplate(one);
+    end
+    for one in found.wanted do
+        program.addConstraint(one);
     end
     if found.problem != "" then
         if Notes.start(found.problemAt) != 0 then

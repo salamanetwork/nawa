@@ -1,0 +1,36 @@
+// Constraints of generic classes, records, interfaces and functions, and
+// several on one type
+import Nawa.IO;
+
+class Sum of T as Number
+    public
+        property total as T;
+
+        function Sum(first as T) as Self
+            self.total = first;
+        end
+
+        function add(x as T) as Void
+            self.total += x;
+        end
+    end
+end
+
+record Key of T as Hashable and Comparable(value as T)
+end
+
+function count of T as Iterable and Stringifiable(items as T) as Int
+    var n = 0;
+    for item in items do
+        n += 1;
+    end
+    echo! "${items}";
+    return n;
+end
+
+var sum = new Sum of Int(1);
+sum.add(2);
+echo! sum.total;
+echo! new Key of String("a").value;
+echo! count([1, 2, 3]);
+echo! count("four");

@@ -420,6 +420,17 @@ function checkProgram(globals as Globals, program as ProgramTree,
         globals.addConst(field);
     end
     extensions(globals, program);
+    var asking = new Checker(globals, null);
+    for one in program.constraints do
+        try
+            var found = asking.resolve(one.given);
+            if not asking.isOne(found, one.wanted) then
+                throw new CheckError("'${one.made}' needs ${one.generic} to be ${one.wanted}; ${found.show()} is not");
+            end
+        catch e as CheckError
+            throw placed(one.line, e);
+        end
+    end
     var place = 0;
     for a in globals.added do
         var f = a.method.code;

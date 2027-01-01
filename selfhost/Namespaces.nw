@@ -477,7 +477,7 @@ function resolveNames(part as ProgramTree, module as String, wanted as Array of 
         for f in i.methods do
             names.renameIn(f);
         end
-        interfaces.add(new InterfaceDecl(name, parents, i.methods, i.hasBody, i.line, i.generics));
+        interfaces.add(new InterfaceDecl(name, parents, i.methods, i.hasBody, i.line, i.generics, i.bounds));
     end
     part.interfaces = interfaces;
     for f in part.functions do

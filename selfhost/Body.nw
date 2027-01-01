@@ -2240,6 +2240,14 @@ class Checker inherits Rules
             if wanted == "Number" then
                 return number;
             end
+            // What "for x in value" goes over
+            if wanted == "Iterable" and not self.globals.isClass(wanted) then
+                return oneOf(ty, ["Array", "List", "Str"]);
+            end
+            // What "${value}" shows: everything but a function
+            if wanted == "Stringifiable" and not self.globals.isClass(wanted) then
+                return ty.tag() != "Function" and ty.tag() != "Void";
+            end
             if wanted == "Comparable" then
                 return number or oneOf(ty, ["Str", "Char"]);
             end
@@ -2250,7 +2258,8 @@ class Checker inherits Rules
                 return oneOf(ty, ["Int", "ULong", "Sized", "Str", "Char", "Bool"]);
             end
             if not self.globals.isClass(wanted) and not self.globals.interfaces.has(wanted) then
-                throw new CheckError("'${wanted}' is not 'Number', 'Comparable', 'Equatable', 'Hashable', a class or an interface");
+                throw new CheckError("'${wanted}' is not 'Number', 'Comparable', 'Equatable', 'Hashable', 'Iterable', "
+                    + "'Stringifiable', a class or an interface");
             end
             if ty.tag() != "Object" then
                 return false;
@@ -2332,6 +2341,10 @@ class Checker inherits Rules
             for name in f.generics do
                 if not types.has(name) then
                     throw new CheckError("cannot tell what '${name}' is in this call of '${f.name}'");
+                end
+                var found = types[name];
+                if found != null then
+                    self.checkBounds(f, name, found, f.name);
                 end
             end
             for i in 0..<params.length do
