@@ -2648,3 +2648,28 @@ function main()
     var a as Array of function throws(Int) as Int = [boom];
     var b as Array of function(Int) as Int = a;
 end
+---
+// this Float is too large
+function main()
+    var x = 1.3e8886;
+end
+---
+// this Float is too small to be told from 0
+function main()
+    var x = 1e-400;
+end
+---
+// a Decimal takes no exponent
+function main()
+    var x = 1e5d;
+end
+---
+// integer is too large
+function main()
+    var x = 18446744073709551616;
+end
+---
+// expected Int, found UnsignedInteger64
+function main()
+    var x as Int = 9223372036854775809;
+end

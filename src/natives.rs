@@ -83,6 +83,9 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
             _ => wrong(),
         },
         Sqrt => fixed(&[F64], F64),
+        Trig(6) => fixed(&[F64, F64], F64),
+        Trig(_) => fixed(&[F64], F64),
+        FloatIs(_) => fixed(&[F64], Bool),
         ApproxEqual => fixed(&[F64, F64], Bool),
         ReadLine => fixed(&[], optional(Str)),
         // It can write any value

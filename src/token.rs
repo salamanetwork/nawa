@@ -19,6 +19,8 @@ pub enum TokenKind {
     // part of the token: "-5" is Minus then Int(5).
     // Literals and names
     Int(i64),
+    // Too large for an Int but not for an UnsignedInteger64, as "hi * 2 + lo"
+    Big(i64, i64),
     Float(f64),
     Decimal(String), // 19.99d
     Str(String),       // Raw text; "${...}" is split later by the parser
@@ -60,6 +62,7 @@ impl TokenKind {
         use TokenKind::*;
         match self {
             Int(v) => format!("Int {v}"),
+            Big(hi, lo) => format!("Big {hi} {lo}"),
             Float(v) => format!("Float {v:?}"),
             Decimal(text) => format!("Decimal {text}"),
             Str(text) => format!("Str {}", one_line(text)),

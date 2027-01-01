@@ -5,6 +5,9 @@
 // "match" on it gives that value back.
 enum TokenKind
     define IntNumber(value as Int);
+    // A whole number too large for Int that a UInt64 still holds, as
+    // "hi * 2 + lo"
+    define BigNumber(hi as Int, lo as Int);
     define FloatNumber(value as Float);
     define DecimalNumber(written as String);
     define Text(value as String);       // "${...}" is split later, by the parser
@@ -22,6 +25,7 @@ enum TokenKind
     function describe() as String
         return match self
             case IntNumber(value) => "Int ${value}";
+            case BigNumber(hi, lo) => "Big ${hi} ${lo}";
             case FloatNumber(value) => "Float ${value}";
             case DecimalNumber(written) => "Decimal ${written}";
             case Text(value) => "Str " + oneLine(value);

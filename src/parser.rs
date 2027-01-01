@@ -1801,6 +1801,11 @@ impl Parser {
             self.deeper()?;
         }
         if self.eat(T::Minus) {
+            // The smallest Int: its digits alone are too large for an Int
+            if *self.peek(0) == T::Big(1 << 62, 0) {
+                self.advance();
+                return Ok(Expr::Int(i64::MIN));
+            }
             Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)))
         } else if self.eat(T::Tilde) {
             Ok(Expr::Unary(UnaryOp::BitNot, Box::new(self.unary()?)))
@@ -2155,6 +2160,8 @@ impl Parser {
     fn primary(&mut self) -> Parsed<Expr> {
         let expr = match self.peek(0).clone() {
             T::Int(v) => Expr::Int(v),
+            // UnsignedInteger64 literals are in the front end written in Nawa
+            T::Big(..) => return Err(self.error("integer is too large")),
             T::Float(v) => Expr::Float(v),
             T::Decimal(v) => Expr::Decimal(v),
             T::Str(v) => self.string(&v)?,

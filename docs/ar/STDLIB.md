@@ -19,7 +19,7 @@
 | الـ import | المحتوى |
 | --- | --- |
 | `Nawa.IO` | `echo!` |
-| `Nawa.Math` | `Math.abs` `min` `max` `sqrt` `approxEqual` |
+| `Nawa.Math` | `Math.abs` `min` `max` `sqrt` `approxEqual` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `isNaN` `isInfinite` `isFinite` `checkedAdd` `checkedSub` `checkedMul` `checkedDiv` `checkedNeg` `checkedToInt` |
 | `Nawa.File` | `File.read` `write` `append` `lines` `readBytes` `writeBytes` `exists` `delete` |
 | `Nawa.Directory` | `Directory.list` `create` `delete` (الفارغ فقط) `exists` |
 | `Nawa.Path` | `Path.join` `name` `stem` `extension` `parent` |
@@ -40,6 +40,16 @@
 
 لكل التواقيع اقرأ المصادر في `lib/Nawa`: لا يوجد مرجع مولّد بعد. وتُوثَّق تعريفات المكتبات الجديدة بـ `///` كما تنص
 [تعليقات التوثيق](DOCUMENTATION-COMMENTS.md).
+
+### تفاصيل Math
+
+- الزوايا بالـ radians. و `sqrt` لعدد سالب و `asin` / `acos` خارج -1 إلى 1 توقف البرنامج. و `sin` و `tan`
+  و `atan` و `atan2` تحفظ إشارة الصفر. وما يدخل NaN يخرج NaN.
+- النتائج من مكتبة الرياضيات في المنصة: قارنها بـ `approxEqual` لا بـ `==`.
+- دوال `checked...` تعطي `null` حيث كان العامل العادي سيوقف البرنامج (overflow، قسمة على 0، `Float` لا
+  يحمله `Int`): ‏`Math.checkedAdd(a, b) ?? 0`. والعوامل العادية لم تتغير. وهي لـ `Int`، وفي الـ front end
+  المكتوب بـ Nawa.
+- لا يوجد نوع أعداد كبيرة؛ هذا عمل مستقبلي.
 
 ## Nawa.FFI
 

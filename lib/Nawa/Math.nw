@@ -7,5 +7,88 @@ class Math
         static native function max(a as Number, b as Number) as Number;
         static native function sqrt(value as Float) as Float;
         static native function approxEqual(a as Float, b as Float) as Bool;
+        // Angles are in radians. "asin" and "acos" stop the program outside -1 to 1
+        static native function sin(value as Float) as Float;
+        static native function cos(value as Float) as Float;
+        static native function tan(value as Float) as Float;
+        static native function asin(value as Float) as Float;
+        static native function acos(value as Float) as Float;
+        static native function atan(value as Float) as Float;
+        // The angle of the point (x, y), in the right quarter of the circle
+        static native function atan2(y as Float, x as Float) as Float;
+        static native function isNaN(value as Float) as Bool;
+        static native function isInfinite(value as Float) as Bool;
+        static native function isFinite(value as Float) as Bool;
+
+        // Arithmetic that gives null where the plain operator would stop the
+        // program: "Math.checkedAdd(a, b) ?? 0"
+        static function checkedAdd(a as Int, b as Int) as Int?
+            if b > 0 and a > 9223372036854775807 - b then
+                return null;
+            end
+            if b < 0 and a < -9223372036854775807 - 1 - b then
+                return null;
+            end
+            return a + b;
+        end
+
+        static function checkedSub(a as Int, b as Int) as Int?
+            if b < 0 and a > 9223372036854775807 + b then
+                return null;
+            end
+            if b > 0 and a < -9223372036854775807 - 1 + b then
+                return null;
+            end
+            return a - b;
+        end
+
+        static function checkedMul(a as Int, b as Int) as Int?
+            var smallest = -9223372036854775807 - 1;
+            var largest = 9223372036854775807;
+            if a == 0 or b == 0 then
+                return 0;
+            end
+            // One test for each pair of signs, by division, which cannot overflow
+            if a > 0 then
+                if b > 0 and a > largest / b then
+                    return null;
+                end
+                if b < 0 and b < smallest / a then
+                    return null;
+                end
+            else
+                if b > 0 and a < smallest / b then
+                    return null;
+                end
+                if b < 0 and a < largest / b then
+                    return null;
+                end
+            end
+            return a * b;
+        end
+
+        // Null also for division by 0
+        static function checkedDiv(a as Int, b as Int) as Int?
+            if b == 0 or (b == -1 and a == -9223372036854775807 - 1) then
+                return null;
+            end
+            return a / b;
+        end
+
+        static function checkedNeg(a as Int) as Int?
+            if a == -9223372036854775807 - 1 then
+                return null;
+            end
+            return -a;
+        end
+
+        // The whole part of a Float; null for NaN, infinity and a number that
+        // no Int holds
+        static function checkedToInt(value as Float) as Int?
+            if value >= -9223372036854775808.0 and value < 9223372036854775808.0 then
+                return Int(value);
+            end
+            return null;
+        end
     end
 end

@@ -209,6 +209,34 @@ impl Lexer {
             text.push('.');
             self.digits(&mut text, 10)?;
         }
+        // An exponent: "e" or "E", an optional sign, and digits. Without a digit
+        // the "e" is not part of the number
+        let mut is_float = is_float;
+        if matches!(self.peek(0), Some('e' | 'E')) {
+            let signed = matches!(self.peek(1), Some('+' | '-'));
+            let first = self.peek(if signed { 2 } else { 1 });
+            if first.map_or(false, |c| c.is_ascii_digit()) {
+                let zero = text.chars().all(|c| c == '0' || c == '.');
+                self.advance();
+                text.push('e');
+                if signed && self.advance() == Some('-') {
+                    text.push('-');
+                }
+                self.digits(&mut text, 10)?;
+                is_float = true;
+                let value: f64 = text.parse().map_err(|_| self.error("invalid float"))?;
+                if value == 0.0 && !zero {
+                    return Err(self.error("this Float is too small to be told from 0"));
+                }
+                if !value.is_finite() {
+                    return Err(self.error("this Float is too large"));
+                }
+                let alone = !self.peek(1).map_or(false, |c| c.is_alphanumeric() || c == '_');
+                if self.peek(0) == Some('d') && alone {
+                    return Err(self.error("a Decimal takes no exponent"));
+                }
+            }
+        }
         // "5d" is a Decimal, but in "5do" the "d" belongs to the next word.
         // "d" right after the digits makes a Decimal
         let alone = !self.peek(1).map_or(false, |c| c.is_alphanumeric() || c == '_');
@@ -220,13 +248,17 @@ impl Lexer {
             };
         }
         if is_float {
-            text.parse()
-                .map(TokenKind::Float)
-                .map_err(|_| self.error("invalid float"))
+            let value: f64 = text.parse().map_err(|_| self.error("invalid float"))?;
+            if !value.is_finite() {
+                return Err(self.error("this Float is too large"));
+            }
+            Ok(TokenKind::Float(value))
         } else {
-            text.parse()
-                .map(TokenKind::Int)
-                .map_err(|_| self.error("integer is too large"))
+            match (text.parse(), text.parse::<u64>()) {
+                (Ok(value), _) => Ok(TokenKind::Int(value)),
+                (_, Ok(value)) => Ok(TokenKind::Big((value / 2) as i64, (value % 2) as i64)),
+                _ => Err(self.error("integer is too large")),
+            }
         }
     }
 

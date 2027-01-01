@@ -588,6 +588,16 @@ pub extern "C" fn nawa_rt_to_fixed(value: f64, digits: i64, line: i64) -> *mut h
 }
 
 #[no_mangle]
+pub extern "C" fn nawa_rt_trig(code: i64, a: f64, b: f64, line: i64) -> f64 {
+    or_fail(text_ops::trig(code, a, b), line)
+}
+
+#[no_mangle]
+pub extern "C" fn nawa_rt_float_is(code: i64, value: f64) -> u8 {
+    text_ops::float_is(code, value) as u8
+}
+
+#[no_mangle]
 pub extern "C" fn nawa_rt_sqrt(value: f64, line: i64) -> f64 {
     or_fail(text_ops::sqrt(value), line)
 }

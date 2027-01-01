@@ -291,6 +291,43 @@ class Lexer
                 self.advance();
                 text += "." + self.digits(10);
             end
+            // An exponent: "e" or "E", an optional sign, and digits. Without a
+            // digit the "e" is not part of the number
+            var exponent = false;
+            var e = self.peek();
+            if e == 'e' or e == 'E' then
+                var sign = self.peek(1);
+                var signed = sign == '+' or sign == '-';
+                var first = self.peek(1);
+                if signed then
+                    first = self.peek(2);
+                end
+                if first != null and first.isDigit() then
+                    self.advance();
+                    var power = "e";
+                    if signed then
+                        var read = self.advance();
+                        if read == '-' then
+                            power += "-";
+                        end
+                    end
+                    power += self.digits(10);
+                    exponent = true;
+                    isFloat = true;
+                    // The part before the "e", to tell zero from too small
+                    var whole = text;
+                    text += power;
+                    if tooSmall(whole, Float(text)) then
+                        throw self.fail("this Float is too small to be told from 0");
+                    end
+                    if Float(text) == null then
+                        throw self.fail("this Float is too large");
+                    end
+                    if self.peek() == 'd' and not self.inWord(self.peek(1)) then
+                        throw self.fail("a Decimal takes no exponent");
+                    end
+                end
+            end
             // "d" right after the digits makes a Decimal
             if self.peek() == 'd' and not self.inWord(self.peek(1)) then
                 self.advance();
@@ -302,15 +339,33 @@ class Lexer
             if isFloat then
                 var value = Float(text);
                 if value == null then
-                    throw self.fail("invalid float");
+                    // The digits are right, so only the size can be wrong
+                    throw self.fail("this Float is too large");
                 end
                 return TokenKind.FloatNumber(value);
             end
             var value = Int(text);
             if value == null then
-                throw self.fail("integer is too large");
+                return self.big(text);
             end
             return TokenKind.IntNumber(value);
+        end
+
+        // Halves the written number, digit by digit: it fits a UInt64 when its
+        // half fits an Int
+        function big(digits as String) as TokenKind throws LexError
+            var half = 0;
+            var rest = 0;
+            for c in digits do
+                var number = rest * 10 + (digitOf(c, 10) ?? 0);
+                var next = number / 2;
+                if half > (9223372036854775807 - next) / 10 then
+                    throw self.fail("integer is too large");
+                end
+                half = half * 10 + next;
+                rest = number % 2;
+            end
+            return TokenKind.BigNumber(half, rest);
         end
 
         // The number that "digits" write in base 2 or 16
@@ -855,4 +910,17 @@ function symbolName(text as String) as String?
         case "}" => "RBrace";
         else => null;
     end;
+end
+
+// Are there digits other than 0, and yet the value became 0?
+function tooSmall(digits as String, value as Float?) as Bool
+    if value == null or value != 0.0 then
+        return false;
+    end
+    for c in digits do
+        if c != '0' and c != '.' then
+            return true;
+        end
+    end
+    return false;
 end

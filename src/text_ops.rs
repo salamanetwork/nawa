@@ -72,6 +72,34 @@ pub fn to_fixed(value: f64, digits: i64) -> Result<String, String> {
     }
 }
 
+// The trigonometric functions of Math, by number: sin, cos, tan, asin, acos,
+// atan, atan2(a, b). Angles are in radians. "asin" and "acos" refuse a value
+// outside -1 to 1, as "sqrt" refuses a negative one; NaN stays NaN
+pub fn trig(code: i64, a: f64, b: f64) -> Result<f64, String> {
+    if (code == 3 || code == 4) && (a < -1.0 || a > 1.0) {
+        let name = if code == 3 { "asin" } else { "acos" };
+        return Err(format!("'{name}' needs a number from -1 to 1: {a:?}"));
+    }
+    Ok(match code {
+        0 => a.sin(),
+        1 => a.cos(),
+        2 => a.tan(),
+        3 => a.asin(),
+        4 => a.acos(),
+        5 => a.atan(),
+        _ => a.atan2(b),
+    })
+}
+
+// What kind of Float: 0 asks "is it NaN", 1 "infinite", 2 "finite"
+pub fn float_is(code: i64, value: f64) -> bool {
+    match code {
+        0 => value.is_nan(),
+        1 => value.is_infinite(),
+        _ => value.is_finite(),
+    }
+}
+
 pub fn sqrt(value: f64) -> Result<f64, String> {
     if value >= 0.0 {
         Ok(value.sqrt())

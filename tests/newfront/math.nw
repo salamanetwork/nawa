@@ -1,0 +1,19 @@
+// Math: angles, kinds of Float, and arithmetic that gives null
+import Nawa.IO;
+import Nawa.Math;
+const PI as Float = 3.141592653589793;
+function main() as Void
+    echo! Math.sin(0.0); echo! Math.sin(-0.0); echo! Math.cos(0.0); echo! Math.approxEqual(Math.tan(PI / 4.0), 1.0);
+    echo! Math.approxEqual(Math.asin(1.0), PI / 2.0); echo! Math.acos(1.0); echo! Math.approxEqual(Math.atan(1.0), PI / 4.0);
+    echo! Math.approxEqual(Math.atan2(1.0, -1.0), 3.0 * PI / 4.0); echo! Math.atan2(0.0, -1.0); echo! Math.atan2(-0.0, -1.0);
+    var nan = 0.0 / 0.0; var inf = 1.0 / 0.0;
+    echo! Math.isNaN(nan); echo! Math.isNaN(1.0); echo! Math.isInfinite(inf); echo! Math.isInfinite(-inf); echo! Math.isFinite(inf); echo! Math.isFinite(nan); echo! Math.isFinite(1e308);
+    echo! Math.isNaN(Math.asin(nan));
+    var top = 9223372036854775807; var low = -9223372036854775807 - 1;
+    echo! Math.checkedAdd(top, 1) ?? -99; echo! Math.checkedAdd(low, -1) ?? -99; echo! Math.checkedAdd(top, low) ?? 0;
+    echo! Math.checkedSub(low, 1) ?? -99; echo! Math.checkedSub(top, -1) ?? -99; echo! Math.checkedSub(0, top) ?? 0;
+    echo! Math.checkedMul(top, 2) ?? -99; echo! Math.checkedMul(low, -1) ?? -99; echo! Math.checkedMul(-1, low) ?? -99; echo! Math.checkedMul(low, 1) ?? 0; echo! Math.checkedMul(-3, -4) ?? 0; echo! Math.checkedMul(3000000000, -4000000000) ?? -99;
+    echo! Math.checkedDiv(1, 0) ?? -99; echo! Math.checkedDiv(low, -1) ?? -99; echo! Math.checkedDiv(7, -2) ?? 0;
+    echo! Math.checkedNeg(low) ?? -99; echo! Math.checkedNeg(top) ?? 0;
+    echo! Math.checkedToInt(3.9) ?? 0; echo! Math.checkedToInt(-3.9) ?? 0; echo! Math.checkedToInt(1e19) ?? -99; echo! Math.checkedToInt(0.0/0.0) ?? -99;
+end

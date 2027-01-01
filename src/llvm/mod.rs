@@ -74,6 +74,8 @@ declare zeroext i8 @nawa_rt_is_alphanumeric(i32)
 declare zeroext i8 @nawa_rt_is_whitespace(i32)
 declare ptr @nawa_rt_to_fixed(double, i64, i64)
 declare double @nawa_rt_sqrt(double, i64)
+declare double @nawa_rt_trig(i64, double, double, i64)
+declare zeroext i8 @nawa_rt_float_is(i64, double)
 declare i64 @nawa_rt_abs_int(i64, i64)
 declare double @nawa_rt_abs_float(double)
 declare i64 @nawa_rt_min_int(i64, i64)
@@ -699,6 +701,25 @@ impl Writer<'_> {
             }
             ("Float.toFixed", [Type::F64, Type::I64]) => {
                 format!("ptr @nawa_rt_to_fixed(double {}, i64 {}, i64 {line})", v[0], v[1])
+            }
+            ("Math.sin", [Type::F64]) => format!("double @nawa_rt_trig(i64 0, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.cos", [Type::F64]) => format!("double @nawa_rt_trig(i64 1, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.tan", [Type::F64]) => format!("double @nawa_rt_trig(i64 2, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.asin", [Type::F64]) => format!("double @nawa_rt_trig(i64 3, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.acos", [Type::F64]) => format!("double @nawa_rt_trig(i64 4, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.atan", [Type::F64]) => format!("double @nawa_rt_trig(i64 5, double {}, double 0.0, i64 {line})", v[0]),
+            ("Math.atan2", [Type::F64, Type::F64]) => format!("double @nawa_rt_trig(i64 6, double {}, double {}, i64 {line})", v[0], v[1]),
+            ("Math.isNaN", [Type::F64]) => {
+                boolean(self, format!("nawa_rt_float_is(i64 0, double {})", v[0]));
+                return Ok(());
+            }
+            ("Math.isInfinite", [Type::F64]) => {
+                boolean(self, format!("nawa_rt_float_is(i64 1, double {})", v[0]));
+                return Ok(());
+            }
+            ("Math.isFinite", [Type::F64]) => {
+                boolean(self, format!("nawa_rt_float_is(i64 2, double {})", v[0]));
+                return Ok(());
             }
             ("Math.sqrt", [Type::F64]) => format!("double @nawa_rt_sqrt(double {}, i64 {line})", v[0]),
             ("Math.abs", [Type::I64]) => format!("i64 @nawa_rt_abs_int(i64 {}, i64 {line})", v[0]),

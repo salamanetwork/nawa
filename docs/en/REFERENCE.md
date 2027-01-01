@@ -46,7 +46,7 @@ Some reserved words (`async`, `await`, `package`, `default`) are kept for future
 | Literal | Examples |
 | --- | --- |
 | `Int` | `42`, `1_000_000`, `0xFF`, `0b1010` |
-| `Float` | `2.5` (digits on both sides of the point) |
+| `Float` | `2.5` (digits on both sides of the point), `1e3`, `1.5e10`, `2.7E-15`, `1.3e+100` |
 | `Decimal` | `19.99d`, `3d` |
 | `Char` | `'a'`, `'\n'`, `'\u{48}'` |
 | `String` | `"a ${x} b"`, `r"C:\raw"`, `"""` multi-line `"""` |
@@ -55,6 +55,17 @@ Some reserved words (`async`, `await`, `package`, `default`) are kept for future
 
 Escapes: `\n \t \r \0 \" \' \\ \$ \u{hex}`. They work the same in a `"""` text block; `\\u{48}` there stays the
 six characters, and a number that is not a character is a compile error with its line and column.
+
+Numbers at the edges:
+
+- An exponent is `e` or `E`, an optional sign and digits, and makes a `Float`. A literal too large for a
+  `Float` is refused, and so is one with digits other than 0 that would become 0. Subnormal values are
+  kept. A `Decimal` takes no exponent.
+- `-9223372036854775808` is the smallest `Int`.
+- A number above the largest `Int`, up to `18446744073709551615`, is an `UnsignedInteger64` (front end
+  written in Nawa).
+- `Float(text)` gives `null` for `inf`, `nan` and text too large: those values can be printed, but not
+  read back.
 
 ## 2. Operators
 

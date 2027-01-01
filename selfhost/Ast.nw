@@ -239,6 +239,8 @@ end
 // is kept as an Array with no items or one item.
 enum ExprKind
     define IntValue(value as Int);
+    // A written number above the largest Int: an UnsignedInteger64, "hi * 2 + lo"
+    define UnsignedValue(hi as Int, lo as Int);
     define FloatValue(value as Float);
     define DecimalValue(written as String);
     define TextValue(value as String);
@@ -278,6 +280,7 @@ enum ExprKind
     function describe() as String
         return match self
             case IntValue(value) => "(int ${value})";
+            case UnsignedValue(hi, lo) => "(unsigned ${hi} ${lo})";
             case FloatValue(value) => "(float ${value})";
             case DecimalValue(written) => "(decimal ${written})";
             case TextValue(value) => "(str " + oneLine(value) + ")";

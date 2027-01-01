@@ -164,6 +164,8 @@ end
 // A value known without running anything
 function isConstant(e as Expr) as Bool
     match e.kind
+        case UnsignedValue(hi, lo) then
+            return true;
         case IntValue(value) then
             return true;
         case FloatValue(value) then

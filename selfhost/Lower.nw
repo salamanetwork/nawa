@@ -1767,6 +1767,13 @@ class Lowering
                 end
             end
             match e.kind
+                case UnsignedValue(hi, lo) then
+                    // Built while running from two numbers that fit an Int
+                    var two = self.unsignedOf(2);
+                    var half = self.unsignedOf(hi);
+                    var twice = self.value("u64", Op.Binary("mul", half, two));
+                    var rest = self.unsignedOf(lo);
+                    return self.value("u64", Op.Binary("add", twice, rest));
                 case IntValue(written) then
                     return self.number(written);
                 case DecimalValue(written) then
@@ -2042,6 +2049,11 @@ class Lowering
                 return held;
             end
             return self.value(kind, Op.Unwrap(held));
+        end
+
+        function unsignedOf(number as Int) as Int throws NotYet
+            var whole = self.expression(node(ExprKind.IntValue(number)));
+            return self.fitted("UnsignedInteger64", whole);
         end
 
         // Checks a value on its way into a sized type, as the checker asked

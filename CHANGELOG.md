@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Numbers
+- Exponents in `Float` literals (`1.5e10`); a literal out of range is refused.
+- `-9223372036854775808` and `UnsignedInteger64` literals up to `18446744073709551615`.
+- `Math`: trigonometry, `isNaN` / `isInfinite` / `isFinite`, and `checked` arithmetic.
+
 ### Function values
 - `object.method` and `Class.method` are values.
 - `function throws(A) as R`: function values that may fail, with `try` and `throws` as usual.

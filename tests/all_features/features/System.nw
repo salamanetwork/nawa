@@ -24,4 +24,6 @@ function systemSection(args as Array of String) as Void
     echo! Process.run("no-such-program", []) == null;
     echo! "${Math.abs(-3)} ${Math.abs(-2.5)} ${Math.min(3, 9)} ${Math.max(3, 9)}";
     echo! "${Math.sqrt(16.0)} ${Math.approxEqual(0.1 + 0.2, 0.3)}";
+    echo! "${Math.sin(0.0)} ${Math.cos(0.0)} ${Math.tan(0.0)} ${Math.asin(0.0)} ${Math.acos(1.0)}";
+    echo! "${Math.atan(0.0)} ${Math.atan2(0.0, 1.0)} ${Math.isNaN(1.0)} ${Math.isInfinite(1.0)} ${Math.isFinite(1.0)}";
 end

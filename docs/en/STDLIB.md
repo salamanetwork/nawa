@@ -21,7 +21,7 @@ libraries are used with `external function` and `--link` ([Systems](SYSTEMS.md))
 | Import | Contents |
 | --- | --- |
 | `Nawa.IO` | `echo!` |
-| `Nawa.Math` | `Math.abs` `min` `max` `sqrt` `approxEqual` |
+| `Nawa.Math` | `Math.abs` `min` `max` `sqrt` `approxEqual` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `isNaN` `isInfinite` `isFinite` `checkedAdd` `checkedSub` `checkedMul` `checkedDiv` `checkedNeg` `checkedToInt` |
 | `Nawa.File` | `File.read` `write` `append` `lines` `readBytes` `writeBytes` `exists` `delete` |
 | `Nawa.Directory` | `Directory.list` `create` `delete` (empty only) `exists` |
 | `Nawa.Path` | `Path.join` `name` `stem` `extension` `parent` |
@@ -44,6 +44,16 @@ throw. Examples are in the [guide](GUIDE.md#18-standard-library).
 
 For every signature, read the sources in `lib/Nawa`; a generated reference does not exist yet. New library
 declarations are documented with `///` as the [documentation comments](DOCUMENTATION-COMMENTS.md) say.
+
+### Math details
+
+- Angles are in radians. `sqrt` of a negative number and `asin` / `acos` outside -1 to 1 stop the program.
+  `sin`, `tan`, `atan` and `atan2` keep the sign of zero. NaN goes in and NaN comes out.
+- The results come from the platform's math library: compare them with `approxEqual`, not `==`.
+- `checked...` functions give `null` where the plain operator would stop the program (overflow,
+  division by 0, a `Float` that no `Int` holds): `Math.checkedAdd(a, b) ?? 0`. The plain operators are
+  unchanged. They are for `Int`, and are in the front end written in Nawa.
+- There is no big integer type; that is future work.
 
 ## Nawa.FFI
 

@@ -87,6 +87,7 @@ function hasNative(owner as String, name as String) as Bool
         "Scheduler.pause", "File.read", "File.write", "File.append", "File.readBytes",
         "File.writeBytes", "File.exists", "File.delete", "Process.start", "Console.writeLine",
         "Math.approxEqual",
+        "Math.sin", "Math.cos", "Math.tan", "Math.asin", "Math.acos", "Math.atan", "Math.atan2", "Math.isNaN", "Math.isInfinite", "Math.isFinite",
         "FFI.utf8Length", "FFI.utf16Length", "FFI.writeUtf8", "FFI.writeUtf16", "FFI.readUtf8",
         "FFI.readUtf16", "FFI.findZero8", "FFI.findZero16"];
     if owner == "native memory" then
@@ -718,6 +719,8 @@ class Checker inherits Rules
             var fixed = false;
             match value.kind
                 case IntValue(v) then
+                    fixed = true;
+                case UnsignedValue(hi, lo) then
                     fixed = true;
                 case TextValue(v) then
                     fixed = true;
@@ -2442,6 +2445,8 @@ class Checker inherits Rules
             match e.kind
                 case IntValue(v) then
                     return Ty.TInt;
+                case UnsignedValue(hi, lo) then
+                    return Ty.TULong;
                 case FloatValue(v) then
                     return Ty.TFloat;
                 case DecimalValue(v) then

@@ -39,6 +39,8 @@ pub enum Builtin {
     Min,
     Max,
     Sqrt,
+    Trig(u8),    // Math: which one, see text_ops::trig
+    FloatIs(u8), // Math.isNaN, isInfinite, isFinite
     ReadLine, // Console
     WriteLine,
     ApproxEqual, // Math
@@ -226,6 +228,16 @@ impl Builtin {
             ("Math", "min") => Min,
             ("Math", "max") => Max,
             ("Math", "sqrt") => Sqrt,
+            ("Math", "sin") => Trig(0),
+            ("Math", "cos") => Trig(1),
+            ("Math", "tan") => Trig(2),
+            ("Math", "asin") => Trig(3),
+            ("Math", "acos") => Trig(4),
+            ("Math", "atan") => Trig(5),
+            ("Math", "atan2") => Trig(6),
+            ("Math", "isNaN") => FloatIs(0),
+            ("Math", "isInfinite") => FloatIs(1),
+            ("Math", "isFinite") => FloatIs(2),
             ("Console", "readLine") => ReadLine,
             ("Memory", "collect") => Collect,
             ("Memory", "used") => MemoryUsed,
@@ -505,6 +517,18 @@ impl Builtin {
                     _ => return Err("internal error: not two numbers".into()),
                 }
             }
+            Trig(code) => {
+                // atan2(y, x) takes two, the last one is on top
+                let second = if code == 6 { pop(stack)? } else { Value::Float(0.0) };
+                match (pop(stack)?, second) {
+                    (Value::Float(a), Value::Float(b)) => Value::Float(text_ops::trig(code.into(), a, b)?),
+                    _ => return Err("internal error: not a Float".into()),
+                }
+            }
+            FloatIs(code) => match pop(stack)? {
+                Value::Float(v) => Value::Bool(text_ops::float_is(code.into(), v)),
+                _ => return Err("internal error: not a Float".into()),
+            },
             Sqrt => match pop(stack)? {
                 Value::Float(v) => Value::Float(text_ops::sqrt(v)?),
                 _ => return Err("internal error: not a Float".into()),

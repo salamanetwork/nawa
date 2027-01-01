@@ -2272,6 +2272,12 @@ class Parser
         function unary() as Expr throws ParseError, LexError
             var from = self.pos;
             if self.eat("Minus") then
+                // The smallest Int: its digits alone are too large for an Int
+                if self.peek() == TokenKind.BigNumber(4611686018427387904, 0) then
+                    self.advance();
+                    var smallest = -9223372036854775807 - 1;
+                    return self.made(node(ExprKind.IntValue(smallest)), from);
+                end
                 self.deeper();
                 return self.made(node(ExprKind.Unary("Neg", self.unary())), from);
             end
@@ -2403,6 +2409,9 @@ class Parser
                 case IntNumber(value) then
                     self.advance();
                     return node(ExprKind.IntValue(value));
+                case BigNumber(hi, lo) then
+                    self.advance();
+                    return node(ExprKind.UnsignedValue(hi, lo));
                 case FloatNumber(value) then
                     self.advance();
                     return node(ExprKind.FloatValue(value));
