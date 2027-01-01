@@ -1,0 +1,4 @@
+// Has the name of an official module, so it is never read
+function notTheOfficialOne() as Int
+    return 0;
+end

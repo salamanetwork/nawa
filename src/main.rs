@@ -459,6 +459,38 @@ static METER: meter::Meter = meter::Meter;
 const STACK: usize = 256 << 20;
 
 // The work runs on a thread with a large stack: the compiler is recursive
+// Takes "--module-path <folder>" out of the arguments. It is looked for up to
+// the program's file; what follows the file belongs to the program, except for
+// "build", whose options may be anywhere
+fn take_module_paths(args: &mut Vec<String>) -> Result<Vec<String>, String> {
+    let mut folders = Vec::new();
+    // The same folder written twice is one folder
+    let mut seen = Vec::new();
+    let building = args.iter().find(|a| !a.starts_with("--")).is_some_and(|a| a == "build");
+    let mut at = 0;
+    while at < args.len() {
+        if args[at] == "--module-path" {
+            let Some(folder) = args.get(at + 1).cloned() else {
+                return Err("'--module-path' needs a folder".into());
+            };
+            if !std::path::Path::new(&folder).is_dir() {
+                return Err(format!("module path '{folder}' is not a folder"));
+            }
+            let real = std::fs::canonicalize(&folder).map_err(|e| format!("module path '{folder}': {e}"))?;
+            if !seen.contains(&real) {
+                seen.push(real);
+                folders.push(folder);
+            }
+            args.drain(at..at + 2);
+        } else if !building && args[at].ends_with(".nw") {
+            break;
+        } else {
+            at += 1;
+        }
+    }
+    Ok(folders)
+}
+
 fn main() {
     meter::start();
     match std::thread::Builder::new().stack_size(STACK).spawn(tool) {
@@ -483,6 +515,8 @@ const USAGE: &str = "usage: nawa [repl]
        nawa setup [folder]            (what nawac needs; without a folder, ~/.nawa)
        nawa --version
 The front end is the one in Nawa: \"nawa-front\", next to nawa (or NAWA_FRONT).
+\"--module-path <folder>\" before the file adds <folder>/Nawa/*.nw: experimental
+modules, for this command only. It may be given more than once.
 \"--warnings\" (or \"--warnings-as-errors\") before any of these shows warnings.
 \"--legacy-front\" before any of these (or NAWA_LEGACY_FRONT=1) asks for the one in
 Rust instead. It is never used unasked.";
@@ -537,6 +571,19 @@ fn tool() {
         let how = if one == "--warnings" { "1" } else { "error" };
         env::set_var("NAWA_WARNINGS", how);
         args.remove(0);
+    }
+    let folders = match take_module_paths(&mut args) {
+        Ok(folders) => folders,
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(2);
+        }
+    };
+    // Only the option activates them: a value from outside is not used
+    if folders.is_empty() {
+        env::remove_var(front::MODULE_PATH);
+    } else {
+        env::set_var(front::MODULE_PATH, folders.join("\n"));
     }
     // Which front end: "--legacy-front" or "--new-front" may say
     let asked = match args.first().map(String::as_str) {
@@ -607,6 +654,11 @@ fn tool() {
     }
     if args.first().map_or(false, |a| a == "prepared") && args.len() == 2 {
         return prepared(&args[1]);
+    }
+    // The front end in Rust does not look in module paths
+    if !folders.is_empty() && !in_nawa {
+        eprintln!("'--module-path' needs the front end written in Nawa");
+        process::exit(2);
     }
     if testing || showing || building {
         args.remove(0);

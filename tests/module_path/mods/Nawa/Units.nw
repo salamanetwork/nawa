@@ -1,0 +1,10 @@
+// Imports the module that imports it: a cycle is read once
+import Nawa.Shapes;
+
+function inUnits(value as Int) as String
+    return "${value} ${unit()}";
+end
+
+function unit() as String
+    return "cm2";
+end

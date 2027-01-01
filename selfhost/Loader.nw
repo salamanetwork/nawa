@@ -73,6 +73,7 @@ class Loader
         var shelf as Array of ProgramTree = [];
         var shelfNames as Array of String = [];
         var shelfNumbers as Array of Int = [];
+        var noted as Array of String = [];      // Files already said to be unused
     end
 
     public
@@ -128,7 +129,11 @@ class Loader
 
         // Loads "a.b" from a/b.nw, which may hold declarations only
         function read(module as String) as ProgramTree throws LoadError
-            var name = self.folder + module.replace(".", "/") + ".nw";
+            return self.readFile(module, self.folder + module.replace(".", "/") + ".nw");
+        end
+
+        // The same for a file that is at a known place
+        function readFile(module as String, name as String) as ProgramTree throws LoadError
             var taken = name;
             // In a session a file stays as it was when first imported: values
             // that are alive were made by that code
@@ -176,10 +181,15 @@ class Loader
             while next < parts.length do
                 var wanted as Array of String = [];
                 for written in parts[next].imports do
-                    // The standard modules are added by "link"
                     if written.startsWith("Nawa.") then
-                        program.addImports(written);
+                        // One of a module path is a file this one imports, too
+                        if self.official(written, program, parts, names, modules) then
+                            wanted.add(written);
+                        end
                         continue;
+                    end
+                    if names[next].startsWith("Nawa.") then
+                        throw new LoadError("1:1: module '${names[next]}' may import 'Nawa' modules only, not '${written}'");
                     end
                     var module = written;
                     var plain = true;
@@ -204,6 +214,69 @@ class Loader
                 imports.add(wanted);
                 next += 1;
             end
+        end
+
+        // "import Nawa.X": a module of the standard library is added later by
+        // "link". Any other is looked up in the folders given with "--module-path":
+        // experimental modules, read like the program's own files
+        function official(written as String, program as ProgramTree, parts as Array of ProgramTree,
+                          names as Array of String, modules as Map of (String, ModuleInfo)) as Bool throws LoadError
+            var at = written.indexOf("=");
+            var module = written;
+            if at != null then
+                module = written[0..<at];
+            end
+            var found = self.inModulePaths(module);
+            if standardModules().contains(module[5..<module.length]) then
+                program.addImports(written);
+                // Never quietly: the file that has an official name is not read
+                for file in found do
+                    if not self.noted.contains(file) then
+                        self.noted.add(file);
+                        Console.error("note: ${file} is not used: '${module}' is an official module");
+                    end
+                end
+                return false;
+            end
+            if found.length == 0 then
+                program.addImports(written);            // "link" reports it
+                return false;
+            end
+            if found.length > 1 then
+                throw new LoadError("1:1: module '${module}' is in two module paths: ${found[0]} and ${found[1]}");
+            end
+            if at != null then
+                throw new LoadError("1:1: a 'Nawa' module has no 'as'");
+            end
+            if not modules.has(module) then
+                var part = self.readFile(module, found[0]);
+                modules[module] = shown(part);
+                parts.add(part);
+                names.add(module);
+            end
+            var info = modules[module];
+            if info != null then
+                info.apart = false;
+            end
+            return true;
+        end
+
+        // The files "<folder>/Nawa/X.nw" that exist, for "Nawa.X"
+        function inModulePaths(module as String) as Array of String
+            var found as Array of String = [];
+            var listed = Env.get("NAWA_MODULE_PATH");
+            if listed == null then
+                return found;
+            end
+            for folder in listed.split("\n") do
+                if folder != "" then
+                    var file = "${folder}/${module.replace(".", "/")}.nw";
+                    if File.exists(file) and not found.contains(file) then
+                        found.add(file);
+                    end
+                end
+            end
+            return found;
         end
 
         // Reads the parts of the standard library that the program asks for.

@@ -58,6 +58,15 @@ pub fn private_folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// The folders given with "--module-path". "nawa" itself puts them in the
+/// environment, for the front end it starts
+pub fn module_paths() -> Vec<PathBuf> {
+    let listed = env::var(MODULE_PATH).unwrap_or_default();
+    listed.split('\n').filter(|p| !p.is_empty()).map(PathBuf::from).collect()
+}
+
+pub const MODULE_PATH: &str = "NAWA_MODULE_PATH";
+
 /// The front end and the library, when both are there
 pub fn installed() -> Result<(PathBuf, PathBuf), String> {
     let front = place("NAWA_FRONT", &format!("nawa-front{}", env::consts::EXE_SUFFIX))?;
@@ -98,7 +107,9 @@ pub fn compile(file: &str, testing: bool) -> Result<Fronted, String> {
     let module = module.map_err(|e| format!("the front end wrote no module: {e}"))?;
     // Lines of the program and of the library are quoted in reports, no others
     let own = Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
-    Ok(Fronted { module, roots: vec![own.unwrap_or(Path::new(".")).to_path_buf(), library] })
+    let mut roots = vec![own.unwrap_or(Path::new(".")).to_path_buf(), library];
+    roots.extend(module_paths());
+    Ok(Fronted { module, roots })
 }
 
 /// The LLVM IR of the program in "file". Mistakes are reported as in "compile"

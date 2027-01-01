@@ -1,0 +1,26 @@
+// An experimental module: it imports another one and an official one
+import Nawa.Units;
+import Nawa.Math;
+
+class Square
+    private
+        var side as Int = 0;
+    end
+    public
+        function Square(side as Int) as Self
+            self.side = side;
+        end
+        function area() as String
+            return inUnits(self.side * self.side);
+        end
+        function wider(other as Square) as Int
+            return Math.max(self.side, other.side);
+        end
+    end
+end
+
+// Fails at run time: the report quotes this file
+function brokenShape() as Int
+    var sides = [1, 2, 3];
+    return sides[5];
+end

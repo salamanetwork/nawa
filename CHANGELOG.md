@@ -6,6 +6,11 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ## Unreleased
 
+### Experimental modules and distribution
+- `--module-path <folder>` compiles `Nawa.X` from `<folder>/Nawa/X.nw`, only when asked:
+  [Experimental modules](docs/en/MODULE-PATH.md).
+- Distributions hold `BUILD-INFO.txt` and `SHA256SUMS`.
+
 ### Function values (callbacks)
 - A function value may change a variable also when the same name is used elsewhere in the function.
 - A local name wins over a generic function of the same name.

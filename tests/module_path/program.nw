@@ -1,0 +1,10 @@
+import Nawa.IO;
+import Nawa.Shapes;
+import Nawa.Json;
+
+function main() as Void throws JsonError
+    var small = new Square(2);
+    echo! small.area();
+    echo! small.wider(new Square(5));
+    echo! Json.parse("1") != null;
+end

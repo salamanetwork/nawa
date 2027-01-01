@@ -17,6 +17,8 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Documentation comments](DOCUMENTATION-COMMENTS.md) · [Documentation metadata](DOCUMENTATION-METADATA.md)
 - [Source locations and diagnostics](SOURCE-LOCATIONS.md) · [Tooling integration](TOOLING-INTEGRATION.md)
 - [Standard library](STDLIB.md)
+- [Experimental modules (`--module-path`)](MODULE-PATH.md) · [Stdlib handoff](STDLIB-HANDOFF.md) ·
+  [Issue matrix](STDLIB-ISSUES.md)
 - [Arrays](ARRAYS.md) · [Variables](VARIABLE-SYSTEM.md) · [Parameters](PARAMETER-SYSTEM.md) ·
   [Attributes](ATTRIBUTES.md) · [Semicolons](OPTIONAL-SEMICOLONS.md) ·
   [Function extensions](FUNCTION-EXTENSIONS.md)
