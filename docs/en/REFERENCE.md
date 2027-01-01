@@ -53,7 +53,8 @@ Some reserved words (`async`, `await`, `package`, `default`) are kept for future
 | others | `true`, `false`, `null` |
 | collections | `[1, 2]`, `["k": 1]`, `[:]`, `(1, "a")`, `[1..5]`, `[..a, 5]` |
 
-Escapes: `\n \t \r \0 \" \' \\ \$ \u{hex}`.
+Escapes: `\n \t \r \0 \" \' \\ \$ \u{hex}`. They work the same in a `"""` text block; `\\u{48}` there stays the
+six characters, and a number that is not a character is a compile error with its line and column.
 
 ## 2. Operators
 

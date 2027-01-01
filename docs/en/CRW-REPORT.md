@@ -18,13 +18,19 @@ runtime. Each was tried again on the current Core. The library was only read: fr
 | 5 | VM time grows faster than the number of matches | Confirmed for `replaceAll`, **fixed** | The garbage collector: see below |
 | 6 | 25,000 objects 0.15 s, 100,000 objects 3.6 s | **Cannot reproduce** with simple programs, at `c058b00` or now (27-202 ms for 100,000) | The program that gave these numbers was not recorded; probably finding 5 |
 | 7 | No private or nested types | **Architectural limitation** | [Proposal](ENCAPSULATION-RFC.md) |
-| 8 | (found here) `\u{...}` is refused inside `"""` text blocks | Confirmed, not fixed | A compile error, so nothing is silently wrong. Needs a small language decision |
+| 8 | (found here) `\u{...}` is refused inside `"""` text blocks | Confirmed, **fixed** after the review approved it | Both front ends decode it in a text block; `tests/nullable/blocks.nw` |
 | 9 | `import Nawa.Regex;` is unknown | Expected | Registration is deferred (CRW-7) |
 
 Regression tests: `tests/nullable/` (1-4), a test in `src/heap.rs` (5).
 
-**Limitation:** the legacy front end still cannot lower `assert x == null` or `a ?? b` with a nullable call
-("internal error"). It refuses; it does not give a wrong program.
+**Closure of findings 1 to 4 in the legacy front end.** This report first said the legacy front end only
+*refused* `a ?? b` with a nullable call on the right. That was wrong: it built such a program and printed a
+wrong value. It is fixed, as is `assert x == null`, and `tests/nullable/matrix.nw` now gives the same output
+from both front ends, on the VM and built.
+
+**Found by the memory measurements, fixed:** at `Memory.limit`, a collection made while a *new* array or map
+was growing could free that very collection ("internal error: dead object" in a built program). It is pinned
+now; `tests/gc_pressure.nw` covers it.
 
 ## VM garbage collection
 
@@ -41,6 +47,28 @@ until the memory held grew by half of what was last marked.
 
 The price is that more garbage may wait: peak memory can be higher by about the size of what was last
 marked. Built programs already counted bytes and are unchanged.
+
+### Peak memory, before and after
+
+VM, best of 7 for time; "collections", "reclaimed" and "peak held" from an instrumented build.
+
+| Pattern | Time before / after | Peak RSS before / after | Collections | Note |
+| --- | --- | --- | --- | --- |
+| big arrays kept | 26.9 s / 0.75 s | 20 / 42 MB | 32,258 / 9 | peak held 17 to 35-54 MB |
+| short-lived objects | 0.80 / 0.80 s | 19 / 19 MB | 47,619 | unchanged |
+| closures | 0.34 / 0.34 s | 19 / 19 MB | 615 | unchanged |
+| cycles | 0.84 / 0.79 s | 19.6 / 19.6 MB | 3,999 | 127 MB reclaimed |
+| error paths | 0.34 / 0.34 s | 19 / 19 MB | 9,677 | unchanged |
+| maps | 0.22 / 0.22 s | 19.5 / 19.5 MB | 46 / 30 | |
+| objects kept | 0.66 / 0.66 s | 68 / 72 MB | 19 / 18 | peak held 56 to 58 MB |
+| repeated phases | 0.91 / 0.89 s | 35 / 35 MB | 45 / 36 | peak held 28 to 29 MB |
+| task roots | 0.38 / 0.20 s | 21.6 / 24 MB | 769 / 44 | peak held 14 to 20 MB |
+
+- **`Memory.limit` works the same before and after.** Passing it forces a collection whatever the threshold: a
+  program holding a million integers under a limit 2 MB above what it used kept running; real growth past the
+  limit then ends it with `memory limit exceeded`, which cannot be caught.
+- **`Memory.collect()`** took 4.7 MB held down to 2.6 MB, the same before and after; the table of object slots
+  keeps its size.
 
 ## Contracts
 

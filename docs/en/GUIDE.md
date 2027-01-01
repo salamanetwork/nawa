@@ -1594,7 +1594,8 @@ Also: `startsWith`, `endsWith`, `padRight`, `isLetter`, `isAlphanumeric`, `isWhi
 
 ### Multi-line strings
 
-The indentation common to the lines is removed.
+The indentation of the closing `"""` is removed from every line. Escapes, `\u{...}` included, and `${...}` work
+as in an ordinary string.
 
 ```nawa
 import Nawa.IO;
