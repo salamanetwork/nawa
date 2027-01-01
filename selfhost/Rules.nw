@@ -64,6 +64,8 @@ class Globals
         property decimal as Bool = true;    // False if the program has its own
         property added as Array of Added = [];
         property requests as Array of Request = [];
+        // The templates that make a generic class with their type
+        property typed as Set of String = new Set of String();
         property inferred as Map of (String, Ty) = [:];
         property inferring as Array of Pending = [];
         // Where a value is checked on its way into a sized type ("Byte").

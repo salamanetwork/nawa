@@ -14,6 +14,18 @@ import Flow;
 import Rules;
 import Body;
 
+// Did the unit just checked ask for a copy of a generic method? Its other
+// mistakes then wait for the copy. Any other mistake stops the check at once,
+// as it does in src/checker.rs
+function asksForMethod(globals as Globals, asked as Int) as Bool
+    for i in asked..<globals.requests.length do
+        if globals.requests[i].template.startsWith("method|") then
+            return true;
+        end
+    end
+    return false;
+end
+
 // The names of the program and the layout of its classes. Nothing inside a body
 // is looked at
 function declarations(program as ProgramTree) as Globals throws CheckError
@@ -22,6 +34,10 @@ function declarations(program as ProgramTree) as Globals throws CheckError
     var functions as Map of (String, FunctionDecl) = [:];
     for one in program.templates do
         found.addTemplate(one);
+    end
+    for one in program.typedTemplates do
+        found.addTemplate(one);
+        found.typed.add(one.name);
     end
     for one in program.methodTemplates do
         found.addMethodTemplate(one);
@@ -462,7 +478,7 @@ function checkProgram(globals as Globals, program as ProgramTree,
         try
             checkBody(c, f, false);
         catch e as CheckError
-            if globals.requests.length > asked then
+            if asksForMethod(globals, asked) then
                 continue;
             end
             throw new CheckError(e.message + (program.notes[f.name] ?? ""));
@@ -478,7 +494,7 @@ function checkProgram(globals as Globals, program as ProgramTree,
         try
             checkClass(globals, owner);
         catch e as CheckError
-            if globals.requests.length > asked then
+            if asksForMethod(globals, asked) then
                 continue;
             end
             throw e;
@@ -527,7 +543,7 @@ function checkProgram(globals as Globals, program as ProgramTree,
         try
             checkBody(c, one, false);
         catch e as CheckError
-            if globals.requests.length > asked then
+            if asksForMethod(globals, asked) then
                 continue;
             end
             throw e;

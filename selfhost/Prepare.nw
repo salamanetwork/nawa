@@ -458,6 +458,11 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
                         source = f;
                     end
                 end
+                for f in program.typedTemplates do
+                    if source == null and f.name == request.template then
+                        source = f;
+                    end
+                end
                 if source == null then
                     return "no such template";
                 end

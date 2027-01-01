@@ -572,9 +572,6 @@ function desugarProgram(program as ProgramTree) as String
             plain.add(f);
         end
     end
-    for f in program.typedTemplates do
-        templates.add(f);
-    end
     program.templates = templates;
     program.functions = plain;
     // Each interface is worked out once: its ancestors and all its methods

@@ -2978,3 +2978,13 @@ end
 import { sin as x, cos as x } from Nawa.Math;
 function main()
 end
+---
+// write the types: f of ...(...)
+class Box of T
+end
+function f of T() as Box of T
+    return new Box of T();
+end
+function main()
+    var a = f();
+end

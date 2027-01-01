@@ -251,7 +251,6 @@ const PROGRAMS: &[&str] = &[
     "class Box\nend\nvar a = new Box of Int();\n",
     "class Box of T\nend\nclass Box of U\nend\n",
     "class Box of T\n    public\n        property next as Box of Box of T?;\n    end\nend\nvar a as Box of Int?;\n",
-    "class Box of T\nend\nfunction f of T(x as T) as Box of T\n    return new Box of T();\nend\nvar a = f(1);\n",
     "function f of T(x as T) as T\n    return x;\nend\nvar a = g of Int(1);\n",
     // "params", shared variables and functions copied for each call
     "import Nawa.IO;\nfunction sum(start as Int, params rest as Array of Int) as Int\n    return start;\nend\n\

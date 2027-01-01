@@ -2227,6 +2227,10 @@ class Checker inherits Rules
             for generic in f.generics do
                 var found = bound[generic];
                 if found == null then
+                    // A function that makes "Box of T": "of" says the type
+                    if self.globals.typed.contains(name) then
+                        throw new CheckError("write the types: ${name} of ...(...)");
+                    end
                     throw new CheckError("cannot tell what '${generic}' is in this call of '${name}'");
                 end
                 self.checkBounds(f, generic, found, name);
