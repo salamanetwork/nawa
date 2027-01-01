@@ -994,6 +994,8 @@ class ProgramTree
         property notes as Map of (String, String) = [:];
         // Extension activation: "5>2" when file 5 imports file 2, and the
         // module of each file number. Empty in a session, where all is seen
+        // What "extend module" declares in this file, as "module#name"
+        property moduleMembers as Array of String = [];
         property sees as Set of String = new Set of String();
         property modulesByFile as Map of (Int, String) = [:];
 
@@ -1028,6 +1030,10 @@ class ProgramTree
 
         function addAliases(one as AliasDecl)
             self.aliases.add(one);
+        end
+
+        function addModuleMember(module as String, name as String)
+            self.moduleMembers.add("${module}#${name}");
         end
 
         function addModuleFile(number as Int, module as String)

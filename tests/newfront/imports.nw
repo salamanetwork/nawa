@@ -4,10 +4,13 @@ import Nawa.File as fs;
 import { sin as sine, sqrt, } from Nawa.Math;
 import File as Native from Nawa.File;
 import total from impshop.Order;
+import Nawa.Math;
+import impshop.MathMore;
 import { Item as Thing, Rate } from impshop.Order;
 
 function main()
     echo! 21.doubled();
+    echo! Math.E + Math.square(2.0);
     echo! "${total(3)} ${Rate} ${new Thing().n}";
     echo! sine(0.0) < 1.0; echo! sqrt(16.0);
     echo! Native.exists("/nonexistent") or fs.File.exists("/nonexistent");

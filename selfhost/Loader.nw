@@ -454,6 +454,9 @@ class Loader
                     problem = takeSingle(parts[i], imports[i], picks[i], modules, renames, forbidden, statics);
                 end
                 if problem == "" then
+                    problem = extendedModules(i, parts, names, imports, picks, statics, renames);
+                end
+                if problem == "" then
                     problem = resolveNames(parts[i], names[i], imports[i], modules, forbidden, renames);
                 end
                 if problem != "" then
@@ -795,6 +798,51 @@ function takeSingle(part as ProgramTree, wanted as Array of String, picked as Ar
                     forbidden[name] = "?" + module;
                 end
             end
+        end
+    end
+    return "";
+end
+
+// "Math.E" for the members that "extend module" declares, in the file that
+// declares them and in the files that import it. Gives the mistake, or ""
+function extendedModules(at as Int, parts as Array of ProgramTree, names as Array of String,
+                         imports as Array of Array of String, picks as Array of Array of String,
+                         statics as Map of (String, Set of String),
+                         renames as Map of (String, String)) as String
+    var seen = [at];
+    for j in 0..<parts.length do
+        if j == at then
+            continue;
+        end
+        var wanted = false;
+        for one in imports[at] do
+            wanted = wanted or one == names[j] or one.startsWith(names[j] + "=");
+        end
+        for one in picks[at] do
+            wanted = wanted or one.startsWith(names[j] + "#");
+        end
+        if wanted then
+            seen.add(j);
+        end
+    end
+    for j in seen do
+        for one in parts[j].moduleMembers do
+            var hash = one.indexOf("#");
+            if hash == null then
+                continue;
+            end
+            var module = one[0..<hash];
+            var name = one[hash + 1..<one.length];
+            if not module.startsWith("Nawa.") or not standardModules().contains(module[5..<module.length]) then
+                return "1:1: 'extend module' adds to a standard module; '${module}' is not one";
+            end
+            var short = module[5..<module.length];
+            var members = statics[short];
+            if members != null and members.contains(name) then
+                return "1:1: '${short}.${name}' is there already: 'extend module' never replaces";
+            end
+            renames["${short}.${name}"] = "${module}.${name}";
+            renames["${module}.${name}"] = "${module}.${name}";
         end
     end
     return "";

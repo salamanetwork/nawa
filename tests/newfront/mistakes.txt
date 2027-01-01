@@ -2988,3 +2988,11 @@ end
 function main()
     var a = f();
 end
+---
+// 'Math.sqrt' is there already: 'extend module' never replaces
+import Nawa.Math;
+extend module Nawa.Math
+    const sqrt = 1;
+end
+function main()
+end

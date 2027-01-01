@@ -68,3 +68,25 @@ still have the name of a library method, and it is used for the program's own co
 An added method can be called in the file that declares it and in the files that import that file
 directly. Importing a file does not pass on what it imports. The methods of the standard library
 are seen everywhere. Two extensions that add one name to one type are still an error.
+
+## Extending a standard module
+
+`extend module` adds constants and functions to what a standard module offers. The file imports
+the module. The new members are written as the module's own, in the file that declares them and
+in the files that import it. A name that is already there is an error: nothing is replaced, and
+nothing of the library is copied.
+
+```text
+import Nawa.Math;
+
+extend module Nawa.Math
+    const E as Float = 2.718281828;
+    function square(x as Float) as Float
+        return x * x;
+    end
+end
+
+// here, and in files that import this one: Math.E, Math.square(3.0)
+```
+
+A constant takes a literal value, as every constant does.

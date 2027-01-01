@@ -1,0 +1,7 @@
+import Nawa.Math;
+extend module Nawa.Math
+    const E = 2.5;
+    function square(x as Float) as Float
+        return x * x + Math.abs(0.0);
+    end
+end

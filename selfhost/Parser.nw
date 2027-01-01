@@ -1171,6 +1171,8 @@ class Parser
                 var more = self.wholeFunction();
                 more.addAttribute("extends");
                 program.addFunctions(more);
+            else if self.isName("extend") and next == TokenKind.Ident("module") then
+                self.moduleExtension(program);
             else if self.isName("extend") and self.namedNext() then
                 program.addExtensions(self.extension());
             else if self.isName("external") and next == TokenKind.Keyword("function") then
@@ -1448,6 +1450,32 @@ class Parser
 
         // const NAME as Type = value;    Without "as", the value must be a
         // literal, and the type is read from it
+        // "extend module Nawa.Math const E as Float = ...; function f() ... end"
+        // adds to what a standard module offers as "Math.E". Each member is an
+        // ordinary constant or function of the program called "Nawa.Math.E";
+        // the loader lets the files that see it write "Math.E"
+        function moduleExtension(program as ProgramTree) throws ParseError, LexError
+            self.advance(); // extend
+            self.advance(); // module
+            var module = self.dotted_();
+            while not self.word("end") do
+                var name = "";
+                if self.isWord("const") then
+                    var made = self.constantDeclaration(true);
+                    name = made.name;
+                    program.addConsts(new FieldDecl("${module}.${name}", made.kind, made.fallback, true, made.constant));
+                else if self.startsFunction() then
+                    var made = self.wholeFunction();
+                    name = made.name;
+                    made.name = "${module}.${name}";
+                    program.addFunctions(made);
+                else
+                    throw self.fail("expected 'const', 'function' or 'end'");
+                end
+                program.addModuleMember(module, name);
+            end
+        end
+
         function constantDeclaration(visible as Bool) as FieldDecl throws ParseError, LexError
             var first = self.began;
             self.advance(); // const

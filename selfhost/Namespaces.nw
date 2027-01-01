@@ -345,6 +345,11 @@ class Names inherits Walker
                 // "o.total" was parsed as a member of "o"; with "o" an alias it
                 // is one name
                 case Member(owner, member) then
+                    // "Math.E" of "extend module"
+                    var added = self.own[dotted(e)];
+                    if added != null and not self.locals.contains(dotted(e).split(".")[0]) then
+                        return node(ExprKind.Name(added));
+                    end
                     match owner.kind
                         case Name(alias) then
                             if self.aliases.has(alias) and not self.locals.contains(alias) then
