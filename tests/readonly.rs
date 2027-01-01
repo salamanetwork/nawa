@@ -21,11 +21,21 @@ fn nawa(words: &[&str], front: Option<&Path>) -> Output {
     command.current_dir(root()).env("NAWA_LIBRARY", root().join("lib/Nawa")).output().unwrap()
 }
 
-// The program gives the same words, and nothing changes a view
+// Maps with null values, and what a copy of one keeps
+const PROGRAMS: [&str; 2] = ["views", "maps"];
+
+fn wanted(name: &str) -> String {
+    std::fs::read_to_string(root().join(format!("tests/readonly/{name}.expected"))).unwrap().replace('\r', "")
+}
+
+// The programs give the same words, and nothing changes a view
 fn check(front: Option<&Path>, folder: &Path) {
-    let wanted = std::fs::read_to_string(root().join("tests/readonly/views.expected")).unwrap().replace('\r', "");
-    let ran = nawa(&["tests/readonly/views.nw"], front);
-    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+    for name in PROGRAMS {
+        let ran = nawa(&[&format!("tests/readonly/{name}.nw")], front);
+        assert!(ran.status.success(), "{name}: {}", text(&ran.stderr));
+        assert_eq!(text(&ran.stdout), wanted(name), "{name}: {}", text(&ran.stderr));
+        assert_eq!(text(&ran.stderr), "", "{name}");
+    }
     let refused = std::fs::read_to_string(root().join("tests/readonly/refused.txt")).unwrap().replace('\r', "");
     for case in refused.lines() {
         let (line, said) = case.split_once('\t').unwrap();
@@ -62,11 +72,13 @@ fn a_view_is_the_same_built_and_in_the_new_front() {
     let built = nawa(&["build", "selfhost/module.nw", "-o", front.to_str().unwrap()], None);
     assert!(built.status.success(), "{}", text(&built.stderr));
     check(Some(&front), &folder);
-    let program = folder.join(format!("views{}", std::env::consts::EXE_SUFFIX));
-    let built = nawa(&["build", "tests/readonly/views.nw", "-o", program.to_str().unwrap()], Some(&front));
-    assert!(built.status.success(), "{}", text(&built.stderr));
-    let wanted = std::fs::read_to_string(root().join("tests/readonly/views.expected")).unwrap().replace('\r', "");
-    let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
-    assert_eq!(text(&ran.stdout), wanted, "{}", text(&ran.stderr));
+    for name in PROGRAMS {
+        let program = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let built = nawa(&["build", &format!("tests/readonly/{name}.nw"), "-o", program.to_str().unwrap()], Some(&front));
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        let ran = Command::new(&program).env("NAWA_GC_STRESS", "1").output().unwrap();
+        assert!(ran.status.success(), "{name}: {}", text(&ran.stderr));
+        assert_eq!(text(&ran.stdout), wanted(name), "built, {name}: {}", text(&ran.stderr));
+    }
     let _ = std::fs::remove_dir_all(&folder);
 }

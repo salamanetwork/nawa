@@ -5,3 +5,13 @@ var x = view.behind;	'behind' is private
 view.behind = [2];	only the owner can change this
 for x in view do end	cannot loop over
 view.length = 0;	cannot be set
+var a as Any = view; a.add(2);	Any has no members
+var a as Any = view; var x as Array of Int = a;	expected Array of Int
+var a as Any = view; if a is ReadOnlyArray of Int then a.behind.add(2); end	'behind' is private
+var a as Any = view; if a is Array of Int then a.add(2); end	'is' cannot test for Array of Int
+var l as List = view;	expected List
+var x as Array of Any = view;	expected Array of Any
+var f = function() => view.behind; f().add(2);	'behind' is private
+assert view.behind.length == 1;	'behind' is private
+var t = spawn view.add(2);	no method 'add'
+var all = [view]; all[0].behind.add(2);	'behind' is private

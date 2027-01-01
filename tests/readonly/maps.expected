@@ -1,0 +1,7 @@
+3 3 [a, b, c]
+true true false true
+[a: 1, b: null, c: 3]
+3 [a: 1, b: null, c: 3] 3
+4 4 true false
+0 [1: one]
+8 2 true

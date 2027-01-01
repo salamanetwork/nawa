@@ -1,0 +1,43 @@
+// Maps with null values, empty maps, and what a copy shares
+import Nawa.IO;
+import Nawa.ReadOnly;
+
+class Cell
+    public
+        var value as Int = 0;
+        function set(value as Int) as Void
+            self.value = value;
+        end
+    end
+end
+
+function main() as Void
+    var entries as Map of (String, Int?) = [:];
+    entries["a"] = 1;
+    entries["b"] = null;
+    entries["c"] = 3;
+    var view = new ReadOnlyMap of (String, Int?)(entries);
+    var copy = view.copy();
+    echo! "${view.length} ${copy.length} ${copy.keys()}";
+    echo! "${view.has("b")} ${copy.has("b")} ${copy.has("z")} ${view.get("b") == null}";
+    echo! copy;
+    copy["b"] = 2;
+    copy["d"] = 4;
+    echo! "${entries.length} ${entries} ${view.length}";
+    entries["e"] = null;
+    echo! "${view.length} ${copy.length} ${view.has("e")} ${copy.has("e")}";
+    var none as Map of (Int, String) = [:];
+    var empty = new ReadOnlyMap of (Int, String)(none).copy();
+    empty[1] = "one";
+    echo! "${none.length} ${empty}";
+    var cells as Map of (String, Cell?) = [:];
+    var cell = new Cell();
+    cells["one"] = cell;
+    cells["none"] = null;
+    var shared = new ReadOnlyMap of (String, Cell?)(cells).copy();
+    cell.set(8);
+    var other = shared["one"];
+    if other != null then
+        echo! "${other.value} ${shared.length} ${shared.has("none")}";
+    end
+end

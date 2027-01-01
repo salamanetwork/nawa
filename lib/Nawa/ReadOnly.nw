@@ -75,13 +75,15 @@ class ReadOnlyMap of (K, V)
         end
 
         /// @brief A new map with the same entries, which may be changed.
+        /// A key whose value is null is an entry like any other.
         function copy() as Map of (K, V)
             var made as Map of (K, V) = [:];
-            for key in self.behind.keys() do
-                var value = self.behind[key];
-                if value != null then
-                    made[key] = value;
-                end
+            // The two arrays are in the same order. Reading "behind[key]" would
+            // give a "V?", which cannot tell a null value from no value
+            var keys = self.behind.keys();
+            var values = self.behind.values();
+            for i in 0..<keys.length do
+                made[keys[i]] = values[i];
             end
             return made;
         end
