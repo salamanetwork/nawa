@@ -25,7 +25,8 @@ enum Ty
     define TNumber;                     // Library only: Int or Float
     define TParam(owner as String);     // "T": a type that is not known here
     define TMap(keys as Ty, values as Ty);
-    define TFunction(params as Array of Ty, gives as Ty);
+    // "fails": "function throws(...)", whose call may end with an Error
+    define TFunction(params as Array of Ty, gives as Ty, fails as Bool);
     define TAny;                        // Some value; "is" tells which type
     define TList;                       // Holds "Any?" values
     define TTuple(items as Array of Ty);
@@ -51,7 +52,7 @@ enum Ty
             case TNumber => "Number";
             case TParam(owner) => "Param";
             case TMap(keys, values) => "Map";
-            case TFunction(params, gives) => "Function";
+            case TFunction(params, gives, fails) => "Function";
             case TAny => "Any";
             case TList => "List";
             case TTuple(items) => "Tuple";
@@ -92,7 +93,7 @@ enum Ty
         return match self
             case TTuple(items) => items;
             case TMap(keys, values) => [keys, values];
-            case TFunction(params, gives) => params;
+            case TFunction(params, gives, fails) => params;
             else => none;
         end;
     end
@@ -100,7 +101,7 @@ enum Ty
     // What a function type gives back
     function givesBack() as Ty
         return match self
-            case TFunction(params, gives) => gives;
+            case TFunction(params, gives, fails) => gives;
             else => self;
         end;
     end
@@ -118,7 +119,7 @@ enum Ty
             case TNull => "null";
             case TParam(owner) => owner;
             case TMap(keys, values) => "Map of (" + keys.show() + ", " + values.show() + ")";
-            case TFunction(params, gives) => "function(" + shownList(params) + ") as " + gives.show();
+            case TFunction(params, gives, fails) => functionWord(fails) + "(" + shownList(params) + ") as " + gives.show();
             case TTuple(items) => "Tuple of (" + shownList(items) + ")";
             else => self.tag();
         end;
@@ -134,7 +135,7 @@ enum Ty
             case TArray(element) => "[" + element.key() + "]";
             case TOptional(held) => "?(" + held.key() + ")";
             case TMap(keys, values) => "map(" + keys.key() + "," + values.key() + ")";
-            case TFunction(params, gives) => "fn(" + keyList(params) + ")" + gives.key();
+            case TFunction(params, gives, fails) => functionMark(fails) + "(" + keyList(params) + ")" + gives.key();
             case TTuple(items) => "(" + keyList(items) + ")";
             else => self.tag();
         end;
@@ -240,9 +241,9 @@ function substitute(t as Ty, types as Map of (String, Ty)) as Ty
             return Ty.TMap(key, substitute(values, types));
         case TTuple(items) then
             return Ty.TTuple(substituteAll(items, types));
-        case TFunction(params, gives) then
+        case TFunction(params, gives, fails) then
             var made = substituteAll(params, types);
-            return Ty.TFunction(made, substitute(gives, types));
+            return Ty.TFunction(made, substitute(gives, types), fails);
         case TOptional(held) then
             var done = substitute(held, types);
             if done.tag() == "Optional" then
@@ -252,6 +253,28 @@ function substitute(t as Ty, types as Map of (String, Ty)) as Ty
         else
             return t;
     end
+end
+
+function functionWord(fails as Bool) as String
+    if fails then
+        return "function throws";
+    end
+    return "function";
+end
+
+function functionMark(fails as Bool) as String
+    if fails then
+        return "fn!";
+    end
+    return "fn";
+end
+
+// Is this a function type whose call may end with an Error?
+function failingFunction(t as Ty) as Bool
+    return match t
+        case TFunction(params, gives, fails) => fails;
+        else => false;
+    end;
 end
 
 function substituteAll(items as Array of Ty, types as Map of (String, Ty)) as Array of Ty
@@ -303,7 +326,7 @@ function mentions(t as Ty) as Bool
             return mentions(keys) or mentions(values);
         case TTuple(items) then
             return anyMentions(items);
-        case TFunction(params, gives) then
+        case TFunction(params, gives, fails) then
             return anyMentions(params) or mentions(gives);
         else
             return false;
@@ -347,7 +370,7 @@ function unify(param as Ty, found as Ty, types as Map of (String, Ty))
             if found.tag() == "Tuple" then
                 unifyAll(items, found.parts(), types);
             end
-        case TFunction(params, gives) then
+        case TFunction(params, gives, fails) then
             if found.tag() == "Function" then
                 unifyAll(params, found.parts(), types);
                 unify(gives, found.givesBack(), types);

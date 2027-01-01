@@ -172,6 +172,8 @@ class Lowering
         property bound as Map of (String, String) = [:];    // What "T" is in a copy
         property untyped as Map of (Int, TypeRef) = [:]; // Of lambda parameters
         property methodRefs as Map of (Int, MethodRef) = [:]; // Methods used as values
+        property failing as Set of Int = new Set of Int(); // Calls that may fail
+        property calling as Int = -1;               // What the current call calls
 
         function typed(t as TypeRef) as String throws NotYet
             return boundKind(t, self.bound, self.known);
@@ -1012,6 +1014,8 @@ class Lowering
 
         // Calls what a variable holds
         function callValue(held as Int, args as Array of Arg) as Int throws NotYet
+            // Read first: the arguments may hold calls of their own
+            var mayFail = self.failing.contains(self.calling);
             var shape = functionKinds(self.sureKind(held));
             var function_ = self.sure(held);
             if shape.length == 0 or args.length != shape.length - 1 then
@@ -1022,12 +1026,53 @@ class Lowering
                 passed.add(self.expressionAs(args[i].value, shape[i]));
             end
             var gives = shape[shape.length - 1];
+            // Only a call by name can lead to a "catch", so inside "try" a value
+            // that may fail is called by a small function made for this place
+            if mayFail and self.handler >= 0 then
+                return self.callByName(function_, passed, shape);
+            end
             var op = Op.CallValue(function_, passed);
             if gives == "void" then
                 self.effect(op);
                 return -1;
             end
             return self.value(gives, op);
+        end
+
+        function callByName(function_ as Int, passed as Array of Int,
+                            shape as Array of String) as Int throws NotYet
+            var values = [function_];
+            for one in passed do
+                values.add(one);
+            end
+            var shown = self.lambdaName(self.f.line);
+            var gives = shape[shape.length - 1];
+            var code = new Code(shown);
+            code.line = self.f.line;
+            code.returns = gives;
+            code.params = values.length;
+            var inner = self.another(code);
+            var slots as Array of Int = [];
+            for i in 0..<values.length do
+                var kind = self.kindOf(values[i]);
+                code.register(kind);
+                var slot = inner.declare("#${i}", kind);
+                inner.effect(Op.Store(slot, i));
+                slots.add(slot);
+            end
+            var given as Array of Int = [];
+            for i in 1..<values.length do
+                given.add(inner.load(slots[i]));
+            end
+            var op = Op.CallValue(inner.load(slots[0]), given);
+            if gives == "void" then
+                inner.effect(op);
+                inner.close(Ending.Give(-1));
+            else
+                inner.close(Ending.Give(inner.value(gives, op)));
+            end
+            self.extras.add(code);
+            return self.callOn(gives, Op.Call(shown, values), shown, values, true);
         end
 
         function sureKind(r as Int) as String
@@ -1214,6 +1259,7 @@ class Lowering
             made.bound = self.bound;
             made.untyped = self.untyped;
             made.methodRefs = self.methodRefs;
+            made.failing = self.failing;
             return made;
         end
 
@@ -1767,7 +1813,11 @@ class Lowering
                     end
                     return self.binary(left, op, right);
                 case Call(callee, args) then
-                    return self.call(callee, args);
+                    var before = self.calling;
+                    self.calling = callee.id;
+                    var answer = self.call(callee, args);
+                    self.calling = before;
+                    return answer;
                 case CharValue(written) then
                     return self.value("char", Op.Constant("char", quotedChar(String(written))));
                 case MapOf(keys, values) then
@@ -2794,6 +2844,12 @@ class Lowering
                 var function_ = self.sure(self.value(held, Op.GetField(receiver, field)));
                 return self.callValue(function_, args);
             end
+            var getter = layout.slotAt("get#" + name);
+            if place < 0 and getter >= 0 then
+                // A property that holds a function
+                var function_ = self.sure(self.virtualCall(layout, getter, [receiver]));
+                return self.callValue(function_, args);
+            end
             if place < 0 then
                 throw new NotYet("the method '${name}'");
             end
@@ -3156,7 +3212,7 @@ function kindName(t as TypeRef, known as Set of String) as String throws NotYet
         end
         return "map ${key} " + kindName(t.items[1], known);
     end
-    if t.name == "function" and t.inner.length == 1 then
+    if (t.name == "function" or t.name == "throwing function") and t.inner.length == 1 then
         var params as Array of String = [];
         for one in t.items do
             params.add(kindName(one, known));
@@ -3376,7 +3432,7 @@ function boundKind(t as TypeRef, bound as Map of (String, String), known as Set 
         var key = boundKind(t.items[0], bound, known);
         return "map ${key} " + boundKind(t.items[1], bound, known);
     end
-    if t.name == "function" and t.inner.length == 1 then
+    if (t.name == "function" or t.name == "throwing function") and t.inner.length == 1 then
         var params as Array of String = [];
         for one in t.items do
             params.add(boundKind(one, bound, known));
@@ -3710,6 +3766,7 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
         lowering.narrows = program.narrows;
         lowering.untyped = program.untyped;
         lowering.methodRefs = program.methodRefs;
+        lowering.failing = program.failing;
         return lowering;
     end;
     for decl in program.functions do

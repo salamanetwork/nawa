@@ -27,7 +27,7 @@
 | دالة عامة قيمةً | جزئياً: `name of Int`، لا من النوع المنتظر |
 | مراجع الـ methods ‏(`object.method` و `Class.method`) | منفذة في الـ front end المكتوب بـ Nawa: انظر أدناه |
 | كتلة lambda بلا `as`: نوع الإرجاع من المكان المستقبِل أو من أول `return` | منفذة في الـ front end المكتوب بـ Nawa |
-| دالة لها `throws` قيمةً، و lambda ترمي خطأ | تحتاج تصميماً |
+| دالة لها `throws` قيمةً، و lambda ترمي خطأ | منفذة في الـ front end المكتوب بـ Nawa: ‏`function throws(A) as R` |
 | `requires` و `ensures` على lambda | غير موجود: العقود تبقى على الدوال المسماة |
 | مخازن مملوكة أو قيم مستعارة داخل lambda | ترفضها قواعد الملكية |
 | parameters من نوع `ref` تستعملها قيمة دالة | ترفضها قواعد الـ parameters |
@@ -77,6 +77,46 @@ end
 - كتلة الـ lambda بلا `as` ترجع ما يقوله المكان المستقبِل. وحين لا يقول شيئاً (أو يذكر نوعاً عاماً)
   يحدد أول `return` النوع، والكتلة التي ليس فيها `return` لا ترجع شيئاً. ومع `=> value` حيث يُنتظر
   `T?` يُقبل `T`.
+
+## الدوال التي قد ترمي خطأ
+
+‏`function throws(Int) as Int` نوع دالة قد ينتهي استدعاؤها بـ `Error`. (كلمة `throws` داخل النوع، فلا
+تُقرأ `as function throws(Int) as Int` أبداً على أنها عبارة `throws` للدالة الجاري تعريفها.) في الـ
+front end المكتوب بـ Nawa.
+
+```nawa
+import Nawa.IO;
+
+function half(a as Int) as Int throws Error
+    if a % 2 != 0 then
+        throw new Error("odd ${a}");
+    end
+    return a / 2;
+end
+
+function apply(f as function throws(Int) as Int, a as Int) as Int throws Error
+    return f(a);
+end
+
+function main()
+    try
+        echo! apply(half, 8);
+        echo! apply(half, 3);
+    catch e as Error
+        echo! e.message;
+    end
+end
+```
+
+- استدعاء قيمة كهذه كاستدعاء دالة `throws Error`: استعمل `try` أو أعلن `throws`. والنوع لا يسمي class
+  خطأ بعينه، فـ `catch e as Error` هي التي تغطيه، ويمكن أن تسبقها `catch` أضيق.
+- الدالة التي لا تفشل تصلح حيث تُطلب دالة قد ترمي، لا العكس. والمصفوفات والـ maps وغيرها من
+  الحاويات للنوعين أنواع مختلفة.
+- الدالة أو الـ method المسماة التي `throws` لها هذا النوع حين تُستعمل قيمة. والـ lambda ترمي فقط
+  حيث يُنتظر هذا النوع: `var f as function throws(Int) as Int = function(x) => half(x);`.
+- المرفوض: `spawn` لقيمة كهذه، وتمريرها إلى method مكتبة تأخذ دالة عادية (`map` و `filter` ...)،
+  وتمريرها إلى C.
+- تحتفظ الأخطاء بالـ class والرسالة والـ stack. وعقود الدالة المستدعاة تُفحص عند كل استدعاء.
 
 ## قواعد يجب معرفتها
 

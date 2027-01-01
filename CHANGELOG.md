@@ -8,6 +8,8 @@ The version in `Cargo.toml` is 0.5.0. Work after the `v0.5.0` tag is listed unde
 
 ### Function values
 - `object.method` and `Class.method` are values.
+- `function throws(A) as R`: function values that may fail, with `try` and `throws` as usual.
+- A property that holds a function can be called: `object.name(x)`.
 - A block lambda with no `as` takes its return type from the receiving place or its first `return`;
   `=> value` is accepted where `T?` is expected. Front end written in Nawa:
   [Callbacks](docs/en/CALLBACKS.md).

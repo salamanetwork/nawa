@@ -1,0 +1,95 @@
+// "function throws(...)": function values whose call may end with an Error
+import Nawa.IO;
+class Bad inherits Error
+    public
+        function Bad(m as String) as Self
+            super(m);
+        end
+    end
+end
+function half(a as Int) as Int throws Bad
+    if a % 2 != 0 then throw new Bad("odd ${a}"); end
+    return a / 2;
+end
+function apply(f as function throws(Int) as Int, a as Int) as Int throws Error
+    return f(a);
+end
+function safe(f as function throws(Int) as Int, a as Int) as Int
+    try
+        return f(a);
+    catch e as Error
+        echo! "caught ${e.message}";
+        return -1;
+    end
+end
+function map of (T, U)(a as Array of T, f as function throws(T) as U) as Array of U throws Error
+    var r as Array of U = [];
+    for x in a do r.add(f(x)); end
+    return r;
+end
+class C
+    public
+        property k as Int = 2;
+        function div(a as Int) as Int throws Bad
+            if a % self.k != 0 then throw new Bad("not divisible ${a}"); end
+            return a / self.k;
+        end
+    end
+end
+class H
+    public
+        property run as function throws(Int) as Int = half;
+        function go(a as Int) as Int
+            try
+                return self.run(a);
+            catch e as Error
+                echo! "inside: ${e.message}";
+                return -2;
+            end
+        end
+    end
+end
+function main() as Void
+    var h = new H();
+    echo! h.go(4);
+    echo! h.go(9);
+    try
+        echo! h.run(6);
+    catch e as Error
+        echo! e.message;
+    end
+    echo! safe(half, 8);
+    echo! safe(half, 3);
+    echo! safe(function(x) => x + 1, 3);
+    echo! safe(function(x) => half(x), 5);
+    echo! safe(new C().div, 7);
+    var k = 10;
+    var f as function throws(Int) as Int = function(x)
+        if x > k then throw new Bad("too big ${x}"); end
+        return x;
+    end;
+    try
+        echo! f(1);
+        echo! map([2,4], half);
+        echo! map([2,5], half);
+    catch e as Bad
+        echo! "bad";
+    catch e as Error
+        echo! "other ${e.message}";
+    end
+    var g as function? throws(Int) as Int = null;
+    echo! g == null;
+    var log as function throws() as Void = function()
+        throw new Bad("from void");
+    end;
+    try
+        log();
+    catch e as Error
+        echo! e.message;
+    end
+    try
+        echo! apply(f, 11);
+    catch e as Error
+        echo! e.message;
+    end
+end

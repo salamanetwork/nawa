@@ -27,7 +27,7 @@ one status is given.
 | a generic function as a value | Partially: `name of Int`, not from the expected type |
 | method references (`object.method`, `Class.method`) | Implemented in the front end written in Nawa: see below |
 | a block lambda with no `as`: the return type from the place or the first `return` | Implemented in the front end written in Nawa |
-| a function with `throws` as a value; a lambda that throws | Requires design |
+| a function with `throws` as a value; a lambda that throws | Implemented in the front end written in Nawa: `function throws(A) as R` |
 | `requires` / `ensures` on a lambda | Missing: contracts stay on named functions |
 | owned buffers or borrowed values inside a lambda | Refused by the ownership rules |
 | `ref` parameters used by a function value | Refused by the parameter rules |
@@ -78,6 +78,48 @@ end
   names a generic type), the first `return` decides, and a body with no `return` gives nothing back.
   With `=> value` where `T?` is expected, a `T` is accepted.
 
+## Functions that may throw
+
+`function throws(Int) as Int` is the type of a function whose call may end with an `Error`.
+(`throws` is inside the type, so `as function throws(Int) as Int` is never read as the `throws`
+clause of the function being declared.) Front end written in Nawa.
+
+```nawa
+import Nawa.IO;
+
+function half(a as Int) as Int throws Error
+    if a % 2 != 0 then
+        throw new Error("odd ${a}");
+    end
+    return a / 2;
+end
+
+function apply(f as function throws(Int) as Int, a as Int) as Int throws Error
+    return f(a);
+end
+
+function main()
+    try
+        echo! apply(half, 8);
+        echo! apply(half, 3);
+    catch e as Error
+        echo! e.message;
+    end
+end
+```
+
+- Calling such a value is like calling a function that `throws Error`: use `try`, or declare
+  `throws`. The type names no particular error class, so `catch e as Error` is the one that covers
+  it; a narrower `catch` may be written before it.
+- A function that cannot fail may go where a throwing one is wanted, never the other way round.
+  Arrays, maps and other containers of the two types are different types.
+- A named function or method that `throws` has this type as a value. A lambda may throw only where
+  this type is expected: `var f as function throws(Int) as Int = function(x) => half(x);`.
+- `spawn` of such a value is refused, and so are giving it to a library method that takes a plain
+  function (`map`, `filter`, ...) and giving it to C.
+- Errors keep their class, message and stack. Contracts of the function called are checked at
+  each call.
+
 ## Rules to know
 
 - A lambda cannot change `self`, and cannot change a `for`, `catch` or `case` name, or a parameter
@@ -116,8 +158,8 @@ finish, and keeping 10,000,000 function values alive under a 32,000,000 byte lim
 - Can be relied on: generic comparators, predicates, key selectors, transformations, reducers,
   visitors and event handlers, stored in generic classes, over user types.
 - Write the type arguments for recursive or composed generic algorithms.
-- Take `function(T) as R` only for callbacks that cannot fail by `throw`; return `Result of R` from
-  the callback when they can.
+- `function(T) as R` is for callbacks that cannot fail by `throw`. Take `function throws(T) as R`
+  when they may, or have the callback return `Result of R`.
 - A verified sample of these algorithms is `tests/callbacks/workload.nw`.
 
 The open design points are in [the proposal](CALLBACK-CONTRACTS-RFC.md).

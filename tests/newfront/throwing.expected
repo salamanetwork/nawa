@@ -1,0 +1,18 @@
+2
+inside: odd 9
+-2
+3
+4
+caught odd 3
+-1
+4
+caught odd 5
+-1
+caught not divisible 7
+-1
+1
+[1, 2]
+bad
+true
+from void
+too big 11

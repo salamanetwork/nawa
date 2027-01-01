@@ -42,7 +42,9 @@ fn check(front: Option<&Path>, folder: &Path) {
         let file = folder.join("refused.nw");
         std::fs::write(&file, format!("import Nawa.IO;\n{top}\nfunction main() as Void\n    {body}\nend\n")).unwrap();
         let ran = nawa(&[file.to_str().unwrap()], front);
-        assert!(!ran.status.success() && text(&ran.stderr).contains(said), "{body}: {}", text(&ran.stderr));
+        // "a|b": the two front ends refuse it for different reasons
+        let err = text(&ran.stderr);
+        assert!(!ran.status.success() && said.split('|').any(|one| err.contains(one)), "{body}: {err}");
     }
 }
 

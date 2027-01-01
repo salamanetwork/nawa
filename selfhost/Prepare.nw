@@ -220,7 +220,7 @@ function writtenAs(t as TypeRef) as String
     if t.nullable then
         mark = "?";
     end
-    if t.inner.length > 0 and t.name != "function" then
+    if t.inner.length > 0 and t.name != "function" and t.name != "throwing function" then
         return "${t.name}${mark} of ${writtenAs(t.inner[0])}";
     end
     return t.name + mark;
@@ -314,6 +314,7 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             program.keepNarrows(globals.narrows);
             program.keepUntyped(globals.untyped);
             program.keepMethodRefs(globals.methodRefs);
+            program.keepFailing(globals.failing);
             return withoutCopies(failed);
         end
         var changes as Array of Change = [];

@@ -2561,7 +2561,7 @@ function main()
     var f = c.same;
 end
 ---
-// a method that throws cannot be a value
+// this function value can throw Error
 class C
     public
         function risky() as Int throws Error
@@ -2572,6 +2572,7 @@ end
 function main()
     var c = new C();
     var f = c.risky;
+    var x = f();
 end
 ---
 // a method of a struct cannot be a value
@@ -2602,4 +2603,48 @@ function main()
         end
         return "no";
     end;
+end
+---
+// expected function(Int) as Int, found function throws(Int) as Int
+function boom(a as Int) as Int throws Error
+    throw new Error("boom");
+end
+function main()
+    var f as function(Int) as Int = boom;
+end
+---
+// this function value can throw Error
+import Nawa.IO;
+function boom(a as Int) as Int throws Error
+    throw new Error("boom");
+end
+function main()
+    var f = boom;
+    echo! f(1);
+end
+---
+// a task cannot throw to the code that waits for it
+function boom(a as Int) as Int throws Error
+    throw new Error("boom");
+end
+function main()
+    var f = boom;
+    var t = spawn f(1);
+end
+---
+// 'boom' can throw Error
+function boom(a as Int) as Int throws Error
+    throw new Error("boom");
+end
+function main()
+    var f as function(Int) as Int = function(x) => boom(x);
+end
+---
+// expected Array of function(Int) as Int, found Array of function throws(Int) as Int
+function boom(a as Int) as Int throws Error
+    throw new Error("boom");
+end
+function main()
+    var a as Array of function throws(Int) as Int = [boom];
+    var b as Array of function(Int) as Int = a;
 end

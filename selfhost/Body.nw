@@ -45,9 +45,13 @@ function writtenType(ty as Ty) as TypeRef
             return new TypeRef("Map", false, none, [key, writtenType(values)]);
         case TTuple(items) then
             return new TypeRef("Tuple", false, none, writtenAll(items));
-        case TFunction(params, gives) then
+        case TFunction(params, gives, fails) then
             var written = writtenAll(params);
-            return new TypeRef("function", false, [writtenType(gives)], written);
+            var name = "function";
+            if fails then
+                name = "throwing function";
+            end
+            return new TypeRef(name, false, [writtenType(gives)], written);
         else
             return new TypeRef(ty.show(), false, none, none);
     end
@@ -1558,7 +1562,8 @@ class Checker inherits Rules
             match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     if plain.tag() == "Function" then
-                        self.fits(expected, self.lambdaType(e, plain.parts(), plain.givesBack()), what);
+                        self.fits(expected, self.lambdaType(e, plain.parts(), plain.givesBack(),
+                                                           failingFunction(plain)), what);
                         return;
                     end
                 case ListOf(items) then
@@ -1748,7 +1753,7 @@ class Checker inherits Rules
                         end
                     end
                     return true;
-                case TFunction(params, gives) then
+                case TFunction(params, gives, fails) then
                     return false;
                 case TVoid then
                     return false;
@@ -1816,7 +1821,7 @@ class Checker inherits Rules
         end
 
         // Is this a call of a function value, not of a declared function?
-        function isValueCall(callee as Expr) as Bool
+        function isValueCall(callee as Expr) as Bool throws CheckError
             match callee.kind
                 case Name(name) then
                     return self.position(name) >= 0;
@@ -1832,7 +1837,11 @@ class Checker inherits Rules
                     if info == null then
                         return false;
                     end
-                    return info.field(name) != null and info.slot(name) < 0;
+                    if info.slot(name) >= 0 then
+                        return false;
+                    end
+                    // A field, or a property, that holds a function
+                    return info.field(name) != null or self.property(callee, false) != null;
                 case Call(c, a) then
                     return true;
                 case Index(w, a) then
@@ -1850,10 +1859,12 @@ class Checker inherits Rules
         // A function value sees copies of the variables around it. "known" are
         // the types the place that takes the function gives its names
         // "back" is what the place that takes the function says it returns
-        function lambdaType(e as Expr, known as Array of Ty, back as Ty? = null) as Ty throws CheckError
+        // "fails": the place takes a "function throws", so errors may leave it
+        function lambdaType(e as Expr, known as Array of Ty, back as Ty? = null,
+                            fails as Bool = false) as Ty throws CheckError
             match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
-                    return self.lambdaParts(params, returns, arrow, body, own, line, known, back);
+                    return self.lambdaParts(params, returns, arrow, body, own, line, known, back, fails);
                 else
                     throw new CheckError("internal error: not a function value");
             end
@@ -1861,7 +1872,8 @@ class Checker inherits Rules
 
         function lambdaParts(params as Array of LambdaParam, returns as Array of TypeRef,
                              arrow as Array of Expr, body as Array of Stmt, own as String,
-                             line as Int, known as Array of Ty, back as Ty?) as Ty throws CheckError
+                             line as Int, known as Array of Ty, back as Ty?,
+                             fails as Bool) as Ty throws CheckError
             // In an "open" constructor "self" is not ready to be kept
             var info = self.within;
             if self.restricted then
@@ -1874,6 +1886,9 @@ class Checker inherits Rules
             c.generics = self.generics.copy();
             c.line = line;
             c.inLambda = true;
+            if fails then
+                c.allowed = ["Error"];
+            end
             var copies as Array of Variable = [];
             for v in self.variables do
                 copies.add(new Variable(v.name, v.ty, v.narrowed, v.constant));
@@ -1893,7 +1908,7 @@ class Checker inherits Rules
                 if returns.length > 0 then
                     back = c.resolve(returns[0]);
                 end
-                c.declare(own, Ty.TFunction(named, back));
+                c.declare(own, Ty.TFunction(named, back, false));
             end
             for number in 0..<params.length do
                 var p = params[number];
@@ -1966,7 +1981,7 @@ class Checker inherits Rules
             for name in c.used do
                 self.lookup(name);  // A function value around this one needs it too
             end
-            return Ty.TFunction(types, gives);
+            return Ty.TFunction(types, gives, fails);
         end
 
         // Checks a body whose return type is not known: its first "return" says
@@ -2136,7 +2151,8 @@ class Checker inherits Rules
                 if not mentions(param.givesBack()) then
                     back = param.givesBack();
                 end
-                return self.lambdaType(value, substituteAll(param.parts(), types), back);
+                return self.lambdaType(value, substituteAll(param.parts(), types), back,
+                                       failingFunction(param));
             end
             return self.typeOf(value);
         end
@@ -2623,7 +2639,7 @@ class Checker inherits Rules
             if self.position(name) < 0 and not self.globals.consts.has(name) then
                 var f = self.globals.functions[name];
                 if f != null then
-                    if f.generics.length > 0 or f.isNative or f.mayThrow then
+                    if f.generics.length > 0 or f.isNative then
                         throw new CheckError("'${name}' cannot be used as a value");
                     end
                     var params as Array of Ty = [];
@@ -2633,7 +2649,7 @@ class Checker inherits Rules
                     if f.isUnsafe then
                         throw new CheckError("'${f.name}' is unsafe: it cannot be passed around as a value");
                     end
-                    return Ty.TFunction(params, self.resolve(f.returns[0]));
+                    return Ty.TFunction(params, self.resolve(f.returns[0]), f.mayThrow);
                 end
             end
             var problem = "";
@@ -2943,10 +2959,6 @@ class Checker inherits Rules
             if f.generics.length > 0 then
                 throw new CheckError("a generic method cannot be a value: write a function value");
             end
-            if f.mayThrow then
-                throw new CheckError("a method that throws cannot be a value: "
-                    + "write a function value that catches the error");
-            end
             var params as Array of LambdaParam = [];
             var args as Array of Arg = [];
             for i in 0..<f.params.length do
@@ -2980,7 +2992,7 @@ class Checker inherits Rules
                 self.variables.add(new Variable(local, held, null, true));
             end
             var none as Array of Ty = [];
-            var found = self.lambdaType(made, none);
+            var found = self.lambdaType(made, none, null, f.mayThrow);
             if held != null then
                 self.variables.removeAt(self.variables.length - 1);
             end
@@ -3094,6 +3106,10 @@ class Checker inherits Rules
                 end
                 if found.tag() != "Function" then
                     throw new CheckError("${found.show()} cannot be called");
+                end
+                if failingFunction(found) then
+                    self.mayThrow(["Error"], "this function value");
+                    self.globals.noteFailing(callee.id);
                 end
                 var params = found.parts();
                 var named = false;

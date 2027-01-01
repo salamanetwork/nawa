@@ -902,6 +902,7 @@ class ProgramTree
         property statements as Array of Stmt = [];       // Written outside any function
         property narrows as Map of (String, String) = [:];    // Found by the checker
         property methodRefs as Map of (Int, MethodRef) = [:]; // Also the checker's
+        property failing as Set of Int = new Set of Int();     // And this
         // Statements with an attribute that quiets a warning: "line:warning"
         property quiet as Array of String = [];
         property warnings as Array of String = [];    // "line:1: [NW001] ..."
@@ -918,6 +919,10 @@ class ProgramTree
 
         function keepMethodRefs(found as Map of (Int, MethodRef))
             self.methodRefs = found;
+        end
+
+        function keepFailing(found as Set of Int)
+            self.failing = found;
         end
 
         function keepUntyped(found as Map of (Int, TypeRef))

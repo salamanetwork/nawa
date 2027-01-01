@@ -8,6 +8,8 @@
 
 ### قيم الدوال
 - `object.method` و `Class.method` صارتا قيماً.
+- ‏`function throws(A) as R`: قيم دوال قد تفشل، مع `try` و `throws` كالمعتاد.
+- الـ property التي تحمل دالة يمكن استدعاؤها: `object.name(x)`.
 - كتلة الـ lambda بلا `as` تأخذ نوع إرجاعها من المكان المستقبِل أو من أول `return`، و `=> value`
   مقبولة حيث يُنتظر `T?`. في الـ front end المكتوب بـ Nawa: [Callbacks](docs/ar/CALLBACKS.md).
 

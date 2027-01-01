@@ -79,6 +79,14 @@ class Globals
             self.methodRefs[key] = made;
         end
 
+        // The calls of function values that may end with an Error, by the
+        // number of what is called
+        property failing as Set of Int = new Set of Int();
+
+        function noteFailing(key as Int)
+            self.failing.add(key);
+        end
+
         function untype(key as Int, kind as TypeRef)
             self.untyped[key] = kind;
         end
@@ -93,6 +101,7 @@ class Globals
             self.narrows = before.narrows;
             self.untyped = before.untyped;
             self.methodRefs = before.methodRefs;
+            self.failing = before.failing;
             self.inferred = before.inferred;
         end
 
@@ -290,12 +299,12 @@ open class Rules
 
         // The part before "?": built-in names, generic names, then the program's
         function resolveBase(t as TypeRef) as Ty throws CheckError
-            if t.name == "function" then
+            if t.name == "function" or t.name == "throwing function" then
                 var params = self.resolveAll(t.items);
                 if t.inner.length == 0 then
                     throw new CheckError("a function type needs 'as'");
                 end
-                return Ty.TFunction(params, self.resolve(t.inner[0]));
+                return Ty.TFunction(params, self.resolve(t.inner[0]), t.name == "throwing function");
             end
             if t.name == "Map" then
                 if t.items.length != 2 then
@@ -440,6 +449,13 @@ open class Rules
                     end
                     name = self.globals.parentOf(name);
                 end
+            end
+            // A function that cannot fail may go where one that may is wanted,
+            // never the other way round
+            if failingFunction(expected) and found.tag() == "Function" and not failingFunction(found) then
+                var wider = Ty.TFunction(found.parts(), found.givesBack(), true);
+                self.same(expected, wider, what);
+                return;
             end
             self.same(expected, found, what);
         end
