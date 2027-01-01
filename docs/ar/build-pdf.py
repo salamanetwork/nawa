@@ -15,6 +15,10 @@ work = pathlib.Path(tempfile.mkdtemp())
 chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
 drawings = 0
 
+# The approved artwork (branding/README.md): the mark, and the 90 orbits that go with it on a cover
+LOGO = root / "branding" / "logo" / "svg" / "nawa-logo-light.svg"
+ORBITS = root / "branding" / "orbital-artwork" / "nawa-90-orbits-light.svg"
+
 FONTS = docs / "ar" / "fonts"
 FACES = ""
 for weight, name in [("normal", "Regular"), ("bold", "Bold")]:
@@ -30,10 +34,10 @@ CHAPTERS = ["GETTING-STARTED", "GUIDE", "NAWA-STYLE-GUIDE", "SEMANTICS", "SOURCE
             "STDLIB", "CLI"]
 
 EDITIONS = {
-    "en": {"dir": "ltr", "start": "left", "title": "The Nawa book",
+    "en": {"dir": "ltr", "start": "left", "title": "The Nawa book", "motto": "Simplicity Meets Power.", "contents": "Contents",
            "about": "Getting started, the language, ownership, systems programming and the tools.",
            "history": "History: "},
-    "ar": {"dir": "rtl", "start": "right", "title": "كتاب Nawa",
+    "ar": {"dir": "rtl", "start": "right", "title": "كتاب Nawa", "motto": "حيث تلتقي البساطة بالقوة.", "contents": "المحتويات",
            "about": "البداية، واللغة، والملكية، وبرمجة الأنظمة، والأدوات.",
            "history": "تاريخ: "},
 }
@@ -112,7 +116,14 @@ def build(language):
     style = f"""
 @page {{ size: A4; margin: 16mm 14mm; @bottom-center {{ content: counter(page); font-size: 9pt; }} }}
 {FACES}body {{ font-family: "Nawa Naskh", "DejaVu Sans", sans-serif; font-size: 11pt; line-height: 1.7; }}
-section, .cover {{ break-before: page; }} .cover {{ break-before: auto; }}
+section, .contents {{ break-before: page; }}
+.cover {{ height: 255mm; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+         text-align: center; }}
+.cover .mark {{ width: 22mm; margin-top: 6mm; }}
+.cover h1 {{ border: 0; font-size: 34pt; margin: 4mm 0 0; line-height: 1.4; }}
+.cover .motto {{ font-size: 15pt; color: #086da3; margin: 0; }}
+.cover .orbits {{ width: 150mm; height: 150mm; }}
+.cover .about {{ font-size: 11pt; margin: 0 0 4mm; }}
 h1 {{ border-bottom: 2px solid #1d4e89; color: #1d4e89; font-size: 20pt; }}
 h2 {{ color: #1d4e89; font-size: 14pt; }} h3 {{ font-size: 12pt; }}
 h1, h2, h3 {{ break-after: avoid; }}
@@ -132,7 +143,11 @@ a {{ color: #1d4e89; text-decoration: none; }}
 """
     page = (f'<!doctype html><html lang="{language}" dir="{direction}"><meta charset="utf-8">'
             f'<title>{edition["title"]}</title><style>{style}</style><body>'
-            f'<div class="cover"><h1>{edition["title"]}</h1><p>{edition["about"]}</p><ol>'
+            f'<div class="cover"><div><img class="mark" src="{LOGO.as_uri()}" alt="NAWA">'
+            f'<h1>{edition["title"]}</h1><p class="motto">{edition["motto"]}</p></div>'
+            f'<img class="orbits" src="{ORBITS.as_uri()}" alt="">'
+            f'<p class="about">{edition["about"]}</p></div>'
+            f'<div class="contents"><h1>{edition["contents"]}</h1><ol>'
             + "".join(contents) + "</ol></div>" + "".join(parts) + "</body></html>")
     html = work / f"book-{language}.html"
     html.write_text(page, encoding="utf-8")

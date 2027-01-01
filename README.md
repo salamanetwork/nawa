@@ -1,4 +1,13 @@
-# NAWA
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/svg/nawa-logo-dark.svg">
+    <img alt="NAWA logo" src="branding/logo/svg/nawa-logo-light.svg" width="140">
+  </picture>
+</p>
+
+<h1 align="center">NAWA</h1>
+
+<p align="center"><strong>Simplicity Meets Power.</strong></p>
 
 [English](README.md) | [العربية](README.ar.md)
 
@@ -8,6 +17,9 @@
 NAWA is a statically typed, general-purpose programming language with **programming by
 contract** built in. A program runs on NAWA's own bytecode virtual machine, or is compiled to a
 native executable through LLVM. The compiler's front end is written in NAWA itself.
+
+It aims for a readable syntax that stays simple for everyday programs, while ownership, manual memory and C
+interoperability are there when a program needs more control.
 
 > **Simple by Design. Safe by Default. Powerful by Choice. Built to Evolve.**
 

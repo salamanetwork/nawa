@@ -1,4 +1,13 @@
-# NAWA
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/svg/nawa-logo-dark.svg">
+    <img alt="شعار NAWA" src="branding/logo/svg/nawa-logo-light.svg" width="140">
+  </picture>
+</p>
+
+<h1 align="center">NAWA</h1>
+
+<p align="center"><strong>حيث تلتقي البساطة بالقوة.</strong></p>
 
 [English](README.md) | [العربية](README.ar.md)
 
@@ -8,6 +17,9 @@
 ‏NAWA لغة برمجة عامة الغرض بأنواع ثابتة، و**البرمجة بالعقود** جزء منها. البرنامج يعمل على
 virtual machine خاصة بها بـ bytecode، أو يُبنى ملفًا تنفيذيًا native عن طريق LLVM. والواجهة
 الأمامية للمترجم مكتوبة بـ NAWA نفسها.
+
+هدفها صياغة مقروءة تبقى بسيطة للبرامج اليومية، مع توفر الملكية والذاكرة اليدوية والتعامل مع C حين يحتاج
+البرنامج تحكمًا أكبر.
 
 > **Simple by Design. Safe by Default. Powerful by Choice. Built to Evolve.**
 
@@ -20,7 +32,7 @@ virtual machine خاصة بها بـ bytecode، أو يُبنى ملفًا تن�
   تحريرًا حتميًا، ومؤشرات `unsafe` حين تحتاج تحكمًا كاملًا.
 - **نفس البرنامج بطريقتين:** `nawa app.nw` يبدأ فورًا، و `nawa build app.nw` يعطي ملفًا native.
   والمفروض أن يتطابق الناتج والأخطاء.
-- **بلا أي Rust crates خارجية**، ومترجم يقدر يبني نفسه.
+- **بلا أي Rust crates خارجية**، ومترجم يستطيع بناء نفسه.
 
 مناسبة لأدوات سطر الأوامر، وأتمتة الشبكات، والتعليم، وتجارب تصميم اللغات والمترجمات. مكتبات
 الويب و AI و Embedded وما شابه لم تُكتب بعد.
@@ -75,7 +87,7 @@ $env:NAWA_LIBRARY = "$PWD\lib\Nawa"
 .\target\release\nawa.exe examples\classes.nw
 ```
 
-ولو `nawa` على الـ path:
+وعندما يكون `nawa` في الـ path:
 
 ```sh
 nawa app.nw                 # run
