@@ -992,6 +992,10 @@ class ProgramTree
 
         // Of those copies: what an error inside one says after it (Prepare.nw)
         property notes as Map of (String, String) = [:];
+        // Extension activation: "5>2" when file 5 imports file 2, and the
+        // module of each file number. Empty in a session, where all is seen
+        property sees as Set of String = new Set of String();
+        property modulesByFile as Map of (Int, String) = [:];
 
         function addNote(name as String, note as String)
             self.notes[name] = note;
@@ -1024,6 +1028,10 @@ class ProgramTree
 
         function addAliases(one as AliasDecl)
             self.aliases.add(one);
+        end
+
+        function addModuleFile(number as Int, module as String)
+            self.modulesByFile[number] = module;
         end
 
         function addExtensions(one as ExtensionDecl)

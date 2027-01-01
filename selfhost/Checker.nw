@@ -31,6 +31,8 @@ end
 function declarations(program as ProgramTree) as Globals throws CheckError
     var found = new Globals();
     found.notes = program.notes;
+    found.sees = program.sees;
+    found.modulesByFile = program.modulesByFile;
     var functions as Map of (String, FunctionDecl) = [:];
     for one in program.templates do
         found.addTemplate(one);

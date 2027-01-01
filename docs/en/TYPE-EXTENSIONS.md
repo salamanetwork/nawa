@@ -62,3 +62,9 @@ Static methods and constants added to a type or a module (`extend module`), expl
 extension by the importing file, and extensions of generic classes need their own design. Today an
 extension of a loaded file is seen by the whole program. A program's method on a built-in type may
 still have the name of a library method, and it is used for the program's own code, as before.
+
+## Where an extension is seen
+
+An added method can be called in the file that declares it and in the files that import that file
+directly. Importing a file does not pass on what it imports. The methods of the standard library
+are seen everywhere. Two extensions that add one name to one type are still an error.

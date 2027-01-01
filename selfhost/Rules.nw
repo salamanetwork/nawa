@@ -64,6 +64,8 @@ class Globals
         property decimal as Bool = true;    // False if the program has its own
         property added as Array of Added = [];
         property requests as Array of Request = [];
+        property sees as Set of String = new Set of String();    // See ProgramTree
+        property modulesByFile as Map of (Int, String) = [:];
         // The templates that make a generic class with their type
         property typed as Set of String = new Set of String();
         property inferred as Map of (String, Ty) = [:];
@@ -531,6 +533,15 @@ open class Rules
                 current = self.globals.parentOf(current);
             end
             return false;
+        end
+
+        // May the code at line "use" call a method "extend" added at "added"?
+        // Its own file's, the library's, and those of a file it imports
+        function activated(use as Int, added as Int) as Bool
+            var from_ = use / STRIDE_OF_FILE;
+            var to = added / STRIDE_OF_FILE;
+            return self.globals.modulesByFile.length == 0 or from_ == to or from_ >= FIRST_LIBRARY
+                or to >= FIRST_LIBRARY or self.globals.sees.contains("${from_}>${to}");
         end
 
         // The method "extend" added to the class "owner" or to a parent of it,

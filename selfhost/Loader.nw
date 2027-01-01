@@ -65,6 +65,7 @@ class Loader
         var library as String = "";     // The folder with Core.nw, IO.nw ...
         var folder as String = "";      // Of the main file: modules are looked up there
         var files as Int = 0;           // How many files of the program were read
+        var numberOf as Map of (String, Int) = [:];   // The file number of each module
         var snapshots as String = "";   // In a REPL session: where copies are kept
         var fresh as Map of (String, String) = [:];   // Module and text, read now
         // The parts of the standard library this program gets, and their names.
@@ -152,6 +153,7 @@ class Loader
             end
             var number = self.nextFile();
             self.paths.add(name);
+            self.numberOf[module] = number;
             var part = self.parse(source, number);
             if part.statements.length > 0 then
                 throw new LoadError("line ${part.statements[0].line}: statements must be inside a function");
@@ -171,7 +173,40 @@ class Loader
             var picks as Array of Array of String = [];     // "module#item" or "module#item=alias"
             self.gather(program, parts, names, imports, picks, modules);
             self.join(program, parts, names, imports, picks, modules);
+            self.activations(program, names, imports, picks);
             return program;
+        end
+
+        // Which files each file imports: only those see its "extend" methods
+        function activations(program as ProgramTree, names as Array of String,
+                             imports as Array of Array of String, picks as Array of Array of String)
+            for name in names do
+                program.addModuleFile(self.numberOf[name] ?? 0, name);
+            end
+            for i in 0..<names.length do
+                var from_ = self.numberOf[names[i]] ?? 0;
+                var wanted as Array of String = [];
+                for one in imports[i] do
+                    var at = one.indexOf("=");
+                    if at != null then
+                        wanted.add(one[0..<at]);
+                    else
+                        wanted.add(one);
+                    end
+                end
+                for one in picks[i] do
+                    var at = one.indexOf("#");
+                    if at != null then
+                        wanted.add(one[0..<at]);
+                    end
+                end
+                for module in wanted do
+                    var to = self.numberOf[module];
+                    if to != null then
+                        program.sees.add("${from_}>${to}");
+                    end
+                end
+            end
         end
 
         // Follows the imports of the parts that "imports" does not have yet

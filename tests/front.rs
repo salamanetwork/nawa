@@ -129,6 +129,17 @@ fn the_new_front_behaves_as_nawa_does() {
         assert!(code != Some(0) && err.contains(said), "{line}\n{err}");
     }
 
+    // "extend" is seen in its own file and in the files that import it, not
+    // through them
+    std::fs::write(scratch.join("ext_tools.nw"), "extend Int\n    function twice() as Int\n        return self * 2;\n    end\nend\n").unwrap();
+    std::fs::write(scratch.join("ext_mid.nw"), "import ext_tools;\nfunction four() as Int return 2.twice(); end\n").unwrap();
+    std::fs::write(scratch.join("wrong.nw"), "import Nawa.IO;\nimport ext_mid;\nimport ext_tools;\necho! four().twice();\n").unwrap();
+    let (code, out, err) = run(&scratch, &["wrong.nw"], "");
+    assert_eq!((code, out.as_str()), (Some(0), "8\n"), "{err}");
+    std::fs::write(scratch.join("wrong.nw"), "import Nawa.IO;\nimport ext_mid;\necho! four().twice();\n").unwrap();
+    let (code, _, err) = run(&scratch, &["wrong.nw"], "");
+    assert!(code != Some(0) && err.contains("'twice' is added by 'extend' in module 'ext_tools'"), "{err}");
+
     // Programs that run, fail while running, and have "test" blocks
     for folder in ["tests/modules", "tests/baseline", "examples"] {
         for file in nawa_files(&root.join(folder)) {

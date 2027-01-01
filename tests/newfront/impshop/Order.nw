@@ -3,3 +3,8 @@ function total(n as Int) as Int return n * Rate; end
 function secret() as Int return 7; end
 class Item public var n as Int = 1; end end
 private function hidden() end
+extend Int
+    function doubled() as Int
+        return self * 2;
+    end
+end

@@ -2436,6 +2436,15 @@ class Checker inherits Rules
             if added == null then
                 throw new CheckError("${receiver.show()} has no method '${name}'");
             end
+            var declared = added.method.code.line;
+            if not self.activated(self.line, declared) then
+                var module = self.globals.modulesByFile[declared / STRIDE_OF_FILE] ?? "";
+                var where = "module '${module}'";
+                if module == "" then
+                    where = "the main file, which a module cannot import";
+                end
+                throw new CheckError("'${name}' is added by 'extend' in ${where}: import it in this file to use it");
+            end
             if added.method.mutating then
                 self.checkMutable(object);
             end
