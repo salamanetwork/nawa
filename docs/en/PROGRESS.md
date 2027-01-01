@@ -20,6 +20,23 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M7 operator overloading | Done: arithmetic, unary minus, ordering (OPERATORS-RFC.md) | |
 | M8 integration | Stdlib incubation checked, books rebuilt; performance report open | `68f44a4` |
 
+## The interim review and continuation order
+
+| item | state | checkpoint |
+| --- | --- | --- |
+| Gate on the reviewed checkpoint | Done: 260 tests passed, none failed; CI, Dist, Bench green; Stdlib incubation 522 examples passed | `032c4eb` |
+| Generic methods: types written or read off the values | Done (Option C and the request loop); compile time and memory not measured yet | `07668ba` |
+| Constraints (also of classes and records), several, `Iterable`, `Stringifiable` | Done | `f5e8145` |
+| `with` accessors; constructor without `as Self` | Done | `dec332b` |
+| Several constructors, each extra one starting with `self(...)` | Done; not for generic classes | `237553a` |
+| Imports (IMPORTS.md) | Done except explicit re-export | `4090861` |
+| Extension activation | Done: own file and direct imports; re-export not yet | `45696d2` |
+| Module extensions (`extend module`), generic and static extensions | Open | |
+| Collections, remaining operators, callbacks, RFCs (NACS, NMBA), measurements, final report | Open | |
+
+Deliberate differences from the front end in Rust: it refuses `as` on a standard module, reads no
+new syntax, and refuses a typed call without `of` that this front end now reads from the values.
+
 ## Left open in 6.6
 
 - Contracts on lambdas and ownership-aware non-escaping callbacks: design only, not written yet.
