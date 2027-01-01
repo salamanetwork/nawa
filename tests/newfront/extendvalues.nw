@@ -1,0 +1,35 @@
+// "extend Int" and "extend Bool": methods added to numbers and truth values
+import Nawa.IO;
+
+extend Int
+    function isEven() as Bool
+        return self % 2 == 0;
+    end
+
+    function clampTo(low as Int, high as Int = 100) as Int
+        if self < low then
+            return low;
+        end
+        if self > high then
+            return high;
+        end
+        return self;
+    end
+end
+
+extend Bool
+    function word() as String
+        if self then
+            return "yes";
+        end
+        return "no";
+    end
+end
+
+var n = 7;
+echo! n.isEven();
+echo! (n + 1).isEven();
+echo! 250.clampTo(0);
+echo! n.clampTo(10, 20);
+echo! n.isEven().word();
+echo! true.word();

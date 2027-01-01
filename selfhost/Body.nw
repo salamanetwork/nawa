@@ -2258,7 +2258,7 @@ class Checker inherits Rules
                         return false;
                     end
                     var t = self.typeOrVoid(object);
-                    return oneOf(t, ["Str", "Char", "Float", "Decimal", "Array", "List", "Map"]);
+                    return oneOf(t, ["Str", "Char", "Float", "Decimal", "Int", "Bool", "Array", "List", "Map"]);
                 else
                     return false;
             end

@@ -142,7 +142,7 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
         catch e as CheckError
             throw placed(extension.line, e);
         end
-        if not oneOf(made, ["Str", "Char", "Float", "Decimal", "List", "Array", "Map"]) then
+        if not oneOf(made, ["Str", "Char", "Float", "Decimal", "Int", "Bool", "List", "Array", "Map"]) then
             throw new CheckError("line ${extension.line}: cannot extend ${made.show()}");
         end
         for method in extension.methods do
@@ -150,7 +150,7 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
             if f.name == "length" then
                 throw new CheckError("line ${f.line}: 'length' is already there");
             end
-            var fixed = oneOf(made, ["Str", "Char", "Float", "Decimal"]);
+            var fixed = oneOf(made, ["Str", "Char", "Float", "Decimal", "Int", "Bool"]);
             if method.mutating and fixed then
                 throw new CheckError("line ${f.line}: a ${made.show()} never changes");
             end

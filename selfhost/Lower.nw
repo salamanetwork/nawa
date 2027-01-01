@@ -2517,6 +2517,10 @@ class Lowering
                 target = "Float";
             else if kind == "dec" then
                 target = "Decimal";
+            else if kind == "i64" then
+                target = "Int";
+            else if kind == "bool" then
+                target = "Bool";
             else if kind == "list" then
                 target = "List";
             else if item != "" then
