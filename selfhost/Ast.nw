@@ -1080,3 +1080,18 @@ function writtenMethods(methods as Array of MethodDecl) as String
     end
     return writtenWords(items);
 end
+
+// The method a class writes for an operator; "" for one that cannot be written.
+// A program cannot declare a name with "#" in it
+function operatorMethod(op as String) as String
+    return match op
+        case "Add" => "op#add";
+        case "Sub" => "op#sub";
+        case "Mul" => "op#mul";
+        case "Div" => "op#div";
+        case "Rem" => "op#rem";
+        case "Less", "LessEq", "Greater", "GreaterEq" => "op#compare";
+        case "Neg" => "op#neg";
+        else => "";
+    end;
+end

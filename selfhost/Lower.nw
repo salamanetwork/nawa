@@ -1813,6 +1813,9 @@ class Lowering
                     return self.value("str", Op.Concat(texts));
                 case Unary(op, inner) then
                     var r = self.sure(self.expression(inner));
+                    if op == "Neg" and self.kindOf(r).startsWith("obj ") then
+                        return self.operator_(r, op, -1);
+                    end
                     return self.value(self.kindOf(r), Op.Unary(op.toLower(), r));
                 case Binary(left, op, right) then
                     if op == "And" or op == "Or" then
@@ -2120,6 +2123,9 @@ class Lowering
             var a = pair[0];
             var b = pair[1];
             var kind = self.kindOf(a);
+            if kind.startsWith("obj ") and op != "Eq" and op != "NotEq" then
+                return self.operator_(a, op, b);
+            end
             var name = match op
                 case "Eq" => "eq";
                 case "NotEq" => "ne";
@@ -2133,6 +2139,33 @@ class Lowering
                 return self.value("bool", Op.Binary(name, a, b));
             end
             return self.value(kind, Op.Binary(op.toLower(), a, b));
+        end
+
+        // "a + b" on a class is a call of its method; an ordering asks
+        // "compare" and looks at the sign of the answer
+        function operator_(a as Int, op as String, b as Int) as Int throws NotYet
+            var layout = self.classOf(self.kindOf(a));
+            var place = layout.slotAt(operatorMethod(op));
+            if place < 0 then
+                throw new NotYet("this operator on ${layout.name}");
+            end
+            var values = [a];
+            if b >= 0 then
+                var wanted = self.typed(layout.slots[place].code.params[0].kind);
+                values.add(self.fits(b, wanted));
+            end
+            var got = self.virtualCall(layout, place, values);
+            if operatorMethod(op) != "op#compare" then
+                return got;
+            end
+            var test_ = match op
+                case "Less" => "lt";
+                case "LessEq" => "le";
+                case "Greater" => "gt";
+                else => "ge";
+            end;
+            var zero = self.value("i64", Op.Constant("i64", "0"));
+            return self.value("bool", Op.Binary(test_, got, zero));
         end
 
         // The two sides of an operator, brought to one kind. "assert a == b"
@@ -2157,6 +2190,10 @@ class Lowering
                 b = self.expression(right);
                 var x = self.kindOf(a);
                 var y = self.kindOf(b);
+                // The left side's class says what the operator does (binary)
+                if not equality and plainKind(x).startsWith("obj ") then
+                    return [self.sure(a), b];
+                end
                 // An Int next to a Decimal becomes one
                 var left_ = plainKind(x);
                 var right_ = plainKind(y);

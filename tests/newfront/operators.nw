@@ -1,0 +1,98 @@
+// Operators of a program's own classes and records
+import Nawa.IO;
+
+record Complex(re as Float, im as Float)
+    operator +(other as Complex) as Complex
+        return new Complex(self.re + other.re, self.im + other.im);
+    end
+
+    operator -(other as Complex) as Complex
+        return new Complex(self.re - other.re, self.im - other.im);
+    end
+
+    operator -() as Complex
+        return new Complex(-self.re, -self.im);
+    end
+
+    operator *(other as Complex) as Complex
+        return new Complex(self.re * other.re - self.im * other.im,
+                           self.re * other.im + self.im * other.re);
+    end
+end
+
+// A value of another type on the right, a contract, and an order
+class Money
+    public
+        property cents as Int;
+
+        function Money(cents as Int) as Self
+            self.cents = cents;
+        end
+
+        operator +(other as Money) as Money
+            return new Money(self.cents + other.cents);
+        end
+
+        operator *(times as Int) as Money
+            return new Money(self.cents * times);
+        end
+
+        operator /(parts as Int) as Money
+            requires parts > 0
+            return new Money(self.cents / parts);
+        end
+
+        operator %(parts as Int) as Int
+            return self.cents % parts;
+        end
+
+        operator compare(other as Money) as Int
+            return self.cents - other.cents;
+        end
+    end
+end
+
+class Vector of T
+    public
+        property x as T;
+        property y as T;
+
+        function Vector(x as T, y as T) as Self
+            self.x = x;
+            self.y = y;
+        end
+
+        operator +(other as Vector of T) as Vector of T
+            return new Vector of T(self.x + other.x, self.y + other.y);
+        end
+    end
+end
+
+function noted(value as Money, name as String) as Money
+    echo! name;
+    return value;
+end
+
+var a = new Complex(1.0, 2.0);
+var b = new Complex(3.0, -1.0);
+echo! a + b;
+echo! a - b;
+echo! -a;
+echo! a * b + a;
+
+var five = new Money(500);
+var two = new Money(200);
+echo! "${(five + two * 3).cents} ${(five / 2).cents} ${five % 300}";
+echo! "${five < two} ${five <= two} ${five > two} ${five >= five}";
+// Left before right
+echo! (noted(five, "left") + noted(two, "right")).cents;
+
+var total = new Money(0);
+for i in 1..3 do
+    total = total + new Money(i);
+end
+echo! total.cents;
+
+var v = new Vector of Int(1, 2) + new Vector of Int(3, 4);
+var s = new Vector of String("a", "b") + new Vector of String("c", "d");
+echo! "${v.x} ${v.y} ${s.x} ${s.y}";

@@ -2591,6 +2591,10 @@ class Checker inherits Rules
                     if op == "Not" then
                         fine = ty.tag() == "Bool";
                     else if op == "Neg" then
+                        var own = self.operatorOfClass(ty, "Neg");
+                        if own != null then
+                            return self.resolve(own.returns[0]);
+                        end
                         fine = oneOf(ty, ["Int", "Float", "Decimal"]);
                     else if op == "BitNot" then
                         fine = oneOf(ty, ["Int", "ULong"]);
@@ -2853,6 +2857,26 @@ class Checker inherits Rules
 
         // Comparisons and "and"/"or" first (the right side of those is narrowed
         // by the left), then arithmetic, where both sides need one type
+        // The method that "op" runs on this class or record; null if it has none
+        function operatorOfClass(ty as Ty, op as String) as FunctionDecl? throws CheckError
+            var name = operatorMethod(op);
+            if name == "" or ty.tag() != "Object" then
+                return null;
+            end
+            var info = self.globals.classes[ty.name()];
+            if info == null then
+                return null;
+            end
+            var at = info.slot(name);
+            if at < 0 then
+                return null;
+            end
+            if self.restricted then
+                throw new CheckError("an 'open' constructor cannot call methods");
+            end
+            return info.vtable[at].root.code;
+        end
+
         function binaryType(leftExpr as Expr, op as String, rightExpr as Expr) as Ty throws CheckError
             var left = self.typeOf(leftExpr);
             // "x != null and ...", "x == null or ...": the right side knows more
@@ -2904,6 +2928,17 @@ class Checker inherits Rules
             end
             if maybe != "" then
                 throw new CheckError("this operator does not work on ${maybe}; ${NULL_HINT}");
+            end
+            var own = self.operatorOfClass(left, op);
+            if own != null then
+                var wanted = self.resolve(own.params[0].kind);
+                if not self.accepts(wanted, right) then
+                    throw new CheckError("this operator of ${left.show()} takes ${wanted.show()}, not ${right.show()}");
+                end
+                if operatorMethod(op) == "op#compare" then
+                    return Ty.TBool;
+                end
+                return self.resolve(own.returns[0]);
             end
             // An Int joins a Decimal in arithmetic: nothing is lost
             var both = wider(left, right);

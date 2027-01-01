@@ -53,3 +53,4 @@ what was seen then; items marked "this milestone" have changed since.
 | 1 | Static members of a generic class work: `Box of Int.make()` |
 | 3 | Code of a generic class reads private members of its other instantiations |
 | 4 | `getOr`, `getOrNull`, `tryGet`, `removeAtOrNull` |
+| 10 | `operator` in classes and records (OPERATORS-RFC.md) |

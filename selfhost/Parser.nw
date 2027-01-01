@@ -1130,11 +1130,17 @@ class Parser
         end
 
         // "function name of T(a as X = 1, params b as Array of Y) as R throws E"
-        function signature() as FunctionDecl throws ParseError, LexError
+        // "named" is given for an operator: its symbol is read in place of a name
+        function signature(named as String = "") as FunctionDecl throws ParseError, LexError
             var made = new FunctionDecl();
             made.line = self.line();
-            self.advance(); // function
-            made.name = self.name();
+            self.advance(); // function, or operator
+            if named == "" then
+                made.name = self.name();
+            else
+                made.name = named;
+                self.advance();
+            end
             made.generics = self.genericNames(made.bounds);
             self.expect("LParen", "'('");
             var params as Array of ParamDecl = [];
@@ -1809,6 +1815,40 @@ class Parser
             end
         end
 
+        function operatorMember(visible as Bool, into as ClassDecl) throws ParseError, LexError
+            var first = self.pos;
+            if not visible then
+                throw self.fail("an operator is written in a 'public' part");
+            end
+            var which = operatorOf(self.peek(1));
+            var found = self.signature("op#${which}");
+            if which == "sub" and found.params.length == 0 then
+                found.name = "op#neg";
+            else if found.params.length != 1 then
+                throw self.fail("an operator takes one value ('-' may take none)");
+            end
+            if found.generics.length > 0 or found.mayThrow then
+                throw self.fail("an operator takes no 'of' and cannot throw");
+            end
+            for one in found.params do
+                if one.fallback.length > 0 or one.rest or one.mode != "" or one.kind.name == "" then
+                    throw self.fail("the value of an operator is written as 'name as Type'");
+                end
+            end
+            if which == "compare" then
+                if found.returns.length != 1 or found.returns[0].name != "Int" then
+                    throw self.fail("'operator compare' gives an Int: below, equal to or above 0");
+                end
+            else if found.returns.length != 1 or found.returns[0].name == "Void" then
+                throw self.fail("an operator gives a value: write 'as Type'");
+            end
+            self.declares("method", found.name, first, found.params);
+            self.contracts(found);
+            found.body = self.block();
+            self.end_();
+            into.addMethods(new MethodDecl(found, true));
+        end
+
         function moduleMember(visible as Bool, into as ClassDecl, stored as Array of String) throws ParseError, LexError
             if not visible then
                 throw self.fail("'module' is written in a 'public' part: a private member is already kept closer");
@@ -1835,6 +1875,12 @@ class Parser
             if self.isName("module") and (self.peek(1) == TokenKind.Keyword("function")
                     or self.peek(1) == TokenKind.Keyword("static")) then
                 self.moduleMember(visible, into, stored);
+                return;
+            end
+            // "operator +(other as T) as R": what "+" does for this class.
+            // "operator" means this only here
+            if self.isName("operator") and operatorOf(self.peek(1)) != "" then
+                self.operatorMember(visible, into);
                 return;
             end
             var shared = self.word("static");
@@ -2041,10 +2087,14 @@ class Parser
             if not semi then
                 self.invariants(made);
                 while not self.word("end") do
+                    self.began = self.pos;
+                    if self.isName("operator") and operatorOf(self.peek(1)) != "" then
+                        self.operatorMember(true, made);
+                        continue;
+                    end
                     if not self.startsFunction() then
                         throw self.fail("expected 'function' or 'end'");
                     end
-                    self.began = self.pos;
                     made.addMethods(new MethodDecl(self.wholeFunction(), true));
                 end
             end
@@ -3598,4 +3648,25 @@ function staticPlace(name as String, types as Array of TypeRef) as Expr?
     var none as Array of TypeRef = [];
     var of_ = new TypeRef(parts[0..<parts.length - 1].join("."), false, none, none);
     return node(ExprKind.Member(node(ExprKind.Generic(name, [of_])), parts[parts.length - 1]));
+end
+
+// The operator that a token after "operator" stands for; "" when it is none
+function operatorOf(kind as TokenKind) as String
+    match kind
+        case Symbol(written) then
+            return match written
+                case "Plus" => "add";
+                case "Minus" => "sub";
+                case "Star" => "mul";
+                case "Slash" => "div";
+                case "Percent" => "rem";
+                else => "";
+            end;
+        case Ident(word) then
+            if word == "compare" then
+                return word;
+            end
+        else
+    end
+    return "";
 end

@@ -6,6 +6,9 @@
 
 ## غير منشور
 
+### العوامل
+- ‏`operator + - * / %` و `-` الأحادي و `operator compare` للـ classes والـ records.
+
 ### الرؤية
 - ‏`module function`: ‏constructor أو دالة ساكنة لا يستدعيها إلا ملفها.
 

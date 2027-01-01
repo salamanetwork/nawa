@@ -53,3 +53,4 @@
 | 1 | الأعضاء الساكنة لـ class عام تعمل: `Box of Int.make()` |
 | 3 | كود الـ class العام يقرأ الخاص في نسخه الأخرى |
 | 4 | ‏`getOr` و `getOrNull` و `tryGet` و `removeAtOrNull` |
+| 10 | ‏`operator` في الـ classes والـ records (OPERATORS-RFC.md) |

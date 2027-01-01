@@ -17,7 +17,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | M4 unified generics | First part done (see GENERICS-RFC.md) | `a7f9da8` |
 | M5 encapsulation and collections | Safe access and `module function` done; the rest open | |
 | M6 module and type extensions | Not started | |
-| M7 operator overloading | Not started | |
+| M7 operator overloading | Done: arithmetic, unary minus, ordering (OPERATORS-RFC.md) | |
 | M8 integration | Not started | |
 
 ## Left open in 6.6
