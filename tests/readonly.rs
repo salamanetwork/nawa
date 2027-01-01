@@ -22,7 +22,7 @@ fn nawa(words: &[&str], front: Option<&Path>) -> Output {
 }
 
 // Maps with null values, and what a copy of one keeps
-const PROGRAMS: [&str; 2] = ["views", "maps"];
+const PROGRAMS: [&str; 3] = ["views", "maps", "capability"];
 
 fn wanted(name: &str) -> String {
     std::fs::read_to_string(root().join(format!("tests/readonly/{name}.expected"))).unwrap().replace('\r', "")

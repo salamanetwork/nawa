@@ -1,0 +1,51 @@
+// Views that are returned, stored, nested, captured, checked and used by tasks
+import Nawa.IO;
+import Nawa.ReadOnly;
+
+class Shelf
+    private
+        var items as Array of Int = [1, 2];
+    end
+
+    public
+        function view() as ReadOnlyArray of Int
+            return new ReadOnlyArray of Int(self.items);
+        end
+        function add(x as Int) as Void
+            self.items.add(x);
+        end
+    end
+end
+
+function first of T(view as ReadOnlyArray of T) as T
+    requires view.length > 0
+    return view.get(0);
+end
+
+function total(view as ReadOnlyArray of Int) as Int
+    var sum = 0;
+    for i in 0..<view.length do
+        sum += view.get(i);
+    end
+    return sum;
+end
+
+function main() as Void
+    var shelf = new Shelf();
+    var kept = [shelf.view()];
+    var count = function() => kept[0].length;
+    shelf.add(3);
+    echo! "${count()} ${first of Int(kept[0])} ${total(kept[0])}";
+    // An alias that may change the collection shows through the view
+    var inner = [5];
+    var alias = inner;
+    var nested = new ReadOnlyArray of (Array of Int)([inner]);
+    alias.add(6);
+    echo! nested.get(0);
+    var views = new ReadOnlyArray of (ReadOnlyArray of Int)([shelf.view()]);
+    echo! total(views.get(0));
+    var anything as Any = views;
+    echo! anything is ReadOnlyArray of (ReadOnlyArray of Int);
+    var job = spawn total(shelf.view());
+    echo! job.wait();
+end
