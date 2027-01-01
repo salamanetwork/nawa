@@ -344,6 +344,8 @@ open class Walker
                     return new Expr(e.id, ExprKind.NewObject(owner, self.args(args), kinds));
                 case Generic(name, types) then
                     return new Expr(e.id, ExprKind.Generic(name, self.types(types)));
+                case Applied(owner, name, types) then
+                    return new Expr(e.id, ExprKind.Applied(self.expr(owner), name, self.types(types)));
                 case Lambda(params, returns, arrow, body, own, line) then
                     self.atLine(line);
                     self.openLambda(params);

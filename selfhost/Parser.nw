@@ -2432,7 +2432,19 @@ class Parser
                     self.deeper();
                     var at = self.pos;
                     var name = self.name();
-                    found = self.made(self.member(found, name), from, at);
+                    if self.isWord("of") and found.kind != ExprKind.SelfRef then
+                        match found.kind
+                            case Name(alias) then
+                                // "Memory.sizeOf of T" and module functions
+                                found = self.made(self.member(found, name), from, at);
+                            else
+                                found = self.made(node(ExprKind.Applied(found, name, self.typeArguments())), from, at);
+                        end
+                    else if self.isWord("of") then
+                        found = self.made(node(ExprKind.Applied(found, name, self.typeArguments())), from, at);
+                    else
+                        found = self.made(self.member(found, name), from, at);
+                    end
                 else if self.eat("QuestionDot") then
                     self.deeper();
                     // The body is written about "It", which stands for the

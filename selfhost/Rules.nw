@@ -113,6 +113,13 @@ class Globals
             self.templates[one.name] = one;
         end
 
+        // Generic methods copied for the types of each call
+        property methodTemplates as Array of MethodTemplate = [];
+
+        function addMethodTemplate(one as MethodTemplate)
+            self.methodTemplates.add(one);
+        end
+
         function addAdded(one as Added)
             self.added.add(one);
         end

@@ -23,6 +23,9 @@ function declarations(program as ProgramTree) as Globals throws CheckError
     for one in program.templates do
         found.addTemplate(one);
     end
+    for one in program.methodTemplates do
+        found.addMethodTemplate(one);
+    end
     // A program's own "Decimal" wins over the built-in one
     var own = false;
     for c in program.classes do
@@ -444,9 +447,13 @@ function checkProgram(globals as Globals, program as ProgramTree,
         end
         var c = new Checker(globals, null);
         c.generics = f.generics;
+        var asked = globals.requests.length;
         try
             checkBody(c, f, false);
         catch e as CheckError
+            if globals.requests.length > asked then
+                continue;
+            end
             throw new CheckError(e.message + (program.notes[f.name] ?? ""));
         end
         passed(globals, done, unit);
@@ -456,7 +463,15 @@ function checkProgram(globals as Globals, program as ProgramTree,
         if done.contains(unit) then
             continue;
         end
-        checkClass(globals, owner);
+        var asked = globals.requests.length;
+        try
+            checkClass(globals, owner);
+        catch e as CheckError
+            if globals.requests.length > asked then
+                continue;
+            end
+            throw e;
+        end
         passed(globals, done, unit);
     end
     // "throws A, B" names kinds of Error
@@ -497,7 +512,15 @@ function checkProgram(globals as Globals, program as ProgramTree,
             continue;
         end
         var c = new Checker(globals, null);
-        checkBody(c, one, false);
+        var asked = globals.requests.length;
+        try
+            checkBody(c, one, false);
+        catch e as CheckError
+            if globals.requests.length > asked then
+                continue;
+            end
+            throw e;
+        end
         passed(globals, done, unit);
     end
     var script = new Checker(globals, null);

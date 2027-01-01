@@ -164,6 +164,8 @@ class Instances inherits Walker
         property returns as Array of TypeRef = [];      // Of the function walked
         property open_ as Set of String = new Set of String();  // Generic names walked into
         property line as Int = 1;
+        // Generic methods taken out of the classes walked
+        property held as Array of MethodTemplate = [];
         property problem as String = "";        // The first mistake
         property problemLine as Int = 0;
         property problemAt as Int = 0;        // The expression, when one
@@ -291,8 +293,45 @@ class Instances inherits Walker
             end
         end
 
+        function takeHeld() as MethodTemplate
+            var one = self.held[self.held.length - 1];
+            self.held.removeAt(self.held.length - 1);
+            return one;
+        end
+
+        // A generic method that makes "Box of U" cannot share its code: it is
+        // set aside, and copied for the types of each call
+        function holdTyped(c as ClassDecl, methods as Array of MethodDecl, isStatic as Bool)
+                as Array of MethodDecl
+            var named = new Set of String();
+            for name in self.templates.keys() do
+                named.add(name);
+            end
+            for name in self.faces.keys() do
+                named.add(name);
+            end
+            var kept as Array of MethodDecl = [];
+            for m in methods do
+                var typed = false;
+                if m.code.generics.length > 0 and not m.isOpen and not m.overrides
+                        and not m.isAbstract and not m.code.isNative then
+                    var needs = new NeedsTypes(named, m.code.generics);
+                    needs.functionDecl(copyOfFunction(m.code));
+                    typed = needs.found;
+                end
+                if typed then
+                    self.held.add(new MethodTemplate(c.name, m, isStatic));
+                else
+                    kept.add(m);
+                end
+            end
+            return kept;
+        end
+
         // While a class is walked, the generic names of its methods are not types
         function walkClass(c as ClassDecl)
+            c.methods = self.holdTyped(c, c.methods, false);
+            c.staticMethods = self.holdTyped(c, c.staticMethods, true);
             var open_ = new Set of String();
             for m in c.methods do
                 for one in m.code.generics do
@@ -510,15 +549,12 @@ class Instances inherits Walker
                     if self.templates.has(name) then
                         return node(ExprKind.Name(self.instance(name, types)));
                     end
-                    return node(ExprKind.Name(self.instanceFunction(name, types, e.id)));
-                case Call(callee, args) then
-                    match callee.kind
-                        case Name(name) then
-                            if self.typed.contains(name) and not self.locals.contains(name) then
-                                self.note("write the types: ${name} of ...(...)");
-                            end
-                        else
+                    var dot = name.indexOf(".");
+                    if dot != null and not self.functions.has(name) then
+                        var owner = node(ExprKind.Name(name[0..<dot]));
+                        return new Expr(e.id, ExprKind.Applied(owner, name[dot + 1..<name.length], types));
                     end
+                    return node(ExprKind.Name(self.instanceFunction(name, types, e.id)));
                 case NewObject(owner, args, types) then
                     if not self.templates.has(owner) then
                         if types.length > 0 then
@@ -541,6 +577,63 @@ class Instances inherits Walker
             return e;
         end
     end
+end
+
+// A copy made while checking may name a generic class with types that no
+// written place had: "new Box of U(x)" where U is now Int
+function lateCopies(program as ProgramTree, f as FunctionDecl) as String
+    if program.classTemplates.length == 0 and program.faceTemplates.length == 0 then
+        return "";
+    end
+    var found = new Instances();
+    for t in program.classTemplates do
+        found.addTemplate(t.name, t);
+    end
+    for i in program.faceTemplates do
+        found.addFace(i.name, i);
+    end
+    var there = new Set of String();
+    for c in program.classes do
+        there.add(c.name);
+    end
+    for i in program.interfaces do
+        there.add(i.name);
+    end
+    for one in program.functions do
+        there.add("function ${one.name}");
+    end
+    found.done = there;
+    found.line = f.line;
+    found.functionDecl(f);
+    while true do
+        if found.queue.length > 0 then
+            var c = found.takeClass();
+            found.walkClass(c);
+            program.addClasses(c);
+        else if found.made.length > 0 then
+            var one = found.takeFunction();
+            found.functionDecl(one);
+            program.addFunctions(one);
+        else if found.madeFaces.length > 0 then
+            var i = found.takeFace();
+            for one in i.methods do
+                found.functionDecl(one);
+            end
+            program.addInterfaces(i);
+        else
+            break;
+        end
+        if found.done.length > COPIES + there.length then
+            return "${found.line}:1: a generic class or function keeps making new types";
+        end
+    end
+    for one in found.held do
+        program.addMethodTemplate(one);
+    end
+    if found.problem != "" then
+        return "line ${found.problemLine}: ${found.problem}";
+    end
+    return "";
 end
 
 // One class more, once the program is checked: the "Task of R" of a "spawn".
@@ -632,6 +725,13 @@ function expandGenerics(program as ProgramTree) as String
         end
     end
     program.classes = classes;
+    var faceTemplates as Array of InterfaceDecl = [];
+    for i in program.interfaces do
+        if i.generics.length > 0 then
+            faceTemplates.add(i);
+        end
+    end
+    program.keepTemplates(templates, faceTemplates);
     // Which tasks "spawn" makes is only known once the program is checked
     for c in templates do
         // Line numbers of the library start at (4000 + 18) * 1000000 for Tasks
@@ -673,6 +773,8 @@ function expandGenerics(program as ProgramTree) as String
             needs.functionDecl(copyOfFunction(f));
             if needs.found then
                 found.addTyped(f.name);
+                // Also copied for a call that leaves the types to the values
+                program.addTypedTemplate(copyOfFunction(f));
             end
             found.addGeneric(f.name, copyOfFunction(f));
         end
@@ -739,6 +841,9 @@ function expandGenerics(program as ProgramTree) as String
         if found.done.length > COPIES then
             return "${found.line}:1: a generic class or function keeps making new types";
         end
+    end
+    for one in found.held do
+        program.addMethodTemplate(one);
     end
     if found.problem != "" then
         if Notes.start(found.problemAt) != 0 then

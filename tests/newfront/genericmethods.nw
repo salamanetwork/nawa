@@ -1,0 +1,70 @@
+// Generic methods with their types written or read off the values, among them
+// methods that make a generic class with their own types
+import Nawa.IO;
+
+class Box of T
+    public
+        property v as T;
+
+        function Box(v as T) as Self
+            self.v = v;
+        end
+
+        function pair of U(other as U) as Pair of (T, U)
+            return new Pair of (T, U)(self.v, other);
+        end
+    end
+end
+
+record Pair of (A, B)(first as A, second as B)
+end
+
+open class Maker
+    public
+        var made as Int = 0;
+    end
+
+    public
+        function wrap of U(x as U) as Box of U
+            self.made += 1;
+            return new Box of U(x);
+        end
+
+        function first of U(a as U, b as U) as U
+            return a;
+        end
+
+        static function boxed of U(x as U) as Box of U
+            return new Box of U(x);
+        end
+    end
+end
+
+class Child inherits Maker
+end
+
+function lift of U(x as U) as Box of U
+    return new Box of U(x);
+end
+
+var maker = new Maker();
+// The types written
+echo! maker.wrap of Int(5).v;
+echo! maker.wrap of String("five").v;
+echo! maker.first of Int(1, 2);
+echo! Maker.boxed of Bool(true).v;
+// The types read off the values
+echo! maker.wrap(6).v + maker.wrap(7).v;
+echo! maker.wrap("six").v;
+echo! Maker.boxed(2.5).v;
+echo! new Maker().wrap(3).v;
+echo! new Child().wrap(4).v;
+var both = maker.wrap(1).pair("one");
+echo! "${both.first} ${both.second}";
+echo! maker.wrap of Int(8).pair of Bool(false).second;
+// A free function of the same kind
+echo! lift(9).v;
+echo! lift of String("nine").v;
+// A copy that needs another copy
+echo! maker.wrap(maker.wrap(10)).v.v;
+echo! maker.made;

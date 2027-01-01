@@ -256,6 +256,8 @@ enum ExprKind
     define Old(inner as Expr);                          // old(x)
     define TryCall(inner as Expr);                      // try f()
     define Generic(name as String, types as Array of TypeRef);
+    // "value.name of T": a generic method with its types written
+    define Applied(owner as Expr, name as String, types as Array of TypeRef);
     define ListOf(items as Array of Expr);              // [1, 2]
     define TupleOf(items as Array of Expr);             // (1, "a")
     define MapOf(keys as Array of Expr, values as Array of Expr);
@@ -296,6 +298,7 @@ enum ExprKind
             case Old(inner) => "(old ${inner.describe()})";
             case TryCall(inner) => "(try ${inner.describe()})";
             case Generic(name, types) => "(generic ${name}" + writtenTypes(types) + ")";
+            case Applied(owner, name, types) => "(applied ${owner.describe()} ${name}" + writtenTypes(types) + ")";
             case ListOf(items) => "(array" + written(items) + ")";
             case TupleOf(items) => "(tuple" + written(items) + ")";
             case MapOf(keys, values) => "(map" + writtenPairs(keys, values) + ")";
@@ -731,6 +734,10 @@ class MethodDecl
     end
 end
 
+// A generic method taken out of the class "owner" (Generics.nw)
+record MethodTemplate(owner as String, method as MethodDecl, isStatic as Bool)
+end
+
 // A class. A record, a struct and a case of an enum are classes too
 class ClassDecl
     public
@@ -949,6 +956,28 @@ class ProgramTree
         property task as ClassDecl? = null;
         // Functions copied for the types of each call (Desugar.nw)
         property templates as Array of FunctionDecl = [];
+        // Generic classes and interfaces, and the generic methods that name one
+        // with their own types: copied late, once a call says the types
+        property classTemplates as Array of ClassDecl = [];
+        property faceTemplates as Array of InterfaceDecl = [];
+        property methodTemplates as Array of MethodTemplate = [];
+
+        function keepTemplates(classes_ as Array of ClassDecl, faces as Array of InterfaceDecl)
+            self.classTemplates = classes_;
+            self.faceTemplates = faces;
+        end
+
+        // Generic functions that name a generic class with their own types
+        property typedTemplates as Array of FunctionDecl = [];
+
+        function addTypedTemplate(one as FunctionDecl)
+            self.typedTemplates.add(one);
+        end
+
+        function addMethodTemplate(one as MethodTemplate)
+            self.methodTemplates.add(one);
+        end
+
         // Of those copies: what an error inside one says after it (Prepare.nw)
         property notes as Map of (String, String) = [:];
 

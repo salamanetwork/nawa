@@ -18,9 +18,12 @@ import Classes;
 import Native;
 
 const COPY_LIMIT = 500;     // Copies of all the functions together
+// Rounds of checking that ask for copies of generic methods: a guard against a
+// chain that never ends
+const ROUND_LIMIT = 16;
 
 // What is written in the place of a node the checker pointed at. "kind" is
-// "call", "spawn" or "loop"
+// "call", "member", "spawn" or "loop"
 record Change(node as Expr, kind as String, name as String, nothing as Bool, line as Int)
 end
 
@@ -55,6 +58,14 @@ class Rewrite inherits Walker
                     case Call(callee, args) then
                         if change.kind == "call" then
                             return node(ExprKind.Call(node(ExprKind.Name(change.name)), args));
+                        end
+                    case Applied(owner, name, types) then
+                        if change.kind == "member" then
+                            return node(ExprKind.Member(owner, change.name));
+                        end
+                    case Member(owner, name) then
+                        if change.kind == "member" then
+                            return node(ExprKind.Member(owner, change.name));
                         end
                     case Spawn(work) then
                         if change.kind == "spawn" then
@@ -174,6 +185,55 @@ function rewriteProgram(program as ProgramTree, walk as Walker, done as Set of S
     end
 end
 
+// A copy of the generic method "plain" of the class "owner", added to it
+function methodCopy(program as ProgramTree, owner as String, plain as String, isStatic as Bool,
+                    name as String, request as Request) as String
+    var target as ClassDecl? = null;
+    for c in program.classes do
+        if c.name == owner then
+            target = c;
+        end
+    end
+    var source as MethodDecl? = null;
+    for one in program.methodTemplates do
+        if one.owner == owner and one.method.code.name == plain and one.isStatic == isStatic then
+            source = one.method;
+        end
+    end
+    if source == null and target != null then
+        var methods = target.methods;
+        if isStatic then
+            methods = target.staticMethods;
+        end
+        for m in methods do
+            if m.code.name == plain then
+                source = m;
+            end
+        end
+    end
+    if target == null or source == null then
+        return "line ${request.line}: no generic method '${owner}.${plain}'";
+    end
+    var copy = concrete(source.code, name, request);
+    var late = lateCopies(program, copy);
+    if late != "" then
+        return late;
+    end
+    var method = new MethodDecl(copy, source.visible);
+    if isStatic then
+        target.addStaticMethods(method);
+    else
+        target.addMethods(method);
+    end
+    var shown as Array of String = [];
+    for i in 0..<request.names.length do
+        shown.add("${request.names[i]} is ${writtenAs(request.types[i])}");
+    end
+    program.addNote(name, " (in '${plain}' where ${wordsJoined(shown, " and ")}, "
+        + "called at line ${request.line % 1000000})");
+    return "";
+end
+
 // One concrete function for one set of types
 function concrete(template as FunctionDecl, name as String, request as Request) as FunctionDecl
     var made = copyOfFunction(template);
@@ -285,6 +345,7 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
     end
     var made as Map of (String, String) = [:];      // Types asked, and the copy
     var loops = 0;
+    var rounds = 0;
     var done = new Set of String(); // Checked, and not to be checked again
     var before as Globals? = null;  // What the round before found out
     while true do
@@ -319,6 +380,16 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
         end
         var changes as Array of Change = [];
         var tasks as Array of Request = [];
+        var ofMethods = false;
+        for request in globals.requests do
+            ofMethods = ofMethods or request.template.startsWith("method|");
+        end
+        if ofMethods then
+            rounds += 1;
+            if rounds > ROUND_LIMIT then
+                return "line ${globals.requests[0].line}: the types of generic calls do not settle; write them with 'of'";
+            end
+        end
         for request in globals.requests do
             if request.template == "for in channel" then
                 changes.add(new Change(request.node, "loop", "", false, request.line));
@@ -334,6 +405,31 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
                 key += " ${request.names[i]}:${request.types[i].describe()}";
             end
             var name = made[key] ?? "";
+            if request.template.startsWith("method|") then
+                var parts = request.template.split("|");
+                var owner = parts[1];
+                var isStatic = parts[2] == "true";
+                var plain = parts[3];
+                if name == "" then
+                    if made.length >= COPY_LIMIT then
+                        return "line ${request.line}: '${owner}.${plain}' keeps making new types";
+                    end
+                    var number = made.length;
+                    if stable then
+                        number = numberOf(key);
+                    end
+                    name = "${plain}#${number}";
+                    var wrong_ = methodCopy(program, owner, plain, isStatic, name, request);
+                    if wrong_ != "" then
+                        return wrong_;
+                    end
+                    // The class is checked again, with its new method
+                    done.remove("class ${owner}");
+                    made[key] = name;
+                end
+                changes.add(new Change(request.node, "member", name, false, request.line));
+                continue;
+            end
             if name == "" then
                 if made.length >= COPY_LIMIT then
                     return "line ${request.line}: '${request.template}' keeps making new types";
@@ -356,6 +452,10 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
                     return "no such template";
                 end
                 var copy = concrete(source, name, request);
+                var late = lateCopies(program, copy);
+                if late != "" then
+                    return late;
+                end
                 var shown as Array of String = [];
                 for p in copy.params do
                     shown.add("${p.name} is ${writtenAs(p.kind)}");

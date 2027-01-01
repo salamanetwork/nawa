@@ -131,7 +131,7 @@ import Nawa.IO; var a = [1]; var l as List = a;
 ---
 import Nawa.IO; function take(a as A) as Void end open class A public function A() as Self self.f(); end open function f() as Void end end end
 ---
-import Nawa.IO; class Box of T public var item as T? = null; end end function make of T(v as T) as Box of T return new Box of T(); end  var b = make(1);
+import Nawa.IO; class Box of T public var item as T? = null; end end function keep of T(v as Box of T) as Box of T return v; end  var b = keep(new Box of Int());
 ---
 import Nawa.IO; record Box of T(value as T); function f of T() as T? return null; end echo! f();
 ---
@@ -246,8 +246,6 @@ import Nawa.IO; var v as Any = "a"; echo! v.length;
 import Nawa.IO; function f(x as Number) as Void end f(true);
 ---
 import Nawa.IO; enum Gender as String define N as "None"; define M as "Male"; end echo! Gender.X;
----
-import Nawa.IO; record Box of T(value as T); function f of T(a as T) as Box of T return new Box of T(a); end var b = f(1);
 ---
 import Nawa.IO; if true then else if false then
 ---

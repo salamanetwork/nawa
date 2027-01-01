@@ -2761,3 +2761,143 @@ interface I function h() as Int; end
 extend I function g() as Int return 1; end end
 function main()
 end
+---
+// 'M.wrap' takes 1 type(s)
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().wrap of (Int, Int)(1);
+end
+---
+// expected String, found Int
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().wrap of String(1);
+end
+---
+// 'hidden' is private in 'M'
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().hidden of Int(1);
+end
+---
+// cannot tell what 'U' is in this call of 'M.wrap'
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().wrap(null);
+end
+---
+// 'M.num' needs U to be Number; String is not
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().num("a");
+end
+---
+// 'M' has no generic method 'nope'
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    new M().nope of Int(1);
+end
+---
+// a generic method cannot be a value
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) as Self self.v = v; end
+    end
+end
+class M
+    private
+        function hidden of U(x as U) as Box of U return new Box of U(x); end
+    end
+    public
+        function wrap of U(x as U) as Box of U return new Box of U(x); end
+        function num of U as Number(x as U) as Box of U return new Box of U(x); end
+    end
+end
+function main()
+    var f = new M().wrap;
+end

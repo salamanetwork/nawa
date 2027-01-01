@@ -2089,6 +2089,101 @@ class Checker inherits Rules
             if f == null then
                 throw new CheckError("no such template");
             end
+            self.askFor(e, name, name, f, args);
+        end
+
+        // The generic method "name" of the class "owner" or of a parent
+        function genericMethod(owner as String, name as String, isStatic as Bool) as MethodTemplate?
+            var current = owner;
+            while current != "" do
+                for one in self.globals.methodTemplates do
+                    if one.owner == current and one.method.code.name == name and one.isStatic == isStatic then
+                        return one;
+                    end
+                end
+                var info = self.globals.classes[current];
+                if info == null then
+                    return null;
+                end
+                var methods = info.def.methods;
+                if isStatic then
+                    methods = info.def.staticMethods;
+                end
+                for m in methods do
+                    if m.code.name == name then
+                        if m.code.generics.length == 0 then
+                            return null;
+                        end
+                        return new MethodTemplate(current, m, isStatic);
+                    end
+                end
+                if isStatic then
+                    return null;
+                end
+                current = self.globals.parentOf(current);
+            end
+            return null;
+        end
+
+        // A call of a generic method that takes a copy. "written" are the
+        // types after "of"; when there are none the values say them
+        function askMethod(node_ as Expr, found as MethodTemplate, args as Array of Arg,
+                           written as Array of TypeRef) as Void throws CheckError
+            var f = found.method.code;
+            var info = self.globals.classes[found.owner];
+            if info == null then
+                throw new CheckError("unknown class '${found.owner}'");
+            end
+            self.privateCheck(info.def, found.method.visible, f.name);
+            if self.restricted then
+                throw new CheckError("an 'open' constructor cannot call methods");
+            end
+            var key = "method|${found.owner}|${found.isStatic}|${f.name}";
+            var shown = "${found.owner}.${f.name}";
+            if written.length == 0 then
+                self.askFor(node_, key, shown, f, args);
+                return;
+            end
+            if written.length != f.generics.length then
+                throw new CheckError("'${shown}' takes ${f.generics.length} type(s)");
+            end
+            for i in 0..<written.length do
+                var ty = self.resolve(written[i]);
+                self.checkBounds(f, f.generics[i], ty, shown);
+            end
+            self.request(node_, key, f.generics, written);
+            throw new CheckError("the types of this call of '${shown}' are not known yet");
+        end
+
+        function checkBounds(f as FunctionDecl, generic as String, found as Ty, name as String)
+                as Void throws CheckError
+            for bounded in f.bounds do
+                var parts = bounded.split(":");
+                if parts[0] != generic then
+                    continue;
+                end
+                if not self.isOne(found, parts[1]) then
+                    throw new CheckError("'${name}' needs ${generic} to be ${parts[1]}; ${found.show()} is not");
+                end
+            end
+        end
+
+        function request(node_ as Expr, template as String, names as Array of String,
+                         types as Array of TypeRef)
+            var again = false;
+            for r in self.globals.requests do
+                if r.node == node_ then
+                    again = true;
+                end
+            end
+            if not again then
+                self.globals.addRequest(new Request(node_, template, names, types, self.line));
+            end
+        end
+
+        // "key" names the template in the request, "name" in messages
+        function askFor(e as Expr, key as String, name as String, f as FunctionDecl,
+                        args as Array of Arg) as Void throws CheckError
             var ordered = orderArgs(f, args);
             var signature = new Checker(self.globals, null);
             signature.generics = f.generics;
@@ -2113,7 +2208,14 @@ class Checker inherits Rules
                     types.add(writtenType(found));
                     continue;
                 end
-                var ty = signature.resolve(param.kind);
+                var start = Ty.TVoid;
+                var ty as Ty = start;
+                try
+                    ty = signature.resolve(param.kind);
+                catch failed as CheckError
+                    // "x as Box of T": the types cannot be read off the value yet
+                    throw new CheckError("write the types: ${name} of ...(...)");
+                end
                 if mentions(ty) and not isNullValue(value) then
                     var found = self.argumentType(value, ty, bound);
                     unify(ty, found, bound);
@@ -2124,27 +2226,11 @@ class Checker inherits Rules
                 if found == null then
                     throw new CheckError("cannot tell what '${generic}' is in this call of '${name}'");
                 end
-                for bounded in f.bounds do
-                    var parts = bounded.split(":");
-                    if parts[0] != generic then
-                        continue;
-                    end
-                    if not self.isOne(found, parts[1]) then
-                        throw new CheckError("'${name}' needs ${generic} to be ${parts[1]}; ${found.show()} is not");
-                    end
-                end
+                self.checkBounds(f, generic, found, name);
                 names.add(generic);
                 types.add(writtenType(found));
             end
-            var again = false;
-            for r in self.globals.requests do
-                if r.node == e then
-                    again = true;
-                end
-            end
-            if not again then
-                self.globals.addRequest(new Request(e, name, names, types, self.line));
-            end
+            self.request(e, key, names, types);
             throw new CheckError("the types of this call of '${name}' are not known yet");
         end
 
@@ -3124,6 +3210,9 @@ class Checker inherits Rules
             end
             var found = info.field(name);
             if found == null then
+                if self.genericMethod(info.def.name, name, false) != null then
+                    throw new CheckError("a generic method cannot be a value: write a function value");
+                end
                 throw new CheckError("no field '${name}' in '${info.def.name}'");
             end
             self.privateCheck(found.owner, found.field.visible, name);
@@ -3195,6 +3284,24 @@ class Checker inherits Rules
                             return Ty.TOptional(Ty.TEnum(owner));
                         end
                     end
+                else
+            end
+            match callee.kind
+                case Applied(object, name, types) then
+                    var owner = self.typeName(object);
+                    var isStatic = owner != "";
+                    if not isStatic then
+                        var t = self.typeOf(object);
+                        if t.tag() != "Object" then
+                            throw new CheckError("${t.show()} has no generic method '${name}'");
+                        end
+                        owner = t.name();
+                    end
+                    var found = self.genericMethod(owner, name, isStatic);
+                    if found == null then
+                        throw new CheckError("'${owner}' has no generic method '${name}'");
+                    end
+                    self.askMethod(callee, found, args, types);
                 else
             end
             if self.isValueCall(callee) then
@@ -3331,6 +3438,11 @@ class Checker inherits Rules
                             end
                         end
                         if f == null then
+                            var generic = self.genericMethod(owner, name, true);
+                            if generic != null then
+                                var none as Array of TypeRef = [];
+                                self.askMethod(callee, generic, args, none);
+                            end
                             throw new CheckError("'${owner}' has no static '${name}'");
                         end
                     else if isSuper(object) then
@@ -3382,6 +3494,11 @@ class Checker inherits Rules
                             if at < 0 then
                                 if name == "release" and info.def.name.startsWith("ForeignSlice of ") then
                                     throw new CheckError("memory that C owns is not freed by NAWA (a ForeignSlice has no release)");
+                                end
+                                var generic = self.genericMethod(info.def.name, name, false);
+                                if generic != null then
+                                    var none as Array of TypeRef = [];
+                                    self.askMethod(callee, generic, args, none);
                                 end
                                 throw new CheckError("no method '${name}' in '${info.def.name}'");
                             end

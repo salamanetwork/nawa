@@ -540,6 +540,21 @@ function desugarProgram(program as ProgramTree) as String
             boxFunction(m.code);
         end
     end
+    // What is copied later is made ready now too
+    for f in program.typedTemplates do
+        boxFunction(f);
+    end
+    for one in program.methodTemplates do
+        boxFunction(one.method.code);
+    end
+    for c in program.classTemplates do
+        for m in c.methods do
+            boxFunction(m.code);
+        end
+        for m in c.staticMethods do
+            boxFunction(m.code);
+        end
+    end
     // A function with constraints or untyped parameters cannot be checked once
     // for all types, so it leaves the list; the checker copies it for each call
     var templates as Array of FunctionDecl = [];
@@ -556,6 +571,9 @@ function desugarProgram(program as ProgramTree) as String
         else
             plain.add(f);
         end
+    end
+    for f in program.typedTemplates do
+        templates.add(f);
     end
     program.templates = templates;
     program.functions = plain;
