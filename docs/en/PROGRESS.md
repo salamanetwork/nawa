@@ -31,8 +31,16 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | Several constructors, each extra one starting with `self(...)` | Done; not for generic classes | `237553a` |
 | Imports (IMPORTS.md) | Done except explicit re-export | `4090861` |
 | Extension activation | Done: own file and direct imports; re-export not yet | `45696d2` |
-| Module extensions (`extend module`), generic and static extensions | Open | |
+| `extend module`: constants and functions of a standard module | Done | `15f2671` |
+| `+=` and the like with the operators of a class | Done | `d00a3aa` |
+| Generic and static extensions, extension method references | Open | |
 | Collections, remaining operators, callbacks, RFCs (NACS, NMBA), measurements, final report | Open | |
+
+Measured on the same machine (2 cores), building the sources of `032c4eb` with the front end of
+`032c4eb` and with that of `d00a3aa`: `selfhost/module.nw` 45 to 48 s and 44 s, 404 MB at the most;
+`examples/everything.nw` 2.5 s and 2.7 s, 103 MB. The front end grew from 11.86 to 12.11 MB. CI
+jobs on `a1582a3` took 93 and 104 minutes, longer than before; the cause has not been looked into.
+Inference rounds and specialization counts are not measured yet.
 
 Deliberate differences from the front end in Rust: it refuses `as` on a standard module, reads no
 new syntax, and refuses a typed call without `of` that this front end now reads from the values.
