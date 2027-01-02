@@ -75,6 +75,8 @@ class Parser
         var visibility_ as String = "";
         var began as Int = -1;              // First token of the declaration being read
         var gaveType as Bool = false;      // Did the last signature write "as ..."?
+        var getAccess as String = "";       // A "get" narrowed below its property
+        var ownAccess as Array of String = []; // Accessors whose section does not decide them
         var tokens as Array of Token = [];  // Always ends with Eof
         var pos as Int = 0;                 // The next token to read
         var depth as Int = 0;               // How deep we are inside the code
@@ -1894,7 +1896,11 @@ class Parser
                             made.addGuarded(made.statics[i].name);
                         end
                         for i in methods..<made.methods.length do
-                            made.addGuarded(made.methods[i].code.name);
+                            // "with private get" stays private in here too
+                            var named = made.methods[i].code.name;
+                            if not self.ownAccess.contains("${made.name}.${named}") then
+                                made.addGuarded(named);
+                            end
                         end
                         for i in staticMethods..<made.staticMethods.length do
                             made.addGuarded(made.staticMethods[i].code.name);
@@ -2104,9 +2110,11 @@ class Parser
             var setFollows = self.peek(1) == TokenKind.Ident("set") or not self.onNewLine();
             // "with private set", "with public get and private set;"
             var withWords = self.isName("with") and self.isAccess(1);
+            var reading = "";       // "private" or "protected" get
             if withWords then
                 self.advance();
                 var chosen = self.accessors(visible);
+                reading = self.getAccess;
                 init = chosen == "init";
                 if not init then
                     narrowed = chosen;
@@ -2132,7 +2140,14 @@ class Parser
                 self.semicolon();
                 var get = accessor("get", name, kind, line);
                 get.body = [new Stmt(line, StmtKind.ReturnWith([own]))];
-                into.addMethods(new MethodDecl(get, visible, isOpen, overrides));
+                var getter = new MethodDecl(get, visible and reading == "", isOpen and reading != "private",
+                                            overrides);
+                if reading == "protected" then
+                    into.addGuarded(get.name);
+                else if reading == "private" then
+                    self.ownAccess.add("${into.name}.${get.name}");
+                end
+                into.addMethods(getter);
                 if not init then
                     var set_ = accessor("set", name, kind, line);
                     set_.body = [new Stmt(line, StmtKind.Assign(own, "Set", node(ExprKind.Name("value"))))];
@@ -2142,6 +2157,8 @@ class Parser
                     end
                     if narrowed == "protected" then
                         into.addGuarded(set_.name);
+                    else if narrowed == "private" then
+                        self.ownAccess.add("${into.name}.${set_.name}");
                     end
                     into.addMethods(setter);
                 end
@@ -2241,6 +2258,31 @@ class Parser
                 or next == TokenKind.Ident("set") or next == TokenKind.Ident("init");
         end
 
+        // public 2, protected 1, private 0
+        function level(access as String) as Int
+            if access == "public" then
+                return 2;
+            else if access == "protected" then
+                return 1;
+            end
+            return 0;
+        end
+
+        // The property's own visibility, as its section says it
+        function ownLevel() as String
+            if self.visibility_ == "" then
+                return "public";
+            end
+            return self.visibility_;
+        end
+
+        // An accessor may be as open as its property or narrower, not wider
+        function noWider(access as String, which as String) throws ParseError
+            if access != "" and self.level(access) > self.level(self.ownLevel()) then
+                throw self.fail("'${access} ${which}' cannot be wider than the property, which is ${self.ownLevel()}");
+            end
+        end
+
         // What follows "with" in a property: "get", "set" or "init", each with
         // an access word before it or not, joined by "and" or ",". Gives what
         // the set is narrowed to ("private", "protected", "" or "init")
@@ -2248,6 +2290,7 @@ class Parser
             var seenGet = false;
             var seenSet = false;
             var narrowed = "";
+            self.getAccess = "";
             while true do
                 var access = "";
                 if self.word("public") then
@@ -2268,10 +2311,8 @@ class Parser
                         throw self.fail("the set of the property is written twice");
                     end
                     seenSet = true;
-                    if access == "public" and not visible then
-                        throw self.fail("'public set' cannot be wider than the property, which is private");
-                    end
-                    if access == "private" or access == "protected" then
+                    self.noWider(access, "set");
+                    if access != "" and self.level(access) < self.level(self.ownLevel()) then
                         narrowed = access;
                     end
                 else if self.isName("get") then
@@ -2279,12 +2320,9 @@ class Parser
                         throw self.fail("the get of the property is written twice");
                     end
                     seenGet = true;
-                    // The get is as visible as the property: no narrower, no wider
-                    if access == "public" and not visible then
-                        throw self.fail("'public get' cannot be wider than the property, which is private");
-                    end
-                    if access == "protected" or (access == "private" and visible) then
-                        throw self.fail("only the set of a property can be narrowed");
+                    self.noWider(access, "get");
+                    if access != "" and self.level(access) < self.level(self.ownLevel()) then
+                        self.getAccess = access;
                     end
                 else
                     throw self.fail("expected 'get', 'set' or 'init'");

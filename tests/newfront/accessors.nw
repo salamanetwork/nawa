@@ -36,3 +36,38 @@ var p = new Person(5);
 p.grow();
 echo! "${p.a} ${p.b} ${p.c} ${p.d} ${p.e} ${p.f}";
 echo! new Empty().n;
+
+// A narrowed "get": the class and its children read it, others may only set it
+open class Account
+    public
+        property secret as Int = 10 with protected get;
+        property code as Int = 4 with private get and private set;
+
+        function same(other as Account) as Bool
+            return other.code == self.code;
+        end
+    end
+    protected
+        property step as Int = 2 with protected get and private set;
+        property kept as Int = 8 with protected get;
+
+        function move() as Void
+            self.step += 1;
+        end
+    end
+end
+
+class Savings inherits Account
+    public
+        function total() as Int
+            self.move();
+            self.kept += 1;
+            return self.secret + self.step + self.kept;
+        end
+    end
+end
+
+var account = new Savings();
+account.secret = 20;
+echo! account.total();
+echo! account.same(new Account());

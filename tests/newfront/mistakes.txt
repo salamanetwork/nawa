@@ -2929,11 +2929,14 @@ end
 function main()
 end
 ---
-// only the set of a property can be narrowed
+// 'a' is private in 'C'
 class C
     public
-        property a as Int with private get;
+        property a as Int = 0 with private get;
     end
+end
+function read() as Int
+    return new C().a;
 end
 function main()
 end
@@ -3080,4 +3083,62 @@ function make of T(v as T) as Int
 end
 function main()
     var x = make(1);
+end
+---
+// 'a' is protected in 'C'
+class C
+    public
+        property a as Int = 0 with protected get;
+    end
+end
+function read() as Int
+    return new C().a;
+end
+function main()
+end
+---
+// 'a' is private in 'C'
+open class C
+    public
+        property a as Int = 0 with private get and protected set;
+    end
+end
+class D inherits C
+    public
+        function read() as Int return self.a; end
+    end
+end
+function main()
+end
+---
+// setting 'a' is private in 'C'
+open class C
+    protected
+        property a as Int = 0 with private set;
+    end
+end
+class D inherits C
+    public
+        function write() self.a = 1; end
+    end
+end
+function main()
+end
+---
+// 'public get' cannot be wider than the property, which is private
+class C
+    private
+        property a as Int = 0 with public get;
+    end
+end
+function main()
+end
+---
+// 'protected set' cannot be wider than the property, which is private
+class C
+    private
+        property a as Int = 0 with protected set;
+    end
+end
+function main()
 end

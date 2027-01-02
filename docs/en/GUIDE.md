@@ -632,7 +632,9 @@ constructor, and then goes on. So no constructor can leave a field without a val
 - The extra ones take their values plainly (no `ref`, `take`, `mut` or `borrow`).
 
 Accessors may also follow `with`: `with private set`, `with public get and private set`, or
-`with public get, private set` (either order). Only the `set` can be narrower than the property.
+`with public get, private set` (either order). Either accessor can be narrower than the property,
+never wider: `with protected get` lets only the class and its children read it. An accessor that is
+not written keeps the property's own visibility.
 
 Constraints may be joined with `and`, and classes and records check them too. `Iterable` (arrays,
 lists, strings) and `Stringifiable` (anything that has a value) are also constraints.

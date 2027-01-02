@@ -624,7 +624,9 @@ constructor أن يترك حقلًا بلا قيمة.
 - الإضافية تأخذ قيمها بشكل عادي (دون `ref` أو `take` أو `mut` أو `borrow`).
 
 ويجوز أن تأتي الـ accessors بعد `with`، مثل `with private set` أو `with public get and private set` أو
-`with public get, private set` (بأي ترتيب). ولا يُضيَّق عن مستوى الخاصية إلا `set`.
+`with public get, private set` (بأي ترتيب). ويجوز أن يكون أي من الاثنين أضيق من الخاصية، لا أوسع منها:
+فمع `with protected get` لا يقرؤها إلا الـ class وأبناؤه. والـ accessor الذي لا يُكتب يبقى بمستوى
+الخاصية نفسها.
 
 ويجوز جمع القيود بـ `and`، وتُفحص قيود الـ classes والـ records أيضًا. و`Iterable` (المصفوفات والقوائم
 والنصوص) و`Stringifiable` (كل ما له قيمة) قيدان كذلك.
