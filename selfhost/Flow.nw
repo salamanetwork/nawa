@@ -181,7 +181,7 @@ function isConstant(e as Expr) as Bool
         case NullValue then
             return true;
         case Unary(op, value) then
-            return op == "Neg" and match value.kind
+            return (op == "Neg" or op == "Plus") and match value.kind
                 case IntValue(number) => true;
                 case FloatValue(number) => true;
                 case DecimalValue(number) => true;

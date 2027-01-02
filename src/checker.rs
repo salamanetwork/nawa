@@ -2098,7 +2098,7 @@ impl<'a> Checker<'a> {
     fn check_pattern(&self, subject: &Ty, value: &Expr) -> Checked {
         let fixed = match value {
             Expr::Int(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
-            Expr::Unary(UnaryOp::Neg, inner) => matches!(**inner, Expr::Int(_)),
+            Expr::Unary(UnaryOp::Neg | UnaryOp::Plus, inner) => matches!(**inner, Expr::Int(_)),
             Expr::Field(object, _) => self.type_name(object)
                 .map_or(false, |n| self.globals.enums.contains_key(n)),
             Expr::Name(name) => {
@@ -2953,6 +2953,7 @@ impl<'a> Checker<'a> {
                     (UnaryOp::Not, Ty::Bool) => Ty::Bool,
                     (UnaryOp::Neg, t @ (Ty::Int | Ty::Float | Ty::Decimal)) => t,
                     (UnaryOp::BitNot, t @ (Ty::Int | Ty::ULong)) => t,
+                    (UnaryOp::Plus, t @ (Ty::Int | Ty::ULong | Ty::Float | Ty::Decimal)) => t,
                     (_, t) => return Err(format!("this operator does not work on {t}")),
                 }
             }
@@ -3393,7 +3394,7 @@ fn is_constant(e: &Expr) -> bool {
     match e {
         Expr::Int(_) | Expr::Float(_) | Expr::Decimal(_) | Expr::Str(_) | Expr::Char(_) | Expr::Bool(_) => true,
         Expr::Null => true,
-        Expr::Unary(UnaryOp::Neg, inner) => {
+        Expr::Unary(UnaryOp::Neg | UnaryOp::Plus, inner) => {
             matches!(**inner, Expr::Int(_) | Expr::Float(_) | Expr::Decimal(_))
         }
         Expr::Array(items) => items.iter().all(is_constant),

@@ -359,7 +359,7 @@ impl Parser {
             Some(t) => t,
             None => {
                 let literal = match &value {
-                    Expr::Unary(UnaryOp::Neg, inner) => &**inner,
+                    Expr::Unary(UnaryOp::Neg | UnaryOp::Plus, inner) => &**inner,
                     other => other,
                 };
                 let name = match literal {
@@ -1802,7 +1802,7 @@ impl Parser {
 
     // Every operand passes here; the count goes down where the expression ends
     fn unary(&mut self) -> Parsed<Expr> {
-        let chained = matches!(self.peek(0), T::Minus | T::Tilde | T::Keyword(K::Try));
+        let chained = matches!(self.peek(0), T::Minus | T::Plus | T::Tilde | T::Keyword(K::Try));
         if chained {
             self.deeper()?;
         }
@@ -1813,6 +1813,9 @@ impl Parser {
                 return Ok(Expr::Int(i64::MIN));
             }
             Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)))
+        } else if self.eat(T::Plus) {
+            // "+x" is x itself, for numbers only
+            Ok(Expr::Unary(UnaryOp::Plus, Box::new(self.unary()?)))
         } else if self.eat(T::Tilde) {
             Ok(Expr::Unary(UnaryOp::BitNot, Box::new(self.unary()?)))
         } else if self.keyword(K::Try) {

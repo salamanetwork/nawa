@@ -1487,7 +1487,7 @@ class Parser
                 var literal = value;
                 match value.kind
                     case Unary(op, inner) then
-                        if op == "Neg" then
+                        if op == "Neg" or op == "Plus" then
                             literal = inner;
                         end
                     else
@@ -2641,6 +2641,11 @@ class Parser
                 end
                 self.deeper();
                 return self.made(node(ExprKind.Unary("Neg", self.unary())), from);
+            end
+            // "+x" is x itself, for numbers only
+            if self.eat("Plus") then
+                self.deeper();
+                return self.made(node(ExprKind.Unary("Plus", self.unary())), from);
             end
             if self.eat("Tilde") then
                 self.deeper();

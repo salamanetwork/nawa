@@ -754,7 +754,7 @@ class Ownership inherits Walker
                 case BoolValue(value) => true;
                 case CharValue(value) => true;
                 case NullValue => true;
-                case Unary(op, value) => op == "Neg" and self.literal(value);
+                case Unary(op, value) => (op == "Neg" or op == "Plus") and self.literal(value);
                 else => false;
             end;
         end

@@ -36,4 +36,9 @@ function main() as Void
     echo! total.amount;
     echo! wallet.held.amount;
     echo! wallet.saved.amount;
+    // "+x" is x itself
+    var five = 5;
+    var half = -2.5;
+    const THREE = +3;
+    echo!("${+five} ${+half} ${five + +five} ${-+five} ${THREE}");
 end

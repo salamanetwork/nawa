@@ -2137,7 +2137,12 @@ impl<'a> Builder<'a> {
                 let r = self.expression(inner)?;
                 let r = self.sure(r);
                 let ty = self.type_of(r);
+                // "+x" does nothing when it runs
+                if *op == UnaryOp::Plus {
+                    return matches!(ty, Type::I64 | Type::U64 | Type::F64 | Type::Dec).then_some(Some(r));
+                }
                 let (op, fits) = match op {
+                    UnaryOp::Plus => return None,
                     UnaryOp::Not => (UnOp::Not, ty == Type::Bool),
                     UnaryOp::Neg => (UnOp::Neg, matches!(ty, Type::I64 | Type::F64 | Type::Dec)),
                     UnaryOp::BitNot => (UnOp::BitNot, ty == Type::I64),

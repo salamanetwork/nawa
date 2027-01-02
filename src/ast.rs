@@ -29,7 +29,7 @@ pub enum BinaryOp {
 
 // Operators with one side:  not x,  -x,  ~x.
 #[derive(Debug, Clone, PartialEq)]
-pub enum UnaryOp { Not, Neg, BitNot }
+pub enum UnaryOp { Not, Neg, BitNot, Plus }
 
 // One argument of a call.
 #[derive(Debug, Clone, PartialEq)]

@@ -257,7 +257,8 @@ fn broken_input_is_reported_where_it_is() {
         ("function main()\n    var a = 1\n        + 2\n        *\n        ;\nend\n", "w.nw:5:9: error: expected an expression"),
         ("function main()\n    var a = max(\n        1,\n        2\n    ;\nend\n", "w.nw:5:5: error: expected ')'"),
         ("function main()\n    var a = [\n        1,\n        2\n", "expected ']'"),
-        ("function main()\n    var a = 1\n        +\n        + 2;\nend\n", "w.nw:4:9: error: expected an expression"),
+        ("function main()\n    var a = 1\n        +\n        * 2;\nend\n", "w.nw:4:9: error: expected an expression"),
+        ("function main()\n    var a = 1\n        + ;\nend\n", "w.nw:3:11: error: expected an expression"),
         ("function main()\n    var s = \"a\n    b\";\nend\n", "w.nw:2:13: error: unterminated string"),
         ("function main()\n    if true then\n    else\n        if true then\n        end\n", "expected 'end'"),
     ];
@@ -266,6 +267,9 @@ fn broken_input_is_reported_where_it_is() {
             let err = refused(front, &scratch, source);
             assert!(err.contains(wanted), "{source}\n{err}");
         }
+        std::fs::write(scratch.join("p.nw"), "import Nawa.IO;\nfunction main()\n    var b = 2;\n    var a = 1\n        +\n        + b;\n    \
+                       echo! a;\n    echo! + b;\n    echo! +b * + 3 ** +2;\nend\n").unwrap();
+        assert_eq!(said(nawa(front, &scratch, &["p.nw"]).output().unwrap()), (Some(0), "3\n2\n18\n".into(), String::new()));
         // A nested "if" that is meant is not a mistake
         std::fs::write(scratch.join("n.nw"), "import Nawa.IO;\nfunction main()\n    if true then\n    else\n        if true then\n        \
                        end\n    end\n    echo! 1;\nend\n").unwrap();
@@ -311,14 +315,14 @@ fn the_repl_reads_an_input_over_several_lines() {
         repl.stdin.take().unwrap().write_all(typed.as_bytes()).unwrap();
         let (code, out, err) = said(repl.wait_with_output().unwrap());
         assert_eq!(code, Some(0), "{out}{err}");
-        // "+ 1" alone on its line is its own (wrong) input: the line before it
-        // was complete. Everything after it goes on as typed
-        assert!(out.contains("expected an expression"), "{out}");
+        // "+ 1" alone on its line is its own input (unary plus): the line before
+        // it was complete, so "n" stays 0. Everything after it goes on as typed
+        assert!(!out.contains("error"), "{out}");
         let results: Vec<&str> = out.lines()
             .filter_map(|l| l.rsplit(' ').next())
-            .filter(|l| ["200", "two", "lines", "2", "103", "0"].contains(l))
+            .filter(|l| ["1", "200", "two", "lines", "2", "103", "0"].contains(l))
             .collect();
-        assert_eq!(results, ["200", "two", "lines", "2", "103", "0"], "front {front:?}: {out}");
+        assert_eq!(results, ["1", "200", "two", "lines", "2", "103", "0"], "front {front:?}: {out}");
     }
 
     let _ = std::fs::remove_dir_all(&scratch);
