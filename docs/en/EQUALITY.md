@@ -57,5 +57,11 @@ A program that relied on the old answer writes `Memory.same`.
 
 ## Equality is not hashing
 
-Being comparable does not make a value a key: `Map` keys and `Set` items are still `Int`, `String`,
-`Char` and `Bool`. A class cannot define its own `==`.
+Being comparable does not make a value a key: `Map` keys and `Set` items are `Int`, `Float`,
+`String`, `Char`, `Bool` and plain enum values. Arrays, maps, records and objects are not keys. A
+class cannot define its own `==`.
+
+## `Float` keys
+
+`-0.0` and `0.0` are one key, kept as `0.0`. The infinities are ordinary keys. A `NaN` is never a
+key: adding, reading, asking for or removing one stops the program with `NaN cannot be a Map key`.

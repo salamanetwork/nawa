@@ -11,6 +11,7 @@ pub const MAP: usize = usize::MAX - 2; // Holds key, value, key, value, ...
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
     Int(i64),
+    Float(u64), // The bits, -0.0 written as 0.0; a NaN is never a key
     Str(crate::text::Text),
     Char(char),
     Bool(bool),
@@ -19,6 +20,8 @@ enum Key {
 fn key_of(value: &Value) -> Result<Key, String> {
     match value {
         Value::Int(v) => Ok(Key::Int(*v)),
+        Value::Float(v) if v.is_nan() => Err("NaN cannot be a Map key".into()),
+        Value::Float(v) => Ok(Key::Float(if *v == 0.0 { 0 } else { v.to_bits() })),
         Value::Str(v) => Ok(Key::Str(v.clone())),
         Value::Char(v) => Ok(Key::Char(*v)),
         Value::Bool(v) => Ok(Key::Bool(*v)),
@@ -145,7 +148,8 @@ impl Heap {
     }
 
     pub fn map_get(&mut self, map: usize, key: &Value) -> Result<Option<Value>, String> {
-        let place = self.maps.get(&map).and_then(|m| m.get(&key_of(key).ok()?)).copied();
+        let wanted = key_of(key)?;
+        let place = self.maps.get(&map).and_then(|m| m.get(&wanted)).copied();
         Ok(match place {
             Some(place) => Some(self.slots(map)?[place * 2 + 1].clone()),
             None => None,
@@ -154,6 +158,11 @@ impl Heap {
 
     pub fn map_set(&mut self, map: usize, key: Value, value: Value) -> Result<(), String> {
         let wanted = key_of(&key)?;
+        // "-0.0" and "0.0" are one key, and it is kept as "0.0"
+        let key = match key {
+            Value::Float(v) if v == 0.0 => Value::Float(0.0),
+            other => other,
+        };
         let next = self.slots(map)?.len() / 2;
         let place = *self.maps.entry(map).or_default().entry(wanted).or_insert(next);
         let fields = self.slots(map)?;

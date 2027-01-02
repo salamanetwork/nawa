@@ -324,7 +324,7 @@ open class Rules
                 end
                 var key = self.resolve(t.items[0]);
                 var value = self.resolve(t.items[1]);
-                if not oneOf(key, ["Int", "Str", "Char", "Bool", "Enum", "Param", "Sized"]) then
+                if not oneOf(key, ["Int", "Float", "Str", "Char", "Bool", "Enum", "Param", "Sized"]) then
                     throw new CheckError("${key.show()} cannot be a Map key");
                 end
                 return Ty.TMap(key, value);

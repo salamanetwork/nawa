@@ -146,6 +146,7 @@ function llvmDeclarations() as String
         "declare ptr @nawa_rt_split(ptr, ptr, i64)",
         "declare void @nawa_rt_map_get(ptr, i64, ptr)",
         "declare void @nawa_rt_map_set(ptr, i64, i64, i32)",
+        "declare i64 @nawa_rt_float_key(double, i64)",
         "declare zeroext i8 @nawa_rt_map_has(ptr, i64)",
         "declare zeroext i8 @nawa_rt_map_remove(ptr, i64)",
         "declare ptr @nawa_rt_map_items(ptr, i32)",
@@ -1857,12 +1858,20 @@ class LlvmFunction
             self.line("call void @nawa_rt_tuple_add(ptr ${tuple}, i32 ${number}, i64 ${given[0]}, i32 ${given[1]})");
         end
 
+        // A Map key as the runtime takes it
+        function mapKey(key_ as Int) as String throws NotYet
+            if self.kindOf(key_) == "f64" then
+                return self.temporary("call i64 @nawa_rt_float_key(double ${self.value(key_)}, i64 ${self.at})");
+            end
+            return self.pass(key_)[0];
+        end
+
         function setMap(map as String, key_ as Int, value as Int) throws NotYet
-            var k = self.pass(key_);
+            var k = self.mapKey(key_);
             self.holdIn = 1;        // The key is still to be given
             var v = self.pass(value);
             self.holdIn = 0;
-            self.line("call void @nawa_rt_map_set(ptr ${map}, i64 ${k[0]}, i64 ${v[0]}, i32 ${v[1]})");
+            self.line("call void @nawa_rt_map_set(ptr ${map}, i64 ${k}, i64 ${v[0]}, i32 ${v[1]})");
         end
 
         // A method of an array or a map, "for" copying one, and "split". False
@@ -1896,9 +1905,9 @@ class LlvmFunction
                 case "copy" then
                     self.line("${r} = call ptr @nawa_rt_copy(ptr ${first})");
                 case "Map.has", "Map.remove" then
-                    var key_ = self.pass(args[1]);
+                    var key_ = self.mapKey(args[1]);
                     var what = llvmLastName(name);
-                    var found = self.temporary("call zeroext i8 @nawa_rt_map_${what}(ptr ${first}, i64 ${key_[0]})");
+                    var found = self.temporary("call zeroext i8 @nawa_rt_map_${what}(ptr ${first}, i64 ${key_})");
                     if target >= 0 then
                         self.line("${r} = icmp ne i8 ${found}, 0");
                     end
@@ -3053,8 +3062,8 @@ class LlvmFunction
                         self.line("call void @nawa_rt_get(ptr ${x}, i64 ${self.value(key_)}, i64 ${self.at}, ptr %out)");
                         self.take(target);
                     else if kind.startsWith("map ") then
-                        var given = self.pass(key_);
-                        self.line("call void @nawa_rt_map_get(ptr ${x}, i64 ${given[0]}, ptr %out)");
+                        var given = self.mapKey(key_);
+                        self.line("call void @nawa_rt_map_get(ptr ${x}, i64 ${given}, ptr %out)");
                         self.take(target);
                     else
                         throw new NotYet("llvm: an item of ${kind}");

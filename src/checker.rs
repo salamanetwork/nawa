@@ -896,7 +896,7 @@ impl<'a> Checker<'a> {
                 return Err("write the key and value types: Map of (String, Int)".into());
             };
             let (key, value) = (self.resolve(key)?, self.resolve(value)?);
-            if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_) | Ty::Param(_) | Ty::Sized(_)) {
+            if !matches!(key, Ty::Int | Ty::Float | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_) | Ty::Param(_) | Ty::Sized(_)) {
                 return Err(format!("{key} cannot be a Map key"));
             }
             return Ok(Ty::Map(Box::new(key), Box::new(value)));
@@ -3006,7 +3006,7 @@ impl<'a> Checker<'a> {
                         .into());
                 };
                 let (key, value) = (self.type_of(first_key)?, self.type_of(first_value)?);
-                if !matches!(key, Ty::Int | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
+                if !matches!(key, Ty::Int | Ty::Float | Ty::Str | Ty::Char | Ty::Bool | Ty::Enum(_)) {
                     return Err(format!("{key} cannot be a Map key"));
                 }
                 if matches!(value, Ty::Void | Ty::Null) {

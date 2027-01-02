@@ -2786,7 +2786,7 @@ class Checker inherits Rules
                     end
                     var key = self.typeOf(keys[0]);
                     var value = self.typeOf(values[0]);
-                    if not oneOf(key, ["Int", "Str", "Char", "Bool", "Enum"]) then
+                    if not oneOf(key, ["Int", "Float", "Str", "Char", "Bool", "Enum"]) then
                         throw new CheckError("${key.show()} cannot be a Map key");
                     end
                     if oneOf(value, ["Void", "Null"]) then

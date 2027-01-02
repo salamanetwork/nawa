@@ -255,7 +255,7 @@ import Nawa.IO; echo! Math.abs(1);
 ---
 import Nawa.IO; echo! 1; var y as Bool = 2;
 ---
-import Nawa.IO; var m as Map of (Float, Int) = [:];
+import Nawa.IO; var m as Map of (Array of Int, Int) = [:];
 ---
 import Nawa.IO; var a = [1, true];
 ---

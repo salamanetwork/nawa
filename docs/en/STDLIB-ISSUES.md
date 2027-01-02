@@ -14,7 +14,7 @@ what was seen then; items marked "this milestone" have changed since.
 | 4 | Safe indexed access | Architectural limitation | `a[5]` is fatal by design; no `getOrNull` | M5 |
 | 5 | Checked arithmetic | Architectural limitation | overflow is fatal by design; no checked API | M3 |
 | 6 | Structural collection equality | Architectural limitation | `[1,2] == [1,2]` is refused | M5 |
-| 7 | Float keys and sets | Architectural limitation | `Float cannot be a Map key` | M5 |
+| 7 | Float keys and sets | Fixed: one zero, `NaN` refused (EQUALITY.md) | `Float cannot be a Map key` | M5 |
 | 8 | Generic functions and comparators | Already fixed | callbacks work; some `T` must still be written | M2/M4 |
 | 9 | Checked `Any` extraction and equality | Supported but misunderstood | `!=` in `requires` works; `x as Int` does not exist | M3 |
 | 10 | Operator overloading | Architectural limitation | `a + a` on a record is refused | M7 |

@@ -906,6 +906,16 @@ pub unsafe extern "C" fn nawa_rt_map_get(map: *const heap::Header, key: u64, to:
     give(to, heap::map_get(map, key))
 }
 
+/// A Float that is to be a Map key: "-0.0" is "0.0", and a NaN is a mistake.
+/// Gives the bits the map keeps
+#[no_mangle]
+pub extern "C" fn nawa_rt_float_key(key: f64, line: i64) -> u64 {
+    if key.is_nan() {
+        fail(line, "NaN cannot be a Map key");
+    }
+    if key == 0.0 { 0 } else { key.to_bits() }
+}
+
 #[no_mangle]
 pub extern "C" fn nawa_rt_map_set(map: *mut heap::Header, key: u64, bits: u64, present: u32) {
     heap::map_set(map, key, value(bits, present))

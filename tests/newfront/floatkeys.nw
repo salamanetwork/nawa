@@ -1,0 +1,16 @@
+// Float as a Map key and a Set item: one zero, and infinities
+import Nawa.IO;
+function main() as Void
+    var inf = 1.0 / 0.0;
+    var m = [1.5: "a", -0.0: "zero"];
+    m[0.0] = "Z";
+    m[inf] = "inf";
+    m[-inf] = "-inf";
+    echo! "${m.length} ${m[-0.0] ?? "?"} ${m[inf] ?? "?"} ${m[-inf] ?? "?"} ${m.has(1.5)} ${m.has(2.5)}";
+    echo! m;
+    echo! m == [0.0: "Z", 1.5: "a", -inf: "-inf", inf: "inf"];
+    echo! m.remove(-0.0);
+    var s = new Set of Float();
+    s.add(-0.0);
+    echo! "${s.add(0.0)} ${s.contains(0.0)} ${s.length}";
+end

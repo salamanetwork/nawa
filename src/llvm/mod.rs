@@ -114,6 +114,7 @@ declare ptr @nawa_rt_join(ptr, ptr, i64)
 declare ptr @nawa_rt_split(ptr, ptr, i64)
 declare void @nawa_rt_map_get(ptr, i64, ptr)
 declare void @nawa_rt_map_set(ptr, i64, i64, i32)
+declare i64 @nawa_rt_float_key(double, i64)
 declare zeroext i8 @nawa_rt_map_has(ptr, i64)
 declare zeroext i8 @nawa_rt_map_remove(ptr, i64)
 declare ptr @nawa_rt_map_items(ptr, i32)
@@ -1363,6 +1364,15 @@ impl Writer<'_> {
 
     // A value as the runtime takes it into a collection: its bits and whether
     // it is there
+    // A Map key as the runtime takes it
+    fn map_key(&mut self, r: Reg, line: usize) -> Built<String> {
+        if self.f.regs[r.0] == Type::F64 {
+            let value = self.value(r);
+            return Ok(self.temporary(&format!("call i64 @nawa_rt_float_key(double {value}, i64 {line})")));
+        }
+        Ok(self.pass(r, line)?.0)
+    }
+
     fn pass(&mut self, r: Reg, line: usize) -> Built<(String, String)> {
         self.plain(r, line)?;
         let (code, bits) = self.shown(r, line)?;
@@ -1454,7 +1464,7 @@ impl Writer<'_> {
         ));
         self.hold(result);
         for (key, value) in pairs {
-            let (key, _) = self.pass(*key, line)?;
+            let key = self.map_key(*key, line)?;
             let (bits, present) = self.pass(*value, line)?;
             self.line(&format!(
                 "call void @nawa_rt_map_set(ptr {r}, i64 {key}, i64 {bits}, i32 {present})"
@@ -1601,7 +1611,7 @@ impl Writer<'_> {
                 ));
             }
             Type::Map(..) => {
-                let (key, _) = self.pass(index, line)?;
+                let key = self.map_key(index, line)?;
                 let (bits, present) = self.pass(item, line)?;
                 self.line(&format!(
                     "call void @nawa_rt_map_set(ptr {x}, i64 {key}, i64 {bits}, i32 {present})"
@@ -1660,7 +1670,7 @@ impl Writer<'_> {
             }
             "copy" => self.line(&format!("{r} = call ptr @nawa_rt_copy(ptr {first})")),
             "Map.has" | "Map.remove" => {
-                let (key, _) = self.pass(args[1], line)?;
+                let key = self.map_key(args[1], line)?;
                 let what = &name[4..];
                 let found = self.temporary(&format!(
                     "call zeroext i8 @nawa_rt_map_{what}(ptr {first}, i64 {key})"
@@ -2037,7 +2047,7 @@ fn function(
                 }
                 (Op::Index(value, key), Some(to)) if matches!(f.regs[value.0], Type::Map(..)) => {
                     let x = w.value(*value);
-                    let (key, _) = w.pass(*key, at)?;
+                    let key = w.map_key(*key, at)?;
                     w.line(&format!(
                         "call void @nawa_rt_map_get(ptr {x}, i64 {key}, ptr %out)"
                     ));
