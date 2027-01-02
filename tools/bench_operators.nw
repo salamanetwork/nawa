@@ -1,0 +1,52 @@
+// Named methods against the same work written with operators.
+//   nawa tools/bench_operators.nw                          (on the VM)
+//   nawa build tools/bench_operators.nw -o bench && ./bench   (built)
+import Nawa.IO;
+import Nawa.Time;
+import Nawa.Math;
+
+record Vector(x as Float, y as Float)
+    function plus(other as Vector) as Vector
+        return new Vector(self.x + other.x, self.y + other.y);
+    end
+
+    operator +(other as Vector) as Vector
+        return new Vector(self.x + other.x, self.y + other.y);
+    end
+end
+
+const ROUNDS = 3000000;
+
+function named() as Float
+    var sum = new Vector(0.0, 0.0);
+    var step = new Vector(1.0, 2.0);
+    for i in 0..<ROUNDS do
+        sum = sum.plus(step);
+    end
+    return sum.x + sum.y;
+end
+
+function written() as Float
+    var sum = new Vector(0.0, 0.0);
+    var step = new Vector(1.0, 2.0);
+    for i in 0..<ROUNDS do
+        sum = sum + step;
+    end
+    return sum.x + sum.y;
+end
+
+function main() as Void
+    var best = [1000000000, 1000000000];
+    for round in 0..<7 do
+        var start = Time.now();
+        var a = named();
+        var middle = Time.now();
+        var b = written();
+        var end_ = Time.now();
+        assert a == b;
+        best[0] = Math.min(best[0], middle - start);
+        best[1] = Math.min(best[1], end_ - middle);
+    end
+    echo! "named: ${best[0]} ms";
+    echo! "operator: ${best[1]} ms";
+end

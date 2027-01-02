@@ -23,8 +23,8 @@ one status is given.
 | untyped lambda written before the argument that fixes `T` | Implemented and verified (defect fixed) |
 | local names that match a generic function's name | Implemented and verified (defect fixed) |
 | inferring `T` of a function that is copied per type | Missing: write `name of T(...)` |
-| a generic method with its own `of U` building `Box of U` | Missing |
-| a generic function as a value | Partially: `name of Int`, not from the expected type |
+| a generic method with its own `of U` building `Box of U` | Implemented and verified |
+| a generic function as a value | Implemented in the front end written in Nawa: `name of Int`, or from the expected function type. One with a constraint such as `T as Number` is only called |
 | method references (`object.method`, `Class.method`) | Implemented in the front end written in Nawa: see below |
 | a block lambda with no `as`: the return type from the place or the first `return` | Implemented in the front end written in Nawa |
 | a function with `throws` as a value; a lambda that throws | Implemented in the front end written in Nawa: `function throws(A) as R` |
@@ -163,3 +163,38 @@ finish, and keeping 10,000,000 function values alive under a 32,000,000 byte lim
 - A verified sample of these algorithms is `tests/callbacks/workload.nw`.
 
 The open design points are in [the proposal](CALLBACK-CONTRACTS-RFC.md).
+
+## A generic function as a value
+
+Where a function type is expected, the name of a generic function means a function value that calls it:
+`same` stands for `function(a) => same(a)`, with the parameter types of the expected type. Front end written
+in Nawa.
+
+```nawa
+import Nawa.IO;
+
+function same of T(value as T) as T
+    return value;
+end
+
+function apply(f as function(Int) as Int) as Int
+    return f(2);
+end
+
+function main() as Void
+    var f as function(String) as String = same;
+    echo! f("a");
+    echo! apply(same);
+end
+```
+
+```text
+a
+2
+```
+
+- The expected type must fix every type parameter. `var f = same;` still needs `same of Int`.
+- A generic function with a constraint is copied for each type and cannot be a value. Write a function
+  value around a call.
+- A generic method is not a method reference; write a function value.
+

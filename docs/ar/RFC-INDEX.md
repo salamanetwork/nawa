@@ -2,54 +2,75 @@
 
 [English](../en/RFC-INDEX.md) | [العربية](RFC-INDEX.md)
 
-## الحالات
+## دورة الحياة
 
-‏Proposed (مقترح)، Approved (معتمد)، Experimental (تجريبي)، Implemented (منفذ)، Partially implemented (منفذ جزئيًا)، Deferred (مؤجل)، Superseded (حل غيره محله)، Rejected (مرفوض). المتطلب المعتمد لا يُحذف بصمت، والوثيقة المستبدلة تُعلَّم Superseded وتشير إلى خليفتها.
+معرّف هذه العملية: RFC-LIFECYCLE.
+
+| الحالة | معناها |
+| --- | --- |
+| مقترح | مكتوب، ولا يُنفَّذ |
+| معتمد | اعتمده المالك أو المراجع، ولم يُنفَّذ بعد |
+| منفذ جزئيًا | يعمل بعض النطاق المعتمد أو الموصوف، والوثيقة تحدده |
+| منفذ | يعمل وله اختبارات، ولم تقبله المراجعة بعد |
+| متحقق منه ومقبول | منفذ ومتحقق منه ومقبول في المراجعة |
+| مؤجل | أُرجئ لأنه يحتاج شيئًا قبله |
+| مستبدل أو مرفوض | محفوظ للتاريخ، ويشير إلى خليفته إن وُجد |
+
+المعرّف لا يتغير ولا يُعاد استعماله. والمتطلب المعتمد لا يُحذف في صمت. و«—» تحت «تاريخ الاعتماد» تعني أن التاريخ لم
+يُسجَّل، لا أنه لم يُعتمد. وتُسجَّل التواريخ من الآن.
 
 ## قالب المقترح الجديد
 
-‏Title، Status، Motivation، Syntax، Semantics، Alternatives، Compatibility، Safety، Implementation، Testing، Limitations، Open questions، Commits.
+‏Identifier، Title، Status، Depends on، Approval date، Motivation، Syntax، Semantics، Alternatives،
+Compatibility، Safety، Implementation، Testing، Limitations، Open questions، Commits.
 
 ## الوثائق
 
-| الوثيقة | الحالة | commits التنفيذ |
-| --- | --- | --- |
-| [الملكية والاستعارة](OWNERSHIP.md) | منفذ جزئيًا (المراحل 3 إلى 6، معتمدة) | 90decfd، 1ac52f2، 95d2583، 296cefa، da5f1a2، c10aabf |
-| [‏Reborrowing](REBORROWING-RFC.md) | مقترح، غير معتمد | لا يوجد |
-| [العقود على دوال الـ buffers](CONTRACTS-RFC.md) | مقترح، غير معتمد | لا يوجد |
-| [استثناء ربط للـ runtime](RUNTIME-EXCEPTION-RFC.md) | مقترح، غير معتمد | لا شيء |
-| [الاقتراح الأول للاثنين](OWNERSHIP-NEXT.md) | مستبدَل | لا يوجد |
-| [‏FFI المرحلة 1](FFI-RFC.md) و [‏C ABI](FFI-ABI.md) و [الخطة](FFI-PLAN.md) | مقبول ومغلق | `tests/native` |
-| [‏FFI المرحلة 2: الـ exports](EXPORTS-RFC.md) و [الخطة](EXPORTS-PLAN.md) | مُنفَّذ (تجريبي)، بانتظار المراجعة المستقلة | `tests/library.rs` |
-| [المصفوفات](ARRAYS.md) | منفذ جزئيًا | 4e469d6 |
-| [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | git history |
-| [المعاملات](PARAMETER-SYSTEM.md) | منفذ (‏`take`/`borrow` في الملكية) | git history |
-| [Attributes والتحذيرات](ATTRIBUTES.md) | منفذ جزئيًا | git history |
-| [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) | منفذ | git history |
-| [الـ formatter](FORMATTER-SPEC.md) | مقترح | لا يوجد |
-| [توسيع الدوال](FUNCTION-EXTENSIONS.md) | تجريبي | git history |
-| [NAWA Systems](SYSTEMS.md) | منفذ (‏native على x86-64) | git history |
-| [نموذج الذاكرة](MEMORY-MODEL.md) | منفذ (مرجع) | |
-| [التمثيل الـ native](NATIVE-REPRESENTATION.md) | منفذ، وتشخيص الملكية معتمد | git history |
-| [NIR](NIR.md) | منفذ | git history |
-| [NIR module](NIR-MODULE.md) | منفذ | git history |
-| [تصميم الـ REPL](REPL-DESIGN.md) | منفذ | git history |
-| [مواقع المصدر](SOURCE-LOCATIONS-RFC.md) | منفذ (أعمدة وقت التشغيل غير مشمولة) | e24fc35, 38a6ce7 |
-| [Backend](BACKEND.md) | معتمد، لم يبدأ | |
-| [الـ encapsulation](ENCAPSULATION-RFC.md) | نُفّذ الخيار A: [التعريفات الخاصة](VISIBILITY.md) | |
-| [قصر الإنشاء على الموديول](CONSTRUCTOR-VISIBILITY-RFC.md) | معتمد ومنفَّذ | `tests/newfront/moduleonly.nw` |
-| [الثبات](IMMUTABILITY-RFC.md) | نُفّذ الخيار A: [عروض القراءة فقط](READ-ONLY.md) | |
-| [خارطة NUCA](NUCA-ROADMAP.md) | مقترحة (مسجّلة فقط) | |
-| [السلوك](SEMANTICS.md) | مرجع ملزم | |
-| [قيم الدوال: نقاط تصميم مفتوحة](CALLBACK-CONTRACTS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
-| [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md) | معتمد؛ الـ callbacks المتزامنة منفَّذة | `tests/foreign_callbacks.rs` |
-| [نظام generics واحد](GENERICS-RFC.md) | معتمد؛ منفَّذ جزئياً (انظر جدوله) | `tests/newfront/generics.nw` |
-| [الـ generics التي تحتاج إلى أنواع التعبيرات](GENERICS-INFERENCE-RFC.md) | مُنفَّذ، والقبول النهائي ينتظر مراجعة القياسات | `b3ef8e8` وما قبله |
-| [عوامل أنواع البرنامج](OPERATORS-RFC.md) | معتمد ومنفَّذ | `tests/newfront/operators.nw` |
-| [امتدادات الأنواع](TYPE-EXTENSIONS.md) | منفَّذة: الـ methods، والـ classes العامة، والدوال الـ static، والـ methods كقيم | `tests/newfront/extendtypes.nw`، `extensions.nw` |
-| [D-007 ‏NFAT: أنواع الـ ABI الأجنبية](NFAT-RFC.md) | Approved، غير منفذة | الـ fixtures فقط: `tests/nfat` |
-| [D-009: البناء التدريجي](INCREMENTAL-RFC.md) | معتمد، لم يبدأ | لا يوجد |
-| [خارطة الطريق](ROADMAP.md) | معتمدة | |
+| المعرّف | الوثيقة | الحالة | يعتمد على | تاريخ الاعتماد | الـ commits والأدلة |
+| --- | --- | --- | --- | --- | --- |
+| OWN | [الملكية والاستعارة (المراحل 3 إلى 6)](OWNERSHIP.md) | متحقق منه ومقبول | — | — | 90decfd 1ac52f2 95d2583 296cefa da5f1a2 c10aabf |
+| REBORROW | [Reborrowing](REBORROWING-RFC.md) | مقترح | OWN | — | — |
+| BUF-CONTRACTS | [العقود على دوال الـ buffers](CONTRACTS-RFC.md) | مقترح | OWN | — | — |
+| NACS | [نظام العقود المتقدم](NACS-RFC.md) | مقترح | OWN, CALLBACKS | — | — |
+| RUNTIME-EXC | [استثناء ربط للـ runtime](RUNTIME-EXCEPTION-RFC.md) | مقترح | — | — | — |
+| OWN-NEXT | [الاقتراح الأول للملكية](OWNERSHIP-NEXT.md) | مستبدل أو مرفوض | — | — | — |
+| FFI-1 | [FFI المرحلة 1](FFI-RFC.md) | متحقق منه ومقبول | — | — | `tests/native` |
+| FFI-2 | [FFI المرحلة 2: الـ exports](EXPORTS-RFC.md) | منفذ | FFI-1 | — | `tests/library.rs` |
+| FFI-3 | [FFI المرحلة 3: الـ callbacks المتزامنة](FFI-CALLBACKS-RFC.md) | منفذ | FFI-1 | — | `tests/foreign_callbacks.rs` |
+| CALLBACKS | [قيم الدوال](CALLBACKS.md) | منفذ جزئيًا | — | — | `tests/callbacks.rs`, `tests/newfront/genericvalues.nw` |
+| CALLBACK-OPEN | [قيم الدوال: نقاط التصميم المفتوحة](CALLBACK-CONTRACTS-RFC.md) | مقترح | CALLBACKS | — | — |
+| GENERICS | [نظام generics واحد](GENERICS-RFC.md) | منفذ جزئيًا | — | — | `tests/newfront/generics.nw` |
+| GEN-INFER | [الاستنتاج الذي يحتاج أنواع التعبيرات](GENERICS-INFERENCE-RFC.md) | منفذ | GENERICS | 2027-01-02 | b3ef8e8 e4e9bdb |
+| D-002 | [دوال الخصائص (`with`)](GENERICS-AND-CONSTRUCTORS.md) | منفذ | — | — | dec332b, `tests/newfront/accessors.nw` |
+| D-004 | [نظام الـ constructors](GENERICS-AND-CONSTRUCTORS.md) | منفذ | GENERICS | 2027-01-02 | 237553a 3c647c3 4596571, `tests/newfront/constructors.nw`, `superctor.nw`, `initorder.nw` |
+| CTOR-MODULE | [قصر الإنشاء على الموديول](CONSTRUCTOR-VISIBILITY-RFC.md) | منفذ | D-004 | — | 462c115, `tests/newfront/moduleonly.nw` |
+| NUMIS | [الموديولات والاستيراد](IMPORTS.md) | منفذ | — | 2027-01-02 | 4090861 df1c7fe 3e7c78f 569ee1e, `tests/newfront/imports.nw`, `reexports.nw` |
+| NMTES | [امتدادات الموديولات والأنواع](TYPE-EXTENSIONS.md) | منفذ | NUMIS | 2027-01-02 | 9f06432 f31f111, `tests/newfront/extensions.nw` |
+| OPERATORS | [عوامل أنواع البرنامج](OPERATORS-RFC.md) | منفذ جزئيًا | — | — | 5faf64b d00a3aa, `tests/newfront/operators.nw` |
+| ENCAPS | [الـ encapsulation، الخيار A](ENCAPSULATION-RFC.md) | منفذ | — | — | `tests/private.rs` |
+| IMMUT | [عروض القراءة فقط، الخيار A](READ-ONLY.md) | منفذ | — | — | 4596571, `tests/readonly.rs` |
+| ARRAYS | [المصفوفات](ARRAYS.md) | منفذ جزئيًا | — | — | 4e469d6 |
+| VARS | [المتغيرات](VARIABLE-SYSTEM.md) | منفذ | — | — | git history |
+| PARAMS | [المعاملات](PARAMETER-SYSTEM.md) | منفذ | OWN | — | git history |
+| ATTRS | [Attributes والتحذيرات](ATTRIBUTES.md) | منفذ جزئيًا | — | — | git history |
+| SEMI | [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) | منفذ | — | — | `tests/multiline.rs` |
+| FORMATTER | [الـ formatter](FORMATTER-SPEC.md) | مقترح | — | — | — |
+| FUNC-EXT | [توسيع الدوال (تجريبي)](FUNCTION-EXTENSIONS.md) | منفذ | — | — | git history |
+| SYSTEMS | [NAWA Systems (‏native على x86-64)](SYSTEMS.md) | منفذ | — | — | git history |
+| MEMORY | [نموذج الذاكرة (مرجع)](MEMORY-MODEL.md) | منفذ | — | — | — |
+| NATIVE-REP | [التمثيل الـ native](NATIVE-REPRESENTATION.md) | منفذ | — | — | git history |
+| NIR | [NIR](NIR.md), [صيغة الـ module](NIR-MODULE.md) | منفذ | — | — | git history |
+| REPL | [تصميم الـ REPL](REPL-DESIGN.md) | منفذ | — | — | `tests/repl` |
+| LOCATIONS | [مواقع المصدر](SOURCE-LOCATIONS-RFC.md) | منفذ جزئيًا | — | — | e24fc35 38a6ce7 |
+| BACKEND | [واجهة الـ back end](BACKEND.md) | معتمد | — | — | — |
+| NMBA | [اتجاه تعدد الـ back ends](BACKEND.md) | مقترح | BACKEND | — | — |
+| NUCA | [خارطة NUCA](NUCA-ROADMAP.md) | مقترح | — | — | — |
+| D-007 | [NFAT: أنواع الـ ABI الأجنبية](NFAT-RFC.md) | معتمد | FFI-1 | — | fixtures: `tests/nfat` |
+| D-009 | [البناء التدريجي](INCREMENTAL-RFC.md) | معتمد | — | 2027-01-02 | — |
+| SEMANTICS | [السلوك (مرجع ملزم)](SEMANTICS.md) | معتمد | — | — | — |
+| ROADMAP | [خارطة الطريق](ROADMAP.md) | معتمد | — | — | — |
+
+خطط الـ FFI والـ C ABI: ‏[ABI](FFI-ABI.md) و [خطة المرحلة 1](FFI-PLAN.md) و [خطة الـ exports](EXPORTS-PLAN.md).
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)
 

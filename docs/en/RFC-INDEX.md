@@ -2,57 +2,75 @@
 
 [English](RFC-INDEX.md) | [العربية](../ar/RFC-INDEX.md)
 
-## Statuses
+## Lifecycle
 
-Proposed, Approved, Experimental, Implemented, Partially implemented, Deferred, Superseded, Rejected.
-An approved requirement is not removed silently; a replaced document is marked Superseded and points
-to its successor.
+Identifier of this process: RFC-LIFECYCLE.
+
+| Status | Meaning |
+| --- | --- |
+| Proposed | Written down; not to be implemented |
+| Approved | Approved by the owner or reviewer; not implemented yet |
+| Partially implemented | Some of the approved or described scope works; the document says which |
+| Implemented | Works and has tests; not yet accepted by review |
+| Validated and accepted | Implemented, verified and accepted by review |
+| Deferred | Put off; needs something else first |
+| Superseded or rejected | Kept for history; points to its successor if there is one |
+
+An identifier never changes or gets reused. An approved requirement is not removed silently. "—" under
+"Approved" means no date was recorded, not that there was no approval. Dates are recorded from now on.
 
 ## Template for a new proposal
 
-Title, Status, Motivation, Syntax, Semantics, Alternatives, Compatibility, Safety, Implementation,
-Testing, Limitations, Open questions, Commits.
+Identifier, Title, Status, Depends on, Approval date, Motivation, Syntax, Semantics, Alternatives,
+Compatibility, Safety, Implementation, Testing, Limitations, Open questions, Commits.
 
 ## Documents
 
-| Document | Status | Implementation commits |
-| --- | --- | --- |
-| [Ownership and borrowing](OWNERSHIP.md) | Partially implemented (phases 3 to 6, accepted) | 90decfd, 1ac52f2, 95d2583, 296cefa, da5f1a2, c10aabf |
-| [Reborrowing](REBORROWING-RFC.md) | Proposed, not approved | none |
-| [Contracts on functions with buffers](CONTRACTS-RFC.md) | Proposed, not approved | none |
-| [Runtime linking exception](RUNTIME-EXCEPTION-RFC.md) | Proposed, not adopted | none |
-| [First proposal on both](OWNERSHIP-NEXT.md) | Superseded | none |
-| [FFI Phase 1](FFI-RFC.md), [C ABI](FFI-ABI.md), [plan](FFI-PLAN.md) | Accepted and closed | `tests/native` |
-| [FFI Phase 2: exports](EXPORTS-RFC.md), [plan](EXPORTS-PLAN.md) | Implemented (experimental), pending independent review | `tests/library.rs` |
-| [Arrays](ARRAYS.md) | Partially implemented | 4e469d6 |
-| [Variables](VARIABLE-SYSTEM.md) | Implemented | git history |
-| [Parameters](PARAMETER-SYSTEM.md) | Implemented (`take`/`borrow` under Ownership) | git history |
-| [Attributes and warnings](ATTRIBUTES.md) | Partially implemented | git history |
-| [Optional semicolons](OPTIONAL-SEMICOLONS.md) | Implemented | git history |
-| [Formatter](FORMATTER-SPEC.md) | Proposed | none |
-| [Function extensions](FUNCTION-EXTENSIONS.md) | Experimental | git history |
-| [NAWA Systems](SYSTEMS.md) | Implemented (x86-64 native) | git history |
-| [Memory model](MEMORY-MODEL.md) | Implemented (reference) | |
-| [Native representation](NATIVE-REPRESENTATION.md) | Implemented; ownership diagnostics Approved | git history |
-| [NIR](NIR.md) | Implemented | git history |
-| [NIR module](NIR-MODULE.md) | Implemented | git history |
-| [REPL design](REPL-DESIGN.md) | Implemented | git history |
-| [Source locations](SOURCE-LOCATIONS-RFC.md) | Implemented (columns at run time not included) | e24fc35, 38a6ce7 |
-| [Back end](BACKEND.md) | Approved, not started | |
-| [Encapsulation](ENCAPSULATION-RFC.md) | Option A implemented: [Private declarations](VISIBILITY.md) | |
-| [Construction kept to a module](CONSTRUCTOR-VISIBILITY-RFC.md) | Approved and implemented | `tests/newfront/moduleonly.nw` |
-| [Immutability](IMMUTABILITY-RFC.md) | Option A implemented: [Read-only views](READ-ONLY.md) | |
-| [NUCA roadmap](NUCA-ROADMAP.md) | Proposed (registered only) | |
-| [Semantics](SEMANTICS.md) | Binding reference | |
-| [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed, not approved | none |
-| [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md) | Approved; synchronous callbacks implemented | `tests/foreign_callbacks.rs` |
-| [One generic type system](GENERICS-RFC.md) | Approved; partly implemented (see its table) | `tests/newfront/generics.nw` |
-| [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md) | Implemented, final acceptance waits for review of the measurements | `b3ef8e8` and earlier |
-| [Operators of a program's types](OPERATORS-RFC.md) | Approved and implemented | `tests/newfront/operators.nw` |
-| [Type extensions](TYPE-EXTENSIONS.md) | Implemented: methods, generic classes, static functions, methods as values | `tests/newfront/extendtypes.nw`, `extensions.nw` |
-| [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Approved, not implemented | fixtures only: `tests/nfat` |
-| [D-009 Incremental compilation](INCREMENTAL-RFC.md) | Approved, not started | none |
-| [Roadmap](ROADMAP.md) | Approved | |
+| Identifier | Document | Status | Depends on | Approved | Commits and evidence |
+| --- | --- | --- | --- | --- | --- |
+| OWN | [Ownership and borrowing (phases 3 to 6)](OWNERSHIP.md) | Validated and accepted | — | — | 90decfd 1ac52f2 95d2583 296cefa da5f1a2 c10aabf |
+| REBORROW | [Reborrowing](REBORROWING-RFC.md) | Proposed | OWN | — | — |
+| BUF-CONTRACTS | [Contracts on functions with buffers](CONTRACTS-RFC.md) | Proposed | OWN | — | — |
+| NACS | [Advanced contract system](NACS-RFC.md) | Proposed | OWN, CALLBACKS | — | — |
+| RUNTIME-EXC | [Runtime linking exception](RUNTIME-EXCEPTION-RFC.md) | Proposed | — | — | — |
+| OWN-NEXT | [First proposal on ownership](OWNERSHIP-NEXT.md) | Superseded or rejected | — | — | — |
+| FFI-1 | [FFI Phase 1](FFI-RFC.md) | Validated and accepted | — | — | `tests/native` |
+| FFI-2 | [FFI Phase 2: exports](EXPORTS-RFC.md) | Implemented | FFI-1 | — | `tests/library.rs` |
+| FFI-3 | [FFI Phase 3: native callbacks (synchronous)](FFI-CALLBACKS-RFC.md) | Implemented | FFI-1 | — | `tests/foreign_callbacks.rs` |
+| CALLBACKS | [Function values](CALLBACKS.md) | Partially implemented | — | — | `tests/callbacks.rs`, `tests/newfront/genericvalues.nw` |
+| CALLBACK-OPEN | [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed | CALLBACKS | — | — |
+| GENERICS | [One generic type system](GENERICS-RFC.md) | Partially implemented | — | — | `tests/newfront/generics.nw` |
+| GEN-INFER | [Inference needing expression types](GENERICS-INFERENCE-RFC.md) | Implemented | GENERICS | 2027-01-02 | b3ef8e8 e4e9bdb |
+| D-002 | [Property accessors (`with`)](GENERICS-AND-CONSTRUCTORS.md) | Implemented | — | — | dec332b, `tests/newfront/accessors.nw` |
+| D-004 | [Constructor system](GENERICS-AND-CONSTRUCTORS.md) | Implemented | GENERICS | 2027-01-02 | 237553a 3c647c3 4596571, `tests/newfront/constructors.nw`, `superctor.nw`, `initorder.nw` |
+| CTOR-MODULE | [Construction kept to a module](CONSTRUCTOR-VISIBILITY-RFC.md) | Implemented | D-004 | — | 462c115, `tests/newfront/moduleonly.nw` |
+| NUMIS | [Modules and imports](IMPORTS.md) | Implemented | — | 2027-01-02 | 4090861 df1c7fe 3e7c78f 569ee1e, `tests/newfront/imports.nw`, `reexports.nw` |
+| NMTES | [Module and type extensions](TYPE-EXTENSIONS.md) | Implemented | NUMIS | 2027-01-02 | 9f06432 f31f111, `tests/newfront/extensions.nw` |
+| OPERATORS | [Operators of a program's types](OPERATORS-RFC.md) | Partially implemented | — | — | 5faf64b d00a3aa, `tests/newfront/operators.nw` |
+| ENCAPS | [Encapsulation, option A](ENCAPSULATION-RFC.md) | Implemented | — | — | `tests/private.rs` |
+| IMMUT | [Read-only views, option A](READ-ONLY.md) | Implemented | — | — | 4596571, `tests/readonly.rs` |
+| ARRAYS | [Arrays](ARRAYS.md) | Partially implemented | — | — | 4e469d6 |
+| VARS | [Variables](VARIABLE-SYSTEM.md) | Implemented | — | — | git history |
+| PARAMS | [Parameters](PARAMETER-SYSTEM.md) | Implemented | OWN | — | git history |
+| ATTRS | [Attributes and warnings](ATTRIBUTES.md) | Partially implemented | — | — | git history |
+| SEMI | [Optional semicolons](OPTIONAL-SEMICOLONS.md) | Implemented | — | — | `tests/multiline.rs` |
+| FORMATTER | [Formatter](FORMATTER-SPEC.md) | Proposed | — | — | — |
+| FUNC-EXT | [Function extensions (experimental)](FUNCTION-EXTENSIONS.md) | Implemented | — | — | git history |
+| SYSTEMS | [NAWA Systems (x86-64 native)](SYSTEMS.md) | Implemented | — | — | git history |
+| MEMORY | [Memory model (reference)](MEMORY-MODEL.md) | Implemented | — | — | — |
+| NATIVE-REP | [Native representation](NATIVE-REPRESENTATION.md) | Implemented | — | — | git history |
+| NIR | [NIR](NIR.md), [module format](NIR-MODULE.md) | Implemented | — | — | git history |
+| REPL | [REPL design](REPL-DESIGN.md) | Implemented | — | — | `tests/repl` |
+| LOCATIONS | [Source locations](SOURCE-LOCATIONS-RFC.md) | Partially implemented | — | — | e24fc35 38a6ce7 |
+| BACKEND | [Back-end interface](BACKEND.md) | Approved | — | — | — |
+| NMBA | [Multi-backend direction](BACKEND.md) | Proposed | BACKEND | — | — |
+| NUCA | [NUCA roadmap](NUCA-ROADMAP.md) | Proposed | — | — | — |
+| D-007 | [NFAT: foreign ABI types](NFAT-RFC.md) | Approved | FFI-1 | — | fixtures: `tests/nfat` |
+| D-009 | [Incremental compilation](INCREMENTAL-RFC.md) | Approved | — | 2027-01-02 | — |
+| SEMANTICS | [Semantics (binding reference)](SEMANTICS.md) | Approved | — | — | — |
+| ROADMAP | [Roadmap](ROADMAP.md) | Approved | — | — | — |
+
+FFI plans and the C ABI: [ABI](FFI-ABI.md), [Phase 1 plan](FFI-PLAN.md), [exports plan](EXPORTS-PLAN.md).
 
 ## Historical records (kept, not maintained)
 

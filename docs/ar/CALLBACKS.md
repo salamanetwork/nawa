@@ -23,8 +23,8 @@
 | lambda بلا أنواع قبل الـ argument الذي يحدد `T` | منفذة ومختبرة (أُصلح عيب) |
 | أسماء محلية تطابق اسم دالة عامة | منفذة ومختبرة (أُصلح عيب) |
 | استنتاج `T` لدالة تُنسخ لكل نوع | غير موجود: اكتب `name of T(...)` |
-| method عامة لها `of U` تبني `Box of U` | غير موجود |
-| دالة عامة قيمةً | جزئياً: `name of Int`، لا من النوع المنتظر |
+| method عامة لها `of U` تبني `Box of U` | منفّذ ومتحقق منه |
+| دالة عامة قيمةً | منفّذ في الـ front end المكتوب بـ Nawa: ‏`name of Int`، أو من نوع الدالة المنتظر. وما له constraint مثل `T as Number` يُنادى فقط |
 | مراجع الـ methods ‏(`object.method` و `Class.method`) | منفذة في الـ front end المكتوب بـ Nawa: انظر أدناه |
 | كتلة lambda بلا `as`: نوع الإرجاع من المكان المستقبِل أو من أول `return` | منفذة في الـ front end المكتوب بـ Nawa |
 | دالة لها `throws` قيمةً، و lambda ترمي خطأ | منفذة في الـ front end المكتوب بـ Nawa: ‏`function throws(A) as R` |
@@ -158,3 +158,36 @@ end
 - عينة مختبرة من هذه الخوارزميات في `tests/callbacks/workload.nw`.
 
 نقاط التصميم المفتوحة في [المقترح](CALLBACK-CONTRACTS-RFC.md).
+
+## الدالة العامة قيمةً
+
+حيث يُنتظر نوع دالة، يعني اسم الدالة العامة قيمةَ دالة تناديها: ‏`same` تقوم مقام `function(a) => same(a)` بأنواع
+parameters النوع المنتظر. وهذا في الـ front end المكتوب بـ Nawa.
+
+```nawa
+import Nawa.IO;
+
+function same of T(value as T) as T
+    return value;
+end
+
+function apply(f as function(Int) as Int) as Int
+    return f(2);
+end
+
+function main() as Void
+    var f as function(String) as String = same;
+    echo! f("a");
+    echo! apply(same);
+end
+```
+
+```text
+a
+2
+```
+
+- يجب أن يحدد النوع المنتظر كل type parameter. وتبقى `var f = same;` محتاجة إلى `same of Int`.
+- الدالة العامة التي لها constraint تُنسخ لكل نوع ولا تكون قيمة. اكتب قيمة دالة حول النداء.
+- الـ method العامة ليست method reference؛ اكتب قيمة دالة.
+

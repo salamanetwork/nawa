@@ -56,6 +56,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Private declarations](VISIBILITY.md)
 - [Read-only views](READ-ONLY.md)
 - [Callbacks (function values)](CALLBACKS.md)
+- [NACS: advanced contracts (proposed)](NACS-RFC.md)
 - [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md)
 - [One generic type system](GENERICS-RFC.md)
 - [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md)

@@ -2021,6 +2021,9 @@ class Parser
                 self.operatorMember(visible, into);
                 return;
             end
+            if self.isName("operator") and isSymbol(self.peek(1)) then
+                throw self.fail("an operator is one of + - * / % or compare; the others cannot be redefined");
+            end
             var shared = self.word("static");
             if self.isWord("const") then
                 into.addStatics(self.constantDeclaration(visible));
@@ -2366,6 +2369,9 @@ class Parser
                     if self.isName("operator") and operatorOf(self.peek(1)) != "" then
                         self.operatorMember(true, made);
                         continue;
+                    end
+                    if self.isName("operator") and isSymbol(self.peek(1)) then
+                        throw self.fail("an operator is one of + - * / % or compare; the others cannot be redefined");
                     end
                     if not self.startsFunction() then
                         throw self.fail("expected 'function' or 'end'");
@@ -3978,6 +3984,15 @@ function staticPlace(name as String, types as Array of TypeRef) as Expr?
     var none as Array of TypeRef = [];
     var of_ = new TypeRef(parts[0..<parts.length - 1].join("."), false, none, none);
     return node(ExprKind.Member(node(ExprKind.Generic(name, [of_])), parts[parts.length - 1]));
+end
+
+function isSymbol(kind as TokenKind) as Bool
+    match kind
+        case Symbol(written) then
+            return true;
+        else
+            return false;
+    end
 end
 
 // The operator that a token after "operator" stands for; "" when it is none

@@ -3297,3 +3297,28 @@ class C
 end
 function main()
 end
+
+---
+// an operator is one of + - * / % or compare
+record M(v as Int)
+    operator ==(other as M) as Bool return true; end
+end
+function main()
+end
+---
+// an operator is one of + - * / % or compare
+class M
+    public
+        operator &(other as M) as M return other; end
+    end
+end
+function main()
+end
+---
+// this operator does not work on T
+record M(v as Int)
+    operator +(other as M) as M return new M(self.v + other.v); end
+end
+function add of T(a as T, b as T) as T return a + b; end
+function main()
+end

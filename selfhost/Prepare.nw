@@ -28,6 +28,29 @@ const ROUND_LIMIT = 16;
 record Change(node as Expr, kind as String, name as String, nothing as Bool, line as Int)
 end
 
+// "name" of a generic function, as "function(a as A) as R => name(a)". The
+// request holds the parameters and, last, what the function gives back
+function functionValue(request as Request) as Expr
+    var params as Array of LambdaParam = [];
+    var args as Array of Arg = [];
+    var count = request.names.length - 1;
+    for i in 0..<count do
+        var name = "${request.names[i]}#value";
+        params.add(new LambdaParam(name, [request.types[i]], Ids.take()));
+        args.add(new Arg("", node(ExprKind.Name(name))));
+    end
+    var called = request.template[6..<request.template.length];
+    var call = node(ExprKind.Call(node(ExprKind.Name(called)), args));
+    var arrow as Array of Expr = [];
+    var body as Array of Stmt = [];
+    if request.types[count].name == "Void" then
+        body.add(new Stmt(request.line, StmtKind.Evaluate(call)));
+    else
+        arrow.add(call);
+    end
+    return node(ExprKind.Lambda(params, [request.types[count]], arrow, body, "", request.line));
+end
+
 // Walks the program and writes the changes in. A walk makes new nodes, so each
 // node is compared with the changes before what is inside it is walked
 class Rewrite inherits Walker
@@ -38,6 +61,8 @@ class Rewrite inherits Walker
 
     public
         property loops as Int = 0;          // To give each loop its own names
+        // Names of generic functions that stand where a function value is wanted
+        var values as Array of Request = [];
 
         function Rewrite(changes as Array of Change, loops as Int) as Self
             super();
@@ -45,11 +70,20 @@ class Rewrite inherits Walker
             self.loops = loops;
         end
 
+        function wantValues(values as Array of Request)
+            self.values = values;
+        end
+
         override function atLine(line as Int)
             self.line = line;
         end
 
         override function expr(e as Expr) as Expr
+            for wanted in self.values do
+                if wanted.node == e then
+                    return functionValue(wanted);
+                end
+            end
             for change in self.changes do
                 if change.kind == "loop" or change.node != e then
                     continue;
@@ -434,6 +468,8 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
         end
         var changes as Array of Change = [];
         var tasks as Array of Request = [];
+        // Generic functions wanted as function values
+        var values as Array of Request = [];
         var ofMethods = false;
         for request in globals.requests do
             ofMethods = ofMethods or request.template.startsWith("method|");
@@ -460,6 +496,10 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             end
             if request.template == "view get" or request.template == "view items" then
                 changes.add(new Change(request.node, request.template, "", false, request.line));
+                continue;
+            end
+            if request.template.startsWith("value|") then
+                values.add(request);
                 continue;
             end
             if request.template == "compound|" then
@@ -591,6 +631,7 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             changes.add(new Change(request.node, "spawn", name, nothing, request.line));
         end
         var walk = new Rewrite(changes, loops);
+        walk.wantValues(values);
         rewriteProgram(program, walk, done);
         loops = walk.loops;
         for one in classes do

@@ -51,11 +51,11 @@ Inference rounds and specialization counts are not measured yet.
 Deliberate differences from the front end in Rust: it refuses `as` on a standard module, reads no
 new syntax, and refuses a typed call without `of` that this front end now reads from the values.
 
-## Left open in 6.6
+## Left open after 6.6
 
-- Contracts on lambdas and ownership-aware non-escaping callbacks: design only, not written yet.
-- A generic function as a value taken from the expected type.
-- Method references to methods added by `extend` and to built-in types.
+- Contracts on lambdas and ownership-aware non-escaping callbacks: a proposal only ([NACS](NACS-RFC.md)).
+- `==` of a class, and operators on a type parameter: need a decision ([operators](OPERATORS-RFC.md)).
+- A generic function with a constraint, and a generic method, as a value.
 
 ## To check a checkpoint
 
@@ -72,8 +72,7 @@ that is not registered as official is simply unknown to it.
 
 ## Next
 
-1. M5: constructor overloading, structural equality, `Float` keys, more read-only views.
-2. M4: explicit types for generic methods, `Box of U` inside a generic method, several constraints,
-   `Iterable`, `Stringifiable`, `Numeric`, cost of specialization.
-3. M6: module extensions and module constants, static members, extensions of generic classes.
-4. M7 and M8: operator benchmarks and performance before and after.
+1. Performance measurements and CI timing.
+2. The full release suite on one checkpoint, CI on Linux and Windows, Dist, Bench, the bootstrap check.
+3. The frozen Stdlib workloads again, the 25 findings one by one, the PDF books, artifacts and checksums.
+4. Then D-009 ([incremental compilation](INCREMENTAL-RFC.md)).

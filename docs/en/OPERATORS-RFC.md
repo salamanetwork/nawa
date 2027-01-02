@@ -60,10 +60,39 @@ word only there.
   agree with them. A type cannot redefine equality.
 - `a += b`: write `a = a + b`.
 - Indexing, bitwise, shift, `**`, conversions, operators through an interface, in a generic function, or
-  added by `extend`.
+  added by `extend` (see the study below).
 
 ## Compound assignment
 
 `+=`, `-=`, `*=`, `/=` and `%=` use the operator of the class: `a += b` is `a = a + b`. The left side
 is read once and written once, and must be a variable or a field; for an element of an array or
 a call's result, write it out.
+
+## The remaining proposals, studied
+
+The parser now says which operators there are when another one is declared:
+`an operator is one of + - * / % or compare; the others cannot be redefined`.
+
+| Proposal | State | What it needs before it can be built |
+| --- | --- | --- |
+| `==`, `!=` of a class | Deferred, needs a decision | Maps, sets, `contains` and equality of collections compare inside the runtime. An own `==` has to come with a matching hash, and the runtime would have to call program code for both. Without that, two keys could be equal by `==` and distinct in a `Map`. The assignment lists `==` in the first scope; it is not done |
+| Operators on a type parameter | Deferred | A generic body is compiled once for all types. It needs a constraint that names the operator and a way to pass the method along. `Comparable` and `Number` stay limited to the built-in types |
+| `a[i]`, `a[i] = v` | Proposed | `get` and `set` of the class, with rules for compound assignment and for ownership. The read-only views have reading `[]` as a special case of the library |
+| `&`, `\|`, `^`, `~`, `<<`, `>>` | Not proposed | No workload has asked for them |
+| `**` | Not proposed | A named method says more |
+| Conversions | Not proposed | Would bring implicit conversion, which the rules above exclude |
+| Through an interface | Proposed | The interface would declare operators; follows constraints on operators |
+| Added by `extend` | Deferred | Needs the activation rules of extensions to apply to an operator |
+
+## Cost, measured
+
+3,000,000 additions of a two-field record, best of 7, Linux, 2 processors
+(`tools/bench_operators.nw`):
+
+| | VM | Built |
+| --- | ---: | ---: |
+| `a.plus(b)` | 1669 ms | 115-118 ms |
+| `a + b` | 1665 ms | 125-126 ms |
+
+On the VM there is no difference. In the built program the operator form took about 8% longer in each of
+three runs; the cause has not been looked into.

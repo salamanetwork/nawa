@@ -1,0 +1,37 @@
+// A generic function where a function type says which one is wanted
+import Nawa.IO;
+
+function same of T(value as T) as T
+    return value;
+end
+
+function first of (A, B)(left as A, right as B) as A
+    return left;
+end
+
+function show of T(value as T) as Void
+    echo! value;
+end
+
+function apply(f as function(Int) as Int, value as Int) as Int
+    return f(value);
+end
+
+class Holder
+    public
+        property step as function(String) as String = same;
+end
+end
+
+function main() as Void
+    var f as function(Int) as Int = same;
+    echo! f(1);
+    echo! apply(same, 2);
+    var g as function(String, Int) as String = first;
+    echo! g("a", 5);
+    var say as function(Float) as Void = show;
+    say(1.5);
+    echo! new Holder().step("kept");
+    var all as Array of function(Int) as Int = [same, same];
+    echo! all[1](7);
+end

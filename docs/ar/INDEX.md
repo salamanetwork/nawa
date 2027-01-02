@@ -56,6 +56,7 @@
 - [التعريفات الخاصة](VISIBILITY.md)
 - [عروض القراءة فقط](READ-ONLY.md)
 - [الـ callbacks (قيم الدوال)](CALLBACKS.md)
+- [‏NACS: العقود المتقدمة (مقترح)](NACS-RFC.md)
 - [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md)
 - [نظام generics واحد](GENERICS-RFC.md)
 - [الـ generics التي تحتاج إلى أنواع التعبيرات](GENERICS-INFERENCE-RFC.md)

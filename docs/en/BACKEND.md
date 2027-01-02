@@ -38,3 +38,12 @@ types). The address width is still written as `i64` in `Llvm.nw`, and as `Int` i
 | 6.5 | Own linker, other architectures, debug information |
 
 An own linker is a separate project that does not block 6.2 or 6.4. LLVM stays as an option.
+
+## NMBA: the multi-backend direction
+
+Identifier: NMBA. Status: **Proposed (direction recorded only). No other back end is authorized.**
+
+NMBA is the long-term direction of several back ends behind one front end and NIR. What exists today is the
+VM and the LLVM path. A further back end would start from the missing interface listed above (roots, calls,
+errors, representation). The internal ABI classifier is the separate milestone `NMBA-ABI` in the
+[roadmap](ROADMAP.md).

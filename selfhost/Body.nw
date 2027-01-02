@@ -1759,6 +1759,57 @@ class Checker inherits Rules
             end
         end
 
+        // The name of a generic function where a function type is expected:
+        // Prepare.nw writes "function(a, b) => name(a, b)" in its place, with
+        // the types of the expected function
+        function askGenericValue(wanted as Ty, e as Expr) as Void throws CheckError
+            var name = match e.kind
+                case Name(written) => written;
+                else => "";
+            end;
+            if name == "" or self.position(name) >= 0 or self.globals.consts.has(name) then
+                return;
+            end
+            var f = self.globals.functions[name];
+            if f == null or f.generics.length == 0 or f.isNative or f.isUnsafe then
+                return;
+            end
+            var params = wanted.parts();
+            if params.length != f.params.length then
+                return;
+            end
+            var signature = new Checker(self.globals, null);
+            signature.generics = f.generics;
+            var types as Map of (String, Ty) = [:];
+            var names as Array of String = [];
+            var kinds as Array of TypeRef = [];
+            for i in 0..<params.length do
+                if mentions(params[i]) then
+                    return;
+                end
+                unify(signature.resolve(f.params[i].kind), params[i], types);
+                names.add(f.params[i].name);
+                kinds.add(writtenType(params[i]));
+            end
+            if f.returns[0].name != "Void" and not mentions(wanted.givesBack()) then
+                unify(signature.resolve(f.returns[0]), wanted.givesBack(), types);
+            end
+            for generic in f.generics do
+                if not types.has(generic) then
+                    return;
+                end
+            end
+            var none as Array of TypeRef = [];
+            var gives = new TypeRef("Void", false, none, none);
+            if wanted.givesBack().tag() != "Void" then
+                gives = writtenType(wanted.givesBack());
+            end
+            names.add("");
+            kinds.add(gives);
+            self.globals.addRequest(new Request(e, "value|" + name, names, kinds, self.line));
+            throw new CheckError("this is not written out yet");
+        end
+
         function fitValue(expected as Ty, e as Expr, what as String) as Void throws CheckError
             match e.kind
                 case TryCall(inner) then
@@ -1772,6 +1823,9 @@ class Checker inherits Rules
                 return;
             end
             var plain = expected.unwrapped();
+            if plain.tag() == "Function" then
+                self.askGenericValue(plain, e);
+            end
             match e.kind
                 case Lambda(params, returns, arrow, body, own, line) then
                     if plain.tag() == "Function" then
