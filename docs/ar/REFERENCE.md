@@ -89,6 +89,8 @@ protected ref spawn take type unsafe
 - ‏`and` و `or` لا يحسبان الطرف الأيمن إذا حسم الأيسر.
 - الأطراف والـ arguments تُحسب من اليسار إلى اليمين.
 
+`+x` هو `x` نفسه، ويعمل مع الأعداد فقط (`Int` و`ULong` و`Float` و`Decimal`)؛ ولا يستطيع الـ class تعريفه بعد.
+
 ## 3. الـ statements
 
 ‏`var` و `const` و `let` و `auto` و `mut` و `immut`، والإسناد، والنداء، و `if / else if / else`، و `while`، و `for ... in ... [step]`، و `break`، و `continue`، و `return`، و `match`، و `try / catch`، و `throw`، و `defer`، و `assert`، و `unsafe ... end`، و `borrow [mut] x as v ... end`، و `function` محلية.
