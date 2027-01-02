@@ -1,0 +1,6 @@
+// A front for other modules: what is "public" here is passed on
+public import total from impshop.Order;
+public import { Rate as Vat, Item } from impshop.Order;
+public import sqrt from Nawa.Math;
+
+function shopName() as String return "shop"; end

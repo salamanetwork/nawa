@@ -78,6 +78,9 @@ class Loader
     end
 
     public
+        property opened as Array of Set of String = [];   // Per file, as "imports"
+        // Per module, what it passes on with "public import": "module#item[=name]"
+        property offers as Map of (String, Array of String) = [:];
         property paths as Array of String = [];     // Of each file, in its number's order
         property from as Array of String = [];      // The file read for each, in a session
         // The name of the library being built; "" for a program
@@ -219,8 +222,26 @@ class Loader
                 var wanted as Array of String = [];
                 var picked as Array of String = [];
                 var list as Array of String = [];
+                var opened = new Set of String();   // Standard modules imported whole
+                var offered as Array of String = [];
                 for raw in parts[next].imports do
-                    self.normalize(raw, list, picked);
+                    if not raw.startsWith("+") then
+                        self.normalize(raw, list, picked);
+                        continue;
+                    end
+                    var before = list.length;
+                    self.normalize(raw[1..<raw.length], list, offered);
+                    for i in before..<list.length do
+                        if not list[i].startsWith("?") then
+                            throw new LoadError("1:1: 'public import' names single things: 'public import x from M;'");
+                        end
+                    end
+                end
+                for one in offered do
+                    picked.add(one);
+                end
+                if offered.length > 0 then
+                    self.offers[names[next]] = offered;
                 end
                 for entry_ in list do
                     var written = entry_;
@@ -235,6 +256,14 @@ class Loader
                             or written.indexOf("=") != null;
                         if listed and not only then
                             wanted.add(written);
+                        end
+                        if not only then
+                            var at_ = written.indexOf("=");
+                            if at_ != null then
+                                opened.add(written[0..<at_]);
+                            else
+                                opened.add(written);
+                            end
                         end
                         continue;
                     end
@@ -265,7 +294,133 @@ class Loader
                 end
                 imports.add(wanted);
                 picks.add(picked);
+                self.opened.add(opened);
                 next += 1;
+            end
+        end
+
+        // Follows "public import": what "module#item[=name]" really takes
+        function forwarded(one as String, modules as Map of (String, ModuleInfo)) as String throws LoadError
+            var current = one;
+            for step in 0..<64 do
+                var pick = new Pick(current);
+                var info = modules[pick.module];
+                if info != null and info.names.contains(pick.item) then
+                    return current;
+                end
+                var next = "";
+                for offer in self.offers[pick.module] ?? [] do
+                    var passed = new Pick(offer);
+                    if passed.local == pick.item then
+                        next = "${passed.module}#${passed.item}=${pick.local}";
+                    end
+                end
+                if next == "" then
+                    return current;
+                end
+                current = next;
+            end
+            throw new LoadError("1:1: 'public import' of '${new Pick(one).item}' goes in a circle");
+        end
+
+        // Rewrites the picks of every file to what they really take, adds those
+        // that come with a whole module ("~" in front), and tells each module
+        // what its "as" names reach
+        function passOn(imports as Array of Array of String, picks as Array of Array of String,
+                        modules as Map of (String, ModuleInfo),
+                        statics as Map of (String, Set of String)) as Void throws LoadError
+            if self.offers.length == 0 then
+                return;
+            end
+            for i in 0..<picks.length do
+                var made as Array of String = [];
+                for one in picks[i] do
+                    made.add(self.forwarded(one, modules));
+                end
+                for wanted in imports[i] do
+                    if wanted.indexOf("=") != null then
+                        continue;
+                    end
+                    for offer in self.offers[wanted] ?? [] do
+                        var passed = new Pick(offer);
+                        var real = self.forwarded("${passed.module}#${passed.item}=${passed.local}", modules);
+                        made.add("~" + real);
+                    end
+                end
+                picks[i] = made;
+            end
+            for module in self.offers.keys() do
+                var info = modules[module];
+                if info == null then
+                    continue;
+                end
+                for offer in self.offers[module] ?? [] do
+                    var passed = new Pick(offer);
+                    var end_ = new Pick(self.forwarded("${passed.module}#${passed.item}", modules));
+                    var target = modules[end_.module];
+                    var real = end_.item;
+                    if target != null then
+                        var members = statics[end_.module.replace("Nawa.", "")];
+                        if end_.module.startsWith("Nawa.") and not target.names.contains(end_.item)
+                                and members != null and members.contains(end_.item) then
+                            real = "${end_.module.replace("Nawa.", "")}#${end_.item}";
+                        else if target.apart then
+                            real = "${end_.module}.${end_.item}";
+                        end
+                    end
+                    info.forwardTo(passed.local, real);
+                end
+            end
+        end
+
+        // Single things of a standard module show nothing else of it. In a file
+        // that takes single things and does not import the module whole, and,
+        // when no file imports it whole, in every file: a module read for one
+        // name must not bring the rest
+        function hideUnpicked(at as Int, parts as Array of ProgramTree,
+                              picked as Array of String, forbidden as Map of (String, String))
+            // A REPL session may use the whole standard library without asking
+            if self.snapshots != "" then
+                return;
+            end
+            var declaredHere = new Set of String();
+            for part in parts do
+                for name in declared(part).items() do
+                    declaredHere.add(name);
+                end
+            end
+            var always = alwaysThere();
+            for i in 0..<self.shelf.length do
+                var module = self.shelfNames[i];
+                if always.contains(module[5..<module.length]) or self.opened[at].contains(module) then
+                    continue;
+                end
+                var taken = new Set of String();
+                var some = false;
+                for one in picked do
+                    var pick = new Pick(one);
+                    if pick.module == module then
+                        // What came along with a whole module narrows nothing
+                        some = some or not one.startsWith("~");
+                        taken.add(pick.item);
+                    end
+                end
+                var elsewhere = false;
+                for other in self.opened do
+                    elsewhere = elsewhere or other.contains(module);
+                end
+                if not some and elsewhere then
+                    continue;
+                end
+                for name in declared(self.shelf[i]).items() do
+                    if not taken.contains(name) and not declaredHere.contains(name) then
+                        if some then
+                            forbidden[name] = "?" + module;
+                        else
+                            forbidden[name] = "!" + module;
+                        end
+                    end
+                end
             end
         end
 
@@ -446,12 +601,16 @@ class Loader
                     statics[c.name] = members;
                 end
             end
+            self.passOn(imports, picks, modules, statics);
             for i in 0..<parts.length do
                 var problem = checkSignatures(parts[i]);
                 var forbidden = forbiddenTo(i, all, allNames, public_);
                 var renames as Map of (String, String) = [:];
                 if problem == "" then
                     problem = takeSingle(parts[i], imports[i], picks[i], modules, renames, forbidden, statics);
+                end
+                if problem == "" then
+                    self.hideUnpicked(i, parts, picks[i], forbidden);
                 end
                 if problem == "" then
                     problem = extendedModules(i, parts, names, imports, picks, statics, renames);
@@ -719,18 +878,16 @@ function takeSingle(part as ProgramTree, wanted as Array of String, picked as Ar
     var taken = new Set of String();
     var partial = new Set of String();
     for one in picked do
-        var hash = one.indexOf("#");
-        var module = "";
-        var item = "";
+        var pick = new Pick(one);
+        var quiet = one.startsWith("~");      // Came along with a whole module
+        var module = pick.module;
+        var item = pick.item;
         var alias = "";
-        if hash != null then
-            module = one[0..<hash];
-            item = one[hash + 1..<one.length];
+        if pick.local != pick.item then
+            alias = pick.local;
         end
-        var equals = item.indexOf("=");
-        if equals != null then
-            alias = item[equals + 1..<item.length];
-            item = item[0..<equals];
+        if quiet and mine.contains(pick.local) then
+            continue;
         end
         var info = modules[module];
         var apart = false;
@@ -786,7 +943,7 @@ function takeSingle(part as ProgramTree, wanted as Array of String, picked as Ar
         if not apart then
             taken.add(item);
         end
-        if not module.startsWith("Nawa.") and not whole.contains(module) then
+        if not quiet and not module.startsWith("Nawa.") and not whole.contains(module) then
             partial.add(module);
         end
     end
@@ -801,6 +958,34 @@ function takeSingle(part as ProgramTree, wanted as Array of String, picked as Ar
         end
     end
     return "";
+end
+
+// One "module#item[=name]" of the picks, "~" in front or not
+class Pick
+    public
+        property module as String = "";
+        property item as String = "";
+        property local as String = "";       // The name in the file that imports
+
+        function Pick(written as String) as Self
+            var one = written;
+            if one.startsWith("~") then
+                one = one[1..<one.length];
+            end
+            var hash = one.indexOf("#");
+            if hash != null then
+                self.module = one[0..<hash];
+                self.item = one[hash + 1..<one.length];
+            end
+            var equals = self.item.indexOf("=");
+            if equals != null then
+                self.local = self.item[equals + 1..<self.item.length];
+                self.item = self.item[0..<equals];
+            else
+                self.local = self.item;
+            end
+        end
+    end
 end
 
 // "Math.E" for the members that "extend module" declares, in the file that

@@ -860,11 +860,20 @@ class Parser
         function file() as ProgramTree throws ParseError, LexError
             var program = new ProgramTree();
             while true do
+                // "public import x from M;" passes "x" on to who imports this file
+                var passed = self.isWord("public") and self.peek(1) == TokenKind.Keyword("import");
+                if passed then
+                    self.advance();
+                end
                 var isImport = self.isWord("import");
                 if not (self.word("import") or self.word("package")) then
                     break;
                 end
+                var before = program.imports.length;
                 self.importLine(program, isImport);
+                if passed then
+                    program.offerFrom(before);
+                end
             end
             while not self.at(TokenKind.Eof) do
                 self.declaration(program);

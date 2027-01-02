@@ -32,7 +32,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | `super(...)` picks any constructor of the parent; further constructors initialize the same object | Done | this change |
 | `with protected get` and `with private get`; a private accessor stays private in a `protected` section | Done | this change |
 | The same for generic classes; `new Box(5)` reads the type off the values; circles refused | Done | this change |
-| Imports (IMPORTS.md) | Done except explicit re-export | `4090861` |
+| Imports (IMPORTS.md) | Done: selective imports hide the rest; `public import` re-exports. Extension activation through a re-export is with the extensions item | `4090861`, this change |
 | Extension activation | Done: own file and direct imports; re-export not yet | `45696d2` |
 | `extend module`: constants and functions of a standard module | Done | `15f2671` |
 | `+=` and the like with the operators of a class | Done | `d00a3aa` |

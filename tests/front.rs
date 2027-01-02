@@ -60,7 +60,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "compound"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "compound"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -111,6 +111,26 @@ fn the_new_front_behaves_as_nawa_does() {
         std::fs::write(scratch.join("wrong.nw"), case).unwrap();
         let (code, _, err) = run(&scratch, &["wrong.nw"], "");
         assert!(code != Some(0) && err.contains(said), "{case}\n{err}");
+    }
+
+    // Selective imports hide the rest, and "public import" passes on
+    std::fs::create_dir_all(scratch.join("impshop")).unwrap();
+    for file in ["Order", "Facade", "LoopA", "LoopB"] {
+        let text = std::fs::read_to_string(root.join(format!("tests/newfront/impshop/{file}.nw"))).unwrap();
+        std::fs::write(scratch.join(format!("impshop/{file}.nw")), text).unwrap();
+    }
+    for (imports, line, said) in [
+        ("import sqrt from Nawa.Math;", "echo! Math.abs(-1);", "'Math' is not imported: add it to the import from 'Nawa.Math'"),
+        ("import impshop.Facade;", "echo! Math.abs(-1);", "'Math' is not imported: add 'import Nawa.Math;'"),
+        ("import secret from impshop.Facade;", "", "module 'impshop.Facade' has no 'secret'"),
+        ("import x from impshop.LoopA;", "", "'public import' of 'x' goes in a circle"),
+        ("public import Nawa.Math;", "", "'public import' names single things"),
+        ("import impshop.Facade as facade;", "echo! facade.sqrt(1.0);", "'sqrt' cannot be reached through 'facade'"),
+    ] {
+        let text = format!("import Nawa.IO;\n{imports}\nfunction main()\n{line}\nend\n");
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let (code, _, err) = run(&scratch, &["wrong.nw"], "");
+        assert!(code != Some(0) && err.contains(said), "{imports} {line}\n{err}");
     }
 
     // "module function" seen from another file

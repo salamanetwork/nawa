@@ -1,0 +1,15 @@
+// "public import": what a module passes on to who imports it
+import Nawa.IO;
+import { total, Vat, sqrt } from impshop.Facade;
+import Item as Thing from impshop.Facade;
+import sum from impshop.Front;
+import impshop.Facade as facade;
+
+function main()
+    echo! total(3);
+    echo! sum(Vat);
+    echo! sqrt(16.0);
+    echo! new Thing().n;
+    echo! facade.total(facade.Vat);
+    echo! facade.shopName();
+end

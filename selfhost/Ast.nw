@@ -1012,6 +1012,13 @@ class ProgramTree
             self.imports.add(one);
         end
 
+        // "public import": the entries from "first" on are passed on too
+        function offerFrom(first as Int)
+            for i in first..<self.imports.length do
+                self.imports[i] = "+" + self.imports[i];
+            end
+        end
+
         function addConsts(one as FieldDecl)
             self.consts.add(one);
         end

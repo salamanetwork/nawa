@@ -27,15 +27,39 @@ have, a private one, and a name the file also declares itself.
 
 ## What is hidden
 
-When a file takes single things from a module of your own, and does not also import the whole
-module, the other names of that module cannot be used in that file. Standard modules stay visible
-to the whole program, as before: taking single things from them checks the names but hides nothing.
+When a file takes single things from a module, and does not also import the whole module, the
+other names of that module cannot be used in that file. This holds for your own modules and for
+standard modules. A standard module that no file imports whole also shows nothing but the things
+that are taken from it, and a module that is only read because another module needs it shows
+nothing at all: add `import Nawa.Time;` to use `Time`.
+
+A REPL session is the exception: it may use the whole standard library (but `FFI`) without asking.
+`String`, `Console` and the other names of the modules that are always there need no import.
+
+## Passing on: `public import`
+
+A module passes a thing on to who imports it with `public import`:
+
+```text
+// shop/Api.nw
+public import total from shop.Order;
+public import { Rate as Vat } from shop.Order;
+public import sqrt from Nawa.Math;
+```
+
+- It names single things, not a whole module (whole modules are shared already, see below).
+- The file that writes it can use the things too.
+- `import { total, Vat } from shop.Api;` and `import shop.Api;` both reach them, and so does a
+  front that passes them on again. A circle of `public import` is an error.
+- `import shop.Api as api;` gives `api.total`. A static of a standard class (such as `sqrt`) is
+  not reached through the alias: import it by name.
+- A plain `import` is never passed on.
 
 ## Not yet
 
-A file cannot re-export what it imports in so many words; names of a module imported without `as`
-are shared with the whole program, as before. Both the old front end (`--legacy-front`) and the
-REPL's own line parser read only the older forms.
+Names of a module imported without `as` are shared with the whole program, as before. In the REPL,
+a new name given with `as` or `from` holds for the input that imports it. The old front end
+(`--legacy-front`), also in its REPL, reads only the older forms and hides nothing in a REPL session.
 
 ## Example
 
