@@ -37,7 +37,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | `extend module`: constants and functions of a standard module | Done | `15f2671` |
 | `+=` and the like with the operators of a class | Done | `d00a3aa` |
 | Generic and static extensions, extension method references | Done (TYPE-EXTENSIONS.md); a program can no longer replace a library method | this change |
-| Collections, remaining operators, callbacks, RFCs (NACS, NMBA), measurements, final report | Open | |
+| Collections, operators study, callbacks, RFCs (NACS, NMBA), measurements | Done with the limits below; waits for review | `4596571`, `31601b8` |
 | Structural equality (decision A), `Memory.same`, unary plus (decision B) | Done (EQUALITY.md); audit: no comparison in the test programs changed its answer | `df8d87c` |
 | `Float` as a `Map` key and `Set` item | Done; whole suite run, then the one outdated mistake case replaced and its tests rerun | `c5a5449` |
 | RFC D-007 NFAT: audit, design, C/C++/Rust fixtures | Proposed, waits for approval; fixtures compiled on Linux only | `82649ad` |
@@ -50,6 +50,32 @@ Inference rounds and specialization counts are not measured yet.
 
 Deliberate differences from the front end in Rust: it refuses `as` on a standard module, reads no
 new syntax, and refuses a typed call without `of` that this front end now reads from the values.
+
+## Final acceptance gate (2 January 2027)
+
+| check | result |
+| --- | --- |
+| Clean `cargo test --release --no-fail-fast` with `NAWA_CHECK_BUILD` and clang, `3f8258c` | 260 passed, 0 failed, 0 ignored. Includes the bootstrap checks |
+| Stdlib incubation `b464871`, read-only, `--module-path` | 522 of 522 examples ran on the VM and built. Two checks fail, below |
+| `selfhost/module.nw`, same machine, 3 runs | `032c4eb`: 58.8 to 66.8 s, 403 MB. `3f8258c`: 55.8 to 58.6 s, 429 MB |
+| `examples/everything.nw` | 3.0 to 3.8 s before, 3.1 to 3.3 s after; 103 MB both |
+| Front end size | 11.86 MB before, 12.39 MB after |
+
+The two Stdlib checks that fail:
+
+1. `numerical conformance` expects the front end in Rust to name `Nawa.Statistics` as a module it cannot
+   compile. An unregistered module is unknown to it. This failed the same way at `032c4eb`.
+2. `Random source-only preflight` compiles the incubation `Random.nw` as a program file. It declares
+   `Array.shuffle`, which the library has, and a program may no longer replace a library method. Installed as
+   the module `Nawa.Random` the same file works, and its examples pass. **Needs a decision.**
+
+### Compatibility changes since `032c4eb`
+
+- A selective import hides the other names of a standard module.
+- `extend` never replaces a method of the standard library.
+- `Map` has `tryGet`, so a program's own `Map.tryGet` needs another name.
+- One generic declaration is copied at most 1000 times.
+- Earlier in this series: records and collections compare by content, and unary `+` is accepted.
 
 ## Left open after 6.6
 
