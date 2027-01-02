@@ -147,6 +147,21 @@ fn the_new_front_behaves_as_nawa_does() {
     let (code, out, err) = run(&scratch, &["many.nw"], "");
     assert_eq!((code, out.as_str()), (Some(0), "1\n"), "{err}");
 
+    // "public import" passes names, never "extend": those are seen by the
+    // files that import the declaring file itself
+    std::fs::write(scratch.join("pass_low.nw"), "function one() as Int return 1; end\nextend Int\n    function low() as Int return self; end\nend\n").unwrap();
+    std::fs::write(scratch.join("pass_mid.nw"), "public import one from pass_low;\nextend Int\n    function mid() as Int return self; end\nend\n").unwrap();
+    for (line, said) in [("echo! one().mid();", ""), ("echo! one().low();", "low")] {
+        let text = format!("import Nawa.IO;\nimport one from pass_mid;\nfunction main()\n{line}\nend\n");
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let (code, out, err) = run(&scratch, &["wrong.nw"], "");
+        if said.is_empty() {
+            assert_eq!((code, out.as_str()), (Some(0), "1\n"), "{err}");
+        } else {
+            assert!(code != Some(0) && err.contains(said), "{line}\n{err}");
+        }
+    }
+
     // "module function" seen from another file
     let maker = include_str!("newfront/moduleonly_maker.nw");
     std::fs::write(scratch.join("moduleonly_maker.nw"), maker).unwrap();

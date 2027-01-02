@@ -66,7 +66,8 @@ still have the name of a library method, and it is used for the program's own co
 ## Where an extension is seen
 
 An added method can be called in the file that declares it and in the files that import that file
-directly. Importing a file does not pass on what it imports. The methods of the standard library
+directly. Importing a file does not pass on what it imports, and `public import` passes on names only, never
+`extend`. The methods of the standard library
 are seen everywhere. Two extensions that add one name to one type are still an error.
 
 ## Extending a standard module

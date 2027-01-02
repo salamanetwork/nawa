@@ -79,6 +79,9 @@ class Loader
 
     public
         property opened as Array of Set of String = [];   // Per file, as "imports"
+        // "picks" as written, before "public import" is followed: these say
+        // which files are imported directly, whose "extend" are then seen
+        property written as Array of Array of String = [];
         // Per module, what it passes on with "public import": "module#item[=name]"
         property offers as Map of (String, Array of String) = [:];
         property paths as Array of String = [];     // Of each file, in its number's order
@@ -176,7 +179,7 @@ class Loader
             var picks as Array of Array of String = [];     // "module#item" or "module#item=alias"
             self.gather(program, parts, names, imports, picks, modules);
             self.join(program, parts, names, imports, picks, modules);
-            self.activations(program, names, imports, picks);
+            self.activations(program, names, imports, self.written);
             return program;
         end
 
@@ -329,6 +332,9 @@ class Loader
         function passOn(imports as Array of Array of String, picks as Array of Array of String,
                         modules as Map of (String, ModuleInfo),
                         statics as Map of (String, Set of String)) as Void throws LoadError
+            for one in picks do
+                self.written.add(one.copy());
+            end
             if self.offers.length == 0 then
                 return;
             end
@@ -613,7 +619,7 @@ class Loader
                     self.hideUnpicked(i, parts, picks[i], forbidden);
                 end
                 if problem == "" then
-                    problem = extendedModules(i, parts, names, imports, picks, statics, renames);
+                    problem = extendedModules(i, parts, names, imports, self.written, statics, renames);
                 end
                 if problem == "" then
                     problem = resolveNames(parts[i], names[i], imports[i], modules, forbidden, renames);
