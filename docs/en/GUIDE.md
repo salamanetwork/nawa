@@ -625,8 +625,10 @@ constructor, and then goes on. So no constructor can leave a field without a val
 
 - The constructor that fits the values is taken. Among several, the one needing the fewest
   defaults, then the one whose parameter types are the values' own. A tie is an error.
-- `super(...)` calls the first kind only, a child does not inherit the extra ones, and a generic
-  class has one constructor.
+- `super(...)` calls the first kind only, and a child does not inherit the extra ones.
+- Constructors that call each other in a circle are refused.
+- A generic class may have several too, and `new Box(5)` may leave out the type when the values
+  say it.
 - The extra ones take their values plainly (no `ref`, `take`, `mut` or `borrow`).
 
 Accessors may also follow `with`: `with private set`, `with public get and private set`, or

@@ -44,6 +44,9 @@ function declarations(program as ProgramTree) as Globals throws CheckError
     for one in program.methodTemplates do
         found.addMethodTemplate(one);
     end
+    for one in program.classTemplates do
+        found.addGeneric(one);
+    end
     // A program's own "Decimal" wins over the built-in one
     var own = false;
     for c in program.classes do

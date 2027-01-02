@@ -508,6 +508,13 @@ class Instances inherits Walker
                     m.code.name = name;     // The constructor
                 end
             end
+            // The other constructors are static "Box#2" and so on; each copy
+            // of the class calls its own: "Box of Int#2"
+            for m in copy.staticMethods do
+                if m.code.name.startsWith(template + "#") then
+                    m.code.name = name + m.code.name[template.length..<m.code.name.length];
+                end
+            end
             copy.name = name;
             // An enum's cases are made with it, each a child of this one
             if copy.parent != "" then
@@ -581,8 +588,13 @@ class Instances inherits Walker
                         end
                         return e;
                     end
+                    // "new Box(5)": the checker reads the types off the
+                    // values, and asks for the copy then (Body.nw). With no
+                    // value there is nothing to read
                     if types.length == 0 then
-                        self.note("write the type: new ${owner} of ...(...)");
+                        if args.length == 0 then
+                            self.note("write the type: new ${owner} of ...(...)");
+                        end
                         return e;
                     end
                     var none as Array of TypeRef = [];
@@ -596,7 +608,8 @@ end
 
 // A copy made while checking may name a generic class with types that no
 // written place had: "new Box of U(x)" where U is now Int
-function lateCopies(program as ProgramTree, f as FunctionDecl) as String
+function lateCopies(program as ProgramTree, f as FunctionDecl,
+                    asked as Array of TypeRef = []) as String
     if program.classTemplates.length == 0 and program.faceTemplates.length == 0 then
         return "";
     end
@@ -620,6 +633,9 @@ function lateCopies(program as ProgramTree, f as FunctionDecl) as String
     found.done = there;
     found.line = f.line;
     found.functionDecl(f);
+    for one in asked do
+        found.atType(one);
+    end
     while true do
         if found.queue.length > 0 then
             var c = found.takeClass();
@@ -873,4 +889,22 @@ function expandGenerics(program as ProgramTree) as String
         return "${found.problemLine}:1: ${found.problem}";
     end
     return "";
+end
+
+// The class "template of types", for a "new" whose types the values said.
+// "line" is where that "new" is written, for a mistake found in the copy
+function lateClass(program as ProgramTree, template as String, types as Array of TypeRef,
+                   line as Int) as String
+    var from_ = new FunctionDecl();
+    from_.line = line;
+    var none as Array of TypeRef = [];
+    var asked = new TypeRef(template, false, none, types);
+    if types.length == 1 then
+        asked = new TypeRef(template, false, types, none);
+    end
+    return lateCopies(program, from_, [asked]);
+end
+
+function classCopyName(template as String, types as Array of TypeRef) as String
+    return nameOf(template, shownTypes(types));
 end

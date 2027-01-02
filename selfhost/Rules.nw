@@ -68,6 +68,12 @@ class Globals
         property modulesByFile as Map of (Int, String) = [:];
         // The templates that make a generic class with their type
         property typed as Set of String = new Set of String();
+        // The generic classes as written, for "new Box(5)" without "of"
+        property generic as Map of (String, ClassDecl) = [:];
+
+        function addGeneric(one as ClassDecl)
+            self.generic[one.name] = one;
+        end
         property inferred as Map of (String, Ty) = [:];
         property inferring as Array of Pending = [];
         // Where a value is checked on its way into a sized type ("Byte").
@@ -264,6 +270,8 @@ open class Rules
         property unsafeDepth as Int = 0;        // Inside how many "unsafe"
         property generics as Array of String = [];
         property constructing as Bool = false;
+        property delegating as Bool = false;        // At the "new" of "self(...)"
+        property delegated as String = "";          // The constructor it is in
         property reading as String = "";            // The function being read
         property captured as Int = 0;           // Variables below this were copied
         property used as Array of String = [];  // Which of them are read

@@ -3006,3 +3006,78 @@ end
 function main()
     var a = +"x";
 end
+---
+// write the type: new Box of ...(...)
+class Box of T
+    public var v as T? = null;
+end
+end
+function main()
+    var b = new Box();
+end
+---
+// write the type: new Box of ...(...)
+record Box of T(value as T);
+function main()
+    var b = new Box(null);
+end
+---
+// expected Int, found String
+record Pair of T(a as T, b as T);
+function main()
+    var p = new Pair(1, "a");
+end
+---
+// could be 'Box of
+class Box of T
+    public
+        property v as T? = null;
+        function Box(v as T) self.v = v; end
+        function Box(all as Array of T) self(all[0]); end
+end
+end
+function main()
+    var b = new Box([1]);
+end
+---
+// needs T to be Number; String is not
+record Box of T as Number(value as T);
+function main()
+    var b = new Box("a");
+end
+---
+// call each other in a circle
+class Box of T
+    public
+        property v as T;
+        function Box(v as T) self.v = v; end
+        function Box(a as T, b as T) self(a, b, a); end
+        function Box(a as T, b as T, c as T) self(a, b); end
+end
+end
+function main()
+    var b = new Box(1, 2);
+end
+---
+// call each other in a circle
+class Box
+    public
+        property v as Int = 0;
+        function Box(v as Int) self.v = v; end
+        function Box(a as Int, b as Int) self(a, b, a); end
+        function Box(a as Int, b as Int, c as Int) self(a, b); end
+end
+end
+function main()
+    var b = new Box(1, 2);
+end
+---
+// write the type: new Box of ...(...)
+record Box of T(value as T);
+function make of T(v as T) as Int
+    var b = new Box(v);
+    return 1;
+end
+function main()
+    var x = make(1);
+end

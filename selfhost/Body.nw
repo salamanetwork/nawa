@@ -1137,7 +1137,9 @@ class Checker inherits Rules
                             self.checkValue(made, v, name);
                         end
                     else if value.length > 0 then
+                        self.delegating = name == "self#";
                         made = self.declaredTypeOf(value[0]);
+                        self.delegating = false;
                     else
                         throw new CheckError("'${name}' needs a type or a value");
                     end
@@ -2825,11 +2827,16 @@ class Checker inherits Rules
                     end
                     return self.fieldType(e, object, name);
                 case NewObject(owner, args, types) then
+                    var template = self.globals.generic[owner];
+                    if types.length == 0 and template != null and not self.globals.isClass(owner) then
+                        self.inferClass(e, template, args);
+                    end
                     var other = self.otherConstructor(e, owner, args);
                     if other != "" then
                         var names as Array of String = [];
                         var kinds as Array of TypeRef = [];
-                        self.globals.addRequest(new Request(e, "ctor|" + other, names, kinds, self.line));
+                        var asked = "ctor|${other}|${self.delegated}";
+                        self.globals.addRequest(new Request(e, asked, names, kinds, self.line));
                         return Ty.TObject(owner);
                     end
                     return self.newType(owner, args);
@@ -3314,7 +3321,149 @@ class Checker inherits Rules
         // the static function that stands for another. The one that fits the
         // values is taken; among several, the one that needs the fewest
         // defaults, then the one whose types are the values' own
+        // "new Box(5)" for "class Box of T": the values say what T is. Every
+        // constructor is tried; those that fit must agree on the types, and
+        // which of them is called is settled in the copy, as for any class.
+        // Always throws: the copy does not exist yet
+        function inferClass(e as Expr, template as ClassDecl, args as Array of Arg)
+                as Void throws CheckError
+            var owner = template.name;
+            var ways as Array of FunctionDecl = [];
+            for one in template.methods do
+                if one.code.name == owner then
+                    ways.add(one.code);
+                end
+            end
+            for one in template.staticMethods do
+                if one.code.name.startsWith(owner + "#") then
+                    ways.add(one.code);
+                end
+            end
+            var found as Array of TypeRef = [];
+            var shown = "";
+            var firstError = "";
+            for way in ways do
+                var types as Array of TypeRef = [];
+                var named as Array of String = [];
+                try
+                    var bound = self.boundBy(template, way, args);
+                    if bound.length < template.generics.length then
+                        continue;
+                    end
+                    for generic in template.generics do
+                        var ty = bound[generic];
+                        if ty != null then
+                            if mentions(ty) then
+                                // Inside a generic function, T is not a type yet
+                                throw new CheckError("write the type: new ${owner} of ...(...)");
+                            end
+                            self.checkClassBounds(template, generic, ty);
+                            types.add(writtenType(ty));
+                            named.add(ty.show());
+                        end
+                    end
+                catch wrong as CheckError
+                    if firstError == "" then
+                        firstError = wrong.message;
+                    end
+                    continue;
+                end
+                var these = named.join(", ");
+                if shown != "" and shown != these then
+                    throw new CheckError("'new ${owner}(...)' could be '${owner} of ${shown}' "
+                        + "or '${owner} of ${these}': write the type");
+                end
+                shown = these;
+                found = types;
+            end
+            if shown == "" then
+                if firstError != "" then
+                    throw new CheckError(firstError);
+                end
+                throw new CheckError("write the type: new ${owner} of ...(...)");
+            end
+            var names as Array of String = [];
+            self.request(e, "class|${owner}", names, found);
+            throw new CheckError("the types of 'new ${owner}(...)' are not known yet");
+        end
+
+        // What the values of one constructor say the class's types are
+        function boundBy(template as ClassDecl, way as FunctionDecl, args as Array of Arg)
+                as Map of (String, Ty) throws CheckError
+            var ordered = orderArgs(way, args);
+            var signature = new Checker(self.globals, null);
+            signature.generics = template.generics;
+            var bound as Map of (String, Ty) = [:];
+            var params as Array of Ty = [];
+            var values as Array of Expr = [];
+            var later as Array of Int = [];
+            for i in 0..<way.params.length do
+                if ordered[i].length == 0 then
+                    if way.params[i].fallback.length == 0 then
+                        throw new CheckError("missing argument '${way.params[i].name}' for "
+                            + "'new ${template.name}'");
+                    end
+                    continue;
+                end
+                // "next as Node of T?" names a generic class: such a value says
+                // nothing here, and is checked once the copy is made
+                var named = new Set of String();
+                for name in self.globals.generic.keys() do
+                    named.add(name);
+                end
+                var look = new NeedsTypes(named, template.generics);
+                look.typeRef(way.params[i].kind);
+                if look.found then
+                    continue;
+                end
+                var ty as Ty = Ty.TVoid;
+                try
+                    ty = signature.resolve(way.params[i].kind);
+                catch unknown as CheckError
+                    // "next as Node of T?": this value says nothing by itself
+                    continue;
+                end
+                var value = ordered[i][0];
+                // "function(x) => x + 1" needs T first, so it is read after the
+                // other values, wherever it is written
+                if mentions(ty) and hasUntypedParameter(value) then
+                    later.add(params.length);
+                else if mentions(ty) and not isNullValue(value) then
+                    unify(ty, self.argumentType(value, ty, bound), bound);
+                end
+                params.add(ty);
+                values.add(value);
+            end
+            for at in later do
+                unify(params[at], self.argumentType(values[at], params[at], bound), bound);
+            end
+            if bound.length < template.generics.length then
+                return bound;
+            end
+            for i in 0..<params.length do
+                self.checkValue(substitute(params[i], bound), values[i],
+                                "a value of 'new ${template.name}'");
+            end
+            return bound;
+        end
+
+        // "class Box of T as Number": the same test a written type gets
+        function checkClassBounds(template as ClassDecl, generic as String, found as Ty)
+                as Void throws CheckError
+            for bounded in template.bounds do
+                var parts = bounded.split(":");
+                if parts[0] == generic and not self.isOne(found, parts[1]) then
+                    throw new CheckError("'${template.name}' needs ${generic} to be ${parts[1]}; "
+                        + "${found.show()} is not");
+                end
+            end
+        end
+
         function otherConstructor(e as Expr, owner as String, args as Array of Arg) as String throws CheckError
+            // Set for the "new" that "self(...)" became, and only for it
+            var delegating = self.delegating;
+            self.delegating = false;
+            self.delegated = "";
             var info = self.globals.classes[owner];
             if info == null then
                 return "";
@@ -3382,6 +3531,10 @@ class Checker inherits Rules
             end
             if best == self.reading then
                 throw new CheckError("a constructor of '${owner}' cannot call itself");
+            end
+            // Noted with the request, so that Prepare.nw can find a circle
+            if delegating then
+                self.delegated = self.reading;
             end
             for one in others do
                 if one.code.name == best then

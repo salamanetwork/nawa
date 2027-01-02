@@ -55,3 +55,86 @@ echo! c.show();
 echo! d.show();
 echo! new Money(unit = "USD", amount = 1).show();
 echo! new Point(3).y + new Point(1, 2).x;
+
+// ---- a generic class: several constructors, and the types read off the values
+class Box of T
+    public
+        property item as T with private set;
+        property count as Int with private set;
+
+        function Box(item as T, count as Int = 1)
+            self.item = item;
+            self.count = count;
+        end
+
+        function Box(items as Array of T)
+            self(items[0], items.length);
+        end
+
+        function show() as String
+            return "${self.item} x${self.count}";
+        end
+    end
+end
+
+class Pair of (A, B)
+    public
+        property left as A;
+        property right as B;
+
+        function Pair(left as A, right as B)
+            self.left = left;
+            self.right = right;
+        end
+
+        function Pair(both as A, right as B, times as Int)
+            self(both, right);
+        end
+    end
+end
+
+record Wrap of T(value as T);
+
+function twice of T(value as T) as Int
+    var b = new Box of T(value, 2);
+    return b.count;
+end
+
+
+// A value of a generic class, a function value, and a constraint on T
+class Node of T
+    public
+        property value as T;
+        property next as Node? of T;
+
+        function Node(value as T, next as Node? of T = null)
+            self.value = value;
+            self.next = next;
+        end
+end
+end
+record Op of T(run as function(T) as T, start as T);
+record Biggest of T as Comparable(a as T, b as T)
+    function Biggest(only as T)
+        self(only, only);
+    end
+end
+var boxed = new Box(5);
+echo! boxed.show();
+echo! new Box("x", 3).show();
+echo! new Box of String(["a", "b"]).show();
+var declared as Box of Float = new Box(1.5);
+echo! declared.show();
+var pair = new Pair(1, "one");
+echo! "${pair.left} ${pair.right}";
+var other = new Pair("s", true, 4);
+echo! "${other.left} ${other.right}";
+echo! new Wrap(new Wrap([1, 2]));
+var nested = new Wrap(new Wrap('c'));
+echo! nested.value.value;
+echo! twice(3);
+var chain = new Node(1, new Node(2));
+echo! chain.next?.value ?? 0;
+var op = new Op(function(x) => x + 1, 4);
+echo! (op.run)(op.start);
+echo! new Biggest("one").b;

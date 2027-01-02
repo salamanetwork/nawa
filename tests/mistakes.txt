@@ -175,7 +175,7 @@ import Nawa.IO; var v as Any = 1; echo! v + 1;
 ---
 import Nawa.IO; var x = null;
 ---
-import Nawa.IO; record Box of T(value as T); var b = new Box(1);
+import Nawa.IO; record Box of T(value as T); var b = new Box();
 ---
 import Nawa.IO; var a = [1]; a[0..0] = [2];
 ---

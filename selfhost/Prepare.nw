@@ -68,6 +68,10 @@ class Rewrite inherits Walker
                             return node(ExprKind.Member(owner, change.name));
                         end
                     case NewObject(owner, args, types) then
+                        if change.kind == "class" then
+                            var none as Array of TypeRef = [];
+                            return node(ExprKind.NewObject(change.name, args, none));
+                        end
                         if change.kind == "ctor" then
                             var made_ = node(ExprKind.Member(node(ExprKind.Name(owner)), change.name));
                             return node(ExprKind.Call(made_, args));
@@ -361,6 +365,7 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
     var loops = 0;
     var rounds = 0;
     var done = new Set of String(); // Checked, and not to be checked again
+    var delegations as Map of (String, String) = [:];   // Which "self(...)" calls which
     var before as Globals? = null;  // What the round before found out
     while true do
         var globals = new Globals();
@@ -417,8 +422,34 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
                 changes.add(new Change(request.node, "compound", "", false, request.line));
                 continue;
             end
+            // "new Box(5)": the copy "Box of Int", made once the values say Int
+            if request.template.startsWith("class|") then
+                var template = request.template.split("|")[1];
+                var late = lateClass(program, template, request.types, request.line);
+                if late != "" then
+                    return late;
+                end
+                var made_ = classCopyName(template, request.types);
+                changes.add(new Change(request.node, "class", made_, false, request.line));
+                continue;
+            end
             if request.template.startsWith("ctor|") then
-                var chosen = request.template.split("|")[1];
+                var parts = request.template.split("|");
+                var chosen = parts[1];
+                // Each constructor has at most one "self(...)", so following
+                // them from "chosen" either ends or comes back to where it began
+                var from_ = parts[2];
+                if from_ != "" then
+                    delegations[from_] = chosen;
+                    var at = chosen;
+                    for step in 0..<delegations.length do
+                        if at == from_ then
+                            var owner = from_.split("#")[0];
+                            return "line ${request.line}: constructors of '${owner}' call each other in a circle";
+                        end
+                        at = delegations[at] ?? "";
+                    end
+                end
                 changes.add(new Change(request.node, "ctor", chosen, false, request.line));
                 continue;
             end

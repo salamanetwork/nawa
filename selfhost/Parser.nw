@@ -1749,8 +1749,7 @@ class Parser
             end
             self.owner_ = outer;
             self.began = first;
-            var made = self.classRest(name, line);
-            made.generics = generics;
+            var made = self.classRest(name, line, generics);
             made.bounds = bounds;
             made.isOpen = isOpen;
             made.isAbstract = isAbstract or isStatic;
@@ -1838,10 +1837,14 @@ class Parser
 
         // What follows the name of a class: inherits, implements, invariants,
         // the "public", "private" and "protected" parts, and "end"
-        function classRest(name as String, line as Int) as ClassDecl throws ParseError, LexError
+        // The generic names are needed before the body is read: a constructor
+        // that starts with "self(...)" writes them
+        function classRest(name as String, line as Int, generics as Array of String = [])
+                as ClassDecl throws ParseError, LexError
             var made = new ClassDecl();
             made.name = name;
             made.line = line;
+            made.generics = generics;
             if self.word("inherits") then
                 made.parent = self.headName(made);
             end
@@ -2182,9 +2185,6 @@ class Parser
         // becomes the static function "C#1", "C#2"...; the checker picks the
         // one a "new C(...)" means. So no constructor can leave a field unset
         function otherConstructor(made as FunctionDecl, visible as Bool, into as ClassDecl) throws ParseError
-            if into.generics.length > 0 then
-                throw self.fail("a generic class has one constructor; give its parameters defaults");
-            end
             for p in made.params do
                 if p.mode != "" then
                     throw self.fail("a constructor that starts with self(...) takes its values plainly, not '${p.mode}'");
@@ -2208,7 +2208,13 @@ class Parser
             end
             var object = "self#";
             var noTypes as Array of TypeRef = [];
-            var first = node(ExprKind.NewObject(into.name, args, noTypes));
+            // In "class Box of T" this makes a "Box of T", and gives one back:
+            // the copy made for "Box of Int" puts Int in both places
+            var own as Array of TypeRef = [];
+            for generic in into.generics do
+                own.add(namedType(generic));
+            end
+            var first = node(ExprKind.NewObject(into.name, args, own));
             var body = [new Stmt(made.body[0].line, StmtKind.VarDecl(object, noTypes, [first]))];
             var walk = new Delegated(object);
             for i in 1..<made.body.length do
@@ -2217,7 +2223,13 @@ class Parser
             body.add(new Stmt(made.line, StmtKind.ReturnWith([node(ExprKind.Name(object))])));
             made.body = body;
             made.name = "${into.name}#${number}";
-            made.returns = [namedType(into.name)];
+            if own.length == 0 then
+                made.returns = [namedType(into.name)];
+            else if own.length == 1 then
+                made.returns = [new TypeRef(into.name, false, own, noTypes)];
+            else
+                made.returns = [new TypeRef(into.name, false, noTypes, own)];
+            end
             into.addStaticMethods(new MethodDecl(made, visible));
         end
 
