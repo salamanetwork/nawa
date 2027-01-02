@@ -54,3 +54,36 @@ what was seen then; items marked "this milestone" have changed since.
 | 3 | Code of a generic class reads private members of its other instantiations |
 | 4 | `getOr`, `getOrNull`, `tryGet`, `removeAtOrNull` |
 | 10 | `operator` in classes and records (OPERATORS-RFC.md) |
+
+## Final revisit (commit `31601b8`)
+
+Each finding was looked at again with a small program on the front end written in Nawa, on the VM. Rows 16, 17
+and 23 are covered by tests and the Dist workflow instead.
+
+| # | now | checked with |
+| --- | --- | --- |
+| 1 | Resolved | `Box of Int.make()` gives 1 |
+| 2 | Resolved | `"${x}"` in a generic function |
+| 3 | Resolved | a generic class reads another instantiation |
+| 4 | Resolved | `getOr`, `getOrNull`, `tryGet`; `Map.tryGet` |
+| 5 | Resolved | `Math.checkedAdd` gives null on overflow |
+| 6 | Resolved | `[1,2] == [1,2]` is true |
+| 7 | Resolved | `-0.0` finds the key `0.0` |
+| 8 | Resolved | `T` read off a lambda and a value |
+| 9 | Works; was misunderstood | narrowing `Any` with `is`; there is no cast |
+| 10 | Resolved | `+` on a record; `==` cannot be redefined |
+| 11 | Resolved | `1.5e10`; `inf` and `NaN` read back |
+| 12 | Intentional, unchanged | `result` stays reserved |
+| 13 | Intentional, unchanged | `self.x` required; `;` accepted |
+| 14 | Works; was misunderstood | a constructor may `throw` |
+| 15 | Works; was misunderstood | `map[k] ?? d` |
+| 16 | Resolved | `--module-path` (`tests/module_path.rs`) |
+| 17 | Resolved | `BUILD-INFO.txt`, `SHA256SUMS` from Dist |
+| 18 | Intentional, unchanged | official names win |
+| 19 | Resolved | constructor overloading |
+| 20 | Intentional, unchanged | writing another instance's private field is refused |
+| 21 | Works; was misunderstood | `code()`, `Char.from` (a `Char?`) |
+| 22 | Resolved | `Math.sin`, `atan2` |
+| 23 | Resolved | imported class constants (`tests/module_path.rs`) |
+| 24 | Intentional, unchanged | `of` stays reserved |
+| 25 | Resolved | the smallest `Int` and the largest `UnsignedInteger64` |

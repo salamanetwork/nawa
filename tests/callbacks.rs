@@ -44,7 +44,12 @@ fn check(front: Option<&Path>, folder: &Path) {
         let ran = nawa(&[file.to_str().unwrap()], front);
         // "a|b": the two front ends refuse it for different reasons
         let err = text(&ran.stderr);
-        assert!(!ran.status.success() && said.split('|').any(|one| err.contains(one)), "{body}: {err}");
+        // A fourth field "allowed": the front end written in Nawa takes it
+        if front.is_some() && parts.get(3) == Some(&"allowed") {
+            assert!(ran.status.success(), "{body}: {err}");
+        } else {
+            assert!(!ran.status.success() && said.split('|').any(|one| err.contains(one)), "{body}: {err}");
+        }
     }
 }
 
