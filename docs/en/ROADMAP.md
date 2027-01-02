@@ -164,7 +164,7 @@ A formal language specification, the rest of the ABI specification ([first part]
 library reference with every signature, ADRs and a written compatibility policy. The license changes
 only by the owner's decision.
 
-## NFAT (proposed)
+## NFAT (approved, not started)
 
 Foreign ABI types and interoperability, milestones NFAT-0 to NFAT-5: [the RFC](NFAT-RFC.md). Design and audit
-now; implementation after the validation gate, when approved.
+now; implementation after the validation gate. The internal ABI classifier is the NMBA milestone `NMBA-ABI`.

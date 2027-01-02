@@ -50,7 +50,7 @@ Testing, Limitations, Open questions, Commits.
 | [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md) | Proposed, waiting for review | none |
 | [Operators of a program's types](OPERATORS-RFC.md) | Approved and implemented | `tests/newfront/operators.nw` |
 | [Type extensions](TYPE-EXTENSIONS.md) | First part approved and implemented | `tests/newfront/extendtypes.nw` |
-| [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Proposed, not approved | fixtures only: `tests/nfat` |
+| [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Approved, not implemented | fixtures only: `tests/nfat` |
 | [Roadmap](ROADMAP.md) | Approved | |
 
 ## Historical records (kept, not maintained)

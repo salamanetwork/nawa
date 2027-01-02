@@ -2,8 +2,8 @@
 
 [English](NFAT-RFC.md) | [العربية](../ar/NFAT-RFC.md)
 
-**Status: Proposed** (2 January 2027). Requested by the project owner. Nothing here is implemented or
-approved; implementation starts after the current validation gate and an architectural approval.
+**Status: Approved, not implemented** (requested and decided 2 January 2027; decisions in section 8).
+Nothing here is built yet; implementation starts after the current assignment's validation gate.
 
 ## 1. Aim
 
@@ -47,17 +47,19 @@ native union Number
     real as Float32;
 end
 ```
-Size and alignment are the largest member's. No discriminator, no managed member, no hidden
-representation; reading a member is `unsafe`. Unions stay apart from NAWA's tagged `enum`.
+The alignment is the largest member alignment; the size is the largest member size rounded up to that
+alignment. No discriminator, no managed member, no hidden representation. Reading and writing a member
+are both typed and `unsafe`. Unions stay apart from NAWA's tagged `enum`.
 
 ### 3.3 Inline arrays and extended layouts
 A field `name as Byte[15]` inside a native record or union only: fifteen items in the record itself,
 indexed with bounds checks. Items may be native records. `@align(n)` on a record raises its alignment.
 
 ### 3.4 Enums and flags
-`enum Mode as Int32` (today `as` takes `Int` and `String` only) crosses as its base type. A value that
-comes from C and names no member is an error at a checked conversion, never a silent enum value.
-`@flags` allows `|`, `&` and `~` and accepts any combination of the declared bits.
+`enum Mode as Int32` (today `as` takes `Int` and `String` only) crosses as its base type. A foreign
+enum or flags value keeps its raw number, including values the declaration does not name: it is open.
+Turning it into a closed NAWA enum is a checked conversion that fails for an unknown value. `@flags`
+allows `|`, `&` and `~` and keeps unknown bits.
 
 ### 3.5 Opaque handles and read-only pointers
 `native opaque Sqlite3;` gives a type that only exists behind `Pointer of Sqlite3`: it has no size and
@@ -74,8 +76,16 @@ Both back ends write IR, and LLVM does not apply the C classification to it by i
   Microsoft x64: 1, 2, 4 or 8 bytes in a register, everything else by reference. Faster, and easy to
   get subtly wrong.
 
-Recommendation: **A first**, B later as part of the back-end work (NMBA), tested against A.
-No NIR change is expected; if one is needed, the design comes back for review.
+**Decided: A first, B as the long-term destination.**
+
+- The shim is made only for a declaration that passes or returns an aggregate by value. Ordinary
+  programs and the scalar and pointer signatures supported today get none.
+- The shim is not the permanent design. The target-specific classifier is the NMBA milestone
+  `NMBA-ABI`, and the shim then stays as a differential oracle: both must give the same results.
+- Imports, exports, aggregate returns and callback signatures are each verified separately.
+- A combination the chosen way cannot pass is rejected with a diagnostic, never guessed.
+- The language means the same whichever way is used. No NIR change is expected; if one is needed,
+  the design comes back for review.
 
 ### 3.7 C++ and Rust
 C++: `extern "C"` wrappers that catch every exception and report it as a result. Rust: `extern "C"`,
@@ -104,8 +114,9 @@ Packed records, bit fields, variadic calls and generating bindings from headers.
 | NFAT-1 | `Nawa.C` scalars, sized enums and flags | approval |
 | NFAT-2 | opaque handles, read-only pointers | approval |
 | NFAT-3 | inline arrays, alignment, native unions | NFAT-1 |
-| NFAT-4 | by value through C shims, Linux and Windows | NFAT-3, decision A or B |
+| NFAT-4 | by value through C shims, Linux and Windows | NFAT-3 |
 | NFAT-5 | C, C++ and Rust wrappers run in CI | NFAT-4 |
+| NMBA-ABI | the internal System V and Microsoft x64 classifier, checked against the shim | NFAT-5, NMBA |
 
 ## 7. Acceptance fixtures
 
@@ -114,8 +125,13 @@ NAWA, with their layouts asserted at compile time for both targets. `sh check.sh
 them; on 2 January 2027 this passed on Linux. They are **not** compiled on Windows and **not** part of
 CI yet, and no NAWA program calls them yet: that is the acceptance work of NFAT-1 to NFAT-5.
 
-## 8. Open questions
+## 8. Decisions (architecture review, 2 January 2027)
 
-1. By value: A or B?
-2. The spelling `Byte[15]` for inline arrays, and `native opaque`.
-3. Are `Nawa.C` types distinct types (recommended) or aliases of the fixed-width ones?
+1. By value: C shims first, the internal classifier later (section 3.6).
+2. `Byte[15]` for inline arrays in native layouts; `native opaque` for typed handles.
+3. `Nawa.C` types are distinct types resolved by target, with explicit checked conversions.
+4. Read-only native pointers, and native unions without discriminator or managed fields, are accepted.
+5. Foreign enums and flags keep an open raw representation; closed enums are checked.
+
+The fixtures compiling on Linux is preliminary evidence only. Interoperability is shown by NAWA
+programs calling them on Linux and Windows, during implementation.
