@@ -74,4 +74,9 @@ function cleanupSection() as Void
     // How much the program holds, and the most it may hold
     Memory.limit(2_000_000_000);
     echo! Memory.used() > 0;
+
+    // "==" compares what is in them; "same" asks whether they are one
+    var one = [1];
+    var other_ = [1];
+    echo! "${one == other_} ${Memory.same(one, other_)} ${Memory.same(one, one)}";
 end

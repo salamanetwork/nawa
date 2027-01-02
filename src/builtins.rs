@@ -93,6 +93,7 @@ pub enum Builtin {
     OwnedStoreBool,
     OwnedStoreChar,
     MemoryOwned,
+    MemorySame,
 }
 
 // The buffers of this program, in the checked table of "owned.rs": a wrong
@@ -220,6 +221,7 @@ impl Builtin {
             ("owned memory", "storeBool") => OwnedStoreBool,
             ("owned memory", "storeChar") => OwnedStoreChar,
             ("Memory", "owned") => MemoryOwned,
+            ("Memory", "same") => MemorySame,
             ("Map", "has") => MapHas,
             ("Map", "remove") => MapRemove,
             ("Map", "keys") => MapKeys,
@@ -290,6 +292,13 @@ impl Builtin {
         let result = match self {
             Collect => Value::Nothing,
             MemoryOwned => Value::Int(crate::owned::live()),
+            // A handle is the object; the other values have no identity
+            MemorySame => {
+                let (Some(b), Some(a)) = (stack.pop(), stack.pop()) else {
+                    return Err("internal error: two values expected".into());
+                };
+                Value::Bool(a == b)
+            }
             OwnedMake | OwnedFree | OwnedLoadInt | OwnedLoadLong | OwnedLoadFloat | OwnedLoadBool
             | OwnedLoadChar | OwnedStoreInt | OwnedStoreLong | OwnedStoreFloat | OwnedStoreBool
             | OwnedStoreChar

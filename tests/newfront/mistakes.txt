@@ -36,12 +36,6 @@ function main()
     p[1, 0] = 3;
 end
 ---
-// cannot compare Array with rank 1 of Int
-function main()
-    var p as Array of Int[2];
-    var same = p == p;
-end
----
 // there is no zero value of Array
 function main()
     var p as Array of Array of Int[2];

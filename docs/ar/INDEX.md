@@ -17,7 +17,7 @@
 - [تعليقات التوثيق](DOCUMENTATION-COMMENTS.md) · [بيانات التوثيق](DOCUMENTATION-METADATA.md)
 - [مواقع المصدر ورسائل الأخطاء](SOURCE-LOCATIONS.md) · [ربط الأدوات](TOOLING-INTEGRATION.md)
 - [المكتبة القياسية](STDLIB.md)
-- [الأنواع العامة والـ constructors](GENERICS-AND-CONSTRUCTORS.md) · [الاستيراد](IMPORTS.md) · [الموديولات التجريبية (`--module-path`)](MODULE-PATH.md) · [تسليم المكتبة القياسية](STDLIB-HANDOFF.md) ·
+- [الأنواع العامة والـ constructors](GENERICS-AND-CONSTRUCTORS.md) · [المساواة](EQUALITY.md) · [الاستيراد](IMPORTS.md) · [الموديولات التجريبية (`--module-path`)](MODULE-PATH.md) · [تسليم المكتبة القياسية](STDLIB-HANDOFF.md) ·
   [جدول المشكلات](STDLIB-ISSUES.md) · [سجل التقدم](PROGRESS.md)
 - [المصفوفات](ARRAYS.md) · [المتغيرات](VARIABLE-SYSTEM.md) · [المعاملات](PARAMETER-SYSTEM.md) ·
   [Attributes](ATTRIBUTES.md) · [الفاصلة الاختيارية](OPTIONAL-SEMICOLONS.md) ·

@@ -3070,8 +3070,8 @@ impl<'a> Checker<'a> {
                     let ok = wider(&a, &b).is_some()
                         || a == Ty::Null && b != Ty::Void
                         || b == Ty::Null && a != Ty::Void
-                        || !matches!(a, Ty::Void | Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
-                            && !matches!(b, Ty::Array(_) | Ty::List | Ty::Tuple(_) | Ty::Map(..) | Ty::Function(..))
+                        || !matches!(a, Ty::Void | Ty::Function(..))
+                            && !matches!(b, Ty::Function(..))
                             && (self.fits(&a, &b, "").is_ok() || self.fits(&b, &a, "").is_ok());
                     if !ok {
                         return Err(format!("cannot compare {left} with {right}"));

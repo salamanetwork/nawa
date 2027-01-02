@@ -34,6 +34,14 @@ pub struct Shape {
     pub record: bool,
 }
 
+impl Shape {
+    // "==" looks into it: records, "Set of T" and rectangular arrays, which
+    // are classes of the library
+    fn by_value(&self) -> bool {
+        self.record || self.name.starts_with("Set of ") || self.name.starts_with("Array with rank ")
+    }
+}
+
 // An object is a number (handle) into "objects". Freed places are reused. The
 // threshold doubles with what survives, so collecting stays a small part of the
 // time. Counting objects is not enough: a few big arrays are few objects and much
@@ -276,33 +284,66 @@ impl Heap {
         text.push_str(close);
     }
 
-    // A list of pairs still to compare instead of recursion: long chains of records are fine
-    /// "==": records are equal when their fields are, other objects when
-    /// they are the same object
+    /// "==": collections and records are equal when what is in them is; other
+    /// objects when they are the same one.
+    ///
+    /// The pairs still to compare are a list, not recursion, so nesting costs
+    /// no stack. A value may hold itself: once many pairs were looked at, each
+    /// is remembered and not looked at again. Everything must be equal for the
+    /// answer to be true, so taking a pair that is already on the way as equal
+    /// is sound. There is no "same object, so equal" shortcut for what may
+    /// hold a NaN
     pub fn equals(&self, a: &Value, b: &Value) -> bool {
         // Only two objects need to be looked into. For the rest no list of
         // pairs is made, which would ask for memory on every "=="
-        if a == b {
-            return true;
-        }
         if !matches!((a, b), (Value::Object(_), Value::Object(_))) {
-            return false;
+            return a == b;
         }
         let mut pending = vec![(a, b)];
+        let mut looked_at = 0usize;
+        let mut seen = std::collections::HashSet::new();
         while let Some((a, b)) = pending.pop() {
-            if a == b {
-                continue;
-            }
-            let (Value::Object(a), Value::Object(b)) = (a, b) else {
+            let (Value::Object(x), Value::Object(y)) = (a, b) else {
+                if a == b {
+                    continue;
+                }
                 return false;
             };
-            match (self.object(*a), self.object(*b)) {
-                (Some((x, left)), Some((y, right)))
-                    if x == y && self.shapes.get(*x).map_or(false, |s| s.record) =>
-                {
+            looked_at += 1;
+            if looked_at > 64 && !seen.insert((*x, *y)) {
+                continue;
+            }
+            let (Some((class, left)), Some((other, right))) = (self.object(*x), self.object(*y)) else {
+                return false;
+            };
+            if class != other {
+                return false;
+            }
+            match *class {
+                ARRAY | LIST | TUPLE => {
+                    if left.len() != right.len() {
+                        return false;
+                    }
                     pending.extend(left.iter().zip(right));
                 }
-                _ => return false,
+                // By the keys, in any order. A removed pair has no key
+                MAP => {
+                    if self.map_len(*x) != self.map_len(*y) {
+                        return false;
+                    }
+                    for pair in left.chunks(2).filter(|pair| pair[0] != Value::Nothing) {
+                        let place = self.maps.get(y).and_then(|m| m.get(&key_of(&pair[0]).ok()?));
+                        let Some(&place) = place else { return false };
+                        pending.push((&pair[1], &right[place * 2 + 1]));
+                    }
+                }
+                number => {
+                    if self.shapes.get(number).map_or(false, Shape::by_value) {
+                        pending.extend(left.iter().zip(right));
+                    } else if x != y {
+                        return false;
+                    }
+                }
             }
         }
         true

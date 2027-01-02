@@ -35,6 +35,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | `+=` and the like with the operators of a class | Done | `d00a3aa` |
 | Generic and static extensions, extension method references | Open | |
 | Collections, remaining operators, callbacks, RFCs (NACS, NMBA), measurements, final report | Open | |
+| Structural equality (decision A), `Memory.same`, unary plus (decision B) | Done (EQUALITY.md); audit: no comparison in the test programs changed its answer | this commit |
 
 Measured on the same machine (2 cores), building the sources of `032c4eb` with the front end of
 `032c4eb` and with that of `d00a3aa`: `selfhost/module.nw` 45 to 48 s and 44 s, 404 MB at the most;

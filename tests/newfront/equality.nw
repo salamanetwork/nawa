@@ -1,0 +1,79 @@
+// "==" looks into collections, sets and records; cycles, NaN and deep nesting
+import Nawa.IO;
+record R(l as Array of Int);
+record F(x as Float);
+record Node(next as Array of Node);
+class C
+    public
+        var n as Int = 0;
+end
+end
+function nested(depth as Int) as Any
+    var v as Any = 1;
+    for i in 0..<depth do
+        v = [v];
+    end
+    return v;
+end
+function main() as Void
+    echo! new R([1]) == new R([1]);
+    echo! [1, 2] == [1, 2];
+    echo! [1, 2] == [2, 1];
+    echo! [[1], [2]] != [[1], [2]];
+    echo! ["a": 1, "b": 2] == ["b": 2, "a": 1];
+    echo! ["a": 1] == ["a": 2];
+    echo! ["a": 1] == ["b": 1];
+    var m = ["a": 1, "z": 0, "b": 2];
+    m.remove("z");
+    echo! m == ["b": 2, "a": 1];
+    echo! (1, "x") == (1, "x");
+    var s = new Set of Int();
+    s.add(1);
+    s.add(2);
+    var t = new Set of Int();
+    t.add(2);
+    t.add(3);
+    t.add(1);
+    t.remove(3);
+    echo! "sets ${s == t}";
+    var nan = 0.0 / 0.0;
+    var f = new F(nan);
+    echo! f == f;
+    var a = [nan];
+    echo! a == a;
+    echo! new F(0.0) == new F(-0.0);
+    var c = new C();
+    echo! c == c;
+    echo! c == new C();
+    echo! [c] == [c];
+    echo! [c] == [new C()];
+    var p as Array of Node = [];
+    p.add(new Node(p));
+    var q as Array of Node = [];
+    q.add(new Node(q));
+    echo! "cycles ${p == q} ${p == p}";
+    var x as Any = [1];
+    var y as Any = [1];
+    echo! x == y;
+    echo! nested(2000) == nested(2000);
+    echo! nested(2000) == nested(2001);
+    var nb as Array of Int? = [1, null];
+    var nc as Array of Int? = [1, null];
+    echo! nb == nc;
+    echo! [["a": [1]]] == [["a": [1]]];
+    var i as Any = [1, 2];
+    var j as Array of Any = [1, 2];
+    echo! i == j;
+    echo! [[1, 2], [3]].contains([3]);
+    // The very same object
+    var one = [1];
+    var two = [1];
+    var left = new R(one);
+    var right = new R(one);
+    var held = ["k": 1];
+    var object = new C();
+    var none as Any? = null;
+    echo! "${Memory.same(one, one)} ${Memory.same(one, two)} ${Memory.same(left, right)} ${Memory.same(left, left)}";
+    echo! "${Memory.same(held, held)} ${Memory.same(object, object)} ${Memory.same(object, new C())} ${Memory.same(none, null)}";
+    echo! "${Memory.same(1, 1)} ${Memory.same("ab", "a" + "b")} ${Memory.same(1.5, 1.5)}";
+end

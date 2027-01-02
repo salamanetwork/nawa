@@ -179,6 +179,7 @@ function llvmDeclarations() as String
         "declare i64 @nawa_rt_decimal_to_int(ptr, i64)",
         "declare double @nawa_rt_decimal_to_float(ptr)",
         "declare zeroext i8 @nawa_rt_equals(ptr, ptr)",
+        "declare zeroext i8 @nawa_rt_memory_same(ptr, ptr)",
         "declare ptr @nawa_rt_show(ptr)",
         "declare i64 @nawa_rt_index_of(ptr, ptr)",
         "declare i64 @nawa_rt_char_from(i64)",
@@ -681,6 +682,7 @@ end
 // The runtime's function for a "native" whose answer is a Bool
 function llvmAnswered(name as String) as String
     return match name
+        case "Memory.same" => "memory_same";
         case "File.write" => "write_file";
         case "File.append" => "append_file";
         case "File.writeBytes" => "write_bytes";

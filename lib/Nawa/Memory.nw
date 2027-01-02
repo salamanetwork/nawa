@@ -7,6 +7,10 @@ class Memory
         static native function used() as Int;
         // The "owned Buffer" blocks that have not been given back
         static native function owned() as Int;
+        // The very same object. "==" compares what is in arrays, maps, sets
+        // and records; this asks whether two names hold one of them. Numbers,
+        // Bool, Char and texts have no identity: they are compared by value
+        static native function same(a as Any?, b as Any?) as Bool;
         // Holding more than this is an error; 0 takes the limit away
         static native function limit(bytes as Int) as Void;
     end

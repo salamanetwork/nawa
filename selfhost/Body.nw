@@ -76,7 +76,7 @@ function hasNative(owner as String, name as String) as Bool
         "Array.add", "List.add", "Array.contains", "List.contains", "Array.removeAt",
         "List.removeAt", "Array.sort", "Map.has", "Map.remove", "Map.keys", "Map.values",
         "Math.abs", "Math.min", "Math.max", "Math.sqrt", "Console.readLine", "Memory.collect",
-        "Memory.used", "Memory.limit", "Memory.owned",
+        "Memory.used", "Memory.limit", "Memory.owned", "Memory.same",
         "owned memory.make", "owned memory.free", "owned memory.loadInt", "owned memory.loadLong",
         "owned memory.lend", "owned memory.back", "owned memory.moving", "owned memory.address",
         "owned memory.loadFloat", "owned memory.loadBool", "owned memory.loadChar",
@@ -3064,17 +3064,12 @@ class Checker inherits Rules
                 // "T?" with a T
                 var a = left.unwrapped();
                 var b = right.unwrapped();
-                var apart = ["Void", "Array", "List", "Tuple", "Map", "Function"];
-                if self.isGrid(a) or self.isGrid(b) then
-                    if a.tag() != "Null" and b.tag() != "Null" then
-                        throw new CheckError("cannot compare ${left.show()} with ${right.show()}");
-                    end
-                end
+                var apart = ["Void", "Function"];
                 var ok = wider(a, b) != null
                     or (a.tag() == "Null" and b.tag() != "Void")
                     or (b.tag() == "Null" and a.tag() != "Void")
                     or (not oneOf(a, apart)
-                        and not oneOf(b, ["Array", "List", "Tuple", "Map", "Function"])
+                        and not oneOf(b, ["Function"])
                         and (self.accepts(a, b) or self.accepts(b, a)));
                 if not ok then
                     throw new CheckError("cannot compare ${left.show()} with ${right.show()}");

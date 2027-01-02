@@ -12,6 +12,7 @@ fn answered(name: &str) -> Option<&'static str> {
         "Directory.create" => "dir_create",
         "Directory.delete" => "dir_delete",
         "Directory.exists" => "dir_exists",
+        "Memory.same" => "memory_same",
         _ => return None,
     })
 }
@@ -145,6 +146,7 @@ declare ptr @nawa_rt_decimal_from_int(i64)
 declare ptr @nawa_rt_decimal_parse(ptr)
 declare i64 @nawa_rt_decimal_to_int(ptr, i64)
 declare double @nawa_rt_decimal_to_float(ptr)
+declare zeroext i8 @nawa_rt_memory_same(ptr, ptr)
 declare zeroext i8 @nawa_rt_equals(ptr, ptr)
 declare ptr @nawa_rt_show(ptr)
 declare i64 @nawa_rt_index_of(ptr, ptr)

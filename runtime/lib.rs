@@ -1271,6 +1271,12 @@ pub extern "C" fn nawa_rt_owned_store_float(handle: i64, index: i64, value: f64,
     or_fail(block(handle, line).store_float(index, value), line)
 }
 
+/// "Memory.same": the very same object; boxed numbers and texts by value
+#[no_mangle]
+pub extern "C" fn nawa_rt_memory_same(a: *const heap::Header, b: *const heap::Header) -> u8 {
+    u8::from(heap::same(a, b))
+}
+
 #[no_mangle]
 pub extern "C" fn nawa_rt_memory_limit(bytes: i64, line: i64) {
     let bytes = u64::try_from(bytes).map_err(|_| "a memory limit cannot be negative".to_string());

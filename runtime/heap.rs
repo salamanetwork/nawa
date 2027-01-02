@@ -117,6 +117,12 @@ pub struct Class {
 }
 
 impl Class {
+    // "==" looks into it: records, "Set of T" and rectangular arrays, which
+    // are classes of the library
+    fn by_value(&self) -> bool {
+        self.record || self.name.starts_with("Set of ") || self.name.starts_with("Array with rank ")
+    }
+
     fn slots(&self) -> usize {
         self.fields.iter().map(Field::slots).sum()
     }
@@ -442,92 +448,145 @@ impl Heap {
         };
     }
 
-    /// "==": texts and records are equal when what is in them is, other
-    /// objects when they are the same one
+    /// "==": texts, decimals, collections and records are equal when what is
+    /// in them is; other objects when they are the same one.
+    ///
+    /// The pairs still to compare are a list, not recursion, so nesting costs
+    /// no stack. A value may hold itself: once many pairs were looked at, each
+    /// is remembered and not looked at again. Everything must be equal for the
+    /// answer to be true, so taking a pair that is already on the way as equal
+    /// is sound. There is no "same object, so equal" shortcut for what may
+    /// hold a NaN
     fn equals(&self, a: *const Header, b: *const Header) -> bool {
         // The common cases are answered at once: the list below is memory that
         // would be asked for and given back on every "==" of two texts
-        if a == b {
-            return true;
-        }
         if a.is_null() || b.is_null() {
-            return false;
+            return a == b;
         }
         // SAFETY: both are objects of the heap, as below
         unsafe {
             if (*a).kind == TEXT {
-                return (*b).kind == TEXT && read(a) == read(b);
+                return a == b || (*b).kind == TEXT && read(a) == read(b);
             }
         }
         let mut pending = vec![(a, b)];
+        let mut looked_at = 0usize;
+        let mut seen = std::collections::HashSet::new();
         while let Some((a, b)) = pending.pop() {
-            if a == b {
-                continue;
-            }
             if a.is_null() || b.is_null() {
+                if a == b {
+                    continue;
+                }
                 return false;
             }
+            looked_at += 1;
+            if looked_at > UNREMEMBERED && !seen.insert((a, b)) {
+                continue;
+            }
+            // SAFETY: both are objects of the heap
             unsafe {
                 if (*a).kind != (*b).kind {
                     return false;
                 }
                 if (*a).kind == TEXT {
-                    if read(a) != read(b) {
+                    if a != b && read(a) != read(b) {
                         return false;
                     }
-                    continue;
-                }
-                if (*a).kind == DECIMAL {
+                } else if (*a).kind == DECIMAL {
                     if decimal(a) != decimal(b) {
                         return false;
                     }
-                    continue;
-                }
-                if holds((*a).kind) {
-                    // Boxed values are what is in them; the rest, themselves
-                    if (*a).kind != BOXED {
+                } else if holds((*a).kind) {
+                    if !equal_items(items(a), items(b), &mut pending) {
                         return false;
                     }
-                    let (x, y) = (items(a), items(b));
-                    let same = x.codes == y.codes && same_bits(x.codes[0], x.data.get(0).0, y.data.get(0).0);
-                    if !same {
+                } else if (*a).kind != OBJECT {
+                    if a != b {
                         return false;
                     }
-                    continue;
-                }
-                let number = class_of(a);
-                let class = &self.classes[number];
-                if number != class_of(b) || !class.record {
-                    return false;
-                }
-                let (left, right) = (slots(a), slots(b));
-                let mut at = 0;
-                for field in &class.fields {
-                    let mut value = at;
-                    if field.slots() == 2 {
-                        let (x, y) = (*left.add(at) as u8, *right.add(at) as u8);
-                        if x != y {
+                } else {
+                    let number = class_of(a);
+                    let class = &self.classes[number];
+                    if number != class_of(b) || !class.by_value() {
+                        if a != b {
                             return false;
                         }
-                        value += 1;
+                        continue;
                     }
-                    let (x, y) = (*left.add(value), *right.add(value));
-                    let same = match field.kind {
-                        Kind::Reference => {
-                            pending.push((x as *const Header, y as *const Header));
-                            true
+                    let (left, right) = (slots(a), slots(b));
+                    let mut at = 0;
+                    for field in &class.fields {
+                        let mut value = at;
+                        if field.slots() == 2 {
+                            let (x, y) = (*left.add(at) as u8, *right.add(at) as u8);
+                            if x != y {
+                                return false;
+                            }
+                            value += 1;
                         }
-                        kind => same_bits(kind, x, y),
-                    };
-                    if !same {
-                        return false;
+                        if !equal_slot(
+                            (field.kind, *left.add(value)),
+                            (field.kind, *right.add(value)),
+                            &mut pending,
+                        ) {
+                            return false;
+                        }
+                        at += field.slots();
                     }
-                    at += field.slots();
                 }
             }
         }
         true
     }
+}
+
+// Pairs looked at before each one is remembered: small values pay nothing
+const UNREMEMBERED: usize = 64;
+
+// One value against another. Two objects are compared later
+fn equal_slot(
+    (kind, x): (Kind, u64),
+    (other, y): (Kind, u64),
+    pending: &mut Vec<(*const Header, *const Header)>,
+) -> bool {
+    if kind == Kind::Reference && other == Kind::Reference {
+        pending.push((x as *const Header, y as *const Header));
+        return true;
+    }
+    kind == other && same_bits(kind, x, y)
+}
+
+// A value of a collection as its kind and bits: a boxed number is the number,
+// and what is not there is null
+unsafe fn plain(items: &ItemsObject, i: usize) -> (Kind, u64) {
+    let (bits, present) = items.data.get(i);
+    let kind = items.code(i);
+    if !present || (kind == Kind::Reference && bits == 0) {
+        return (Kind::Null, 0);
+    }
+    if kind == Kind::Reference && (*(bits as *const Header)).kind == BOXED {
+        let inside = self::items(bits as *const Header);
+        return (inside.code(0), inside.data.get(0).0);
+    }
+    (kind, bits)
+}
+
+// Arrays, lists and tuples item by item; maps by their keys, in any order
+unsafe fn equal_items(
+    x: &ItemsObject,
+    y: &ItemsObject,
+    pending: &mut Vec<(*const Header, *const Header)>,
+) -> bool {
+    if x.header.kind == MAP {
+        return x.index.len() == y.index.len()
+            && x.index.iter().all(|(key, &at)| {
+                y.index.get(key).map_or(false, |&to| {
+                    equal_slot(plain(x, 2 * at + 1), plain(y, 2 * to + 1), pending)
+                })
+            });
+    }
+    x.data.len() == y.data.len()
+        && (0..x.data.len()).all(|i| equal_slot(plain(x, i), plain(y, i), pending))
 }
 
 // Only the low bytes of a slot are written for a Bool and a Char
@@ -640,6 +699,17 @@ pub fn show(kind: Kind, bits: u64) -> String {
         heap.borrow().write_value(kind, bits, 0, &mut text);
         text
     })
+}
+
+/// Two objects are the same when they are one. A text, a decimal or a boxed
+/// number has no identity of its own: it is compared by value, as the VM does
+pub fn same(a: *const Header, b: *const Header) -> bool {
+    if a.is_null() || b.is_null() {
+        return a == b;
+    }
+    // SAFETY: both are objects of the heap
+    let by_value = unsafe { matches!((*a).kind, TEXT | DECIMAL | BOXED) };
+    if by_value { equals(a, b) } else { a == b }
 }
 
 pub fn equals(a: *const Header, b: *const Header) -> bool {

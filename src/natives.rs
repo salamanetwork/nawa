@@ -121,6 +121,7 @@ pub fn check(builtin: Builtin, args: &[&Type]) -> Result<Type, &'static str> {
         },
         Collect => fixed(&[], Void),
         MemoryOwned => fixed(&[], I64),
+        MemorySame => fixed(&[optional(Type::Any), optional(Type::Any)], Bool),
         OwnedMake => fixed(&[I64, I64], I64),
         OwnedFree => fixed(&[I64], Void),
         OwnedLend => fixed(&[I64, Bool], Void),
