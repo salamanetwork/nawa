@@ -47,6 +47,7 @@
 | [الـ generics التي تحتاج إلى أنواع التعبيرات](GENERICS-INFERENCE-RFC.md) | مقترح، ينتظر المراجعة | لا يوجد |
 | [عوامل أنواع البرنامج](OPERATORS-RFC.md) | معتمد ومنفَّذ | `tests/newfront/operators.nw` |
 | [امتدادات الأنواع](TYPE-EXTENSIONS.md) | الجزء الأول معتمد ومنفَّذ | `tests/newfront/extendtypes.nw` |
+| [D-007 ‏NFAT: أنواع الـ ABI الأجنبية](NFAT-RFC.md) | Proposed، غير معتمدة | الـ fixtures فقط: `tests/nfat` |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)

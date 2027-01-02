@@ -152,3 +152,8 @@ Package manager، و LSP و formatter و linter و debugger، ثم الويب و
 موجود: GUIDE و NIR و SEMANTICS و SYSTEMS و FOUNDATIONS، و[التمثيل الـ native](NATIVE-REPRESENTATION.md) و[نموذج الذاكرة](MEMORY-MODEL.md) و[المصفوفات](ARRAYS.md) و[الملكية](OWNERSHIP.md) و[الـ backend](BACKEND.md).
 
 ناقص: Language Specification، و Type System، و ABI/FFI، و Runtime و GC Architecture، و Standard Library Reference، و Bootstrapping و Contribution و Testing و Developer guides، و ADRs، وسياسة التوافق. الترخيص لا يتغير إلا بقرار المالك.
+
+## ‏NFAT (مقترح)
+
+أنواع الـ ABI الأجنبية والتشغيل البيني، المراحل NFAT-0 إلى NFAT-5: [الوثيقة](NFAT-RFC.md). التصميم
+والمراجعة الآن؛ والتنفيذ بعد بوابة التحقق عند الموافقة.

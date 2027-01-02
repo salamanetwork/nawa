@@ -163,3 +163,8 @@ project is the **NAWA Network & Automation Toolkit**, from NetAudit.
 A formal language specification, the rest of the ABI specification ([first part](FFI-ABI.md)), runtime and GC internals, a full standard
 library reference with every signature, ADRs and a written compatibility policy. The license changes
 only by the owner's decision.
+
+## NFAT (proposed)
+
+Foreign ABI types and interoperability, milestones NFAT-0 to NFAT-5: [the RFC](NFAT-RFC.md). Design and audit
+now; implementation after the validation gate, when approved.
