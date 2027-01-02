@@ -5,7 +5,7 @@ use crate::ast::*;
 use crate::visit::{self, Visit};
 use std::collections::{HashMap, HashSet};
 
-const LIMIT: usize = 200; // "Box of Box of T" inside "Box of T" never ends
+const LIMIT: usize = 1000; // "Box of Box of T" inside "Box of T" never ends
 
 // The state while every "Name of Types" is turned into a real class or function:
 //   templates  the generic classes, never checked themselves

@@ -60,7 +60,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "compound"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "genericnames", "compound"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -132,6 +132,20 @@ fn the_new_front_behaves_as_nawa_does() {
         let (code, _, err) = run(&scratch, &["wrong.nw"], "");
         assert!(code != Some(0) && err.contains(said), "{imports} {line}\n{err}");
     }
+
+    // More classes than one declaration may copy by itself: inferring still works
+    let mut many = String::from("import Nawa.IO;\nclass Box of T public property v as T; function Box(v as T) self.v = v; end end end\n");
+    for i in 0..220 {
+        many.push_str(&format!("class C{i} end\n"));
+    }
+    many.push_str("function one() as Int return 1; end\nfunction main()\n");
+    for i in 0..220 {
+        many.push_str(&format!("var b{i} = new Box(new C{i}());\n"));
+    }
+    many.push_str("var t = spawn one();\necho! t.wait();\nend\n");
+    std::fs::write(scratch.join("many.nw"), many).unwrap();
+    let (code, out, err) = run(&scratch, &["many.nw"], "");
+    assert_eq!((code, out.as_str()), (Some(0), "1\n"), "{err}");
 
     // "module function" seen from another file
     let maker = include_str!("newfront/moduleonly_maker.nw");

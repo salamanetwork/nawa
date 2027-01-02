@@ -3230,3 +3230,13 @@ open class P
 end
 function main()
 end
+---
+// 'Crate' is a generic class: write its type, as in 'Crate of ...'
+class Crate of T
+    public
+        static function make(v as T) as Int return 1; end
+    end
+end
+function main()
+    var x = Crate.make(4);
+end

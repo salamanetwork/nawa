@@ -5,6 +5,7 @@
 // them. The call is renamed to the copy and everything is checked again, so
 // what comes after sees plain functions only. "spawn f(x)" and a loop over a
 // channel are written out the same way, once their types are known.
+import Nawa.Env;
 import Nawa.Text;
 import Nawa.Set;
 import Ast;
@@ -17,7 +18,7 @@ import Checker;
 import Classes;
 import Native;
 
-const COPY_LIMIT = 500;     // Copies of all the functions together
+const COPY_LIMIT = 1000;    // Copies of all the functions together
 // Rounds of checking that ask for copies of generic methods: a guard against a
 // chain that never ends
 const ROUND_LIMIT = 16;
@@ -372,7 +373,9 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
     var done = new Set of String(); // Checked, and not to be checked again
     var delegations as Map of (String, String) = [:];   // Which "self(...)" calls which
     var before as Globals? = null;  // What the round before found out
+    var passes = 0;
     while true do
+        passes += 1;
         var globals = new Globals();
         var failed = "";
         try
@@ -400,6 +403,17 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             program.keepUntyped(globals.untyped);
             program.keepMethodRefs(globals.methodRefs);
             program.keepFailing(globals.failing);
+            // For measuring (docs/en/GENERICS-INFERENCE-RFC.md)
+            if Env.get("NAWA_GENERIC_STATS") != null then
+                var copied = 0;
+                for c in program.classes do
+                    if c.name.contains(" of ") then
+                        copied += 1;
+                    end
+                end
+                Console.error("generics: passes=${passes} method-rounds=${rounds} "
+                    + "function-and-method-copies=${made.length} class-copies=${copied}");
+            end
             return withoutCopies(failed);
         end
         var changes as Array of Change = [];

@@ -618,6 +618,9 @@ open class Rules
                     throw new CheckError("'${name}' takes its types from each call: call it, or "
                         + "write its types to use it as a value");
                 end
+                if self.globals.generic.has(name) then
+                    throw new CheckError("'${name}' is a generic class: write its type, as in '${name} of ...'");
+                end
                 throw new CheckError("'${name}' is not declared");
             end
             if at < self.captured then

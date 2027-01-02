@@ -11,7 +11,7 @@ import Walk;
 import Namespaces;
 import Classes;
 
-const COPIES = 200;     // "Box of Box of T" inside "Box of T" never ends
+const COPIES = 1000;    // "Box of Box of T" inside "Box of T" never ends
 
 // ---------------------------------------------------------------- copies
 // Classes and functions are objects that a walk changes in place, so a copy is
@@ -157,6 +157,9 @@ class Instances inherits Walker
         // them is not a call of a function of the program
         property locals as Set of String = new Set of String();
         property done as Set of String = new Set of String();       // Each copy is made once
+        // How large "done" may grow. It is more than COPIES when the program
+        // already has names there (lateCopies)
+        property limit as Int = COPIES;
         property queue as Array of ClassDecl = [];      // Copies still to walk
         property made as Array of FunctionDecl = [];
         property faces as Map of (String, InterfaceDecl) = [:];    // Generic interfaces
@@ -406,7 +409,7 @@ class Instances inherits Walker
                 self.note("'${template.name}' takes ${template.generics.length} type(s)");
                 return name;
             end
-            if self.done.length > COPIES or self.done.contains(name) then
+            if self.done.length > self.limit or self.done.contains(name) then
                 return name;
             end
             self.done.add(name);
@@ -441,7 +444,7 @@ class Instances inherits Walker
                 return full;
             end
             var key = "function ${full}";
-            if self.done.length <= COPIES and not self.done.contains(key) then
+            if self.done.length <= self.limit and not self.done.contains(key) then
                 self.done.add(key);
                 var copy = copyOfFunction(template);
                 var names = copy.generics;
@@ -475,7 +478,7 @@ class Instances inherits Walker
                 self.note("'${template}' takes ${made.generics.length} type(s)");
                 return name;
             end
-            if self.done.length > COPIES or self.done.contains(name) then
+            if self.done.length > self.limit or self.done.contains(name) then
                 return name;
             end
             self.done.add(name);
@@ -538,6 +541,11 @@ class Instances inherits Walker
         // "Box of Int" where a type is written becomes the single name of the copy
         override function atType(t as TypeRef) as TypeRef
             if not self.templates.has(t.name) and not self.faces.has(t.name) then
+                return t;
+            end
+            // The "A" of "reduce of A" is that parameter, whatever class has
+            // the same name
+            if self.open_.contains(t.name) and t.items.length == 0 and t.inner.length == 0 then
                 return t;
             end
             var types = t.items;
@@ -631,6 +639,7 @@ function lateCopies(program as ProgramTree, f as FunctionDecl,
         there.add("function ${one.name}");
     end
     found.done = there;
+    found.limit = COPIES + there.length;    // "there" grows with "done"
     found.line = f.line;
     found.functionDecl(f);
     for one in asked do
@@ -654,7 +663,7 @@ function lateCopies(program as ProgramTree, f as FunctionDecl,
         else
             break;
         end
-        if found.done.length > COPIES + there.length then
+        if found.done.length > found.limit then
             return "${found.line}:1: a generic class or function keeps making new types";
         end
     end
@@ -677,6 +686,7 @@ function addCopy(there as Set of String, made as Array of ClassDecl, template as
     var found = new Instances();
     found.addTemplate(template.name, template);
     found.done = there;
+    found.limit = COPIES + there.length;    // "there" grows with "done"
     found.line = template.line;
     var name = found.instance(template.name, [of_]);
     while found.queue.length > 0 do
@@ -849,9 +859,15 @@ function expandGenerics(program as ProgramTree) as String
     end
     for x in program.extensions do
         for m in x.methods do
+            var open_ = new Set of String();
+            for one in m.code.generics do
+                open_.add(one);
+            end
+            found.open_ = open_;
             found.functionDecl(m.code);
         end
     end
+    found.open_ = new Set of String();
     // A copy can name further copies, so this goes on until both lists are empty
     while true do
         if found.queue.length > 0 then

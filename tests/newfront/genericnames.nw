@@ -1,0 +1,30 @@
+// A class of the program may have the name of a type parameter: inside a
+// generic declaration the parameter wins
+import Nawa.IO;
+
+open class A of T
+    public
+        property v as T;
+        function A(v as T)
+            self.v = v;
+        end
+    end
+end
+
+class C of U inherits A of U
+    public
+        function C(v as U)
+            super(v);
+        end
+    end
+end
+
+function keep of A(x as A) as A
+    return x;
+end
+
+function main()
+    echo! new C of Int(5).v;
+    echo! keep("k");
+    echo! [1, 2, 3].reduce(0, function(a, b) => a + b);
+end

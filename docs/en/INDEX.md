@@ -58,7 +58,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Callbacks (function values)](CALLBACKS.md)
 - [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md)
 - [One generic type system](GENERICS-RFC.md)
-- [Generics that need the types of expressions (proposal)](GENERICS-INFERENCE-RFC.md)
+- [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md)
 - [Operators of your own types](OPERATORS-RFC.md)
 - [Type extensions](TYPE-EXTENSIONS.md)
 - [Constructor visibility ](CONSTRUCTOR-VISIBILITY-RFC.md)

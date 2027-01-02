@@ -47,7 +47,7 @@ Testing, Limitations, Open questions, Commits.
 | [Function values: open design points](CALLBACK-CONTRACTS-RFC.md) | Proposed, not approved | none |
 | [FFI Phase 3: native callbacks](FFI-CALLBACKS-RFC.md) | Approved; synchronous callbacks implemented | `tests/foreign_callbacks.rs` |
 | [One generic type system](GENERICS-RFC.md) | Approved; partly implemented (see its table) | `tests/newfront/generics.nw` |
-| [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md) | Proposed, waiting for review | none |
+| [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md) | Implemented, final acceptance waits for review of the measurements | `b3ef8e8` and earlier |
 | [Operators of a program's types](OPERATORS-RFC.md) | Approved and implemented | `tests/newfront/operators.nw` |
 | [Type extensions](TYPE-EXTENSIONS.md) | First part approved and implemented | `tests/newfront/extendtypes.nw` |
 | [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Approved, not implemented | fixtures only: `tests/nfat` |

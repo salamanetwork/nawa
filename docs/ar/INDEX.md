@@ -58,7 +58,7 @@
 - [الـ callbacks (قيم الدوال)](CALLBACKS.md)
 - [FFI Phase 3: الـ callbacks مع C](FFI-CALLBACKS-RFC.md)
 - [نظام generics واحد](GENERICS-RFC.md)
-- [الـ generics التي تحتاج إلى أنواع التعبيرات (مقترح)](GENERICS-INFERENCE-RFC.md)
+- [الـ generics التي تحتاج إلى أنواع التعبيرات](GENERICS-INFERENCE-RFC.md)
 - [عوامل أنواعك](OPERATORS-RFC.md)
 - [امتدادات الأنواع](TYPE-EXTENSIONS.md)
 - [رؤية الـ constructors](CONSTRUCTOR-VISIBILITY-RFC.md)

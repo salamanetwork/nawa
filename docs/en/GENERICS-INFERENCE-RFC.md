@@ -2,7 +2,8 @@
 
 [English](GENERICS-INFERENCE-RFC.md) | [العربية](../ar/GENERICS-INFERENCE-RFC.md)
 
-Status: **proposed, not implemented.** It waits for the owner's review.
+Status: **option A is implemented; final acceptance waits for the review of the measurements
+in section 8.** Sections 1 to 7 are the proposal as it was written; section 8 says what was built.
 
 ## 1. The problem
 
@@ -92,3 +93,51 @@ suite, and CI on Linux and Windows.
 
 Several constraints on one parameter, `Iterable`, `Stringifiable`, variance, higher-kinded types.
 They do not depend on this decision.
+
+## 8. What was built
+
+**How it works.** The checker (`selfhost/Prepare.nw`) checks the program, collects requests,
+rewrites the tree and checks again until there is no request. It does not load the sources again,
+as section 3 had proposed: it rewrites the checked tree.
+
+**What is inferred.** From the arguments: the types of a generic function, of a generic method that
+makes a generic class, and of `new Box(5)`, through any number of constructors. Constraints
+(`of T as Name`) are checked for the types that were inferred, as for written ones. Arguments that
+disagree, or that decide nothing, are refused with a message that asks for the types.
+
+**Identity.** One template with one list of types is copied once. A copy is named by its types
+(classes) or by the request (functions and methods). The same sources give the same output.
+
+**Limits.**
+
+| limit | value | what it stops |
+| --- | --- | --- |
+| rounds for generic methods | 16 | a chain of methods that keeps asking |
+| copies made from one declaration or from the whole program | 1000 | `Box of Box of T` without end |
+| copies of functions and methods asked by the checker | 1000 | the same, through inference |
+
+**Not done.**
+
+- `Box.make(4)`, a static function of a generic class, does not infer `T`: write `Box of Int.make(4)`.
+- Inside a generic declaration, `new Box(x)` needs the written type.
+- A body stops at its first request, so `n` values that each need a new copy take `n + 1` passes
+  over the program. The cost grows with the square of `n` (see below).
+- The old front end refuses the inferred forms.
+
+**Measurements.** `tools/measure_generics.py <nawa>` makes the programs and prints these. Linux,
+2 cores, release build; seconds to run a small program, front end included.
+
+| case | n | passes | copies | seconds | peak memory |
+| --- | --- | --- | --- | --- | --- |
+| each `new Box` holds the one before | 8 | 9 | 9 classes | 0.05 | 28 MB |
+| the same | 24 | 25 | 25 classes | 0.08 | 28 MB |
+| `n` different classes in one generic class | 50 | 51 | 51 classes | 0.21 | 28 MB |
+| the same | 100 | 101 | 101 classes | 0.61 | 29 MB |
+| the same | 250 | 251 | 251 classes | 3.9 | 30 MB |
+| chain of generic methods | 16 | 17 | 16 methods | 0.06 | 27 MB |
+| the same | 24 | stops at 16 rounds | | | |
+| the compiler itself (`nawa build selfhost/module.nw`) | | 1 | 3 classes | 51 | 424 MB |
+
+A program that infers nothing takes one pass. The compiler is such a program, so inference costs it
+nothing. Set `NAWA_GENERIC_STATS=1` to see the numbers of any program.
+
