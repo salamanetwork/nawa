@@ -2748,8 +2748,6 @@ class Checker inherits Rules
                             return self.resolve(own.returns[0]);
                         end
                         fine = oneOf(ty, ["Int", "Float", "Decimal"]);
-                    else if op == "Plus" then
-                        fine = oneOf(ty, ["Int", "ULong", "Float", "Decimal"]);
                     else if op == "BitNot" then
                         fine = oneOf(ty, ["Int", "ULong"]);
                     end

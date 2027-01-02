@@ -1813,9 +1813,6 @@ class Lowering
                     return self.value("str", Op.Concat(texts));
                 case Unary(op, inner) then
                     var r = self.sure(self.expression(inner));
-                    if op == "Plus" then
-                        return r;
-                    end
                     if op == "Neg" and self.kindOf(r).startsWith("obj ") then
                         return self.operator_(r, op, -1);
                     end

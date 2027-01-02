@@ -3007,8 +3007,3 @@ function main()
     var all = [new M()];
     all[0] += new M();
 end
----
-// this operator does not work on String
-function main()
-    var a = +"x";
-end

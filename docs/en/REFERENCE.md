@@ -94,8 +94,6 @@ From the loosest to the tightest:
 - `and` and `or` do not evaluate the right side when the left decides.
 - Operands and arguments are evaluated from left to right.
 
-`+x` is `x` itself and works on numbers only (`Int`, `ULong`, `Float`, `Decimal`); a class cannot declare it yet.
-
 ## 3. Statements
 
 `var`, `const`, `let`, `auto`, `mut`, `immut`, assignment, call, `if / else if / else`, `while`,

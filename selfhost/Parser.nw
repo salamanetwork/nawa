@@ -2642,11 +2642,6 @@ class Parser
                 self.deeper();
                 return self.made(node(ExprKind.Unary("Neg", self.unary())), from);
             end
-            // "+x" is x itself, for numbers only
-            if self.eat("Plus") then
-                self.deeper();
-                return self.made(node(ExprKind.Unary("Plus", self.unary())), from);
-            end
             if self.eat("Tilde") then
                 self.deeper();
                 return self.made(node(ExprKind.Unary("BitNot", self.unary())), from);
