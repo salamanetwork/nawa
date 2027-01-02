@@ -51,6 +51,7 @@ Testing, Limitations, Open questions, Commits.
 | [Operators of a program's types](OPERATORS-RFC.md) | Approved and implemented | `tests/newfront/operators.nw` |
 | [Type extensions](TYPE-EXTENSIONS.md) | First part approved and implemented | `tests/newfront/extendtypes.nw` |
 | [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Approved, not implemented | fixtures only: `tests/nfat` |
+| [D-009 Incremental compilation](INCREMENTAL-RFC.md) | Approved, not started | none |
 | [Roadmap](ROADMAP.md) | Approved | |
 
 ## Historical records (kept, not maintained)

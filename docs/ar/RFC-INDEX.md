@@ -48,6 +48,7 @@
 | [عوامل أنواع البرنامج](OPERATORS-RFC.md) | معتمد ومنفَّذ | `tests/newfront/operators.nw` |
 | [امتدادات الأنواع](TYPE-EXTENSIONS.md) | الجزء الأول معتمد ومنفَّذ | `tests/newfront/extendtypes.nw` |
 | [D-007 ‏NFAT: أنواع الـ ABI الأجنبية](NFAT-RFC.md) | Approved، غير منفذة | الـ fixtures فقط: `tests/nfat` |
+| [D-009: البناء التدريجي](INCREMENTAL-RFC.md) | معتمد، لم يبدأ | لا يوجد |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
 
 ## سجلات تاريخية (بالعربي فقط، محفوظة ولا تُحدَّث)

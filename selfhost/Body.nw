@@ -12,6 +12,7 @@ import Types;
 import Ty;
 import Flow;
 import Rules;
+import Walk;
 
 // The names one case of "match" gives a value to
 record Bound(name as String, ty as Ty)
@@ -29,6 +30,49 @@ end
 function lastPart(name as String) as String
     var parts = shortCase(name).split(".");
     return parts[parts.length - 1];
+end
+
+// A "super(...)" or "self(...)": the call, its values, and the constructor it
+// already names, if Prepare.nw has seen it
+class Started
+    public
+        property call as Expr;
+        property args as Array of Arg;
+        property chosen as String;
+
+        function Started(call as Expr, args as Array of Arg, chosen as String) as Self
+            self.call = call;
+            self.args = args;
+            self.chosen = chosen;
+        end
+    end
+end
+
+// Is there an "old(...)" that reads "self"?
+class SelfInOld inherits Walker
+    public
+        property found as Bool = false;
+        property inside as Int = 0;
+
+        override function expr(e as Expr) as Expr
+            var old_ = false;
+            match e.kind
+                case Old(inner) then
+                    old_ = true;
+                case SelfRef then
+                    self.found = self.found or self.inside > 0;
+                else
+            end
+            if old_ then
+                self.inside += 1;
+            end
+            var made = super.expr(e);
+            if old_ then
+                self.inside -= 1;
+            end
+            return made;
+        end
+    end
 end
 
 // A Ty written back as a type, for what is found and not written
@@ -269,13 +313,11 @@ class Checker inherits Rules
             if isSelf(object) and me != null and me.tag() == "Object" then
                 throw new CheckError("an extension cannot change a field of ${me.show()}");
             end
-            // "self#" is "self" in a constructor that starts with self(...)
-            var made = namedBy(object) == "self#";
-            if self.inLambda and (isSelf(object) or made) then
+            if self.inLambda and isSelf(object) then
                 throw new CheckError("a function value cannot change 'self'");
             end
             var owner = self.typeName(object);
-            if not isSelf(object) and not made and not (owner != "" and self.currentClass() == owner) then
+            if not isSelf(object) and not (owner != "" and self.currentClass() == owner) then
                 throw new CheckError("only the owner can change this (use 'self', or be inside the class)");
             end
         end
@@ -792,44 +834,127 @@ class Checker inherits Rules
 
         // A child's constructor builds the parent part first, before touching "self"
         function superCall(body as Array of Stmt) as Void throws CheckError
-            var missing = "this constructor must start with super(...)";
-            if body.length == 0 then
-                throw new CheckError(missing);
-            end
-            var args as Array of Arg = [];
-            var found = false;
-            match body[0].kind
-                case Evaluate(value) then
-                    match value.kind
-                        case Call(callee, given) then
-                            found = isSuper(callee);
-                            args = given;
-                        else
-                    end
-                else
-            end
-            if not found then
-                throw new CheckError(missing);
-            end
-            self.line = body[0].line;
+            var start_ = self.firstCall(body, true, "this constructor must start with super(...)");
             var up = self.parent();
             var run = self.constructorRun(up);
             if run != null then
                 self.ofThisModule(run.code, self.line, "the constructor of '${run.code.name}'");
             end
-            // "self" is not ready while the arguments are computed
+            // "self" is not ready while the arguments are computed; what may be
+            // reached is still what this class may reach
             var info = self.within;
+            if info != null then
+                self.staticOf = info.def.name;
+            end
             self.within = null;
-            var constructor = up.constructor();
+            var chosen = self.startedBy(start_, up.def.name);
+            var constructor = self.constructorNamed(up, chosen);
             if constructor != null then
                 if not constructor.visible then
                     throw new CheckError("the parent constructor is private");
                 end
-                self.arguments(constructor.code, args);
-            else if args.length > 0 then
+                self.arguments(constructor.code, start_.args);
+                self.mayThrow(errorsOf(constructor.code), "super(...)");
+            else if start_.args.length > 0 then
                 throw new CheckError("the parent constructor takes no arguments");
             end
             self.within = info;
+            self.staticOf = "";
+        end
+
+        // "self(...)": another constructor of the class initializes the object
+        function selfCall(body as Array of Stmt) as Void throws CheckError
+            var start_ = self.firstCall(body, false, "this constructor must start with self(...)");
+            var info = self.within;
+            if info == null then
+                throw new CheckError("'self' is only for methods");
+            end
+            var owner = info.def.name;
+            self.staticOf = owner;
+            self.within = null;
+            var chosen = self.startedBy(start_, owner);
+            if chosen == self.reading or (chosen == "" and self.reading == owner) then
+                throw new CheckError("a constructor of '${owner}' cannot call itself");
+            end
+            var constructor = self.constructorNamed(info, chosen);
+            if constructor == null then
+                throw new CheckError("'${owner}' has no constructor that this 'self(...)' can call");
+            end
+            self.arguments(constructor.code, start_.args);
+            self.mayThrow(errorsOf(constructor.code), "self(...)");
+            self.within = info;
+            self.staticOf = "";
+        end
+
+        // The "super(...)" or "self(...)" that a constructor starts with.
+        // After Prepare.nw has seen it, it may name its constructor:
+        // "super.C#2(...)"
+        function firstCall(body as Array of Stmt, ofParent as Bool, missing as String)
+                as Started throws CheckError
+            if body.length > 0 then
+                match body[0].kind
+                    case Evaluate(value) then
+                        match value.kind
+                            case Call(callee, given) then
+                                var target = callee;
+                                var chosen = "";
+                                match callee.kind
+                                    case Member(object, name) then
+                                        if name.contains("#") then
+                                            target = object;
+                                            chosen = name;
+                                        end
+                                    else
+                                end
+                                var right = isSelf(target);
+                                if ofParent then
+                                    right = isSuper(target);
+                                end
+                                if right then
+                                    self.line = body[0].line;
+                                    return new Started(value, given, chosen);
+                                end
+                            else
+                        end
+                    else
+                end
+            end
+            throw new CheckError(missing);
+        end
+
+        // Which constructor of "owner" it calls: "" for the one without
+        // "self(...)". Another one is noted, for Prepare.nw to name it
+        function startedBy(start_ as Started, owner as String) as String throws CheckError
+            if start_.chosen != "" then
+                return start_.chosen;
+            end
+            var from_ = "";
+            if declaredAs(owner) == declaredAs(self.currentClass()) then
+                from_ = self.reading;
+            end
+            var chosen = self.otherConstructor(owner, start_.args);
+            // One that calls itself is refused by the caller: no request, or
+            // the circle would be reported instead
+            if chosen != "" and chosen != from_ then
+                var names as Array of String = [];
+                var kinds as Array of TypeRef = [];
+                var asked = "ctor|${chosen}|${from_}";
+                self.globals.addRequest(new Request(start_.call, asked, names, kinds, self.line));
+            end
+            return chosen;
+        end
+
+        // The constructor "chosen" of a class, "" being its first one
+        function constructorNamed(info as Info, chosen as String) as MethodDecl?
+            if chosen == "" then
+                return info.constructor();
+            end
+            for one in info.def.staticMethods do
+                if one.code.name == chosen then
+                    return one;
+                end
+            end
+            return null;
         end
 
         // Checks the arguments of a function, method or constructor
@@ -968,31 +1093,47 @@ class Checker inherits Rules
             end
             self.returns = gives;
 
+            // "C#1" starts with "self(...)": until then there is no object
+            var object = self.within;
+            var delegates_ = constructor and object != null
+                and f.name.startsWith(object.def.name + "#");
+            if delegates_ then
+                self.within = null;
+                var reads = new SelfInOld();
+                for c in f.contracts do
+                    reads.expr(c.condition);
+                end
+                if reads.found then
+                    self.line = f.line;
+                    throw new CheckError("'old' cannot read 'self' in this constructor: "
+                        + "there is no object before 'self(...)'");
+                end
+            end
             for c in f.contracts do
                 if c.requiresIt then
                     self.line = c.line;
                     self.expects(Ty.TBool, c.condition, "requires");
                 end
             end
+            self.within = object;
             // A subclass may override methods, and its fields are not ready yet
             var skip = 0;
             self.restricted = false;
             if info != null then
                 self.restricted = constructor and info.def.isOpen;
                 // A case of an enum has nothing to give its enum
-                if constructor and info.def.parent != "" then
+                if constructor and not delegates_ and info.def.parent != "" then
                     if self.classNamed(info.def.parent).def.cases.length == 0 then
-                        self.superCall(f.body);
                         skip = 1;
                     end
                 end
             end
             self.allowed = errorsOf(f).copy();
-            if skip == 1 and info != null then
-                var up = self.classNamed(info.def.parent).constructor();
-                if up != null then
-                    self.mayThrow(errorsOf(up.code), "super(...)");
-                end
+            if delegates_ then
+                self.selfCall(f.body);
+                skip = 1;
+            else if skip == 1 then
+                self.superCall(f.body);
             end
             var rest as Array of Stmt = [];
             for i in skip..<f.body.length do
@@ -1137,9 +1278,7 @@ class Checker inherits Rules
                             self.checkValue(made, v, name);
                         end
                     else if value.length > 0 then
-                        self.delegating = name == "self#";
                         made = self.declaredTypeOf(value[0]);
-                        self.delegating = false;
                     else
                         throw new CheckError("'${name}' needs a type or a value");
                     end
@@ -2831,15 +2970,19 @@ class Checker inherits Rules
                     if types.length == 0 and template != null and not self.globals.isClass(owner) then
                         self.inferClass(e, template, args);
                     end
-                    var other = self.otherConstructor(e, owner, args);
+                    // "new C#2": Prepare.nw has named the constructor
+                    // (a class of the library may have "#" in its own name)
+                    if not self.globals.isClass(owner) and owner.contains("#") then
+                        return self.newType(owner.split("#")[0], args, owner);
+                    end
+                    var other = self.otherConstructor(owner, args);
                     if other != "" then
                         var names as Array of String = [];
                         var kinds as Array of TypeRef = [];
-                        var asked = "ctor|${other}|${self.delegated}";
-                        self.globals.addRequest(new Request(e, asked, names, kinds, self.line));
+                        self.globals.addRequest(new Request(e, "ctor|${other}|", names, kinds, self.line));
                         return Ty.TObject(owner);
                     end
-                    return self.newType(owner, args);
+                    return self.newType(owner, args, "");
                 case Call(callee, args) then
                     return self.callType(e, callee, args);
                 else
@@ -3284,7 +3427,8 @@ class Checker inherits Rules
             return self.resolve(found.field.kind);
         end
 
-        function newType(owner as String, args as Array of Arg) as Ty throws CheckError
+        function newType(owner as String, args as Array of Arg, chosen as String)
+                as Ty throws CheckError
             var info = self.globals.classes[owner];
             if info == null then
                 throw new CheckError("unknown class '${owner}'");
@@ -3305,7 +3449,7 @@ class Checker inherits Rules
                 end
                 self.ofThisModule(run.code, from_, "the constructor of '${run.code.name}'");
             end
-            var constructor = info.constructor();
+            var constructor = self.constructorNamed(info, chosen);
             if constructor != null then
                 self.privateCheck(info.def, constructor.visible, owner);
                 self.arguments(constructor.code, args);
@@ -3459,11 +3603,7 @@ class Checker inherits Rules
             end
         end
 
-        function otherConstructor(e as Expr, owner as String, args as Array of Arg) as String throws CheckError
-            // Set for the "new" that "self(...)" became, and only for it
-            var delegating = self.delegating;
-            self.delegating = false;
-            self.delegated = "";
+        function otherConstructor(owner as String, args as Array of Arg) as String throws CheckError
             var info = self.globals.classes[owner];
             if info == null then
                 return "";
@@ -3529,17 +3669,9 @@ class Checker inherits Rules
             if best == owner then
                 return "";
             end
-            if best == self.reading then
-                throw new CheckError("a constructor of '${owner}' cannot call itself");
-            end
-            // Noted with the request, so that Prepare.nw can find a circle
-            if delegating then
-                self.delegated = self.reading;
-            end
             for one in others do
                 if one.code.name == best then
-                    self.privateCheck(info.def, one.visible, owner);
-                    self.mayThrow(errorsOf(one.code), "'new ${owner}'");
+                    self.ofThisModule(one.code, self.line, "the constructor of '${owner}'");
                 end
             end
             return best;

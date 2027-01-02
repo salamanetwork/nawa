@@ -108,6 +108,27 @@ class LoweredClass
         property isRecord as Bool = false;
         property cases as Array of String = [];      // Of an "enum" with data
         property builder as Array of FunctionDecl = []; // The constructor, if written
+        property others as Array of FunctionDecl = [];  // "C#1", which start with self(...)
+
+        function addOther(one as FunctionDecl)
+            self.others.add(one);
+        end
+
+        // The constructor "name": "" is the first one
+        function constructorNamed(name as String) as FunctionDecl?
+            if name == "" then
+                if self.builder.length > 0 then
+                    return self.builder[0];
+                end
+                return null;
+            end
+            for one in self.others do
+                if one.name == name then
+                    return one;
+                end
+            end
+            return null;
+        end
 
         function fieldAt(name as String) as Int
             for i in 0..<self.fields.length do
@@ -2835,26 +2856,48 @@ class Lowering
             return self.virtualCall(layout, getter, [object]);
         end
 
-        function make(name as String, args as Array of Arg) as Int throws NotYet
+        function make(written as String, args as Array of Arg) as Int throws NotYet
+            // "C#2" is the class "C", made by its constructor "C#2"
+            var name = written;
+            var chosen = "";
+            // A class of the library may have "#" in its own name
+            if self.classes[written] == null and written.contains("#") then
+                name = written.split("#")[0];
+                chosen = written;
+            end
             var layout = self.classes[name];
             if layout == null then
                 throw new NotYet("making a ${name}");
             end
             var object = self.value("obj " + name, Op.NewOf(name));
+            var made = self.initialize(layout, chosen, object, args);
+            if layout.invariants.length > 0 then
+                self.effect(Op.Call("${name}.invariant", [made]));
+            end
+            return made;
+        end
+
+        // Runs one constructor of "layout" on an object that is there already:
+        // "new", "self(...)" and "super(...)" all come here, so there is one
+        // object and one copy of each constructor's code
+        function initialize(layout as LoweredClass, chosen as String, object as Int,
+                            args as Array of Arg) as Int throws NotYet
             var values = [object];
-            if layout.builder.length > 0 then
-                for one in self.given(layout.builder[0], args) do
+            var decl = layout.constructorNamed(chosen);
+            if decl != null then
+                for one in self.given(decl, args) do
                     values.add(one);
                 end
             else if args.length > 0 then
                 throw new NotYet("arguments for no constructor");
             end
-            var mayThrow = layout.builder.length > 0 and layout.builder[0].mayThrow;
-            var made = self.callOn("obj " + name, Op.Call(name, values), name, values, mayThrow);
-            if layout.invariants.length > 0 then
-                self.effect(Op.Call("${name}.invariant", [made]));
+            var called = layout.name;
+            if chosen != "" then
+                called = "${layout.name}.${chosen}";
             end
-            return made;
+            var mayThrow = decl != null and decl.mayThrow;
+            return self.callOn("obj " + layout.name, Op.Call(called, values), called, values,
+                               mayThrow);
         end
 
         // "object.name(...)", on an object or on "super"
@@ -2953,58 +2996,80 @@ class Lowering
             return self.callOn(returns, Op.Call(called, values), called, values, slot.code.mayThrow);
         end
 
-        // A constructor: the parent's one first, then the field defaults
-        function construct(layout as LoweredClass, own as Array of FieldDecl) as Void throws NotYet
+        // A constructor. The first one: the parent's, then the field defaults.
+        // "other", one that starts with "self(...)": the constructor it names,
+        // which has done both
+        function construct(layout as LoweredClass, own as Array of FieldDecl,
+                           other as FunctionDecl? = null) as Void throws NotYet
             var name = layout.name;
             var params as Array of ParamDecl = [];
             var body as Array of Stmt = [];
             var contracts as Array of Contract = [];
-            if layout.builder.length > 0 then
-                params = layout.builder[0].params;
-                body = layout.builder[0].body;
-                contracts = layout.builder[0].contracts;
-            end
+            var written = other ?? layout.constructorNamed("");
             // As in src/nir/lower.rs: what goes wrong before the first statement
             // is at the constructor, or at the class when none is written
             self.f.line = layout.line;
-            if layout.builder.length > 0 then
-                self.f.line = layout.builder[0].line;
+            if written != null then
+                params = written.params;
+                body = written.body;
+                contracts = written.contracts;
+                self.f.line = written.line;
             end
             self.arrive(params, "obj " + name);
             self.opening(contracts, false, true);
+            // "super(...)" or "self(...)", and the constructor it names
             var skip = 0;
-            if layout.parent != "" then
-                var args as Array of Arg = [];
-                if body.length > 0 then
-                    match body[0].kind
-                        case Evaluate(value) then
-                            match value.kind
-                                case Call(callee, passed) then
-                                    if callee.kind == ExprKind.SuperRef then
-                                        args = passed;
-                                        skip = 1;
-                                    end
-                                else
-                            end
-                        else
-                    end
+            var args as Array of Arg = [];
+            var chosen = "";
+            if body.length > 0 and (other != null or layout.parent != "") then
+                match body[0].kind
+                    case Evaluate(value) then
+                        match value.kind
+                            case Call(callee, passed) then
+                                var target = callee;
+                                var named = "";
+                                match callee.kind
+                                    case Member(owner, member) then
+                                        if member.contains("#") then
+                                            target = owner;
+                                            named = member;
+                                        end
+                                    else
+                                end
+                                var starts = target.kind == ExprKind.SuperRef;
+                                if other != null then
+                                    starts = target.kind == ExprKind.SelfRef;
+                                end
+                                if starts then
+                                    args = passed;
+                                    chosen = named;
+                                    skip = 1;
+                                end
+                            else
+                        end
+                    else
                 end
-                var base = self.classes[layout.parent];
-                if base == null then
+            end
+            var next as LoweredClass? = null;
+            if other != null then
+                next = layout;
+            else if layout.parent != "" then
+                next = self.classes[layout.parent];
+                if next == null then
                     throw new NotYet("this parent class");
                 end
-                var object = self.load(0);
-                object = self.fits(object, "obj " + base.name);
-                var values = [object];
-                if base.builder.length > 0 then
-                    for one in self.given(base.builder[0], args) do
-                        values.add(one);
-                    end
-                end
-                var mayThrow = base.builder.length > 0 and base.builder[0].mayThrow;
-                self.callOn("obj " + base.name, Op.Call(base.name, values), base.name, values, mayThrow);
             end
-            for field in own do
+            if next != null then
+                var object = self.load(0);
+                object = self.fits(object, "obj " + next.name);
+                self.initialize(next, chosen, object, args);
+            end
+            var fields = own;
+            if other != null then
+                var none as Array of FieldDecl = [];
+                fields = none;
+            end
+            for field in fields do
                 if field.fallback.length > 0 then
                     var place = layout.fieldAt(field.name);
                     var kind = self.typed(field.kind);
@@ -3719,6 +3784,11 @@ function layOut(one as ClassDecl, all as Map of (String, ClassDecl),
             slots.add(new LoweredSlot(m.code.name, m.code, one.name, m.visible));
         end
     end
+    for m in one.staticMethods do
+        if m.code.name.startsWith(one.name + "#") then
+            layout.addOther(m.code);
+        end
+    end
     for contract in one.invariants do
         inherited.add(new Kept(one.name, contract.condition, contract.line));
     end
@@ -3891,8 +3961,15 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
             end
             var code = new Code("${one.name}.${m.code.name}");
             code.shown = m.code.name;
-            code.returns = kindName(m.code.returns[0], known);
-            shared(code).whole(m.code);
+            var layout = layouts[one.name];
+            if m.code.name.startsWith(one.name + "#") and layout != null then
+                code.shown = one.name;
+                code.returns = "obj " + one.name;
+                shared(code).construct(layout, one.fields, m.code);
+            else
+                code.returns = kindName(m.code.returns[0], known);
+                shared(code).whole(m.code);
+            end
             codes.add(code);
         end
     end
@@ -3947,8 +4024,14 @@ function lowerCodes(program as ProgramTree, withLibrary as Bool,
                 try
                     var code = new Code("${one.name}.${m.code.name}");
                     code.shown = m.code.name;
-                    code.returns = kindName(m.code.returns[0], known);
-                    shared(code).whole(m.code);
+                    if m.code.name.startsWith(one.name + "#") then
+                        code.shown = one.name;
+                        code.returns = "obj " + one.name;
+                        shared(code).construct(layout, one.fields, m.code);
+                    else
+                        code.returns = kindName(m.code.returns[0], known);
+                        shared(code).whole(m.code);
+                    end
                     codes.add(code);
                 catch e as NotYet
                 end

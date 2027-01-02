@@ -625,7 +625,13 @@ constructor, and then goes on. So no constructor can leave a field without a val
 
 - The constructor that fits the values is taken. Among several, the one needing the fewest
   defaults, then the one whose parameter types are the values' own. A tie is an error.
-- `super(...)` calls the first kind only, and a child does not inherit the extra ones.
+- `super(...)` picks among the parent's constructors by the same rules; a private one cannot be
+  called. A child does not inherit them: one without a constructor of its own runs the first kind.
+- `self(...)` and `super(...)` run on the one object being made; no second object is created. The
+  fields' starting values are set once, by the first kind, and `invariant` is checked once, after
+  `new` has finished.
+- Before `self(...)` there is no object: `requires` and `old(...)` of such a constructor cannot read
+  `self`. In an `open` class it uses `self` for fields only, like every constructor there.
 - Constructors that call each other in a circle are refused.
 - A generic class may have several too, and `new Box(5)` may leave out the type when the values
   say it.

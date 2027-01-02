@@ -3142,3 +3142,91 @@ class C
 end
 function main()
 end
+---
+// the parent constructor is private
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+    end
+    private
+        function P(a as Int, b as Int) self(a); end
+    end
+end
+class C inherits P
+    public
+        function C() super(1, 2); end
+    end
+end
+function main()
+end
+---
+// no constructor of 'P' takes these values
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+        function P(a as Int, b as Int) self(a); end
+    end
+end
+class C inherits P
+    public
+        function C() super("x"); end
+    end
+end
+function main()
+end
+---
+// fits more than one constructor
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+        function P(a as Int, b as Int = 1) self(a); end
+        function P(a as Int, c as Int = 2) self(a); end
+    end
+end
+class C inherits P
+    public
+        function C() super(1, 2); end
+    end
+end
+function main()
+end
+---
+// 'old' cannot read 'self' in this constructor
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+        function P(a as Int, b as Int)
+            ensures self.v == old(self.v);
+            self(a);
+        end
+    end
+end
+function main()
+end
+---
+// 'self' is only for methods
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+        function P(a as Int, b as Int) self(self.v); end
+    end
+end
+function main()
+end
+---
+// in the constructor of an 'open' class, 'self' is only for fields
+open class P
+    public
+        var v as Int = 0;
+        function P(v as Int) self.v = v; end
+        function P(a as Int, b as Int) self(a); self.hello(); end
+        open function hello() end
+    end
+end
+function main()
+end

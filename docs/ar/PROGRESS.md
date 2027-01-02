@@ -29,6 +29,7 @@
 | القيود (وفي الـ classes والـ records أيضاً)، وعدة قيود، و `Iterable` و `Stringifiable` | تمت | `f5e8145` |
 | الـ accessors بعد `with`، و constructor دون `as Self` | تمت | `dec332b` |
 | أكثر من constructor، وكل إضافي يبدأ بـ `self(...)` | تمت | `237553a` |
+| يختار `super(...)` أي constructor من الأب؛ والـ constructors الإضافية تهيئ الكائن نفسه | تمت | هذا التعديل |
 | `with protected get` و `with private get`؛ والـ accessor الخاص يبقى خاصًا داخل قسم `protected` | تمت | هذا التعديل |
 | الشيء نفسه للـ classes العامة؛ واستنتاج النوع في `new Box(5)` من القيم؛ ورفض الاستدعاء الدائري | تمت | هذا التعديل |
 | الاستيراد (IMPORTS.md) | تم عدا إعادة التصدير الصريحة | `4090861` |

@@ -17,7 +17,7 @@ English is the canonical version; every page has a complete Arabic companion.
 - [Documentation comments](DOCUMENTATION-COMMENTS.md) · [Documentation metadata](DOCUMENTATION-METADATA.md)
 - [Source locations and diagnostics](SOURCE-LOCATIONS.md) · [Tooling integration](TOOLING-INTEGRATION.md)
 - [Standard library](STDLIB.md)
-- [Generics and constructors](GENERICS-AND-CONSTRUCTORS.md) · [Equality](EQUALITY.md) · [Imports](IMPORTS.md) · [Experimental modules (`--module-path`)](MODULE-PATH.md) · [Stdlib handoff](STDLIB-HANDOFF.md) ·
+- [Generics and constructors](GENERICS-AND-CONSTRUCTORS.md) · [Equality](EQUALITY.md) · [Incremental compilation (D-009)](INCREMENTAL-RFC.md) · [Imports](IMPORTS.md) · [Experimental modules (`--module-path`)](MODULE-PATH.md) · [Stdlib handoff](STDLIB-HANDOFF.md) ·
   [Issue matrix](STDLIB-ISSUES.md) · [Progress record](PROGRESS.md)
 - [Arrays](ARRAYS.md) · [Variables](VARIABLE-SYSTEM.md) · [Parameters](PARAMETER-SYSTEM.md) ·
   [Attributes](ATTRIBUTES.md) · [Semicolons](OPTIONAL-SEMICOLONS.md) ·

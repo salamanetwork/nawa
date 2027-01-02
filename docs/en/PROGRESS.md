@@ -29,6 +29,7 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | Constraints (also of classes and records), several, `Iterable`, `Stringifiable` | Done | `f5e8145` |
 | `with` accessors; constructor without `as Self` | Done | `dec332b` |
 | Several constructors, each extra one starting with `self(...)` | Done | `237553a` |
+| `super(...)` picks any constructor of the parent; further constructors initialize the same object | Done | this change |
 | `with protected get` and `with private get`; a private accessor stays private in a `protected` section | Done | this change |
 | The same for generic classes; `new Box(5)` reads the type off the values; circles refused | Done | this change |
 | Imports (IMPORTS.md) | Done except explicit re-export | `4090861` |

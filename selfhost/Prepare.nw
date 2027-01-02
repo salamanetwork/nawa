@@ -59,6 +59,11 @@ class Rewrite inherits Walker
                         if change.kind == "call" then
                             return node(ExprKind.Call(node(ExprKind.Name(change.name)), args));
                         end
+                        // "super.C#2(...)" and "self.C#2(...)"
+                        if change.kind == "ctor" then
+                            var named = node(ExprKind.Member(callee, change.name));
+                            return node(ExprKind.Call(named, args));
+                        end
                     case Applied(owner, name, types) then
                         if change.kind == "member" then
                             return node(ExprKind.Member(owner, change.name));
@@ -72,9 +77,9 @@ class Rewrite inherits Walker
                             var none as Array of TypeRef = [];
                             return node(ExprKind.NewObject(change.name, args, none));
                         end
+                        // "new C#2(...)": the constructor that fits
                         if change.kind == "ctor" then
-                            var made_ = node(ExprKind.Member(node(ExprKind.Name(owner)), change.name));
-                            return node(ExprKind.Call(made_, args));
+                            return node(ExprKind.NewObject(change.name, args, types));
                         end
                     case Spawn(work) then
                         if change.kind == "spawn" then

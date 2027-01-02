@@ -164,6 +164,10 @@ A formal language specification, the rest of the ABI specification ([first part]
 library reference with every signature, ADRs and a written compatibility policy. The license changes
 only by the owner's decision.
 
+## Incremental compilation (D-009, approved, next priority)
+
+Starts after the current assignment: [the RFC](INCREMENTAL-RFC.md).
+
 ## NFAT (approved, not started)
 
 Foreign ABI types and interoperability, milestones NFAT-0 to NFAT-5: [the RFC](NFAT-RFC.md). Design and audit

@@ -401,6 +401,12 @@ function checkClass(globals as Globals, owner as ClassDecl) as Void throws Check
             checkNative(owner.name, method.code);
             continue;
         end
+        // "C#1" is a constructor: it has a "self", which is not static
+        if method.code.name.startsWith(owner.name + "#") then
+            var c = new Checker(globals, info);
+            checkBody(c, method.code, true);
+            continue;
+        end
         var c = new Checker(globals, null);
         c.staticOf = owner.name;
         c.generics = method.code.generics;

@@ -1,0 +1,160 @@
+// "super(...)" and "self(...)" run a constructor on the one object being made
+import Nawa.IO;
+
+open class Base
+    public
+        property name as String with private set;
+        property size as Int with private set;
+        var log as String = "default";
+
+        function Base(name as String, size as Int = 1)
+            requires size > 0;
+            ensures self.size == size;
+            self.name = name;
+            self.size = size;
+        end
+
+        function Base(size as Int)
+            self("number", size);
+            self.log += "+int";
+        end
+
+        function Base()
+            self(7);
+            self.log += "+none";
+        end
+    end
+    protected
+        function Base(a as Bool, b as Bool)
+            self("flags");
+        end
+    end
+end
+
+open class Middle inherits Base
+    public
+        property extra as Int with private set;
+
+        function Middle(extra as Int)
+            super(extra);
+            self.extra = extra * 2;
+        end
+
+        function Middle(text as String)
+            self(text.length);
+            self.log += "+middle";
+        end
+    end
+end
+
+class Leaf inherits Middle
+    invariant self.extra > 0
+    public
+        var tag as String = "leaf";
+
+        function Leaf()
+            super("abc");
+        end
+
+        function show() as String
+            return "${self.name} ${self.size} ${self.extra} ${self.log} ${self.tag}";
+        end
+    end
+end
+
+open class Box of T
+    public
+        property item as T with private set;
+        property note as String = "first" with private set;
+
+        function Box(item as T)
+            self.item = item;
+        end
+
+        function Box(item as T, note as String)
+            self(item);
+            self.note = note;
+        end
+    end
+end
+
+class Labelled of T inherits Box of T
+    public
+        function Labelled(item as T)
+            super(item, "labelled");
+        end
+    end
+end
+
+class Numbers inherits Box of Int
+    public
+        function Numbers()
+            super(5, "five");
+        end
+
+        function show() as String
+            return "${self.item} ${self.note}";
+        end
+    end
+end
+
+// Defaults, arguments by name, and errors, on the way up
+class Bad inherits Error
+    public
+        function Bad()
+            super("bad");
+        end
+    end
+end
+
+open class Made
+    public
+        var text as String = "";
+
+        function Made(number as Int) throws Bad
+            if number < 0 then
+                throw new Bad();
+            end
+            self.text = "p${number}";
+        end
+
+        function Made(suffix as String, number as Int = 4) throws Bad
+            self(number);
+            self.text += suffix;
+        end
+    end
+end
+
+class Child inherits Made
+    public
+        function Child(suffix as String, number as Int) throws Bad
+            super(number = number, suffix = suffix);
+        end
+    end
+end
+
+function tried(number as Int) as String
+    try
+        return new Child("!", number).text;
+    catch e as Bad
+        return e.message;
+    end
+end
+
+function main() as Void
+    echo! tried(4);
+    echo! tried(9);
+    echo! tried(-1);
+    echo! new Leaf().show();
+    var m = new Middle(3);
+    echo! "${m.name} ${m.size} ${m.extra} ${m.log}";
+    echo! new Base().log;
+    echo! new Numbers().show();
+    var l = new Labelled of String("x");
+    echo! "${l.item} ${l.note}";
+    var total = 0;
+    for i in 0..<20000 do
+        total += new Leaf().size + new Base().size;
+    end
+    echo! total;
+end
