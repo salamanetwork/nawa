@@ -113,6 +113,15 @@ class Rewrite inherits Walker
         // The names hold "#" and a number, so nested loops do not share variables
         override function statement(s as Stmt) as Stmt
             match s.kind
+                case Assign(target, op, value) then
+                    for change in self.changes do
+                        if change.kind == "compound" and change.node == target then
+                            self.atLine(s.line);
+                            var read = new Renumber().expr(target);
+                            var both = node(ExprKind.Binary(read, op, self.expr(value)));
+                            return new Stmt(s.line, StmtKind.Assign(self.expr(target), "Set", both));
+                        end
+                    end
                 case ForEachIn(name, items, body) then
                     for change in self.changes do
                         if change.kind == "loop" and change.line == s.line and change.node == items then
@@ -402,6 +411,10 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             end
             if request.template == "spawn" then
                 tasks.add(request);
+                continue;
+            end
+            if request.template == "compound|" then
+                changes.add(new Change(request.node, "compound", "", false, request.line));
                 continue;
             end
             if request.template.startsWith("ctor|") then

@@ -1,0 +1,39 @@
+// "+=" and its kin with the operators of a class
+import Nawa.IO;
+
+class Money
+    public
+        var amount as Int = 0;
+        function Money(amount as Int)
+            self.amount = amount;
+        end
+        operator +(other as Money) as Money
+            return new Money(self.amount + other.amount);
+        end
+        operator -(other as Money) as Money
+            return new Money(self.amount - other.amount);
+        end
+    end
+end
+
+class Wallet
+    public
+        var held as Money = new Money(0);
+        property saved as Money = new Money(0);
+        function add(more as Money) as Void
+            self.held += more;
+            self.saved += more;
+        end
+    end
+end
+
+function main() as Void
+    var total = new Money(1);
+    total += new Money(5);
+    total -= new Money(2);
+    var wallet = new Wallet();
+    wallet.add(total);
+    echo! total.amount;
+    echo! wallet.held.amount;
+    echo! wallet.saved.amount;
+end

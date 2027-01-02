@@ -1412,7 +1412,32 @@ class Checker inherits Rules
             return false;
         end
 
+        // "a += b" where "a" is of a class with "operator +" is "a = a + b"
+        function ownCompound(target as Expr, op as String, value as Expr) as Bool throws CheckError
+            if op == "Set" or not ["Add", "Sub", "Mul", "Div", "Rem"].contains(op) then
+                return false;
+            end
+            var held = self.typeOf(target);
+            if held.tag() != "Object" or self.operatorOfClass(held, op) == null then
+                return false;
+            end
+            // The place is read and then written: it must be one that is found
+            // twice with no effect
+            if not simplePlace(target) then
+                throw new CheckError("'x op= y' with an operator of a class needs a variable or a field on the left; write it out");
+            end
+            var both = node(ExprKind.Binary(target, op, value));
+            self.assign(target, "Set", both);
+            var names as Array of String = [];
+            var kinds as Array of TypeRef = [];
+            self.globals.addRequest(new Request(target, "compound|", names, kinds, self.line));
+            return true;
+        end
+
         function assign(target as Expr, op as String, value as Expr) as Void throws CheckError
+            if self.ownCompound(target, op, value) then
+                return;
+            end
             match target.kind
                 case Name(name) then
                     if self.decided(name, op, value) then
@@ -3649,4 +3674,13 @@ class Checker inherits Rules
             return self.resolve(f.returns[0]);
         end
     end
+end
+
+function simplePlace(e as Expr) as Bool
+    return match e.kind
+        case Name(name) => true;
+        case SelfRef => true;
+        case Member(owner, name) => simplePlace(owner);
+        else => false;
+    end;
 end

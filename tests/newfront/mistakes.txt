@@ -2996,3 +2996,14 @@ extend module Nawa.Math
 end
 function main()
 end
+---
+// needs a variable or a field on the left
+class M
+    public
+        operator +(o as M) as M return self; end
+    end
+end
+function main()
+    var all = [new M()];
+    all[0] += new M();
+end

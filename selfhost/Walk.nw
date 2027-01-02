@@ -447,3 +447,12 @@ class Unique inherits Walker
         end
     end
 end
+
+// A copy of a tree in which every expression has a number of its own
+class Renumber inherits Walker
+    public
+        override function atExpr(e as Expr) as Expr
+            return renumbered(e);
+        end
+    end
+end

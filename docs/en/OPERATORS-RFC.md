@@ -61,3 +61,9 @@ word only there.
 - `a += b`: write `a = a + b`.
 - Indexing, bitwise, shift, `**`, conversions, operators through an interface, in a generic function, or
   added by `extend`.
+
+## Compound assignment
+
+`+=`, `-=`, `*=`, `/=` and `%=` use the operator of the class: `a += b` is `a = a + b`. The left side
+is read once and written once, and must be a variable or a field; for an element of an array or
+a call's result, write it out.
