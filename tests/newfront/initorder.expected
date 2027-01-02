@@ -1,0 +1,9 @@
+default a
+A(Int)
+A()
+default b
+B(Int)
+B()
+default c
+C(Int)
+3

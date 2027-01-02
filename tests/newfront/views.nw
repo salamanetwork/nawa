@@ -1,0 +1,38 @@
+// Looping over sets and read-only views, and reading a view with "[]"
+import Nawa.IO;
+import Nawa.Set;
+import Nawa.ReadOnly;
+
+function total(items as ReadOnlyArray of Int) as Int
+    var sum = 0;
+    for x in items do
+        sum += x;
+    end
+    return sum;
+end
+
+function main() as Void
+    var set = new Set of String();
+    set.add("a");
+    set.add("b");
+    for x in set do
+        set.add("c");           // The loop goes over what was there when it began
+        echo! x;
+    end
+    echo! set.length;
+
+    var numbers = [1, 2, 3];
+    var view = new ReadOnlyArray of Int(numbers);
+    echo! total(view);
+    echo! view[0] + view[2];
+    numbers[0] = 10;
+    echo! view[0];              // A view shows what changes behind it
+
+    var map = new ReadOnlyMap of (String, Int)(["k": 5]);
+    echo! map["k"] ?? 0;
+    echo! map["none"] ?? 0;
+
+    for x in new ReadOnlySet of String(set) do
+        echo! x;
+    end
+end

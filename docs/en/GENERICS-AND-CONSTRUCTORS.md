@@ -126,3 +126,71 @@ end
 6 EGP
 9
 ```
+
+## What initialization guarantees
+
+Every field default and every constructor body on the path runs exactly once, the parent before the child.
+Invariants, including inherited ones, are checked when the whole construction is done, not between delegated
+constructors. Constructors that call each other in a circle, directly or through others, are refused.
+
+```nawa
+import Nawa.IO;
+
+function noted(what as String) as String
+    echo! "default ${what}";
+    return what;
+end
+
+open class Base
+    public
+        var first as String = noted("first");
+
+        function Base(n as Int)
+            echo! "Base(Int)";
+        end
+
+        function Base()
+            self(1);
+            echo! "Base()";
+        end
+    end
+end
+
+class Child inherits Base
+    public
+        var second as String = noted("second");
+
+        function Child()
+            super();
+            echo! "Child()";
+        end
+    end
+end
+
+function main() as Void
+    var c = new Child();
+end
+```
+
+```text
+default first
+Base(Int)
+Base()
+default second
+Child()
+```
+
+## Remaining restrictions
+
+- **Assignment of every field is not proved at compile time.** A field without a default that no constructor
+  sets compiles. Reading it stops the program with `field has no value yet`; it never gives an arbitrary value.
+- **A class that is not `open` can pass `self` on before it is complete.** Whoever receives it can reach fields
+  that have no value yet, with the same stop. In the constructor of an `open` class, `self` is only for fields.
+- **A failed construction is not undone.** If a constructor throws, no value is returned to the caller, but a
+  reference that was passed on earlier still reaches the incomplete object. Memory is collected as usual;
+  there are no destructors, so anything else the constructor acquired (a file, an owned buffer) has to be
+  released by the constructor itself before it throws.
+- Further constructors take no `ref`, `take`, `mut` or `borrow` parameters.
+- A child class without a constructor of its own runs only the parent's primary constructor.
+- `requires` and `old` of a primary constructor that read `self` stop the program at run time.
+- The legacy front end does not read further constructors or `with`.

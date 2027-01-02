@@ -3268,3 +3268,32 @@ function main()
     var a = [1];
     var f = a.add;
 end
+
+---
+// a read-only view cannot be changed
+import Nawa.ReadOnly;
+function main()
+    var view = new ReadOnlyArray of Int([1]);
+    view[0] = 2;
+end
+---
+// ReadOnlyArray of Int cannot be indexed
+import Nawa.IO;
+class ReadOnlyArray of T
+end
+function main()
+    var view = new ReadOnlyArray of Int();
+    echo! view[0];
+end
+
+---
+// constructors of 'C' call each other in a circle
+class C
+    public
+        function C(a as Int) self("a"); end
+        function C(a as String) self(true); end
+        function C(a as Bool) self(1); end
+    end
+end
+function main()
+end

@@ -25,6 +25,22 @@ also varied from 38 to 83 minutes between nearly identical commits, so one run i
 4. Conservative selection of affected tests.
 5. Incremental native compilation, where the measurements justify it.
 
+## Generic specialization
+
+Registered here by the architectural review of 2 January 2027. Inferring the type arguments of generic
+classes costs one pass over the program for each link of a chain, so the time grows with the square of the
+chain (see [the measurements](GENERICS-INFERENCE-RFC.md)). The limit of 1000 copies of one declaration is a
+temporary safeguard, not the solution. The work:
+
+1. Batch independent specialization requests.
+2. Deduplicate requests with stable identities of the declaration and of the instantiation.
+3. Introduce worklists that know their dependencies.
+4. Check the affected bodies again, not unrelated code.
+5. Detect specialization that expands recursively or does not converge.
+6. Measure the number of specializations and of checking rounds, the compilation time and the peak memory.
+
+No compiler rewrite is started without approval, and no diagnostic is weakened to improve a measurement.
+
 ## Constraints
 
 No test is weakened, skipped or removed to gain time, and compiler correctness is not traded for

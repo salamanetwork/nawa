@@ -899,8 +899,10 @@ end
 false
 ```
 
-`tryGet` is for arrays whose items may be `null`: it says whether there is an item at all. For a `Map`,
-`has` and `??` do the same work. These are in the front end written in Nawa.
+`tryGet` is for arrays whose items may be `null`: it says whether there is an item at all. A `Map` has
+`tryGet(key)` for the same reason: `map[key]` gives `null` both for a missing key and for a stored `null`.
+Otherwise `map[key] ?? other` is enough. Because `tryGet` is now a method of the library's `Map`, a program that
+added its own `tryGet` to `Map` with `extend` has to give it another name. These are in the front end written in Nawa.
 
 ## 12. Any and is
 

@@ -1364,6 +1364,9 @@ class Checker inherits Rules
                         throw new CheckError("the loop over a channel is not written out yet");
                     else if found.tag() == "Array" then
                         made = found.inner();
+                    else if self.isLibraryClass(found, ["Set", "ReadOnlyArray", "ReadOnlySet"]) then
+                        // "for x in set" is "for x in set.items()"
+                        self.askWritten(items, "view items");
                     else if found.tag() == "List" then
                         made = anyOrNull();
                     else if found.tag() == "Str" then
@@ -1647,6 +1650,9 @@ class Checker inherits Rules
             end
             match target.kind
                 case Index(whole, key) then
+                    if self.isLibraryClass(self.typeOrVoid(whole), ["ReadOnlyArray", "ReadOnlyMap"]) then
+                        throw new CheckError("a read-only view cannot be changed");
+                    end
                     if self.typeOf(whole).tag() == "Str" then
                         throw new CheckError("a String cannot be changed");
                     end
@@ -2855,6 +2861,10 @@ class Checker inherits Rules
                     self.notePacked(e, element);
                     return Ty.TArray(element);
                 case Index(array, index) then
+                    // "view[i]" of a read-only view is "view.get(i)"
+                    if self.isLibraryClass(self.typeOrVoid(array), ["ReadOnlyArray", "ReadOnlyMap"]) then
+                        self.askWritten(e, "view get");
+                    end
                     return self.indexType(array, index);
                 case Span(low, high, step, inclusive) then
                     return Ty.TArray(self.rangeType(low, high, step));
@@ -3031,6 +3041,24 @@ class Checker inherits Rules
                 throw new CheckError("'${name}' is a type, not a value");
             end
             throw about(problem, at);
+        end
+
+        // Is it one of these classes of the standard library? A program's own
+        // class of the same name is not
+        function isLibraryClass(t as Ty, names as Array of String) as Bool
+            if t.tag() != "Object" or not names.contains(declaredAs(t.name())) then
+                return false;
+            end
+            var info = self.globals.classes[t.name()];
+            return info != null and info.def.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
+        end
+
+        // Has Prepare.nw write "e" as a method call, and checks again
+        function askWritten(e as Expr, how as String) as Void throws CheckError
+            var none as Array of String = [];
+            var types as Array of TypeRef = [];
+            self.globals.addRequest(new Request(e, how, none, types, self.line));
+            throw new CheckError("this is not written out yet");
         end
 
         function indexType(array as Expr, index as Expr) as Ty throws CheckError

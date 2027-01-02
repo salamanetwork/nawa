@@ -46,6 +46,12 @@ class ReadOnlyArray of T
             return self.behind.contains(item);
         end
 
+        /// @brief The items as they are now, in a new array. "for x in view"
+        /// goes over these.
+        function items() as Array of T
+            return self.behind.copy();
+        end
+
         /// @brief A new array with the same items, which may be changed.
         function copy() as Array of T
             return self.behind.copy();

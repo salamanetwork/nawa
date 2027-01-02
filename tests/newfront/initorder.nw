@@ -1,0 +1,57 @@
+// Delegation and inheritance: every field default and every constructor body
+// runs exactly once, parents first; invariants are checked when all are done
+import Nawa.IO;
+
+function noted(what as String) as String
+    echo! "default ${what}";
+    return what;
+end
+
+open class A
+    public
+        var a as String = noted("a");
+        function A(n as Int)
+            echo! "A(Int)";
+        end
+        function A()
+            self(1);
+            echo! "A()";
+        end
+end
+end
+
+open class B inherits A
+    public
+        var b as String = noted("b");
+        function B(n as Int)
+            super();
+            echo! "B(Int)";
+        end
+        function B()
+            self(2);
+            echo! "B()";
+        end
+end
+end
+
+class C inherits B
+    invariant self.total >= 0
+    public
+        var c as String = noted("c");
+        var total as Int = 0;
+        function C(n as Int)
+            super();
+            self.total = n;
+            echo! "C(Int)";
+        end
+        function C()
+            self(-1);
+            echo! "C() not reached";
+        end
+end
+end
+
+function main() as Void
+    var ok = new C(3);
+    echo! ok.total;
+end

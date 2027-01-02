@@ -1,9 +1,9 @@
-view[0] = 1;	cannot be indexed
+view[0] = 1;	cannot be indexed	a read-only view cannot be changed
 view.add(2);	no method 'add'
 var x as Array of Int = view;	expected Array of Int
 var x = view.behind;	'behind' is private
 view.behind = [2];	only the owner can change this
-for x in view do end	cannot loop over
+for x in view do end	cannot loop over	allowed
 view.length = 0;	cannot be set
 var a as Any = view; a.add(2);	Any has no members
 var a as Any = view; var x as Array of Int = a;	expected Array of Int

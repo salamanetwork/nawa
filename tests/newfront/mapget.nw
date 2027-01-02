@@ -1,0 +1,18 @@
+// A missing key and a stored null are told apart
+import Nawa.IO;
+
+function main() as Void
+    var ages as Map of (String, Int?) = ["a": null, "b": 2];
+    var (found, age) = ages.tryGet("b");
+    echo! found;
+    echo! age ?? -1;
+    for key in ["a", "b", "z"] do
+        var (has, value) = ages.tryGet(key);
+        echo! "${has} ${value == null}";
+    end
+    var names as Map of (Int, String) = [1: "one"];
+    var (there, name) = names.tryGet(1);
+    echo! "${there} ${name ?? "-"}";
+    var (gone, nothing) = names.tryGet(2);
+    echo! "${gone} ${nothing == null}";
+end

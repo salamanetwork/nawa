@@ -281,6 +281,16 @@ extend Map of (K, V)
     mutating native function remove(key as K) as Bool;
     native function keys() as Array of K;
     native function values() as Array of V;
+
+    // Whether there is a value under "key", and the value. Where a stored
+    // value may itself be null, "map[key]" cannot tell it from a missing key,
+    // and this can. "map[key] ?? other" gives "other" for both
+    function tryGet(key as K) as Tuple of (Bool, V?)
+        if self.has(key) then
+            return (true, self[key]);
+        end
+        return (false, null);
+    end
 end
 
 // "compose(f, g)" is the function that gives g(f(x))

@@ -38,11 +38,21 @@ fn check(front: Option<&Path>, folder: &Path) {
     }
     let refused = std::fs::read_to_string(root().join("tests/readonly/refused.txt")).unwrap().replace('\r', "");
     for case in refused.lines() {
-        let (line, said) = case.split_once('\t').unwrap();
+        // "line, what the legacy front says, what the new one says" where they
+        // differ; "allowed": the new front reads views with "for" and "[]"
+        let mut fields = case.split('\t');
+        let (line, mut said) = (fields.next().unwrap(), fields.next().unwrap());
+        if let (Some(_), Some(newer)) = (front, fields.next()) {
+            said = newer;
+        }
         let file = folder.join("refused.nw");
         std::fs::write(&file, format!("import Nawa.ReadOnly;\nfunction main() as Void\n    var view = new ReadOnlyArray of Int([1]);\n    {line}\nend\n")).unwrap();
         let ran = nawa(&[file.to_str().unwrap()], front);
-        assert!(!ran.status.success() && text(&ran.stderr).contains(said), "{line}: {}", text(&ran.stderr));
+        if said == "allowed" {
+            assert!(ran.status.success(), "{line}: {}", text(&ran.stderr));
+        } else {
+            assert!(!ran.status.success() && text(&ran.stderr).contains(said), "{line}: {}", text(&ran.stderr));
+        }
     }
 }
 

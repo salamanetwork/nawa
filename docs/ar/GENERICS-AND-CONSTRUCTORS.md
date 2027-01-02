@@ -126,3 +126,70 @@ end
 6 EGP
 9
 ```
+
+## ما تضمنه التهيئة
+
+كل قيمة افتراضية لحقل وكل جسم constructor على المسار ينفَّذ مرة واحدة بالضبط، والأب قبل الابن. والـ invariants،
+ومنها الموروثة، تُفحص عند انتهاء البناء كله لا بين الـ constructors المفوِّضة. والـ constructors التي ينادي
+بعضها بعضًا في دائرة، مباشرة أو عبر غيرها، مرفوضة.
+
+```nawa
+import Nawa.IO;
+
+function noted(what as String) as String
+    echo! "default ${what}";
+    return what;
+end
+
+open class Base
+    public
+        var first as String = noted("first");
+
+        function Base(n as Int)
+            echo! "Base(Int)";
+        end
+
+        function Base()
+            self(1);
+            echo! "Base()";
+        end
+    end
+end
+
+class Child inherits Base
+    public
+        var second as String = noted("second");
+
+        function Child()
+            super();
+            echo! "Child()";
+        end
+    end
+end
+
+function main() as Void
+    var c = new Child();
+end
+```
+
+```text
+default first
+Base(Int)
+Base()
+default second
+Child()
+```
+
+## القيود الباقية
+
+- **لا يُثبَت وقت الترجمة أن كل حقل أُسند.** الحقل الذي بلا قيمة افتراضية ولا يضبطه أي constructor يُترجَم.
+  وقراءته توقف البرنامج برسالة `field has no value yet`، ولا تعطي قيمة عشوائية أبدًا.
+- **الـ class غير الـ `open` يستطيع تمرير `self` قبل اكتماله.** ومن يستلمه قد يصل إلى حقول بلا قيمة بعد، فيتوقف
+  البرنامج بالرسالة نفسها. أما في constructor الـ class الـ `open` فـ `self` للحقول فقط.
+- **البناء الفاشل لا يُتراجع عنه.** إذا رمى الـ constructor خطأ فلا تصل قيمة إلى المنادي، لكن المرجع الذي
+  مُرِّر قبل ذلك يظل يصل إلى الكائن غير المكتمل. والذاكرة تُجمع كالمعتاد، ولا توجد destructors، فكل ما حجزه
+  الـ constructor غير ذلك (ملف أو owned buffer) عليه أن يحرره بنفسه قبل أن يرمي.
+- الـ constructors الإضافية لا تأخذ parameters من نوع `ref` أو `take` أو `mut` أو `borrow`.
+- الـ class الابن الذي بلا constructor خاص به ينفّذ الـ primary constructor للأب فقط.
+- ‏`requires` و `old` في الـ primary constructor التي تقرأ `self` توقف البرنامج وقت التشغيل.
+- الـ front end القديم لا يقرأ الـ constructors الإضافية ولا `with`.

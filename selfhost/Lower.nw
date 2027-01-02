@@ -2590,7 +2590,9 @@ class Lowering
                 if found.line >= 4000000000 and target == "Array" then
                     return self.shared_(receiver, found, args);
                 end
-                if found.line >= 4000000000 or found.generics.length > 0 then
+                // (a map's methods of the library are written once for each
+                    // pair of types, as a program's own are)
+                if (found.line >= 4000000000 and target != "Map") or found.generics.length > 0 then
                     throw new NotYet("the method '${name}'");
                 end
                 return self.addedCall(receiver, target, found, args);

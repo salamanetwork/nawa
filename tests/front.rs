@@ -60,7 +60,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "genericnames", "extensions", "compound"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "genericnames", "extensions", "views", "mapget", "initorder", "compound"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -131,6 +131,18 @@ fn the_new_front_behaves_as_nawa_does() {
         std::fs::write(scratch.join("wrong.nw"), text).unwrap();
         let (code, _, err) = run(&scratch, &["wrong.nw"], "");
         assert!(code != Some(0) && err.contains(said), "{imports} {line}\n{err}");
+    }
+
+    // A construction that goes wrong stops the program, and a field that was
+    // never given a value is never read as one
+    for (case, said) in [
+        ("class C invariant self.n >= 0 public var n as Int = 0; function C(n as Int) self.n = n; end function C() self(-1); end end end\nfunction main() var c = new C(); end\n", "'invariant' failed in 'C'"),
+        ("open class P invariant self.n >= 0 public var n as Int = 0; function P(n as Int) self.n = n; end end end\nclass C inherits P public function C() super(-1); end end end\nfunction main() var c = new C(); end\n", "'invariant' failed"),
+        ("import Nawa.IO;\nclass C public property n as Int; function C(a as Int) echo! self.n; self.n = a; end end end\nfunction main() var c = new C(1); end\n", "field has no value yet"),
+    ] {
+        std::fs::write(scratch.join("wrong.nw"), case).unwrap();
+        let (code, _, err) = run(&scratch, &["wrong.nw"], "");
+        assert!(code != Some(0) && err.contains(said), "{case}\n{err}");
     }
 
     // More classes than one declaration may copy by itself: inferring still works
