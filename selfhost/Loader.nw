@@ -681,6 +681,7 @@ class Loader
                 names.add("");
                 self.gather(program, parts, names, imports, picks, modules);
             end
+            carryNames(parts, names, imports, picks);
             self.join(program, parts, names, imports, picks, modules);
             self.link(program);
             return program;
@@ -964,6 +965,59 @@ function takeSingle(part as ProgramTree, wanted as Array of String, picked as Ar
         end
     end
     return "";
+end
+
+// In a REPL session a name given with "as" stays for the inputs that follow,
+// until one of them gives the name to something else or declares it. Only
+// inputs that compiled are in the session, so a refused one leaves nothing
+function carryNames(parts as Array of ProgramTree, names as Array of String,
+                    imports as Array of Array of String, picks as Array of Array of String)
+    var carried as Map of (String, String) = [:];   // Name, and the import that gave it
+    for i in 0..<parts.length do
+        if names[i] != "" then
+            continue;                               // A file, not an input
+        end
+        var taken = declared(parts[i]);
+        for s in parts[i].statements do
+            match s.kind
+                case VarDecl(name, kind, value) then
+                    taken.add(name);
+                else
+            end
+        end
+        var given as Map of (String, String) = [:];
+        for one in imports[i] do
+            var at = one.indexOf("=");
+            if at != null then
+                given[one[at + 1..<one.length]] = one;
+            end
+        end
+        for one in picks[i] do
+            var pick = new Pick(one);
+            if pick.local != pick.item then
+                given[pick.local] = one;
+            else
+                taken.add(pick.local);              // Taken under its own name
+            end
+        end
+        for name in carried.keys() do
+            if given.has(name) or taken.contains(name) then
+                continue;
+            end
+            var entry = carried[name] ?? "";
+            if entry.contains("#") then
+                picks[i].add("~" + entry);
+            else
+                imports[i].add(entry);
+            end
+        end
+        for name in taken.items() do
+            carried.remove(name);
+        end
+        for name in given.keys() do
+            carried[name] = given[name] ?? "";
+        end
+    end
 end
 
 // One "module#item[=name]" of the picks, "~" in front or not

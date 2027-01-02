@@ -36,6 +36,11 @@ nothing at all: add `import Nawa.Time;` to use `Time`.
 A REPL session is the exception: it may use the whole standard library (but `FFI`) without asking.
 `String`, `Console` and the other names of the modules that are always there need no import.
 
+In a session a name given with `as` (a module's or a single thing's) stays for the inputs that
+follow. It ends when an input gives the name to something else, declares it (`var`, a function, a
+type), or at `:reset`. An input that does not compile leaves nothing behind. An input that compiles
+and then fails while running keeps its names, as it keeps what it already did.
+
 ## Passing on: `public import`
 
 A module passes a thing on to who imports it with `public import`:
@@ -57,8 +62,7 @@ public import sqrt from Nawa.Math;
 
 ## Not yet
 
-Names of a module imported without `as` are shared with the whole program, as before. In the REPL,
-a new name given with `as` or `from` holds for the input that imports it. The old front end
+Names of a module imported without `as` are shared with the whole program, as before. The old front end
 (`--legacy-front`), also in its REPL, reads only the older forms and hides nothing in a REPL session.
 
 ## Example

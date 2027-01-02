@@ -162,6 +162,44 @@ fn the_new_front_behaves_as_nawa_does() {
         }
     }
 
+    // What one file takes from a standard module does not depend on what the
+    // other files import, or on the order they are read in
+    for (name, text) in [
+        ("vis_whole", "import Nawa.Math;\nfunction whole() as Float return Math.abs(-1.5); end\n"),
+        ("vis_bad", "import sqrt from Nawa.Math;\nfunction bad() as Float return Math.abs(-1.5); end\n"),
+        ("vis_good", "import sqrt from Nawa.Math;\nfunction good() as Float return sqrt(4.0); end\n"),
+    ] {
+        std::fs::write(scratch.join(format!("{name}.nw")), text).unwrap();
+    }
+    let hidden = "'Math' is not imported: add it to the import from 'Nawa.Math'";
+    for (imports, line, said) in [
+        ("import vis_whole;\nimport vis_bad;", "echo! whole();", hidden),
+        ("import vis_bad;\nimport vis_whole;", "echo! whole();", hidden),
+        ("import vis_whole;\nimport sqrt from Nawa.Math;", "echo! Math.abs(-1);", hidden),
+        ("import sqrt as root from Nawa.Math;\nimport vis_whole;", "echo! sqrt(1.0);", "unknown function 'sqrt'"),
+        ("import sqrt as f from Nawa.Math;\nimport abs as f from Nawa.Math;", "", "'f' is imported twice"),
+        ("import vis_good;\nimport Nawa.Math;", "echo! good(); echo! Math.abs(-2);", ""),
+    ] {
+        let text = format!("import Nawa.IO;\n{imports}\nfunction main()\n{line}\nend\n");
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let (code, out, err) = run(&scratch, &["wrong.nw"], "");
+        if said.is_empty() {
+            assert_eq!((code, out.as_str()), (Some(0), "2.0\n2\n"), "{imports}\n{err}");
+        } else {
+            assert!(code != Some(0) && err.contains(said), "{imports} {line}\n{err}");
+        }
+    }
+
+    // In the REPL a name given with "as" stays, until it is given to something
+    // else or declared; a refused input leaves none
+    let typed = "import sqrt as root from Nawa.Math;\nimport nothing as gone from impshop.Order;\n\
+        root(16.0)\ngone\nimport abs as root from Nawa.Math;\nroot(-3)\nvar root = 7\nroot\n:reset\nroot\n";
+    let (_, said, _) = run(&scratch, &["repl"], typed);
+    for wanted in ["> 4.0\n", "module 'impshop.Order' has no 'nothing'", "'gone' is not declared", "> 3\n", "> 7\n",
+                   "'root' is not declared"] {
+        assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+
     // "module function" seen from another file
     let maker = include_str!("newfront/moduleonly_maker.nw");
     std::fs::write(scratch.join("moduleonly_maker.nw"), maker).unwrap();
