@@ -84,6 +84,7 @@ class Globals
         property untyped as Map of (Int, TypeRef) = [:];
 
         property methodRefs as Map of (Int, MethodRef) = [:];
+        property staticAdded as Array of StaticAdded = [];    // Of the program
 
         function refer(key as Int, made as MethodRef)
             self.methodRefs[key] = made;

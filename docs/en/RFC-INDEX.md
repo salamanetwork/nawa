@@ -49,7 +49,7 @@ Testing, Limitations, Open questions, Commits.
 | [One generic type system](GENERICS-RFC.md) | Approved; partly implemented (see its table) | `tests/newfront/generics.nw` |
 | [Generics that need the types of expressions](GENERICS-INFERENCE-RFC.md) | Implemented, final acceptance waits for review of the measurements | `b3ef8e8` and earlier |
 | [Operators of a program's types](OPERATORS-RFC.md) | Approved and implemented | `tests/newfront/operators.nw` |
-| [Type extensions](TYPE-EXTENSIONS.md) | First part approved and implemented | `tests/newfront/extendtypes.nw` |
+| [Type extensions](TYPE-EXTENSIONS.md) | Implemented: methods, generic classes, static functions, methods as values | `tests/newfront/extendtypes.nw`, `extensions.nw` |
 | [D-007 NFAT: foreign ABI types](NFAT-RFC.md) | Approved, not implemented | fixtures only: `tests/nfat` |
 | [D-009 Incremental compilation](INCREMENTAL-RFC.md) | Approved, not started | none |
 | [Roadmap](ROADMAP.md) | Approved | |

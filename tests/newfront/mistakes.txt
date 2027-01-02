@@ -3240,3 +3240,31 @@ end
 function main()
     var x = Crate.make(4);
 end
+---
+// 'contains' is a method of String in the standard library
+extend String
+    function contains(x as String) as Bool return true; end
+end
+function main()
+end
+---
+// static members can be added to a class, record, struct or enum, not to 'Int'
+extend Int
+    static function zero() as Int return 0; end
+end
+function main()
+end
+---
+// 'make' is already a member of Maker
+class Maker public static function make() as Int return 1; end end end
+extend Maker
+    static function make() as Int return 2; end
+end
+function main()
+end
+---
+// a 'mutating' method cannot be a value
+function main()
+    var a = [1];
+    var f = a.add;
+end

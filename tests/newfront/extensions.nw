@@ -1,0 +1,91 @@
+// Generic extensions, static functions of "extend", and methods as values
+import Nawa.IO;
+
+class Box of T
+    public
+        property item as T;
+
+        function Box(item as T)
+            self.item = item;
+        end
+    end
+end
+
+record Point(x as Int, y as Int)
+end
+
+enum Color
+    define Red;
+    define Green;
+end
+
+extend Box of T
+    function twice() as Array of T
+        return [self.item, self.item];
+    end
+end
+
+extend Box of Int
+    function next() as Int
+        return self.item + 1;
+    end
+end
+
+extend Box
+    static function of_ of T(item as T) as Box of T
+        return new Box of T(item);
+    end
+end
+
+extend Point
+    static function origin() as Point
+        return new Point(0, 0);
+    end
+
+    function sum() as Int
+        return self.x + self.y;
+    end
+end
+
+extend Color
+    static function first() as Color
+        return Color.Red;
+    end
+end
+
+extend Int
+    function plus(n as Int) as Int
+        return self + n;
+    end
+end
+
+extend Array of T
+    function second() as T
+        return self[1];
+    end
+end
+
+function main() as Void
+    var a = new Box(7);
+    echo! a.twice();
+    echo! a.next();
+    echo! new Box("s").twice();
+    var b = new Box of Int(3);
+    echo! b.twice();
+    echo! Box.of_(2.5).item;
+
+    var o = Point.origin();
+    echo! o;
+    var make = Point.origin;
+    echo! make();
+    echo! Color.first();
+
+    var sum = new Point(2, 3).sum;
+    echo! sum();
+    var add = 40.plus;
+    echo! add(2);
+    var second = [4, 5, 6].second;
+    echo! second();
+    var has = "nawa".contains;
+    echo! has("aw");
+end

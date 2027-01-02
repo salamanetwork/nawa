@@ -121,8 +121,133 @@ function extensionProblem(original as FunctionDecl, more as FunctionDecl) as Str
     return "";
 end
 
+// The types between "of" and what follows: "Box of (K, V)" gives K and V
+function typeArguments(t as TypeRef) as Array of TypeRef
+    if t.inner.length > 0 then
+        return t.inner;
+    end
+    return t.items;
+end
+
+// Every name that is a type, for telling "extend Box of T" from "of Int"
+function knownTypes(program as ProgramTree) as Set of String
+    var known = new Set of String();
+    for name in ["Int", "ULong", "Float", "Decimal", "Bool", "Char", "String", "Byte", "SByte",
+                 "Short", "UShort", "Int32", "UInt", "Float32", "List", "Array", "Map", "Task", "Void"] do
+        known.add(name);
+    end
+    for one in program.classes do
+        known.add(one.name);
+    end
+    for one in program.interfaces do
+        known.add(one.name);
+    end
+    for one in program.enums do
+        known.add(one.name);
+    end
+    for one in program.aliases do
+        known.add(one.name);
+    end
+    return known;
+end
+
+// The "T" of "extend Box of T": arguments that name no type. Empty for
+// "extend Box of Int", and for a target without "of"
+function extensionParameters(target as TypeRef, known as Set of String) as Array of String
+    var names as Array of String = [];
+    if target.name == "Array" or target.name == "Map" or target.name == "List" then
+        return names;               // These have their own "T", "K" and "V"
+    end
+    for one in typeArguments(target) do
+        if known.contains(one.name) or typeArguments(one).length > 0 or one.name.contains(".") then
+            var none as Array of String = [];
+            return none;
+        end
+        names.add(one.name);
+    end
+    return names;
+end
+
+// Is "name" written anywhere in the type?
+function writes(t as TypeRef, name as String) as Bool
+    if t.name == name then
+        return true;
+    end
+    for one in t.inner do
+        if writes(one, name) then
+            return true;
+        end
+    end
+    for one in t.items do
+        if writes(one, name) then
+            return true;
+        end
+    end
+    return false;
+end
+
+// A "static function" of an "extend" is a function of its own, outside the type:
+// it reads and calls only what is public there
+function moveStatics(program as ProgramTree) as String
+    var known = knownTypes(program);
+    var kept as Array of ExtensionDecl = [];
+    for x in program.extensions do
+        var methods as Array of ExtensionMethod = [];
+        for one in x.methods do
+            if not one.isStatic then
+                methods.add(one);
+                continue;
+            end
+            var f = one.code;
+            var target = x.target.name;
+            var names = extensionParameters(x.target, known);
+            if typeArguments(x.target).length > 0 and names.length == 0 then
+                return "${f.line}:1: a static function is added to the whole of '${target}': name its types, not one of them";
+            end
+            var made = "${target}.${f.name}#static";
+            for other in program.staticAdded do
+                if other.made == made then
+                    return "${f.line}:1: '${f.name}' is already added to ${target}";
+                end
+            end
+            program.addStaticAdded(new StaticAdded(target, f.name, made, f.line));
+            // A type of the target that the function does not show is not asked
+            // of the caller
+            var all as Array of String = [];
+            for name in names do
+                var shown = false;
+                for p in f.params do
+                    shown = shown or writes(p.kind, name);
+                end
+                for one in f.returns do
+                    shown = shown or writes(one, name);
+                end
+                if shown then
+                    all.add(name);
+                end
+            end
+            for g in f.generics do
+                all.add(g);
+            end
+            f.generics = all;
+            f.rename(made);
+            program.addFunctions(f);
+        end
+        // "extend Box" with static functions only leaves nothing behind
+        if methods.length > 0 or x.methods.length == 0 then
+            kept.add(new ExtensionDecl(x.target, methods, x.line));
+        end
+    end
+    program.extensions = kept;
+    return "";
+end
+
 // Gives "" or the mistake as "<line>:1: <message>"
 function extendFunctions(program as ProgramTree) as String
+    var wrong = moveStatics(program);
+    if wrong != "" then
+        return wrong;
+    end
     var walk = new CallsOfMore();
     var seen = new Set of String();
     var extensions as Array of Int = [];

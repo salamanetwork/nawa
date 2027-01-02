@@ -32,11 +32,11 @@ Where the work stands, so that it can be resumed from here. It is updated with e
 | `super(...)` picks any constructor of the parent; further constructors initialize the same object | Done | this change |
 | `with protected get` and `with private get`; a private accessor stays private in a `protected` section | Done | this change |
 | The same for generic classes; `new Box(5)` reads the type off the values; circles refused | Done | this change |
-| Imports (IMPORTS.md) | Done: selective imports hide the rest; `public import` re-exports. Extension activation through a re-export is with the extensions item | `4090861`, this change |
-| Extension activation | Done: own file and direct imports; re-export not yet | `45696d2` |
+| Imports (IMPORTS.md) | Done: selective imports hide the rest; `public import` re-exports | `4090861`, this change |
+| Extension activation | Done: own file and direct imports; `public import` passes no `extend` | `45696d2`, `3e7c78f` |
 | `extend module`: constants and functions of a standard module | Done | `15f2671` |
 | `+=` and the like with the operators of a class | Done | `d00a3aa` |
-| Generic and static extensions, extension method references | Open | |
+| Generic and static extensions, extension method references | Done (TYPE-EXTENSIONS.md); a program can no longer replace a library method | this change |
 | Collections, remaining operators, callbacks, RFCs (NACS, NMBA), measurements, final report | Open | |
 | Structural equality (decision A), `Memory.same`, unary plus (decision B) | Done (EQUALITY.md); audit: no comparison in the test programs changed its answer | `df8d87c` |
 | `Float` as a `Map` key and `Set` item | Done; whole suite run, then the one outdated mistake case replaced and its tests rerun | `c5a5449` |

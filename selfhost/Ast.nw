@@ -866,10 +866,18 @@ record AliasDecl(name as String, kind as TypeRef, line as Int, params as Array o
 end
 
 // One method of "extend T"; "mutating" ones change the value
-record ExtensionMethod(code as FunctionDecl, mutating as Bool)
+record ExtensionMethod(code as FunctionDecl, mutating as Bool, isStatic as Bool)
     function describe() as String
-        return "(mutating=${self.mutating} ${self.code.describe()})";
+        var shared = "";
+        if self.isStatic then
+            shared = "static ";
+        end
+        return "(${shared}mutating=${self.mutating} ${self.code.describe()})";
     end
+end
+
+// "static function" of an "extend": the function "made" that holds its body
+record StaticAdded(target as String, name as String, made as String, line as Int)
 end
 
 record ExtensionDecl(target as TypeRef, methods as Array of ExtensionMethod, line as Int)
@@ -1049,6 +1057,19 @@ class ProgramTree
 
         function addExtensions(one as ExtensionDecl)
             self.extensions.add(one);
+        end
+
+        property staticAdded as Array of StaticAdded = [];
+
+        function addStaticAdded(one as StaticAdded)
+            self.staticAdded.add(one);
+        end
+
+        // "extend Box of T": copied for each "Box of ..." that is made
+        property genericExtensions as Array of ExtensionDecl = [];
+
+        function addGenericExtension(one as ExtensionDecl)
+            self.genericExtensions.add(one);
         end
 
         function addFunctions(one as FunctionDecl)

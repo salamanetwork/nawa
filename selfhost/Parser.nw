@@ -1613,15 +1613,23 @@ class Parser
             self.owner_ = target.name;
             while not self.word("end") do
                 self.began = self.pos;
+                // "static function": called on the type, as "Point.origin()"
+                var shared = self.word("static");
                 var mutating = self.isName("mutating");
+                if mutating and shared then
+                    throw self.fail("a static function has no value to be 'mutating' on");
+                end
                 if mutating then
                     self.advance();
                 end
                 if self.isName("native") then
                     self.advance();
-                    methods.add(new ExtensionMethod(self.nativeFunction(), mutating));
+                    if shared then
+                        throw self.fail("a static function of 'extend' cannot be 'native'");
+                    end
+                    methods.add(new ExtensionMethod(self.nativeFunction(), mutating, false));
                 else if self.startsFunction() then
-                    methods.add(new ExtensionMethod(self.wholeFunction(), mutating));
+                    methods.add(new ExtensionMethod(self.wholeFunction(), mutating, shared));
                 else
                     throw self.fail("expected 'function' or 'end'");
                 end

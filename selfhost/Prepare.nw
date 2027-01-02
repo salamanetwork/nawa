@@ -55,6 +55,9 @@ class Rewrite inherits Walker
                     continue;
                 end
                 var made = self.parts(e);
+                if change.kind == "name" then
+                    return node(ExprKind.Name(change.name));
+                end
                 match made.kind
                     case Call(callee, args) then
                         if change.kind == "call" then
@@ -318,7 +321,7 @@ function withoutCopies(message as String) as String
     var named = false;              // The character before is part of a name
     while i < message.length do
         var c = message[i];
-        if c == '#' and named then
+        if c == '#' and named and i + 1 < message.length and message[i + 1].isDigit() then
             i += 1;
             while i < message.length and message[i].isDigit() do
                 i += 1;
@@ -330,7 +333,8 @@ function withoutCopies(message as String) as String
         made.add(String(c));
         i += 1;
     end
-    return made.toString();
+    // "Crate.one#static" is "Crate.one" to the one who wrote it
+    return made.toString().replace("#static", "");
 end
 
 // Checks the program, making the copies it asks for. Gives "" or the first
@@ -435,6 +439,11 @@ function prepare(program as ProgramTree, stable as Bool = false) as String
             end
             if request.template == "spawn" then
                 tasks.add(request);
+                continue;
+            end
+            // "Point.origin", which "extend" added: the function that holds it
+            if request.template.startsWith("static|") then
+                changes.add(new Change(request.node, "name", request.template.split("|")[1], false, request.line));
                 continue;
             end
             if request.template == "compound|" then

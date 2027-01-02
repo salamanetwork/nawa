@@ -2545,26 +2545,8 @@ class Checker inherits Rules
             end
         end
 
-        // A call of a method that "extend" added. A program's own method wins
-        // over the library's for its code, and the library keeps seeing its own
-        function addedCall(callee as Expr, args as Array of Arg) as Ty throws CheckError
-            var object = callee;
-            var name = "";
-            match callee.kind
-                case Member(owner, member) then
-                    object = owner;
-                    name = member;
-                else
-                    throw new CheckError("this cannot be called");
-            end
-            var receiver = self.typeOf(object);
-            var types as Map of (String, Ty) = [:];
-            if receiver.tag() == "Array" then
-                types["T"] = receiver.inner();
-            else if receiver.tag() == "Map" then
-                types["K"] = receiver.parts()[0];
-                types["V"] = receiver.parts()[1];
-            end
+        // The method "extend" added that "receiver.name" means, or null
+        function addedFor(receiver as Ty, name as String) as Added?
             var generic = Ty.TArray(Ty.TParam("T"));
             var here = self.line / STRIDE_OF_FILE >= FIRST_LIBRARY;
             var chosen as Added? = null;
@@ -2599,17 +2581,36 @@ class Checker inherits Rules
                     and added.method.code.line / STRIDE_OF_FILE >= FIRST_LIBRARY then
                 added = null;
             end
+            return added;
+        end
+
+        // A call of a method that "extend" added. A program's own method wins
+        // over the library's for its code, and the library keeps seeing its own
+        function addedCall(callee as Expr, args as Array of Arg) as Ty throws CheckError
+            var object = callee;
+            var name = "";
+            match callee.kind
+                case Member(owner, member) then
+                    object = owner;
+                    name = member;
+                else
+                    throw new CheckError("this cannot be called");
+            end
+            var receiver = self.typeOf(object);
+            var types as Map of (String, Ty) = [:];
+            if receiver.tag() == "Array" then
+                types["T"] = receiver.inner();
+            else if receiver.tag() == "Map" then
+                types["K"] = receiver.parts()[0];
+                types["V"] = receiver.parts()[1];
+            end
+            var added = self.addedFor(receiver, name);
             if added == null then
                 throw new CheckError("${receiver.show()} has no method '${name}'");
             end
             var declared = added.method.code.line;
             if not self.activated(self.line, declared) then
-                var module = self.globals.modulesByFile[declared / STRIDE_OF_FILE] ?? "";
-                var where = "module '${module}'";
-                if module == "" then
-                    where = "the main file, which a module cannot import";
-                end
-                throw new CheckError("'${name}' is added by 'extend' in ${where}: import it in this file to use it");
+                throw self.notImported(name, declared);
             end
             if added.method.mutating then
                 self.checkMutable(object);
@@ -2960,6 +2961,7 @@ class Checker inherits Rules
                     end
                     return Ty.TObject(info.def.name);
                 case Member(object, name) then
+                    self.staticExtension(e, object, name);
                     var method = self.methodValue(e, object, name);
                     if method != null then
                         return method;
@@ -3279,6 +3281,39 @@ class Checker inherits Rules
             return left;
         end
 
+        // "Point.origin", added by a "static function" of "extend": asks Prepare
+        // to write the name of its function there. Nothing for other names
+        function staticExtension(callee as Expr, object as Expr, name as String) as Void throws CheckError
+            if self.globals.staticAdded.length == 0 then
+                return;
+            end
+            var owner = namedBy(object);
+            if owner == "" or self.hasVariable(owner) then
+                return;
+            end
+            for one in self.globals.staticAdded do
+                if one.name != name or one.target != owner then
+                    continue;
+                end
+                if not self.activated(self.line, one.line) then
+                    throw self.notImported(name, one.line);
+                end
+                var none as Array of String = [];
+                var types as Array of TypeRef = [];
+                self.globals.addRequest(new Request(callee, "static|${one.made}", none, types, self.line));
+                throw new CheckError("the static function '${name}' is not named yet");
+            end
+        end
+
+        function notImported(name as String, declared as Int) as CheckError
+            var module = self.globals.modulesByFile[declared / STRIDE_OF_FILE] ?? "";
+            var where = "module '${module}'";
+            if module == "" then
+                where = "the main file, which a module cannot import";
+            end
+            return new CheckError("'${name}' is added by 'extend' in ${where}: import it in this file to use it");
+        end
+
         // "object.name"
         // "object.method" or "Class.method" as a value: a function that calls the
         // method. It is checked as the function value it stands for, so private
@@ -3287,6 +3322,7 @@ class Checker inherits Rules
         function methodValue(e as Expr, object as Expr, name as String) as Ty? throws CheckError
             var f as FunctionDecl? = null;
             var held as Ty? = null;
+            var extended as Added? = null;
             var owner = self.typeName(object);
             if owner != "" then
                 var info = self.globals.classes[owner];
@@ -3308,31 +3344,51 @@ class Checker inherits Rules
                     return null;
                 end
                 var kind = self.typeOrVoid(object);
-                if kind.tag() != "Object" then
+                if kind.tag() == "Void" then
                     return null;
                 end
                 held = kind;
-                var face = self.globals.interfaces[kind.name()];
-                if face != null then
-                    for m in face.methods do
-                        if m.name == name then
-                            f = m;
+                var isStruct = false;
+                if kind.tag() == "Object" then
+                    var face = self.globals.interfaces[kind.name()];
+                    if face != null then
+                        for m in face.methods do
+                            if m.name == name then
+                                f = m;
+                            end
+                        end
+                    else
+                        var info = self.globals.classes[kind.name()];
+                        if info == null or info.field(name) != null or self.property(e, false) != null then
+                            return null;
+                        end
+                        isStruct = info.def.isStruct;
+                        var at = info.slot(name);
+                        if at >= 0 then
+                            f = info.vtable[at].root.code;
                         end
                     end
-                else
-                    var info = self.globals.classes[kind.name()];
-                    if info == null or info.field(name) != null then
-                        return null;
+                end
+                // "value.method" for a method that "extend" added holds the value
+                if f == null then
+                    extended = self.addedFor(kind, name);
+                    if extended != null then
+                        var added = extended;
+                        if added != null then
+                            var code = added.method.code;
+                            if not self.activated(self.line, code.line) then
+                                throw self.notImported(name, code.line);
+                            end
+                            if added.method.mutating then
+                                throw new CheckError("a 'mutating' method cannot be a value: write a function value");
+                            end
+                            f = code;
+                        end
                     end
-                    var at = info.slot(name);
-                    if at < 0 or self.property(e, false) != null then
-                        return null;
-                    end
-                    f = info.vtable[at].root.code;
-                    if info.def.isStruct then
-                        throw new CheckError("a method of a struct cannot be a value: the value "
-                            + "would hold a copy of the struct; write a function value");
-                    end
+                end
+                if f != null and isStruct then
+                    throw new CheckError("a method of a struct cannot be a value: the value "
+                        + "would hold a copy of the struct; write a function value");
                 end
             end
             if f == null then
@@ -3343,13 +3399,27 @@ class Checker inherits Rules
             end
             var params as Array of LambdaParam = [];
             var args as Array of Arg = [];
+            // "numbers.filter": what the T of "extend Array of T" is here
+            var types as Map of (String, Ty) = [:];
+            var receiverType = held ?? Ty.TVoid;
+            if receiverType.tag() == "Array" then
+                types["T"] = receiverType.inner();
+            else if receiverType.tag() == "Map" then
+                types["K"] = receiverType.parts()[0];
+                types["V"] = receiverType.parts()[1];
+            end
             for i in 0..<f.params.length do
                 var p = f.params[i];
                 if p.rest or (p.mode != "" and p.mode != "packed") then
                     throw new CheckError("a method with a '${p.mode}' or 'params' parameter "
                         + "cannot be a value: write a function value");
                 end
-                params.add(new LambdaParam("#a${i}", [p.kind], Ids.take()));
+                var kind = p.kind;
+                var added = extended;
+                if added != null and mentions(added.params[i]) then
+                    kind = writtenType(substitute(added.params[i], types));
+                end
+                params.add(new LambdaParam("#a${i}", [kind], Ids.take()));
                 args.add(new Arg("", node(ExprKind.Name("#a${i}"))));
             end
             var receiver = object;
@@ -3360,6 +3430,10 @@ class Checker inherits Rules
             end
             var call = node(ExprKind.Call(node(ExprKind.Member(receiver, name)), args));
             var returns = f.returns;
+            var changed = extended;
+            if changed != null and mentions(changed.gives) then
+                returns = [writtenType(substitute(changed.gives, types))];
+            end
             var arrow as Array of Expr = [];
             var body as Array of Stmt = [];
             if returns.length == 0 or returns[0].name == "Void" then
@@ -3682,6 +3756,7 @@ class Checker inherits Rules
             // "Char.from(code)": the character, or null if there is none
             match callee.kind
                 case Member(object, name) then
+                    self.staticExtension(callee, object, name);
                     if name == "from" and namedBy(object) == "Char" then
                         if not self.hasVariable("Char") then
                             if args.length != 1 then

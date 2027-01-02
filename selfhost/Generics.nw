@@ -10,6 +10,7 @@ import Native;
 import Walk;
 import Namespaces;
 import Classes;
+import Extends;
 
 const COPIES = 1000;    // "Box of Box of T" inside "Box of T" never ends
 
@@ -164,6 +165,8 @@ class Instances inherits Walker
         property made as Array of FunctionDecl = [];
         property faces as Map of (String, InterfaceDecl) = [:];    // Generic interfaces
         property madeFaces as Array of InterfaceDecl = [];
+        property generalExtensions as Array of ExtensionDecl = [];    // "extend Box of T"
+        property extended as Array of ExtensionDecl = [];             // Copies to walk
         property returns as Array of TypeRef = [];      // Of the function walked
         property open_ as Set of String = new Set of String();  // Generic names walked into
         property line as Int = 1;
@@ -214,6 +217,55 @@ class Instances inherits Walker
         end
 
         // The next copy to walk; the last one asked for comes first
+        function addGeneralExtension(one as ExtensionDecl)
+            self.generalExtensions.add(one);
+        end
+
+        function takeExtended() as ExtensionDecl
+            var one = self.extended[self.extended.length - 1];
+            self.extended.removeAt(self.extended.length - 1);
+            return one;
+        end
+
+        // The "extend Box of T" methods for the copy "name" of "template"
+        function extendCopy(template as String, name as String, types as Array of TypeRef) as Void
+            for x in self.generalExtensions do
+                if x.target.name != template then
+                    continue;
+                end
+                var names as Array of String = [];
+                for one in typeArguments(x.target) do
+                    names.add(one.name);
+                end
+                if names.length != types.length then
+                    self.note("'${template}' takes ${types.length} type(s), and 'extend' names ${names.length}");
+                    return;
+                end
+                var methods as Array of ExtensionMethod = [];
+                for one in x.methods do
+                    var copy = copyOfFunction(one.code);
+                    new Substitute(names, types).functionDecl(copy);
+                    methods.add(new ExtensionMethod(copy, one.mutating, one.isStatic));
+                end
+                var none as Array of TypeRef = [];
+                var items as Array of TypeRef = [];
+                self.extended.add(new ExtensionDecl(new TypeRef(name, false, none, items), methods, x.line));
+            end
+        end
+
+        // The types of one extension's methods become the names of copies
+        function walkExtension(x as ExtensionDecl) as Void
+            for m in x.methods do
+                var open_ = new Set of String();
+                for one in m.code.generics do
+                    open_.add(one);
+                end
+                self.open_ = open_;
+                self.functionDecl(m.code);
+            end
+            self.open_ = new Set of String();
+        end
+
         function takeClass() as ClassDecl
             var c = self.queue[self.queue.length - 1];
             self.queue.removeAt(self.queue.length - 1);
@@ -535,6 +587,7 @@ class Instances inherits Walker
             end
             copy.cases = cases;
             self.queue.add(copy);
+            self.extendCopy(template, name, types);
             return name;
         end
 
@@ -628,6 +681,9 @@ function lateCopies(program as ProgramTree, f as FunctionDecl,
     for i in program.faceTemplates do
         found.addFace(i.name, i);
     end
+    for x in program.genericExtensions do
+        found.addGeneralExtension(x);
+    end
     var there = new Set of String();
     for c in program.classes do
         there.add(c.name);
@@ -650,6 +706,10 @@ function lateCopies(program as ProgramTree, f as FunctionDecl,
             var c = found.takeClass();
             found.walkClass(c);
             program.addClasses(c);
+        else if found.extended.length > 0 then
+            var x = found.takeExtended();
+            found.walkExtension(x);
+            program.addExtensions(x);
         else if found.made.length > 0 then
             var one = found.takeFunction();
             found.functionDecl(one);
@@ -790,6 +850,20 @@ function expandGenerics(program as ProgramTree) as String
         found.addTemplate(t.name, t);
     end
 
+    // "extend Box of T" waits for the copies of "Box"
+    var known = knownTypes(program);
+    var plain as Array of ExtensionDecl = [];
+    for x in program.extensions do
+        if found.templates.has(x.target.name) and typeArguments(x.target).length > 0
+                and extensionParameters(x.target, known).length > 0 then
+            found.addGeneralExtension(x);
+            program.addGenericExtension(x);
+        else
+            plain.add(x);
+        end
+    end
+    program.extensions = plain;
+
     var interfaces as Array of InterfaceDecl = [];
     for i in program.interfaces do
         if i.generics.length == 0 then
@@ -857,23 +931,26 @@ function expandGenerics(program as ProgramTree) as String
     for f in program.tests do
         found.functionDecl(f);
     end
+    var written as Array of ExtensionDecl = [];
     for x in program.extensions do
-        for m in x.methods do
-            var open_ = new Set of String();
-            for one in m.code.generics do
-                open_.add(one);
-            end
-            found.open_ = open_;
-            found.functionDecl(m.code);
+        if found.templates.has(x.target.name) and typeArguments(x.target).length > 0 then
+            // "extend Box of Int" names one copy: that is its target
+            x = new ExtensionDecl(found.atType(x.target), x.methods, x.line);
         end
+        found.walkExtension(x);
+        written.add(x);
     end
-    found.open_ = new Set of String();
+    program.extensions = written;
     // A copy can name further copies, so this goes on until both lists are empty
     while true do
         if found.queue.length > 0 then
             var c = found.takeClass();
             found.walkClass(c);
             program.addClasses(c);
+        else if found.extended.length > 0 then
+            var x = found.takeExtended();
+            found.walkExtension(x);
+            program.addExtensions(x);
         else if found.made.length > 0 then
             var f = found.takeFunction();
             found.open_ = new Set of String();

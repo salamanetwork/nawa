@@ -243,6 +243,74 @@ function extensions(globals as Globals, program as ProgramTree) as Void throws C
             globals.addAdded(new Added(made, params, gives, method));
         end
     end
+    keepsLibrary(globals);
+    staticExtensions(globals, program);
+end
+
+// A program's method never takes the place of one of the standard library.
+// "shuffle" and the sorting of Decimals come from modules that may not be
+// loaded, so they are named here: the answer is the same either way
+function keepsLibrary(globals as Globals) as Void throws CheckError
+    var generic = Ty.TArray(Ty.TParam("T"));
+    for a in globals.added do
+        var f = a.method.code;
+        if f.line / STRIDE_OF_FILE >= FIRST_LIBRARY then
+            continue;
+        end
+        var taken = f.name == "shuffle" and a.target.tag() == "Array";
+        for other in globals.added do
+            if other.method.code.line / STRIDE_OF_FILE < FIRST_LIBRARY or other.method.code.name != f.name then
+                continue;
+            end
+            taken = taken or sameTy(other.target, a.target)
+                or (a.target.tag() == "Array" and sameTy(other.target, generic))
+                or (sameTy(a.target, generic) and other.target.tag() == "Array");
+        end
+        if taken then
+            throw new CheckError("line ${f.line}: '${f.name}' is a method of ${a.target.show()} in the standard library: 'extend' never replaces it, so give yours another name");
+        end
+    end
+end
+
+// "static function" of an "extend" joins a class, record, struct or enum of
+// the program, under a name it does not have
+function staticExtensions(globals as Globals, program as ProgramTree) as Void throws CheckError
+    globals.staticAdded = program.staticAdded;
+    for one in program.staticAdded do
+        var def = globals.generic[one.target];
+        var info = globals.classes[one.target];
+        if info != null then
+            def = info.def;
+        end
+        var listed = globals.enums[one.target];
+        if def == null and listed == null then
+            throw new CheckError("line ${one.line}: static members can be added to a class, record, struct or enum, not to '${one.target}'");
+        end
+        var there = false;
+        if def != null then
+            for m in def.methods do
+                there = there or m.code.name == one.name;
+            end
+            for m in def.staticMethods do
+                there = there or m.code.name == one.name;
+            end
+            for field in def.fields do
+                there = there or field.name == one.name;
+            end
+            for field in def.statics do
+                there = there or field.name == one.name;
+            end
+            for case_ in def.cases do
+                there = there or case_.endsWith(".${one.name}");
+            end
+        end
+        if listed != null then
+            there = there or listed.names.contains(one.name) or one.name == "from";
+        end
+        if there then
+            throw new CheckError("line ${one.line}: '${one.name}' is already a member of ${one.target}");
+        end
+    end
 end
 
 // "native" means: the body is Rust code in builtins.rs

@@ -60,7 +60,7 @@ fn the_new_front_behaves_as_nawa_does() {
     };
 
     // What only this front end has: run on the VM and built, and refused
-    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "genericnames", "compound"] {
+    for name in ["depth", "grid", "packed", "widths", "each", "bindings", "variadic", "reference", "semicolons", "extends", "matrix", "reshape", "owned", "ownedpaths", "borrow", "flow", "macroowned", "lambdas", "methodrefs", "throwing", "numbers", "math", "floattext", "clauses", "generics", "safeaccess", "moduleonly", "operators", "extendvalues", "equality", "floatkeys", "extendtypes", "genericmethods", "constraints", "accessors", "constructors", "superctor", "imports", "reexports", "genericnames", "extensions", "compound"] {
         let source = format!("tests/newfront/{name}.nw");
         let wanted = std::fs::read_to_string(root.join(format!("tests/newfront/{name}.expected"))).unwrap().replace('\r', "");
         let (code, out, err) = run(root, &[&source], "");
@@ -198,6 +198,27 @@ fn the_new_front_behaves_as_nawa_does() {
     for wanted in ["> 4.0\n", "module 'impshop.Order' has no 'nothing'", "'gone' is not declared", "> 3\n", "> 7\n",
                    "'root' is not declared"] {
         assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+
+    // Generic and static extensions and extension methods as values are seen
+    // like every "extend": where the declaring file is imported
+    std::fs::write(scratch.join("more_low.nw"), "class Crate of T public property v as T; function Crate(v as T) self.v = v; end end end\n").unwrap();
+    std::fs::write(scratch.join("more_ext.nw"), "import more_low;\nextend Crate of T\n    function get() as T return self.v; end\n    static function one() as Int return 1; end\nend\nextend Int\n    function inc() as Int return self + 1; end\nend\n").unwrap();
+    std::fs::write(scratch.join("more_mid.nw"), "import more_ext;\nfunction mid() as Int return 0; end\n").unwrap();
+    for (line, said) in [
+        ("echo! new Crate(5).get();", "'get' is added by 'extend' in module 'more_ext'"),
+        ("echo! Crate.one();", "'one' is added by 'extend' in module 'more_ext'"),
+        ("var f = 1.inc;", "'inc' is added by 'extend' in module 'more_ext'"),
+        ("echo! mid();", ""),
+    ] {
+        let text = format!("import Nawa.IO;\nimport more_low;\nimport more_mid;\nfunction main()\n{line}\nend\n");
+        std::fs::write(scratch.join("wrong.nw"), text).unwrap();
+        let (code, _, err) = run(&scratch, &["wrong.nw"], "");
+        assert!(if said.is_empty() { code == Some(0) } else { code != Some(0) && err.contains(said) }, "{line}\n{err}");
+        let direct = format!("import Nawa.IO;\nimport more_low;\nimport more_ext;\nfunction main()\necho! new Crate(5).get(); echo! Crate.one(); var f = 1.inc; echo! f();\nend\n");
+        std::fs::write(scratch.join("wrong.nw"), direct).unwrap();
+        let (code, out, err) = run(&scratch, &["wrong.nw"], "");
+        assert_eq!((code, out.as_str()), (Some(0), "5\n1\n2\n"), "{err}");
     }
 
     // "module function" seen from another file

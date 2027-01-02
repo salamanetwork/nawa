@@ -46,7 +46,7 @@
 | [نظام generics واحد](GENERICS-RFC.md) | معتمد؛ منفَّذ جزئياً (انظر جدوله) | `tests/newfront/generics.nw` |
 | [الـ generics التي تحتاج إلى أنواع التعبيرات](GENERICS-INFERENCE-RFC.md) | مُنفَّذ، والقبول النهائي ينتظر مراجعة القياسات | `b3ef8e8` وما قبله |
 | [عوامل أنواع البرنامج](OPERATORS-RFC.md) | معتمد ومنفَّذ | `tests/newfront/operators.nw` |
-| [امتدادات الأنواع](TYPE-EXTENSIONS.md) | الجزء الأول معتمد ومنفَّذ | `tests/newfront/extendtypes.nw` |
+| [امتدادات الأنواع](TYPE-EXTENSIONS.md) | منفَّذة: الـ methods، والـ classes العامة، والدوال الـ static، والـ methods كقيم | `tests/newfront/extendtypes.nw`، `extensions.nw` |
 | [D-007 ‏NFAT: أنواع الـ ABI الأجنبية](NFAT-RFC.md) | Approved، غير منفذة | الـ fixtures فقط: `tests/nfat` |
 | [D-009: البناء التدريجي](INCREMENTAL-RFC.md) | معتمد، لم يبدأ | لا يوجد |
 | [خارطة الطريق](ROADMAP.md) | معتمدة | |
